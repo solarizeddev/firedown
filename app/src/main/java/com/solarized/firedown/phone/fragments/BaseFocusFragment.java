@@ -849,7 +849,16 @@ public class BaseFocusFragment extends Fragment {
             files.add(uri);
         }
         intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, files);
-        startActivity(intent);
+        // Through the chooser, like shareItem: a bare startActivity throws
+        // when no app takes ACTION_SEND_MULTIPLE (a work profile that blocks
+        // sharing, a stripped vendor build), and the chooser is how a user
+        // picks a target anyway.
+        try {
+            startActivity(Intent.createChooser(intent, getString(R.string.share)));
+        } catch (ActivityNotFoundException e) {
+            Snackbar.make(mActivity.getSnackAnchorView(), R.string.error_unknown,
+                    Snackbar.LENGTH_LONG).show();
+        }
     }
 
     protected void handleListItemsAction(String action, ArrayList<DownloadEntity> mDownloadEntities){

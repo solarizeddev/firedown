@@ -2,19 +2,17 @@ package com.solarized.firedown.settings;
 
 import android.content.Intent;
 import android.os.Bundle;
-import android.provider.Settings;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
-import androidx.biometric.BiometricManager;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.preference.Preference;
 import androidx.preference.SwitchPreferenceCompat;
+import com.solarized.firedown.utils.BiometricEnroll;
 import com.solarized.firedown.Preferences;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.models.LockViewModel;
-import com.solarized.firedown.utils.BuildUtils;
 import com.solarized.firedown.utils.Utils;
 import dagger.hilt.android.AndroidEntryPoint;
 
@@ -82,12 +80,10 @@ public class LockFragment extends BasePreferenceFragment implements
     }
 
     private void launchEnrollment() {
-        Intent intent = new Intent(BuildUtils.hasAndroidR() ? Settings.ACTION_BIOMETRIC_ENROLL : Settings.ACTION_SECURITY_SETTINGS);
-        if (BuildUtils.hasAndroidR()) {
-            intent.putExtra(Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED,
-                    BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+        if (!BiometricEnroll.launch(mSettingsLauncher)) {
+            // No settings screen at all: what the result callback does.
+            syncUIState();
         }
-        mSettingsLauncher.launch(intent);
     }
 
     @Override

@@ -3,7 +3,6 @@ package com.solarized.firedown.phone.fragments;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
-import android.provider.Settings;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -26,10 +25,10 @@ import androidx.lifecycle.LifecycleEventObserver;
 import androidx.navigation.NavBackStackEntry;
 import androidx.navigation.NavDestination;
 
+import com.solarized.firedown.utils.BiometricEnroll;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.IntentActions;
-import com.solarized.firedown.utils.BuildUtils;
 import com.solarized.firedown.Keys;
 import com.solarized.firedown.manager.ItemLists;
 import com.solarized.firedown.utils.NavigationUtils;
@@ -164,16 +163,10 @@ public class LockFragment extends BaseFocusFragment implements  View.OnClickList
             if (event.equals(Lifecycle.Event.ON_RESUME)) {
                 if (navBackStackEntry.getSavedStateHandle().contains(IntentActions.ENROLL)) {
                     navBackStackEntry.getSavedStateHandle().remove(IntentActions.ENROLL);
-                    final Intent enrollIntent;
-                    if(BuildUtils.hasAndroidR()){
-                        enrollIntent = new Intent(Settings.ACTION_BIOMETRIC_ENROLL);
-                        enrollIntent.putExtra(Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED,
-                                BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
-                    }else{
-                        enrollIntent = new Intent(Settings.ACTION_SECURITY_SETTINGS);
+                    if (!BiometricEnroll.launch(mEnrollForResult)) {
+                        // No settings screen at all: what the result callback does.
+                        NavigationUtils.popBackStackSafe(mNavController, R.id.dialog_enroll);
                     }
-
-                    mEnrollForResult.launch(enrollIntent);
 
                 }
             }else if(event.equals(Lifecycle.Event.ON_START)){

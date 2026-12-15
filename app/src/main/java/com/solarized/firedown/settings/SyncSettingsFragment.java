@@ -928,7 +928,10 @@ public class SyncSettingsFragment extends BasePreferenceFragment
                     try {
                         mExportCodePicker.launch(getString(R.string.settings_sync_export_file_name));
                     } catch (ActivityNotFoundException e) {
-                        snackbar(getString(R.string.settings_sync_export_failed));
+                        // A toast: the recovery-code dialog stays open above
+                        // the fragment and would cover a snackbar.
+                        Toast.makeText(requireContext(), R.string.settings_sync_export_failed,
+                                Toast.LENGTH_LONG).show();
                     }
                 })
                 .setNegativeButton(R.string.cancel, null)
