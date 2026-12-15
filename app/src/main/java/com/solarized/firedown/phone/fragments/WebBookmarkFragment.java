@@ -1,5 +1,6 @@
 package com.solarized.firedown.phone.fragments;
 
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -333,7 +334,13 @@ public class WebBookmarkFragment extends BaseFocusFragment implements OnItemClic
                 } else if (id == R.id.action_import) {
                     // The contract override forces a single text/html type, so
                     // the input array is unused (kept for the launcher signature).
-                    mImportLauncher.launch(new String[0]);
+                    // Some phones have no app answering OPEN_DOCUMENT (the
+                    // system Files app disabled or removed by the vendor).
+                    try {
+                        mImportLauncher.launch(new String[0]);
+                    } catch (ActivityNotFoundException e) {
+                        showSnack(getString(R.string.bookmark_io_error));
+                    }
                     return true;
                 } else if (id == R.id.action_sync) {
                     // Opens the focused Bookmarks-sync screen directly (Settings is

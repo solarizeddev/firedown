@@ -922,8 +922,15 @@ public class SyncSettingsFragment extends BasePreferenceFragment
         new MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.settings_sync_export_title)
                 .setMessage(R.string.settings_sync_export_caveat_message)
-                .setPositiveButton(R.string.settings_sync_export_continue, (dialog, which) ->
-                        mExportCodePicker.launch(getString(R.string.settings_sync_export_file_name)))
+                .setPositiveButton(R.string.settings_sync_export_continue, (dialog, which) -> {
+                    // Some phones have no app answering CREATE_DOCUMENT (the
+                    // system Files app disabled or removed by the vendor).
+                    try {
+                        mExportCodePicker.launch(getString(R.string.settings_sync_export_file_name));
+                    } catch (ActivityNotFoundException e) {
+                        snackbar(getString(R.string.settings_sync_export_failed));
+                    }
+                })
                 .setNegativeButton(R.string.cancel, null)
                 .show();
     }
