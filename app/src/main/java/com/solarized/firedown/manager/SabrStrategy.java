@@ -297,6 +297,10 @@ public class SabrStrategy implements DownloadStrategy {
             // server ending the download, and the honest outcome is an
             // ERROR row the user can retry. A refused stream URL says so: a
             // retry sends the same URL, only a new capture of the page helps.
+            if (com.solarized.firedown.BuildConfig.DIAGNOSTIC) {
+                com.solarized.firedown.utils.DiagnosticClip.capture("SABR "
+                        + (sabrDownloader.isStreamUrlRefused() ? "STREAM_REFUSED" : "IOEXCEPTION"));
+            }
             callback.onError(sabrDownloader.isStreamUrlRefused()
                     ? MessageHelper.STREAM_REFUSED : MessageHelper.IOEXCEPTION);
             return;

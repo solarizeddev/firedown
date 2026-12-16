@@ -34,7 +34,7 @@ public final class DebugLog {
 
     /** Debug-only {@link Log#d}. Compiles away entirely in release. */
     public static void d(String tag, String message) {
-        if (BuildConfig.DEBUG) {
+        if (BuildConfig.DEBUG || BuildConfig.DIAGNOSTIC) {
             Log.d(tag, message);
         }
     }

@@ -189,9 +189,9 @@ public class GeckoRuntimeHelper {
                 // crashes in the main process are still caught by
                 // CrashHandler installed in App.onCreate.
                 .crashHandler(null)
-                .remoteDebuggingEnabled(BuildConfig.DEBUG)
-                .consoleOutput(BuildConfig.DEBUG)
-                .debugLogging(BuildConfig.DEBUG)
+                .remoteDebuggingEnabled(BuildConfig.DEBUG || BuildConfig.DIAGNOSTIC)
+                .consoleOutput(BuildConfig.DEBUG || BuildConfig.DIAGNOSTIC)
+                .debugLogging(BuildConfig.DEBUG || BuildConfig.DIAGNOSTIC)
                 .contentBlocking(new ContentBlocking.Settings.Builder()
                         .allowListConvenienceTrackingProtection(true)
                         .allowListBaselineTrackingProtection(true)
@@ -633,7 +633,7 @@ public class GeckoRuntimeHelper {
                 // bundle layer rejects JSONObject return values from
                 // MessageDelegate.onMessage with "Invalid event data
                 // for callback". Primitives serialize cleanly.
-                return GeckoResult.fromValue(BuildConfig.DEBUG);
+                return GeckoResult.fromValue(BuildConfig.DEBUG || BuildConfig.DIAGNOSTIC);
             }
             if ("youtube".equals(nativeApp)
                     && "player-potoken".equals(jsonObject.optString("kind", null))) {
