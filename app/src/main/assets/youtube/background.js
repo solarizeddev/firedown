@@ -1819,6 +1819,10 @@ function connectPort() {
     try {
         youtubePort = browser.runtime.connectNative("youtube");
         youtubePort.onMessage.addListener((msg) => {
+            if (msg.type === "fdPrimeForStream") {
+                primeForStream(String(msg.ei || "")).catch(() => {});
+                return;
+            }
             if (msg.type === "fetchResult" && msg.requestId) {
                 const pending = pendingFetches.get(msg.requestId);
                 if (pending) {
@@ -2600,6 +2604,7 @@ async function processVideo(details, videoId) {
                     skipProbe: true
                 };
                 logSabrUrlOut(sabrData, videoId);
+                rememberStreamTab(sabrData?.serverAbrStreamingUrl, details._resolvedTabId ?? details.tabId, videoId);
                 primeTabPlayer(details._resolvedTabId ?? details.tabId, videoId);
                 await sendYouTubeNative(message);
                 log(`[Process] Sent ${variants.length} variant(s) to native: ${videoId} [${streamSource}]${sabrData ? ' (SABR)' : ''}`);
@@ -2656,6 +2661,7 @@ async function processVideo(details, videoId) {
                         skipProbe: true   // itag-based SABR metadata; no probe needed
                     };
                     logSabrUrlOut(sabrData, videoId);
+                    rememberStreamTab(sabrData?.serverAbrStreamingUrl, details._resolvedTabId ?? details.tabId, videoId);
                     primeTabPlayer(details._resolvedTabId ?? details.tabId, videoId);
                     await sendYouTubeNative(message);
                     log(`[Process] Sent ${sabrVariants.length} SABR variant(s) to native: ${videoId} [${streamSource}] (SABR-only)`);
@@ -3017,14 +3023,55 @@ async function tabShowsVideo(tabId, videoId, details) {
     return extractVideoId(url) === videoId;
 }
 
-function primeTabPlayer(tabId, videoId) {
-    if (!(tabId >= 0) || !videoId) return;
-    if (Date.now() - (lastPlayerTokenAt.get(videoId) || 0) < PLAYER_TOKEN_FRESH_MS) return;
+function primeTabPlayer(tabId, videoId, force = false) {
+    if (!(tabId >= 0) || !videoId) return Promise.resolve("no tab");
+    if (!force && Date.now() - (lastPlayerTokenAt.get(videoId) || 0) < PLAYER_TOKEN_FRESH_MS) {
+        return Promise.resolve("token fresh");
+    }
     try {
-        browser.tabs.sendMessage(tabId, { type: "fdPrimePlayer", videoId }, { frameId: 0 })
-            .then(r => log(`[PlayerToken] prime ${videoId} in tab ${tabId}: ${r || "no answer"}`),
-                  () => {});
-    } catch (e) {}
+        return browser.tabs.sendMessage(tabId, { type: "fdPrimePlayer", videoId }, { frameId: 0 })
+            .then(r => { log(`[PlayerToken] prime ${videoId} in tab ${tabId}: ${r || "no answer"}`); return r || "no answer"; },
+                  () => "no content script");
+    } catch (e) { return Promise.resolve("no content script"); }
+}
+
+// The tab and video of every stream this extension sent (ei -> {tabId,
+// videoId}), so native can ask, when a download starts or is refused, for
+// that tab's player to be started and send its own n for the stream.
+const streamTabs = new Map();
+function rememberStreamTab(url, tabId, videoId) {
+    let ei = "";
+    try { ei = new URL(url).searchParams.get("ei") || ""; } catch (e) { return; }
+    if (!ei || !(tabId >= 0) || !videoId) return;
+    streamTabs.delete(ei);
+    streamTabs.set(ei, { tabId, videoId });
+    while (streamTabs.size > PAGE_N_MAX) streamTabs.delete(streamTabs.keys().next().value);
+}
+
+// Native asks for the page player's n for a stream (fdPrimeForStream): resend
+// one already seen, or start the tab's player muted (its first request then
+// reports it). The answer says whether one can come, so native stops waiting
+// when none will (the tab is gone, shows another page, has no player).
+const PRIME_WILL_SEND = new Set(["started muted", "already playing", "already primed"]);
+async function primeForStream(ei) {
+    const reply = (ok, why) => {
+        try { youtubePort && youtubePort.postMessage({ type: "primeResult", ei, ok, why }); } catch (e) {}
+    };
+    if (!ei) return;
+    const seen = pageNSent.get(ei);
+    if (seen) {
+        browser.runtime.sendNativeMessage("youtube", { kind: "player-n", ei, n: seen }).catch(() => {});
+        reply(true, "known");
+        return;
+    }
+    const entry = streamTabs.get(ei);
+    if (!entry) { reply(false, "unknown stream"); return; }
+    let tab = null;
+    try { tab = await browser.tabs.get(entry.tabId); } catch (e) {}
+    if (!tab || extractVideoId(tab.url || "") !== entry.videoId) { reply(false, "tab moved on"); return; }
+    const r = await primeTabPlayer(entry.tabId, entry.videoId, true);
+    log(`[PlayerN] prime for ei=${ei}: ${r}`);
+    reply(PRIME_WILL_SEND.has(r), r);
 }
 
 function streamIdOf(url) {

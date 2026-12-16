@@ -19,6 +19,54 @@ public final class PagePlayerN {
     private static final int MAX = 64;
     /** How long a refused request waits for the page player's n to arrive. */
     static final long WAIT_MS = 10_000;
+    /** How long a download's start waits for it when none is known yet. */
+    static final long START_WAIT_MS = 6_000;
+
+    /** Asks the YouTube extension to have the stream's tab player send its n
+     *  (set by the browser runtime; null in tests). */
+    private static volatile java.util.function.Consumer<String> sPrimer;
+    /** Streams whose tab cannot deliver an n (closed, moved on, no player). */
+    private static final java.util.Set<String> UNAVAILABLE = java.util.Collections.newSetFromMap(
+            new LinkedHashMap<String, Boolean>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                    return size() > MAX;
+                }
+            });
+
+    public static void setPrimer(@Nullable java.util.function.Consumer<String> primer) {
+        sPrimer = primer;
+    }
+
+    /** Asks for the page player's n for {@code url}'s stream, unless known or unavailable. */
+    static void requestPrime(@Nullable String url) {
+        String ei = param(url, "ei");
+        java.util.function.Consumer<String> primer = sPrimer;
+        if (ei == null || primer == null) return;
+        synchronized (BY_EI) {
+            if (BY_EI.containsKey(ei) || UNAVAILABLE.contains(ei)) return;
+        }
+        primer.accept(ei);
+    }
+
+    /** A new download of the stream may find its tab ready now (the page
+     *  loaded, the user came back): an earlier "no n will come" is dropped. */
+    static void clearUnavailable(@Nullable String url) {
+        String ei = param(url, "ei");
+        if (ei == null) return;
+        synchronized (BY_EI) {
+            UNAVAILABLE.remove(ei);
+        }
+    }
+
+    /** The extension answered that no n will come for this stream. */
+    public static void markUnavailable(@Nullable String ei) {
+        if (ei == null || ei.isEmpty()) return;
+        synchronized (BY_EI) {
+            UNAVAILABLE.add(ei);
+            BY_EI.notifyAll();
+        }
+    }
 
     private static final Map<String, String> BY_EI = new LinkedHashMap<String, String>(16, 0.75f, true) {
         @Override
@@ -33,6 +81,7 @@ public final class PagePlayerN {
         if (ei == null || ei.isEmpty() || n == null || n.isEmpty() || n.length() > 200) return;
         synchronized (BY_EI) {
             BY_EI.put(ei, n);
+            UNAVAILABLE.remove(ei);
             BY_EI.notifyAll();
         }
     }
@@ -65,7 +114,7 @@ public final class PagePlayerN {
         synchronized (BY_EI) {
             while (!BY_EI.containsKey(ei)) {
                 long left = end - System.currentTimeMillis();
-                if (left <= 0 || stop.getAsBoolean()) return false;
+                if (left <= 0 || stop.getAsBoolean() || UNAVAILABLE.contains(ei)) return false;
                 BY_EI.wait(Math.min(left, 250));
             }
             return true;
@@ -126,6 +175,8 @@ public final class PagePlayerN {
     static void clearForTest() {
         synchronized (BY_EI) {
             BY_EI.clear();
+            UNAVAILABLE.clear();
         }
+        sPrimer = null;
     }
 }

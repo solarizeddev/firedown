@@ -54,6 +54,31 @@ public class PagePlayerNTest {
     }
 
     @Test
+    public void requestPrime_asksOnceUnknown_notWhenKnownOrUnavailable() {
+        java.util.List<String> asked = new java.util.ArrayList<>();
+        PagePlayerN.setPrimer(asked::add);
+        PagePlayerN.requestPrime(URL);
+        assertEquals(java.util.Collections.singletonList("EI_ONE"), asked);
+        PagePlayerN.markUnavailable("EI_ONE");
+        PagePlayerN.requestPrime(URL);
+        assertEquals(1, asked.size());
+        PagePlayerN.remember("EI_ONE", "n1");
+        PagePlayerN.requestPrime(URL);
+        assertEquals(1, asked.size());
+    }
+
+    @Test
+    public void await_endsAtOnceWhenUnavailable() throws InterruptedException {
+        new Thread(() -> {
+            try { Thread.sleep(150); } catch (InterruptedException ignored) { }
+            PagePlayerN.markUnavailable("EI_ONE");
+        }).start();
+        long t0 = System.currentTimeMillis();
+        assertFalse(PagePlayerN.await(URL, 5000, () -> false));
+        assertTrue(System.currentTimeMillis() - t0 < 1500);
+    }
+
+    @Test
     public void await_wakesWhenTheNArrives() throws InterruptedException {
         new Thread(() -> {
             try { Thread.sleep(200); } catch (InterruptedException ignored) { }

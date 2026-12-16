@@ -329,6 +329,21 @@ public class SabrDownloader {
         audioFormatKey = null;
         fatalError = null;
 
+        // The page player's own n for this stream, when none is known yet:
+        // ask the extension to start the stream's tab player (muted) and wait
+        // a little for its first request. Without it the solved n is used.
+        if (PagePlayerN.forUrl(streamingUrl) == null) {
+            PagePlayerN.clearUnavailable(streamingUrl);
+            PagePlayerN.requestPrime(streamingUrl);
+            try {
+                boolean got = PagePlayerN.await(streamingUrl, PagePlayerN.START_WAIT_MS, () -> aborted);
+                if (BuildConfig.DEBUG) Log.d(TAG, "page player's n at start: " + (got ? "received" : "none"));
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new SabrException("Interrupted", ie);
+            }
+        }
+
         // Auto-detect client identity from c= param in the streaming URL.
         // The serverAbrStreamingUrl already has c=WEB or c=MWEB baked in by YouTube.
         // The protobuf body's clientInfo.clientName MUST match this, or we get 403.
@@ -657,6 +672,7 @@ public class SabrDownloader {
                 // none is known yet for this stream, then retry with it.
                 boolean havePageN = PagePlayerN.forUrl(streamingUrl) != null;
                 if (!havePageN) {
+                    PagePlayerN.requestPrime(streamingUrl);
                     try {
                         havePageN = PagePlayerN.await(streamingUrl, PagePlayerN.WAIT_MS, () -> aborted);
                     } catch (InterruptedException ie) {

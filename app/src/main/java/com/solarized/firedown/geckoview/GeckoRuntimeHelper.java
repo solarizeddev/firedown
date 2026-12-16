@@ -160,6 +160,24 @@ public class GeckoRuntimeHelper {
         this.mBrowserDownloadRepository = browserDownloadRepository;
         this.mGeckoStateDataRepository = geckoStateDataRepository;
         this.mIncognitoStateRepository = incognitoStateRepository;
+        // A SABR download with no page-player n for its stream asks the
+        // YouTube extension (its native port) to start that tab's player.
+        // No port: no n can come, so the download does not wait for one.
+        com.solarized.firedown.sabr.PagePlayerN.setPrimer(ei -> mainExecutor.execute(() -> {
+            WebExtension.Port port = mPorts.get("youtube");
+            if (port == null) {
+                com.solarized.firedown.sabr.PagePlayerN.markUnavailable(ei);
+                return;
+            }
+            try {
+                JSONObject msg = new JSONObject();
+                msg.put("type", "fdPrimeForStream");
+                msg.put("ei", ei);
+                port.postMessage(msg);
+            } catch (JSONException e) {
+                com.solarized.firedown.sabr.PagePlayerN.markUnavailable(ei);
+            }
+        }));
         this.mGeckoUblockHelper = geckoUblockHelper;
         this.mPriorityExecutor = priorityExecutor;
         this.mMainExecutor = mainExecutor;
@@ -1081,6 +1099,10 @@ public class GeckoRuntimeHelper {
                             }
                         }
                     });
+                } else if (type.equals("primeResult")) {
+                    if (!json.optBoolean("ok", false)) {
+                        com.solarized.firedown.sabr.PagePlayerN.markUnavailable(json.optString("ei", ""));
+                    }
                 } else if (type.equals("cookiesResult")) {
                     int sessionId = json.getInt("id");
                     String cookieHeader = json.getString("cookieHeader");
