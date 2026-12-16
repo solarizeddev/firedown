@@ -231,6 +231,8 @@ function check(name, cond, extra) {
 // non-URL patterns don't parse and therefore never match (deliberate — it
 // keeps requests.js's generic listeners out of these dispatches).
 function patternMatches(pattern, url) {
+    // The browser's own special pattern: every URL it can load.
+    if (pattern === "<all_urls>") return /^(?:https?|wss?|ftp|data|file):/.test(url);
     const m = pattern.match(/^(\*|https?):\/\/([^/]+)(\/.*)$/);
     if (!m) return false;
     const u = new URL(url);
@@ -916,6 +918,30 @@ const { __setVimeoMasterGraceMs } = await import(pathToFileURL(join(parserDir, "
         "onHeadersReceived", false);
     check("vimeo: an init segment is block-listed in any tab", r.action === "reject", JSON.stringify(r));
 
+    // The protected layout: a segment after v2 names the schemes, the clip
+    // and a hash (`/v2/drm/cenc,derivedv2,<clip>,<hash>/remux/…`), and the
+    // clip is no path segment of its own.
+    const DRM = `drm/cbcs,derivedv2,${CLIP},ed7ebc7c3bb14eeb8770374ffbd7512b`;
+    r = decideCapture(cdata(`https://vod-adaptive-ak.vimeocdn.com/exp=1~acl=x~hmac=y/v2/${DRM.replace("cbcs", "cenc")}/remux/avf/4480c26b-53e3-4010-ad68-760990ff74d3/segment.mp4?pathsig=s&st=video`, { tabId: 46 }),
+        "onHeadersReceived", false);
+    check("vimeo: a protected-layout segment is block-listed too", r.action === "reject", JSON.stringify(r));
+    const drmMaster = await wire(`https://vod-adaptive-ak.vimeocdn.com/exp=1~acl=x~hmac=y/v2/playlist/${DRM}/av/primary/sub/170/playlist.m3u8?pathsig=s`,
+        "xmlhttprequest", 52, "vimeoDrm", { documentUrl: PLAYER, originUrl: PLAYER });
+    check("vimeo backbone: a protected (DRM) master is not offered: its renditions are encrypted",
+        drmMaster.emits.length === 0, JSON.stringify(drmMaster.emits.map(e => [e.msg.name, e.msg.origin])));
+
+    // A config whose clip is under DRM (license servers in request.drm): no
+    // emit, but its URLs are still claimed, so the catcher takes none of them.
+    const DRM_CLIP = "7b1f0c2e-5d4a-4c3b-9a8e-112233445566";
+    const drmHtml = embedHtml(DRM_CLIP, 76979871, "Protected clip").replace(
+        '"request":{', '"request":{"drm":{"cdms":{"widevine":{"license_url":"https://drm.example/license"}}},');
+    const drmDoc = await wire("https://player.vimeo.com/video/76979871", "sub_frame", 53, "vimeoDrmDoc", {}, drmHtml);
+    check("vimeo: a DRM-protected config emits nothing", drmDoc.emits.length === 0,
+        JSON.stringify(drmDoc.emits.map(e => e.msg.url)));
+    r = decideCapture(cdata(progressive(DRM_CLIP), { tabId: 53 }), "onHeadersReceived", false);
+    check("vimeo: …and its files are still claimed against the catcher",
+        r.action === "reject", JSON.stringify(r));
+
     // The wire master: the same clip again in the same tab is deduped; in a
     // second tab (no config read there) it captures, titled from the cache.
     const same = await wire(master(CLIP), "xmlhttprequest", 45, "vimeoM1", { documentUrl: PLAYER, originUrl: PLAYER });
@@ -1391,6 +1417,37 @@ const { __setVimeoMasterGraceMs } = await import(pathToFileURL(join(parserDir, "
     // Deep-link (?i=): main_frame trigger → iTunes Lookup fallback.
     const deep = await drive("https://podcasts.apple.com/us/podcast/sample-show/id123?i=3003",
         "main_frame", 72, "apDeep");
+    // A show page loaded fresh fires no show XHR: its episodes ride in the
+    // document's serialized-server-data as episode offers (duration in
+    // SECONDS), each listed more than once (its row and its play button).
+    const offer = (id, title, mp3, secs) => ({ contentId: id, title, streamUrl: mp3, duration: secs,
+        storeUrl: `https://podcasts.apple.com/us/podcast/sample-show/id123?i=${id}`,
+        episodeArtwork: { template: "https://is1-ssl.mzstatic.example/ep/{w}x{h}bb.{f}" },
+        podcastOffer: { title: "Sample Show", adamId: "123" } });
+    const ssd = { data: [{ data: { shelves: [
+        { contentType: "showHeaderRegular", items: [{ primaryButtonAction: { episodeOffer: offer("4001", "Newest", "https://cdn.publisher.example/n.mp3", 1918) } }] },
+        { contentType: "episode", items: [
+            { playAction: { episodeOffer: offer("4001", "Newest", "https://cdn.publisher.example/n.mp3", 1918) } },
+            { playAction: { episodeOffer: offer("4002", "Older", "https://cdn.publisher.example/o.mp3", 600) } },
+        ] },
+        // A recommendation shelf: another show's episode is not this page's.
+        { contentType: "showHero", items: [{ playAction: { episodeOffer: { ...offer("5001", "Elsewhere", "https://cdn.other.example/e.mp3", 300),
+            podcastOffer: { title: "Another Show", adamId: "999" } } } }] },
+    ] } }] };
+    const showDoc = await drive("https://podcasts.apple.com/us/podcast/sample-show/id123",
+        "main_frame", 73, "apDoc",
+        `<html><body><script type="application/json" id="serialized-server-data">${JSON.stringify(ssd)}</script></body></html>`);
+    check("apple: a fresh show page is read from its document, each of ITS episodes once (not another show's)",
+        showDoc.emits.length === 2, JSON.stringify(showDoc.emits.map(s => s.msg.name)));
+    if (showDoc.emits.length === 2) {
+        const m = showDoc.emits.find(s => s.msg.name === "Newest")?.msg || {};
+        check("apple: document episode fields (seconds → ms, artwork, episode page, show)",
+            m.url === "https://cdn.publisher.example/n.mp3" && m.duration === 1918000 && m.skipProbe === true
+                && m.description === "Sample Show" && m.origin.endsWith("?i=4001")
+                && m.img === "https://is1-ssl.mzstatic.example/ep/600x600bb.jpg",
+            JSON.stringify([m.url, m.duration, m.description, m.origin, m.img]));
+    }
+
     check("apple: ?i= deep link resolves via iTunes Lookup",
         deep.emits.length === 1 && deep.emits[0].msg.name === "Deep-linked Episode"
             && deep.emits[0].msg.skipProbe === true,
@@ -1569,6 +1626,53 @@ const { __setVimeoMasterGraceMs } = await import(pathToFileURL(join(parserDir, "
     check("substack: post page _preloads emits the episode", doc.emits.length === 1
         && doc.emits[0].msg.name === 'Segundo "episodio"' && doc.emits[0].msg.description === "Sample Author",
         JSON.stringify(doc.emits.map(s => s.msg)));
+
+    // A publication on its OWN domain: no substack.com URL, but Substack's
+    // response headers name it, and its document carries the same _preloads.
+    // Driven through the onHeadersReceived listener (the body filter opens
+    // there); a page without the headers is left alone.
+    const ownDomain = async (url, requestId, headers, page, statusCode = 200,
+            contentType = "text/html; charset=utf-8") => {
+        const before = nativeSent.length;
+        const responseHeaders = [...headers, { name: "Content-Type", value: contentType }];
+        for (const r of registrations.filter(r => r.path === "webRequest.onHeadersReceived"
+                && r.filter?.types?.includes("main_frame") && r.filter?.urls?.some(p => patternMatches(p, url)))) {
+            r.fn({ url, type: "main_frame", tabId: 92, requestId, method: "GET", statusCode, responseHeaders });
+        }
+        const f = filters.get(requestId);
+        if (f) { f.ondata({ data: new TextEncoder().encode(page).buffer }); f.onstop(); }
+        await new Promise(r => setTimeout(r, 60));
+        return nativeSent.slice(before).filter(isCapture);
+    };
+    const post3 = { ...post2, id: 215647159, title: "Tercero",
+        canonical_url: "https://www.custompub.example/p/tercero",
+        podcast_url: "https://api.substack.com/api/v1/audio/upload/33333333-2222-4333-8444-555555555555/src" };
+    const html3 = `<html><body><script>window._preloads = JSON.parse(${JSON.stringify(JSON.stringify({ post: post3, pub: { name: "Custom Pub" } }))})</script></body></html>`;
+    const own = await ownDomain("https://www.custompub.example/p/tercero", "ss4b",
+        [{ name: "Server", value: "cloudflare" }, { name: "X-Served-By", value: "Substack" }], html3);
+    check("substack: a publication on its own domain is read through its response headers",
+        own.length === 1 && own[0].msg.name === "Tercero", JSON.stringify(own.map(s => s.msg.name)));
+    // The current page shape: preloads in their own JSON element, which
+    // `_preloads` is parsed from (no JSON.parse("…") string literal).
+    const post4 = { ...post2, id: 215647160, title: "Cuarto",
+        canonical_url: "https://www.custompub.example/p/cuarto",
+        podcast_url: "https://api.substack.com/api/v1/audio/upload/44444444-2222-4333-8444-555555555555/src" };
+    const html4 = `<html><body><script type="application/json" id="preloads-json">${JSON.stringify({ posts: [{ post: post4 }], pub: { name: "Custom Pub" } })}</script>`
+        + `<script>window._preloads = JSON.parse(document.querySelector('script#preloads-json[type="application/json"]').textContent)</script></body></html>`;
+    const own4 = await ownDomain("https://www.custompub.example/podcast", "ss4d",
+        [{ name: "x-cluster", value: "substack" }], html4);
+    check("substack: preloads read from their own JSON element",
+        own4.length === 1 && own4[0].msg.name === "Cuarto", JSON.stringify(own4.map(s => s.msg.name)));
+    const hop = await ownDomain("https://www.custompub.example/p/tercero", "ss4e",
+        [{ name: "X-Served-By", value: "Substack" }], html3, 302);
+    check("substack: a redirect hop is not read", hop.length === 0 && !filters.get("ss4e"), JSON.stringify(hop.length));
+    const file = await ownDomain("https://www.custompub.example/file.json", "ss4f",
+        [{ name: "X-Served-By", value: "Substack" }], "{}", 200, "application/json");
+    check("substack: a non-HTML response is not read", file.length === 0 && !filters.get("ss4f"), JSON.stringify(file.length));
+    const notOwn = await ownDomain("https://news.example/p/tercero", "ss4c",
+        [{ name: "Server", value: "nginx" }], html3);
+    check("substack: a page Substack did not serve is not read", notOwn.length === 0 && !filters.get("ss4c"),
+        JSON.stringify(notOwn.map(s => s.msg.name)));
 
     // Wire backbone MISS (a custom-domain publication: no feed, no substack.com
     // document): the parser asks the media's frame for the page metadata.
@@ -2210,8 +2314,9 @@ const micro = async (n) => { for (let i = 0; i < n; i++) await null; };
 {
     const home = await drive("https://kick.com/", "main_frame", 59, "kickHome");
     check("kick home: the page itself emits nothing", home.emits.length === 0, home.emits.length);
+    // Kick's own listener: a catch-all (<all_urls>) one elsewhere is not it.
     const completed = registrations.filter(r => r.path === "webRequest.onCompleted"
-        && r.filter?.urls?.some(p => patternMatches(p, "https://web.kick.com/api/v2/channels/somestreamer/playback-url")));
+        && r.filter?.urls?.some(p => p !== "<all_urls>" && patternMatches(p, "https://web.kick.com/api/v2/channels/somestreamer/playback-url")));
     check("kick home: the playback-url request is listened to on kick.com and web.kick.com",
         completed.length === 1 && completed[0].filter.urls.some(p => patternMatches(p, "https://kick.com/api/v2/channels/somestreamer/playback-url")),
         completed.length);

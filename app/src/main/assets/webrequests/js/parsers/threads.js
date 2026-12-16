@@ -35,9 +35,12 @@ import { sendInstagramItem, collectInstagramMediaItems } from './instagram.js';
 // collapses any logged-in overlap between the doc and a follow-up XHR).
 // ============================================================================
 
+// Every page under a profile: a post, and the profile itself, whose
+// document lists its posts the same way (items keyed by their own code, so
+// each still emits under its own post URL).
 const THREADS_PAGE_PATTERNS = [
-    "*://www.threads.com/@*/post/*",
-    "*://www.threads.net/@*/post/*"
+    "*://www.threads.com/@*",
+    "*://www.threads.net/@*"
 ];
 
 // Threads (Barcelona) shares Instagram's GraphQL/REST surface. Match the
@@ -53,7 +56,8 @@ const THREADS_API_PATTERNS = [
 ];
 
 function extractThreadsUsernameFromUrl(url) {
-    const m = (url || "").match(/threads\.(?:com|net)\/@([A-Za-z0-9._]+)\/post\//);
+    // A post (/@u/post/…) or the profile itself (/@u, /@u/replies, …).
+    const m = (url || "").match(/threads\.(?:com|net)\/@([A-Za-z0-9._]+)(?:[/?#]|$)/);
     return m?.[1] || null;
 }
 

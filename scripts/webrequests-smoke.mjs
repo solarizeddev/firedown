@@ -107,7 +107,9 @@ const count = (path) => (registrations[path] ?? []).length;
 // answer (response filters, opened blocking).
 // The 52nd: Google Drive's Workspace playback API answer (a response filter,
 // js/parsers/drive.js).
-expect(count("webRequest.onBeforeRequest") === 52, `webRequest.onBeforeRequest registrations == 52 (got ${count("webRequest.onBeforeRequest")})`);
+// The 53rd: Apple Podcasts' show page document, read for the episodes its
+// serialized server data lists (a response filter, js/parsers/apple-podcasts.js).
+expect(count("webRequest.onBeforeRequest") === 53, `webRequest.onBeforeRequest registrations == 53 (got ${count("webRequest.onBeforeRequest")})`);
 // The snapshot archiver's Referer rewrite for its own privileged fetches
 // (requests.js snapshotReferers) — the one blocking onBeforeSendHeaders.
 expect(count("webRequest.onBeforeSendHeaders") === 1, `webRequest.onBeforeSendHeaders registrations == 1 (got ${count("webRequest.onBeforeSendHeaders")})`);
@@ -117,9 +119,11 @@ expect(count("webRequest.onBeforeSendHeaders") === 1, `webRequest.onBeforeSendHe
 // requests (observe-only, both non-blocking). The fourth onHeadersReceived:
 // TikTok's record of the cookies an embed's frames were set (observe-only).
 // The fifth: the cookies TikTok's page set for the extension's own fetch of
-// an embed's clip (observe-only).
+// an embed's clip (observe-only). The sixth onHeadersReceived: a Substack
+// publication on its own domain, named by its response headers and read like
+// a *.substack.com document (blocking, main_frame only, js/parsers/substack.js).
 expect(count("webRequest.onSendHeaders") === 4, `webRequest.onSendHeaders registrations == 4 (got ${count("webRequest.onSendHeaders")})`);
-expect(count("webRequest.onHeadersReceived") === 5, `webRequest.onHeadersReceived registrations == 5 (got ${count("webRequest.onHeadersReceived")})`);
+expect(count("webRequest.onHeadersReceived") === 6, `webRequest.onHeadersReceived registrations == 6 (got ${count("webRequest.onHeadersReceived")})`);
 expect(count("webRequest.onResponseStarted") === 1, `webRequest.onResponseStarted registrations == 1 (got ${count("webRequest.onResponseStarted")})`);
 expect(count("webRequest.onErrorOccurred") === 1, `webRequest.onErrorOccurred registrations == 1 (got ${count("webRequest.onErrorOccurred")})`);
 expect(count("webRequest.onCompleted") === 2, `webRequest.onCompleted registrations == 2 (got ${count("webRequest.onCompleted")})`);
@@ -536,6 +540,12 @@ expect((albumSrcs.length === albumDurs.length) === true, "tg: matched album coun
 
 // The emitted .mp4 must be parser-block-listed (cardinal rule) so the generic
 // catcher can't double-capture; the poster .jpg must NOT be blocked.
+// Instagram/Threads: the app's own interface sounds are blocked (not media),
+// and nothing else on its static host is.
+expect(matchInParserBlocklist("https://static.cdninstagram.com/rsrc.php/yQ/r/97q16ncwnkV.mp3"),
+  "blocklist: an Instagram/Threads interface sound is blocked");
+expect(!matchInParserBlocklist("https://static.cdninstagram.com/rsrc.php/y-/r/3i9QkhvTpGM.webp"),
+  "blocklist: the static host's pictures are not");
 expect(matchInParserBlocklist("https://cdn4.cdn-telegram.org/file/abc.mp4?token=XYZ"),
   "tg: emitted .mp4 is parser-block-listed");
 expect(matchInParserBlocklist("https://cdn4.telesco.pe/file/two.mp4"),

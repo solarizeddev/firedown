@@ -61,6 +61,10 @@ const PARSER_BLOCKLIST = {
   // Instagram + Threads — same fbcdn hosts, so one rule covers both.
   instagram: [
     'instagram.*\\.mp4',
+    // The app's own interface sounds (a like, a notification), served from
+    // its static bundle: not media, and a harmful capture (a row of
+    // nameless sound effects in the sheet), not a dedup.
+    'static\\.cdninstagram\\.com\\/rsrc\\.php\\/.*\\.(?:mp3|ogg|m4a|wav)',
   ],
 
   // Facebook — every file on the video CDN (video.<pop>.fna.fbcdn.net,
@@ -346,7 +350,10 @@ const PARSER_BLOCKLIST = {
   // <video>, with no Vimeo player for the parser to read. The parser claims
   // the progressive URLs of every config it reads, per tab, instead.
   vimeo: [
-    'vimeocdn\\.com\\/.*\\/v2\\/(?:playlist|remux|range)\\/',
+    // The adaptive layout, with or without a protection segment after v2
+    // (`/v2/drm/<schemes,clip,hash>/remux/…`, a DRM clip's: encrypted, and
+    // not offered by the parser either).
+    'vimeocdn\\.com\\/.*\\/v2\\/(?:drm\\/[^/]+\\/)?(?:playlist|remux|range)\\/',
   ],
 };
 

@@ -271,7 +271,18 @@ function listenerSubstackApi(details) {
 // the literal, walk it as a JS string (backslash escapes), JSON-parse the
 // literal to get the inner JSON text, then parse that. Two parses on purpose —
 // the inner text is itself JSON-escaped inside the JS string.
+// The page's preloads ride in their own JSON element
+// (`<script id="preloads-json" type="application/json">`, which `_preloads`
+// is parsed from), or in a JS string literal handed to
+// JSON.parse("…") inline.
+const SUBSTACK_PRELOADS_ELEMENT_RE = /<script\b[^>]*\bid=["']preloads-json["'][^>]*>([\s\S]*?)<\/script>/i;
+
 function extractSubstackPreloads(html) {
+    const element = html.match(SUBSTACK_PRELOADS_ELEMENT_RE);
+    if (element) {
+        const parsed = tryParseJson(element[1]);
+        if (parsed && typeof parsed === "object") return parsed;
+    }
     const at = html.search(/_preloads\s*=\s*JSON\.parse\(\s*"/);
     if (at < 0) return null;
     const start = html.indexOf('"', at);
@@ -299,6 +310,37 @@ function listenerSubstackDocument(details) {
         handleSubstackJson(preloads, details, "SUBSTACK-DOC");
     });
     return {};
+}
+
+// 2b. A publication on its OWN domain is served by Substack all the same, and
+// says so in its response headers (`x-served-by: Substack`, `x-cluster:
+// substack`); its document carries the same _preloads. Its main_frame is no
+// *.substack.com URL, so the listener above never sees it: the headers are the
+// one thing that names it, read before the body streams (filterResponseData
+// from onHeadersReceived, as the catcher's manifest sniff does). Every other
+// page returns at the header check.
+function servedBySubstack(headers) {
+    if (!Array.isArray(headers)) return false;
+    for (const h of headers) {
+        const name = String(h?.name || "").toLowerCase();
+        if ((name === "x-served-by" || name === "x-cluster")
+                && String(h.value || "").trim().toLowerCase() === "substack") {
+            return true;
+        }
+    }
+    return false;
+}
+
+function listenerSubstackOwnDomainDocument(details) {
+    if (details.type !== "main_frame") return;
+    // A served page: a redirect hop or an error has no document to read, and
+    // a file opened in the tab is not a page.
+    if (!(details.statusCode >= 200 && details.statusCode < 300)) return;
+    const type = (details.responseHeaders || []).find((h) => String(h?.name || "").toLowerCase() === "content-type");
+    if (!/^\s*text\/html\b/i.test(String(type?.value || ""))) return;
+    if (/^https?:\/\/([^/]+\.)?substack\.com(?:[:/]|$)/i.test(details.url)) return;   // read above
+    if (!servedBySubstack(details.responseHeaders)) return;
+    listenerSubstackDocument(details);
 }
 
 // 3. The wire backbone: the player's fetch of the media itself.
@@ -378,9 +420,15 @@ browser.webRequest.onBeforeRequest.addListener(
     ["blocking"]
 );
 
+browser.webRequest.onHeadersReceived.addListener(
+    listenerSubstackOwnDomainDocument,
+    { urls: ["<all_urls>"], types: ["main_frame"] },
+    ["blocking", "responseHeaders"]
+);
+
 browser.webRequest.onBeforeRequest.addListener(
     listenerSubstackMedia,
     { urls: SUBSTACK_MEDIA_PATTERNS, types: ["media", "xmlhttprequest", "other"] }
 );
 
-export { collectSubstackPosts, entriesOfPost, extractSubstackPreloads, isSubstackPost };
+export { collectSubstackPosts, entriesOfPost, extractSubstackPreloads, isSubstackPost, servedBySubstack };

@@ -1,5 +1,5 @@
 // Apple Podcasts parser — split verbatim out of the former parser-background.js.
-import { log, tryParseJson, stripHtml, sendNative, collectFilteredResponse, markOwnRequest, resolveTabId, ensureTabId, tabClaims, tabOfDetails, registerPlaceholderHandler, queuePlaceholderCapture } from './common.js';
+import { log, tryParseJson, stripHtml, sendNative, collectFilteredResponse, readFilteredBody, markOwnRequest, resolveTabId, ensureTabId, tabClaims, tabOfDetails, registerPlaceholderHandler, queuePlaceholderCapture } from './common.js';
 
 // ============================================================================
 // Apple Podcasts
@@ -318,6 +318,76 @@ function dispatchAppleEpisodes(episodes, showName, originUrl, details, source) {
 }
 
 /**
+ * The show page's own document. A show page loaded fresh (a link, a refresh)
+ * fires no amp-api show XHR: it is rendered on the server, and its episodes
+ * ride in the document's `serialized-server-data` JSON as episode offers
+ * (title, streamUrl, duration in SECONDS, storeUrl, an artwork template, the
+ * show as podcastOffer). Read by shape, never by path: an object with a
+ * string title, an http streamUrl and an id is an episode, wherever it sits;
+ * each one is listed several times (its row, its play button), once by id.
+ * The page also lists other shows' episodes (recommendation shelves), so an
+ * offer counts only when its show is the page's own (podcastOffer.adamId).
+ */
+const APPLE_SSD_RE = /<script[^>]*\bid="serialized-server-data"[^>]*>([\s\S]*?)<\/script>/;
+const APPLE_SSD_MAX_NODES = 60000;
+
+function collectAppleDocumentEpisodes(html, podcastId) {
+    const m = html.match(APPLE_SSD_RE);
+    const data = m ? tryParseJson(m[1]) : null;
+    const episodes = [];
+    let showName = null;
+    if (!data) return { episodes, showName };
+    const seen = new Set();
+    let nodes = 0;
+    const walk = (o, depth) => {
+        if (!o || typeof o !== "object" || depth > 16 || ++nodes > APPLE_SSD_MAX_NODES) return;
+        if (Array.isArray(o)) {
+            for (let i = 0; i < o.length; i++) walk(o[i], depth + 1);
+            return;
+        }
+        const id = o.contentId ?? o.adamId;
+        if (typeof o.title === "string" && typeof o.streamUrl === "string"
+                && /^https?:\/\//.test(o.streamUrl) && id != null) {
+            const key = String(id);
+            const showId = o.podcastOffer?.adamId ?? o.showOffer?.adamId;
+            if (podcastId && String(showId) !== String(podcastId)) return;
+            if (!seen.has(key)) {
+                seen.add(key);
+                if (!showName && typeof o.podcastOffer?.title === "string") showName = o.podcastOffer.title;
+                episodes.push({
+                    id: key,
+                    attributes: {
+                        name: o.title,
+                        assetUrl: o.streamUrl,
+                        durationInMilliseconds: typeof o.duration === "number" ? o.duration * 1000 : undefined,
+                        artwork: { url: o.episodeArtwork?.template || o.artwork?.template },
+                        url: typeof o.storeUrl === "string" ? o.storeUrl : undefined
+                    }
+                });
+            }
+            return;
+        }
+        for (const k of Object.keys(o)) walk(o[k], depth + 1);
+    };
+    walk(data, 0);
+    return { episodes, showName };
+}
+
+function listenerApplePodcastsDocument(details) {
+    if (details.type !== "main_frame") return;
+    const parsed = parseApplePodcastsUrl(details.url);
+    // An episode page (?i=) takes the iTunes lookup below.
+    if (!parsed || parsed.episodeId) return;
+    readFilteredBody(details, "APPLE_PODCAST", "show document", (html) => {
+        const { episodes, showName } = collectAppleDocumentEpisodes(html, parsed.podcastId);
+        log("APPLE_PODCAST", `show document: ${episodes.length} episode(s)`, { show: showName });
+        if (episodes.length) {
+            dispatchAppleEpisodes(episodes, showName, details.url.split("#")[0], details, "document");
+        }
+    });
+}
+
+/**
  * Fallback trigger — direct deep-link / refresh into an episode page
  * URL (the kind that contains ?i={episodeId}). The amp-api show XHR
  * above doesn't always fire in this path because the SPA may be hydrated
@@ -362,6 +432,12 @@ browser.webRequest.onBeforeRequest.addListener(
     []
 );
 
+browser.webRequest.onBeforeRequest.addListener(
+    listenerApplePodcastsDocument,
+    { urls: ["*://podcasts.apple.com/*/podcast/*"], types: ["main_frame"] },
+    ["blocking"]
+);
+
 browser.webNavigation.onHistoryStateUpdated.addListener(
     (details) => {
         if (details.frameId !== 0) return;
@@ -392,3 +468,4 @@ function handleApplePodcastsPlaceholder(url, details) {
 }
 
 registerPlaceholderHandler(handleApplePodcastsPlaceholder);
+export { collectAppleDocumentEpisodes };

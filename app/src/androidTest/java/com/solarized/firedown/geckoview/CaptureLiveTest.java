@@ -101,6 +101,8 @@ public class CaptureLiveTest {
     private static final long BOOT_TIMEOUT_MS = 120_000;
     // Page load + extension parse + (for probed captures) a network probe.
     private static final long CAPTURE_TIMEOUT_MS = 90_000;
+    // How long a page that must offer NOTHING is watched.
+    private static final long VIMEO_QUIET_MS = 30_000;
 
     private static GeckoRuntimeHelper sHelper;
     private static BrowserDownloadRepository sCaptures;
@@ -213,15 +215,18 @@ public class CaptureLiveTest {
 
     @Test
     public void t3_vimeoPageCapture() throws Exception {
+        // The pinned clip is under DRM (request.drm, a /drm/ segment in its
+        // stream paths): every rendition is encrypted, so the parser offers
+        // nothing for it, and the catcher takes none of its files. A media
+        // capture here means a protected stream reached the sheet as a
+        // download that cannot play. (A clear clip, for the positive path,
+        // is still to be pinned.)
         loadPage(VIMEO_PAGE);
         BrowserDownloadEntity hit = awaitCapture(
-                e -> originContains(e, "vimeo.com") || urlContains(e, "vimeocdn"),
-                CAPTURE_TIMEOUT_MS);
-        assertNotNull("no capture from " + VIMEO_PAGE
-                + " — the player config shape (request.files.hls) or the "
-                + "sub_frame trigger changed (or the pinned video is gone)", hit);
-        Log.i(TAG, "t3: vimeo captured " + hit.getFileUrl()
-                + " name=" + hit.getFileName());
+                e -> isMedia(e) && (originContains(e, "vimeo.com") || urlContains(e, "vimeocdn")),
+                VIMEO_QUIET_MS);
+        assertNull("a DRM-protected Vimeo clip was offered as media: " + (hit == null ? "" : hit.getFileUrl()), hit);
+        Log.i(TAG, "t3: vimeo DRM clip not offered, as expected");
     }
 
     /* ---------------------------------------------------------------------- */
@@ -232,11 +237,12 @@ public class CaptureLiveTest {
     public void t4_applePodcastsShowCapture() throws Exception {
         loadPage(APPLE_SHOW);
         BrowserDownloadEntity hit = awaitCapture(
-                e -> originContains(e, "podcasts.apple.com"),
+                // An episode (audio), not the page's icon or artwork.
+                e -> isMedia(e) && originContains(e, "podcasts.apple.com"),
                 CAPTURE_TIMEOUT_MS);
         assertNotNull("no episode capture from " + APPLE_SHOW
-                + " — the amp-api show XHR (include=episodes / assetUrl) "
-                + "changed, or the lookup fallback broke", hit);
+                + " — the show document's serialized-server-data (episode"
+                + " offers with streamUrl) or the amp-api show XHR changed", hit);
         Log.i(TAG, "t4: apple captured " + hit.getFileUrl()
                 + " name=" + hit.getFileName());
     }

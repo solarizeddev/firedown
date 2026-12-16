@@ -45,9 +45,11 @@ const VIMEO_FRAME_META_MS = 1_500;
 
 // The embed document (/video/<id>) and the config request (/video/<id>/config).
 const VIMEO_CONFIG_PATH_RE = /^\/video\/\d+(?:\/config)?\/?$/;
-// The HLS master of the adaptive layout (`…/v2/playlist/av/primary/[sub/<track>/]playlist.m3u8`);
-// the per-rendition playlists live under `/v2/playlist/av/<x>/avf/<y>/media.m3u8`.
-const VIMEO_MASTER_RE = /\/v2\/playlist\/av\/primary\/(?:[^?#]*\/)?playlist\.m3u8(?:[?#]|$)/;
+// The HLS master of the adaptive layout (`…/v2/playlist/[drm/<schemes,clip,hash>/]av/primary/[sub/<track>/]playlist.m3u8`);
+// the per-rendition playlists live under `/v2/playlist/[drm/…/]av/<x>/avf/<y>/media.m3u8`.
+const VIMEO_MASTER_RE = /\/v2\/playlist\/(?:drm\/[^/]+\/)?av\/primary\/(?:[^?#]*\/)?playlist\.m3u8(?:[?#]|$)/;
+// The protection segment of a DRM clip's paths: its renditions are encrypted.
+const VIMEO_PROTECTED_RE = /\/v2\/(?:playlist\/)?drm\//;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Titles, owners, pictures and durations by clip (the uuid every CDN URL of
@@ -91,8 +93,12 @@ function vimeoPageOf(url) {
 function vimeoClipOf(url) {
     let path;
     try { path = new URL(url).pathname; } catch (_) { return null; }
+    // A segment, or a part of one: the protection segment lists the clip
+    // among its comma-separated parts (`cbcs,derivedv2,<clip>,<hash>`).
     for (const seg of path.split("/")) {
-        if (UUID_RE.test(seg)) return seg.toLowerCase();
+        for (const part of seg.split(",")) {
+            if (UUID_RE.test(part)) return part.toLowerCase();
+        }
     }
     return null;
 }
@@ -166,7 +172,12 @@ function parseVimeoConfig(text, configUrl) {
     // vimeo.com/<id> from its frame, so both paths agree on the key.
     const origin = vid.url || vimeoPageOf(configUrl) || configUrl;
 
-    return { masterUrl, clip: vimeoClipOf(masterUrl), meta: { origin, name, description, img, duration }, urls };
+    // A clip under DRM (license servers in request.drm, a protection segment
+    // in its paths): every rendition is encrypted, so there is nothing to
+    // offer. Its URLs are still claimed, so no other path captures them.
+    const isProtected = !!config?.request?.drm || VIMEO_PROTECTED_RE.test(masterUrl);
+
+    return { masterUrl, clip: vimeoClipOf(masterUrl), meta: { origin, name, description, img, duration }, urls, isProtected };
 }
 
 /**
@@ -186,6 +197,10 @@ async function deliverVimeoConfig(details, parsed, frameUrl, { stillOnPage = nul
         return false;
     }
     claimPlayerMedia(tabOfDetails(details), frameUrl, parsed.urls);
+    if (parsed.isProtected) {
+        log("VIMEO", `DRM-protected, not offered`, { name: parsed.meta.name });
+        return true;
+    }
     log("VIMEO", `Found video`, { name: parsed.meta.name, url: parsed.masterUrl.slice(0, 80) });
     enumerateMasterNative(details, { url: parsed.masterUrl, ...parsed.meta });
     return true;
@@ -315,6 +330,7 @@ async function captureVimeoMaster(details, tabId, clip) {
 function listenerVimeoMaster(details) {
     if (details.tabId < 0) return {};            // the page's player only
     if (!VIMEO_MASTER_RE.test(details.url)) return {};
+    if (VIMEO_PROTECTED_RE.test(details.url)) return {};   // encrypted: nothing to offer
     const tabId = tabOfDetails(details);
     const clip = vimeoClipOf(details.url);
     if (!vimeoMasterClaims(tabId).claim(clip || details.url.split("?")[0])) return {};
