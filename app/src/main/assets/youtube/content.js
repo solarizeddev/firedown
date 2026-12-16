@@ -537,6 +537,32 @@ if (window.self === window.top && location.pathname !== '/robots.txt') {
 
     browser.runtime.onMessage.addListener((msg) => {
         if (msg?.type === 'fdPlayerTokenSeen') { unprime(msg.videoId); return; }
+        // The page player's own answer for the video, as text: a capture
+        // built from it is the page's own stream session, so the n the
+        // player itself sends for that stream applies to the download.
+        if (msg?.type === 'fdGetPlayerResponse' && msg.videoId) {
+            return awaitPlayer(msg.videoId).then((r) => {
+                if (typeof r !== 'object') return null;
+                try {
+                    const pr = r.mp.getPlayerResponse();
+                    const text = window.wrappedJSObject.JSON.stringify(pr);
+                    if (typeof text !== 'string' || text.length >= 4000000) return null;
+                    // The session's own identity, from the page's config: a
+                    // token minted for this stream must name this visitor.
+                    let visitorData = null, clientVersion = null;
+                    try {
+                        const cfg = window.wrappedJSObject.ytcfg;
+                        visitorData = cfg && cfg.get('VISITOR_DATA');
+                        clientVersion = cfg && cfg.get('INNERTUBE_CLIENT_VERSION');
+                    } catch (e) {}
+                    return {
+                        pr: text,
+                        visitorData: typeof visitorData === 'string' ? visitorData : null,
+                        clientVersion: typeof clientVersion === 'string' ? clientVersion : null,
+                    };
+                } catch (e) { return null; }
+            });
+        }
         if (msg?.type !== 'fdPrimePlayer' || !msg.videoId) return;
         return awaitPlayer(msg.videoId).then((r) => {
             if (typeof r !== 'object') return r;

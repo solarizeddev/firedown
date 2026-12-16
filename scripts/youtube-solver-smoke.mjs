@@ -219,6 +219,18 @@ if (typeof ctx.fetchAndCachePlayer === "function") {
   // The table's entries are read by meaning (here the output's suffix), so a
   // table shifted by a rewrite inside it gives the wrong n.
   check("a keyed URL class is solved, its key recovered at runtime", keyed.n === WANT + "b" && /key K\[50\]/.test(keyed.name || ""), JSON.stringify(keyed));
+  // The tcl builds' shape: the key indexes a string table through a modulo,
+  // so constructed without it the class does not throw, it answers null
+  // (undefined % m is NaN, the table has no entry NaN). A wrapper class that
+  // throws and has no working key sits before it in the registry.
+  const keyedNull = solveWith(header
+    + "var T='q{w{e{r{s{t{n{y'.split(\"{\");g.K=[];"
+    + 'var Wr=class{constructor(a){this.z=a}set(a,b){}get(a){return this.z.missing.get(a)}};'
+    + 'var Uz=class{constructor(a,b=!1){var c=g.K[3]%76335;this.k=T[c-2447];this.p=a}set(a,b){}'
+    + 'get(a){if(a!==this.k)return null;var m=/[?&]n=([^&]+)/.exec(this.p);return m?m[1].split("").reverse().join(""):null}};'
+    + 'g.f=function(u){g.K[3]=2453;return new Uz(u,!0)};' + footer);
+  check("a keyed URL class that answers null without its key (tcl builds) is recovered, before a throwing wrapper",
+    keyedNull.n === WANT && /key K\[3\]/.test(keyedNull.name || ""), JSON.stringify(keyedNull));
   const es5 = solveWith(header
     + 'g.wb=function(a,b){this.u=a};g.wb.prototype.get=function(a){var m=/[?&]n=([^&]+)/.exec(this.u);return m?m[1].split("").reverse().join(""):null};'
     + footer);
