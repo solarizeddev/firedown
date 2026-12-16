@@ -1,3 +1,9 @@
+## [1.2.15] - 2026-12-16
+
+- Updated the GeckoView browser engine to 162.0.1
+- Banners in Downloads, Bookmarks and Tabs say what a tap does
+- Phones without a file picker no longer crash when saving the recovery code or importing bookmarks
+
 ## [1.2.14] - 2026-12-11
 
 - Updated the GeckoView browser engine to 162.0
