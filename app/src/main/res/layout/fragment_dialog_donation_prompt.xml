@@ -31,9 +31,12 @@
         android:layout_height="wrap_content"
         android:orientation="vertical">
 
+    <!-- 152 x 96, the picture's own 1200 x 760 ratio and the width it draws
+         at in the notifications priming sheet. At 210 x 133 it took a third
+         of the sheet and outweighed the ask (on-device, 2026-12). -->
     <androidx.appcompat.widget.AppCompatImageView
-        android:layout_width="210dp"
-        android:layout_height="133dp"
+        android:layout_width="152dp"
+        android:layout_height="96dp"
         android:layout_gravity="center_horizontal"
         android:layout_marginBottom="12dp"
         android:importantForAccessibility="no"
