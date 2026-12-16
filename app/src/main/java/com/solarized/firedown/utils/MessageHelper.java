@@ -45,6 +45,13 @@ public class MessageHelper {
      */
     public static final int SYSTEM_TIMEOUT = 15;
 
+    /**
+     * The media server refused the captured stream URL itself (a URL past
+     * its expiry, or one it will not serve). Retrying the same URL cannot
+     * help: the page has to be opened again for a new capture.
+     */
+    public static final int STREAM_REFUSED = 16;
+
     public static int getResourceIdFromCode(int error) {
         return switch (error) {
             case BAD_REQUEST, HttpURLConnection.HTTP_BAD_REQUEST -> R.string.error_http_400;
@@ -68,6 +75,7 @@ public class MessageHelper {
             case FILE_NOT_FOUND -> R.string.error_file_not_found;
             case NEEDS_LOGIN -> R.string.error_needs_login;
             case SYSTEM_TIMEOUT -> R.string.error_system_timeout;
+            case STREAM_REFUSED -> R.string.error_stream_refused;
             default -> R.string.error_http_400;
         };
 

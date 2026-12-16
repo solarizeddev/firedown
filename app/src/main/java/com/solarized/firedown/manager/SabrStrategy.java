@@ -114,6 +114,19 @@ public class SabrStrategy implements DownloadStrategy {
         // the normal path also calls it before validation.
         try {
             executeInternal(request, file);
+        } catch (IOException e) {
+            // The network gave up mid-download (the downloader's retries
+            // ran out). The row becomes an ERROR that restarts from zero, so
+            // the partial file is no download: drop it rather than leave a
+            // truncated video in the public folder. A user's stop never gets
+            // here, it ends the download without an exception.
+            if (muxer != null) {
+                muxer.close();
+            }
+            if (!stopped && !context.isStopped() && file.exists()) {
+                file.delete();
+            }
+            throw e;
         } finally {
             if (muxer != null) {
                 muxer.close();
@@ -260,6 +273,18 @@ public class SabrStrategy implements DownloadStrategy {
                 return;
             }
 
+            // The partial file goes with the error: the row restarts from
+            // zero, and a truncated video left in the public folder (and the
+            // gallery) is the broken file this path exists to prevent.
+            if (!stopped && !context.isStopped()) {
+                if (muxer != null) {
+                    muxer.close();
+                }
+                if (file.exists()) {
+                    file.delete();
+                }
+            }
+
             // A server-refused download ERRORS — no salvage. This used to
             // fall through and mux whatever segments existed, which
             // finalized an attestation-stopped download (62 s of a
@@ -270,8 +295,10 @@ public class SabrStrategy implements DownloadStrategy {
             // below via `stopped`; a SabrException (attestation after the
             // re-mint attempts, malformed config, player reload) is the
             // server ending the download, and the honest outcome is an
-            // ERROR row the user can retry.
-            callback.onError(MessageHelper.IOEXCEPTION);
+            // ERROR row the user can retry. A refused stream URL says so: a
+            // retry sends the same URL, only a new capture of the page helps.
+            callback.onError(sabrDownloader.isStreamUrlRefused()
+                    ? MessageHelper.STREAM_REFUSED : MessageHelper.IOEXCEPTION);
             return;
         } finally {
             // However it ended (finished, refused, a dropped connection),

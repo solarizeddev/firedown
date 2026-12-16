@@ -172,6 +172,15 @@ public interface DownloadDao {
     @Query("UPDATE download SET file_thumbnail_unavailable = :unavailable WHERE uid = :id")
     void setThumbnailUnavailableSync(int id, boolean unavailable);
 
+    /**
+     * Seals every row still PROGRESS (0) or QUEUED (2) as ERROR (-1) with
+     * {@code errorType}. Called once at process start, when no download can
+     * be in flight: such a row was left by a process that died mid-download.
+     * Returns how many rows it sealed.
+     */
+    @Query("UPDATE download SET file_status = -1, file_error_message = :errorType WHERE file_status IN (0, 2)")
+    int sealInterruptedSync(int errorType);
+
     // --- Delete Operations ---
 
     @Delete

@@ -1779,8 +1779,65 @@ from a network interceptor; pinned by case `10b` of the SABR harness);
 sending, and now WARNS on every path that used to skip the n solve silently
 (`HTML for n-param solving unusable`, `No watch HTML`, `No player script`,
 `[Transform] n NOT transformed`). Compare that `n` with the tab's own
-`videoplayback` request for the same `ei` in the `[req]` lines. Cause not
-yet confirmed on the device.
+`videoplayback` request for the same `ei` in the `[req]` lines.
+
+**The cause, confirmed on both Samsungs: `n` solved with the wrong player
+BUILD.** One player version is served as several builds (desktop
+`player_es6_tcl.vflset/<locale>`, mobile `player-plasma-es6[-tcl]-<locale>`,
+`player_ias.vflset/en_US`) whose n functions differ, and `fetchAndCachePlayer`
+always fetched `player_ias`: on a mobile page the n came out wrong and the
+first POST got an empty-body 403 (the real player's own request, on the
+same IP and cookies, got 200 with the plasma value). Now `findPagePlayerJs`
+reads the build the watch HTML names (`PLAYER_JS_URL`, `jsUrl`, the preload
+link, the script src; a `base.js` only, the page also links `<ver>/*.css`)
+and the solver caches are keyed `<version>/<build>`; the variant list is a
+fallback that warns. Pinned by section 7 of `youtube-solver-smoke.mjs`.
+
+**Solver v13 (the bundled one; a stored or remote copy older than the
+bundle never shadows it) solves the ES6 builds by behaviour, with no
+source names.** Their URL class is a `class`, closure-local, out of reach of
+v12's walk over exported objects. (1) A static block appended to every
+class head (keyed on the `class` keyword) registers each class from inside
+its own scope; Phase A3 runs the `new C(url,true).get("n")` test over the
+registry. (2) Class heads inside a STRING TABLE (a literal followed by
+`.split("x")`) are left alone: one build's table, split on `{`, holds a
+`class` entry, and a block inserted there shifted 1251 entries. (3) KEYED
+CALLS: some builds guard the URL class with a runtime key (each call site
+writes a slot of a namespace array, e.g. `g.K[50]=…`, just before `new`, and
+the constructor derives its field names from it). For a class whose `get`
+throws, one construct behind recording proxies names the empty slots it
+reads, in first-read order, and a bounded search finds a value that makes
+it answer; the key is cached per build and written first next time. (4)
+For a build with ten or more class heads the XOR scan is skipped (it never
+finishes there); a build whose solve failed is not solved again for 10 min.
+Pinned by section 8 of `youtube-solver-smoke.mjs` (scripted players for each
+shape; mutants with no table exclusion, no key search, no registry, a
+single-slot search each fail it). Checked against real fa0822aa players:
+plasma-tcl gives the real player's accepted n, `player_ias` matches yt-dlp.
+
+**A download never needs a press of play: the page's player is PRIMED for
+its PO token.** A minted token can be refused a minute into the media for a
+session the server distrusts, while the player's own token is accepted, and
+the player sends one only once it streams. After a SABR capture with no
+player token in the last 5 min, `primeTabPlayer` asks the tab's top frame
+(`content.js`, PLAYER PRIMING): it waits for the player to hold the video,
+hands over the page's own streaming URL (`fdPageStream`, which ties a full
+page load's stream requests to the video), and, unless the `<video>` is
+really playing, mutes and `playVideo()`s it. On the token
+(`fdPlayerTokenSeen`) or after 15 s it pauses it again only if it was
+paused before, is still muted by us, still holds that video, and was not
+clicked in the player's on-screen box; the sound is always restored, also
+on `pagehide`. Pinned by section 6 of `youtube-token-smoke.mjs`.
+
+**A refused stream URL fails fast and honestly.** A 401/403/404/410 gets one
+retry, then `SabrException` with `isStreamUrlRefused()`, and the row says
+`STREAM_REFUSED` ("Link expired. Open the page again"): a retry would send
+the same URL. 5xx and network errors keep the backoff. A server or network
+end deletes the partial file (not a user's stop/finish). A re-capture of a
+listed SABR video (`refreshSabr`, newer by arrival time) replaces its
+streaming URL and config. Rows a dead process left PROGRESS/QUEUED are
+sealed as `SYSTEM_TIMEOUT` at startup (`DownloadDao.sealInterruptedSync`).
+Pinned by the `10`-`10g` cases of `sh scripts/sabr-harness/run.sh`.
 
 **Attestation (STREAM_PROTECTION_STATUS 3) recovers by RE-MINTING, and a
 server-refused download ERRORS — it never finalizes.** The server can demand
@@ -2115,10 +2172,9 @@ expiry with and without a newer token, a refused one; a source that
 repeats a token or never offers one fails) and `15p`-`15y` of
 `sh scripts/potoken-harness/run.sh` (the store: newest wins, the cap, the
 lifetime). Not covered by any test: `processVideo`'s use of the wait, the
-native hand-over, and a real download on a device. Not built: a video
-opened by a full page load (its stream is not tied to a video, so its
-download still starts with a minted token), and sending our token in a
-player request of our own.
+native hand-over, and a real download on a device. A video opened by a
+full page load is tied through priming (above). Not built: sending our
+token in a player request of our own.
 **Note what is and isn't a prediction here.** A PO token's own lifetime
 is NOT predictable — yt-dlp's guide puts observed validity anywhere from
 ~12 h to several months, and their issue asking for a figure is still

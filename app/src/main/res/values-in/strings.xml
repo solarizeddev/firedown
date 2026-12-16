@@ -590,6 +590,7 @@
     <string name="empty_list_vault">Belum ada apa pun di sini.\n\nGunakan “Pindahkan ke Folder Aman” dari menu ⋮ unduhan.</string>
     <string name="error_open_settings">Tidak dapat membuka setelan sistem</string>
     <string name="error_system_timeout">Dihentikan oleh sistem. Coba lagi untuk melanjutkan.</string>
+    <string name="error_stream_refused">Tautan kedaluwarsa. Buka halaman lagi untuk mengunduh.</string>
     <string name="extensions_stopped">Pengambilan dan pemblokiran iklan berhenti berfungsi</string>
     <string name="extensions_stopped_restart">Mulai ulang</string>
     <string name="extract">Ekstrak</string>

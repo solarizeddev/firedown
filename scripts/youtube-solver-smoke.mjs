@@ -140,6 +140,91 @@ check("exactly one Function(\"_result\", …) site", sites === 1, `sites=${sites
   ctx.processVideo = realProcess;
 }
 
+// 7. The n solve runs the page's OWN player build. One version is served as
+//    several builds whose n functions differ (a mobile page's plasma build
+//    and the desktop player_ias build solve the same n to different values,
+//    and googlevideo 403s the wrong one). The markers below are the ones the
+//    real watch pages carry, the stylesheet link with the same version
+//    prefix included.
+if (typeof ctx.fetchAndCachePlayer === "function") {
+  const realFetch = ctx.fetch;
+  const fetched = [];
+  let refuse = () => false;
+  ctx.fetch = async (url) => {
+    fetched.push(String(url));
+    if (refuse(String(url))) return { ok: false, status: 404, text: async () => "" };
+    return { ok: true, status: 200, text: async () => "/*" + url + "*/" + "x".repeat(20000) };
+  };
+  const solve = async (html) => { fetched.length = 0; const r = await ctx.fetchAndCachePlayer(html); return { r, fetched: [...fetched] }; };
+  const P = "/s/player/fa0822aa";
+  const mweb = `<link id="player-base-css" rel="stylesheet" href="${P}/mweb.css" media="none"/>`
+    + `<link rel="preload" href="${P}/player-plasma-es6-tcl-es_ES.vflset/base.js" as="script">`
+    + `<script>ytcfg.set({"PLAYER_JS_URL":"${P}/player-plasma-es6-tcl-es_ES.vflset/base.js"});</script>`
+    + `<script src="${P}/player-plasma-es6-tcl-es_ES.vflset/base.js"></script>`;
+  const web = `<link rel="stylesheet" href="${P}/www-player.css">`
+    + `<script>var c={"jsUrl":"${P}/player_es6_tcl.vflset/es_ES/base.js"};</script>`;
+  const a = await solve(mweb);
+  check("a mobile page's n is solved with the build it names",
+    a.fetched[0] === `https://www.youtube.com${P}/player-plasma-es6-tcl-es_ES.vflset/base.js` && a.r && a.r.source.includes("player-plasma"),
+    JSON.stringify(a.fetched));
+  check("the solver key names the build", a.r && a.r.version === "fa0822aa/player-plasma-es6-tcl-es_ES.vflset", a.r && a.r.version);
+  const b = await solve(web);
+  check("a desktop page's n is solved with its own build", b.fetched[0] === `https://www.youtube.com${P}/player_es6_tcl.vflset/es_ES/base.js`, JSON.stringify(b.fetched));
+  check("two builds of one version never share a solver key", a.r && b.r && a.r.version !== b.r.version, `${a.r && a.r.version} / ${b.r && b.r.version}`);
+  const c = await solve(`<link href="/s/player/abc12345/x.css" rel="stylesheet"><link href="/s/player/abc12345/player-plasma-ias-phone-en_US.vflset/base.js" rel="preload" as="script">`);
+  check("a preload link alone names it, a stylesheet never does", c.fetched[0] === "https://www.youtube.com/s/player/abc12345/player-plasma-ias-phone-en_US.vflset/base.js", JSON.stringify(c.fetched));
+  const d = await solve(`<script nonce="n" src="/s/player/abc12345/player_ias.vflset/de_DE/base.js"></script>`);
+  check("a script src alone names it", d.r && d.r.version === "abc12345/player_ias.vflset/de_DE", d.r && d.r.version);
+  const e = await solve(`{"jsUrl":"\\/s\\/player\\/abc12345\\/player-plasma-es6-tcl-es_ES.vflset\\/base.js"}`);
+  check("a JSON-escaped jsUrl is unescaped", e.fetched[0] === "https://www.youtube.com/s/player/abc12345/player-plasma-es6-tcl-es_ES.vflset/base.js", JSON.stringify(e.fetched));
+  refuse = (u) => u.includes("player-plasma");
+  const f = await solve(mweb);
+  check("an unreachable page build falls back to another build of the version",
+    f.fetched[0].includes("player-plasma") && f.fetched[1] === `https://www.youtube.com${P}/player_ias.vflset/en_US/base.js` && f.r && f.r.version === "fa0822aa-main",
+    JSON.stringify({ fetched: f.fetched, v: f.r && f.r.version }));
+  refuse = () => false;
+  check("the cipher side reads the version out of every key shape",
+    ["fa0822aa/player-plasma-es6-tcl-es_ES.vflset", "fa0822aa/player_ias.vflset/en_US", "fa0822aa-main", "fa0822aa-tv_es6", "fa0822aa"]
+      .every((k) => typeof ctx.playerBaseVersion === "function" && ctx.playerBaseVersion(k) === "fa0822aa"));
+  ctx.fetch = realFetch;
+} else {
+  check("fetchAndCachePlayer is reachable", false);
+}
+
+// 8. The n solve on ES6 builds (solver v13). Scripted players with the
+//    shapes the mobile builds have: a URL class that is a closure-local
+//    `class` no walk over exported objects reaches; a URL class guarded by
+//    a runtime key (each call site writes a slot of a namespace array, the
+//    constructor derives its field names from it); and a string table split
+//    on "{" that holds a `class` entry, so a class-head rewrite inside it
+//    would shift every entry after it. The transform is a string reverse.
+{
+  const solver = await ctx.loadSolver();
+  const solveWith = (player) => {
+    const r = ctx.__gfp(solver.preprocessPlayer(player, null));
+    return { name: r._nName, n: r.n ? r.n("abcdefghij12345") : null };
+  };
+  const WANT = "54321jihgfedcba";
+  const header = 'var _yt_player={};(function(g){var window=this;"use strict";';
+  const footer = '})(_yt_player);';
+  const local = solveWith(header
+    + 'var Uq=class{constructor(a,b=!1){this.p=a;this.f=b}set(a,b){}get(a){var m=/[?&]n=([^&]+)/.exec(this.p);return a==="n"&&m?m[1].split("").reverse().join(""):null}};'
+    + 'g.ok=function(){return 1};' + footer);
+  check("a closure-local URL class is found through the class registry", local.n === WANT, JSON.stringify(local));
+  const keyed = solveWith(header
+    + "g.d='a{class{nkey{b'.split(\"{\");g.K=[];"
+    + 'g.Dt=class{constructor(a,b=!1){var c=g.K[50]%1000;this[g.d[c^7]]={n:(/[?&]n=([^&]+)/.exec(a)||[])[1]}}set(a,b){}'
+    + 'get(a){var v=this[g.d[2]][a];return v?v.split("").reverse().join("")+g.d[3]:null}};'
+    + 'g.use=function(u){g.K[50]=2005;return new g.Dt(u)};' + footer);
+  // The table's entries are read by meaning (here the output's suffix), so a
+  // table shifted by a rewrite inside it gives the wrong n.
+  check("a keyed URL class is solved, its key recovered at runtime", keyed.n === WANT + "b" && /key K\[50\]/.test(keyed.name || ""), JSON.stringify(keyed));
+  const es5 = solveWith(header
+    + 'g.wb=function(a,b){this.u=a};g.wb.prototype.get=function(a){var m=/[?&]n=([^&]+)/.exec(this.u);return m?m[1].split("").reverse().join(""):null};'
+    + footer);
+  check("an ES5 player's exported URL constructor still solves", es5.n === WANT, JSON.stringify(es5));
+}
+
 for (const h of handles) { clearTimeout(h); clearInterval(h); }
 console.log(bad ? `FAILED ${bad} of ${ok + bad}` : `all ${ok} passed`);
 process.exit(bad ? 1 : 0);

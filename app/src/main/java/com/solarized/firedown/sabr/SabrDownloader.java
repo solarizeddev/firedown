@@ -3,9 +3,12 @@ package com.solarized.firedown.sabr;
 import android.util.Base64;
 import android.util.Log;
 
+import com.solarized.firedown.BuildConfig;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URLDecoder;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -57,6 +60,17 @@ public class SabrDownloader {
      */
     private volatile String lastRemoteAddress;
     private boolean httpRefusalLogged;
+
+    /**
+     * Retries an HTTP refusal of the stream URL gets: one, for a single edge
+     * answering wrongly. The same URL is sent each time, so a refusal that
+     * holds is the URL's (an n the server rejects, an expired URL, an ip=
+     * the request did not leave from), and more retries only stretch the
+     * error out before the download ends.
+     */
+    private static final int STREAM_REFUSAL_RETRIES = 1;
+    private static final int STREAM_REFUSAL_RETRY_MS = 1000;
+    private boolean streamUrlRefused;
 
     // Configuration (set before calling download())
     private String streamingUrl;
@@ -252,6 +266,13 @@ public class SabrDownloader {
      * path that ended inside the attestation block.</p>
      */
     public boolean isAttestationRejected() { return attestationRequired; }
+
+    /**
+     * True once {@link #download} has thrown because googlevideo refused the
+     * stream URL itself (401/403/404/410 on a retry too). The capture that
+     * produced the URL cannot be downloaded; a new capture of the page can.
+     */
+    public boolean isStreamUrlRefused() { return streamUrlRefused; }
     public void abort() { this.aborted = true; }
 
     // --- Download result ---
@@ -613,6 +634,7 @@ public class SabrDownloader {
     }
 
     private SegmentResult fetchWithRetry(long playerTimeMs) throws IOException, SabrException {
+        int refusals = 0;
         for (int attempt = 1; attempt <= MAX_RETRIES; attempt++) {
             if (aborted) return null;
 
@@ -623,6 +645,18 @@ public class SabrDownloader {
                 // Protocol error (server rejected us). Not transient; don't retry.
                 // Caller (download()) catches and stops gracefully.
                 throw se;
+            } catch (StreamRefusedException refused) {
+                refusals++;
+                if (refusals > STREAM_REFUSAL_RETRIES) {
+                    streamUrlRefused = true;
+                    throw new SabrException("Stream URL refused: HTTP " + refused.code
+                            + " — the capture must be taken again", refused);
+                }
+                if (BuildConfig.DEBUG) {
+                    Log.w(TAG, "HTTP " + refused.code + " on the stream URL, retrying once in "
+                            + STREAM_REFUSAL_RETRY_MS + "ms");
+                }
+                sleep(STREAM_REFUSAL_RETRY_MS);
             } catch (IOException e) {
                 String msg = e.getMessage() != null ? e.getMessage() : "";
                 boolean isDns = msg.contains("resolve host") || msg.contains("No address");
@@ -711,6 +745,9 @@ public class SabrDownloader {
         try (Response response = client.newCall(request).execute()) {
             if (!response.isSuccessful()) {
                 logHttpRefusal(response, url);
+                if (isStreamRefusal(response.code())) {
+                    throw new StreamRefusedException(response.code());
+                }
                 throw new IOException("SABR request failed: " + response.code() + " " + response.message());
             }
             return processUmpResponse(response.body().byteStream());
@@ -1047,6 +1084,13 @@ public class SabrDownloader {
         }
         if (body.length() > 300) body = body.substring(0, 300) + "…";
         String urlIp = queryParam(url, "ip");
+        if (urlIp != null) {
+            // Percent-encoded in the URL: an IPv6 address arrives as 2a02%3A…
+            try {
+                urlIp = URLDecoder.decode(urlIp, "UTF-8");
+            } catch (Exception ignored) {
+            }
+        }
         String remote = lastRemoteAddress;
         String urlFamily = urlIp == null ? "none" : urlIp.indexOf(':') >= 0 ? "IPv6" : "IPv4";
         String wireFamily = remote == null ? "unknown" : remote.indexOf(':') >= 0 ? "IPv6" : "IPv4";
@@ -1082,6 +1126,21 @@ public class SabrDownloader {
             cpn = sb.toString();
         }
         return cpn;
+    }
+
+    /** A status that refuses the URL itself; 5xx and 429 stay transient. */
+    private static boolean isStreamRefusal(int code) {
+        return code == 401 || code == 403 || code == 404 || code == 410;
+    }
+
+    /** googlevideo answered the stream URL with {@link #isStreamRefusal}. */
+    private static class StreamRefusedException extends IOException {
+        final int code;
+
+        StreamRefusedException(int code) {
+            super("SABR request failed: HTTP " + code);
+            this.code = code;
+        }
     }
 
     // --- Exception ---

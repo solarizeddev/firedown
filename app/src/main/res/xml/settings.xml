@@ -252,7 +252,7 @@
 
 
         <SwitchPreferenceCompat
-            android:defaultValue="true"
+            android:defaultValue="false"
             app:singleLineTitle="false"
             android:key="com.solarized.firedown.preferences.browser.disable.disk.cache"
             android:summary="@string/settings_disk_cache_disabled_summary"

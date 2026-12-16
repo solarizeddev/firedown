@@ -24,12 +24,15 @@ import androidx.preference.PreferenceManager;
 import androidx.work.Configuration;
 
 import com.solarized.firedown.crash.CrashHandler;
+import com.solarized.firedown.data.DownloadDatabase;
 import com.solarized.firedown.data.LegacyShortcutsMigrator;
 import com.solarized.firedown.data.di.Qualifiers;
 import com.solarized.firedown.data.repository.WebHistoryDataRepository;
 import com.solarized.firedown.phone.BrowserMainActivity;
 import com.solarized.firedown.sync.CloudBackupManager;
 import com.solarized.firedown.sync.SyncManager;
+import com.solarized.firedown.utils.DebugLog;
+import com.solarized.firedown.utils.MessageHelper;
 
 
 import java.util.List;
@@ -92,6 +95,8 @@ public class App extends Application implements Configuration.Provider{
     @Inject
     @Qualifiers.DiskIO
     Lazy<Executor> mDiskExecutor;
+    @Inject
+    Lazy<DownloadDatabase> mDownloadDatabase;
 
     @Override
     public void onCreate() {
@@ -156,6 +161,18 @@ public class App extends Application implements Configuration.Provider{
         // do unconditionally here because RunnableManager is a Service that
         // died with the previous process — no SABR download is in flight.
         mDiskExecutor.get().execute(() -> StoragePaths.cleanupSabrLeftovers(mAppContext));
+        // For the same reason, a row still "downloading" or "queued" was left
+        // by the process that died: nothing resumes it (the service's sticky
+        // restart has no intent and stops), so it would read "downloading" in
+        // Downloads and in the Captured sheet forever. Seal it as the
+        // retryable error a system stop is.
+        mDiskExecutor.get().execute(() -> {
+            int sealed = mDownloadDatabase.get().downloadDao()
+                    .sealInterruptedSync(MessageHelper.SYSTEM_TIMEOUT);
+            if (sealed > 0) {
+                DebugLog.d(TAG, "Sealed " + sealed + " download(s) the previous process left running");
+            }
+        });
         // Reinstall restore is PROMPT-FIRST — there is deliberately no boot-time
         // auto-import (it would drop the user into a list of unopenable,
         // foreign-owned files on Android 11+). The user restores from the

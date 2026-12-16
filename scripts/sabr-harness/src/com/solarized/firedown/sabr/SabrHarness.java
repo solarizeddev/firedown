@@ -239,19 +239,76 @@ public class SabrHarness {
             OkHttpClient.responder = (req, call) -> call == 0
                     ? Response.ok(SabrTestServer.concat(inits(), segsAt(0)))
                     : new Response(403, "Forbidden", new byte[0], null);
-            boolean threw = false;
+            Exception threw = null;
             SabrDownloader.Result r = null;
             Log.clear();
-            try { r = d.download(); } catch (Exception e) { threw = true; }
-            check("10 a mid-stream HTTP failure does not finalize as success",
-                    threw || r == null || r.videoSegments < 12,
+            long t0 = System.currentTimeMillis();
+            try { r = d.download(); } catch (Exception e) { threw = e; }
+            long ms = System.currentTimeMillis() - t0;
+            // A refusal of the stream URL ends the download with an error
+            // (no partial Result the strategy would mux and finish), after
+            // one retry, not the network backoff's ten.
+            check("10 a mid-stream 403 throws: an error row, never a finished partial",
+                    threw instanceof SabrDownloader.SabrException && r == null && d.isStreamUrlRefused(),
                     "threw=" + threw + " segs=" + (r == null ? "-" : r.videoSegments));
+            check("10c ...after one retry of the URL, not ten",
+                    OkHttpClient.calls.get() == 3 && ms < 5000,
+                    "requests=" + OkHttpClient.calls.get() + " ms=" + ms);
             // The refusal is described once per download (address family,
             // n, body), not once per retry.
             check("10b the 403 is described once: ip family, n and body",
-                    Log.count("HTTP 403 on the stream URL") == 1
+                    Log.count("HTTP 403 on the stream URL:") == 1
                             && Log.saw("request went over unknown") && Log.saw("body=(empty)"),
-                    "lines=" + Log.count("HTTP 403 on the stream URL"));
+                    "lines=" + Log.count("HTTP 403 on the stream URL:"));
+        });
+
+        // ── 10d. a refused FIRST request: two requests, then the error ────
+        sec("10d", () -> {
+            SabrDownloader d = newDownloader(tok("TOKEN"), null);
+            OkHttpClient.responder = (req, call) -> new Response(403, "Forbidden", new byte[0], null);
+            Exception threw = null;
+            try { d.download(); } catch (Exception e) { threw = e; }
+            check("10d a URL refused from the start fails after two requests",
+                    threw instanceof SabrDownloader.SabrException && d.isStreamUrlRefused()
+                            && OkHttpClient.calls.get() == 2,
+                    "threw=" + threw + " requests=" + OkHttpClient.calls.get());
+        });
+
+        // ── 10e. one refusal then service (a single bad edge) finishes ────
+        sec("10e", () -> {
+            SabrDownloader d = newDownloader(tok("TOKEN"), null);
+            serve(null);
+            OkHttpClient.Responder ok = OkHttpClient.responder;
+            OkHttpClient.responder = (req, call) -> call == 0
+                    ? new Response(403, "Forbidden", new byte[0], null) : ok.respond(req, call - 1);
+            SabrDownloader.Result r = d.download();
+            check("10e a single 403 followed by service finishes the download",
+                    r != null && r.videoSegments == 12 && !d.isStreamUrlRefused(),
+                    r == null ? "null" : r.videoSegments + " segs");
+        });
+
+        // ── 10f. a 5xx stays transient: retried with backoff, recovered ──
+        sec("10f", () -> {
+            SabrDownloader d = newDownloader(tok("TOKEN"), null);
+            serve(null);
+            OkHttpClient.Responder ok = OkHttpClient.responder;
+            OkHttpClient.responder = (req, call) -> call < 2
+                    ? new Response(503, "Service Unavailable", new byte[0], null) : ok.respond(req, call - 2);
+            SabrDownloader.Result r = d.download();
+            check("10f two 503s are retried and the download finishes",
+                    r != null && r.videoSegments == 12 && !d.isStreamUrlRefused(),
+                    r == null ? "null" : r.videoSegments + " segs");
+        });
+
+        // ── 10g. an IPv6 ip= is read decoded, not as IPv4 ──────────────────
+        sec("10g", () -> {
+            SabrDownloader d = newDownloader(tok("TOKEN"), null);
+            d.setStreamingUrl("https://rr1---test.googlevideo.com/videoplayback?ip=2a02%3A6ea0%3Ac31f%3A8770%3A0%3A0%3A0%3A22&x=1");
+            OkHttpClient.responder = (req, call) -> new Response(403, "Forbidden", new byte[0], null);
+            try { d.download(); } catch (Exception ignored) {}
+            check("10g an IPv6 ip= is described as IPv6",
+                    Log.saw("bound to ip=2a02:6ea0:c31f:8770:0:0:0:22 (IPv6)"),
+                    "ipv4 line=" + Log.saw("(IPv4)"));
         });
 
         // ── the inline fMP4 muxer: the ONLY copy of a SABR download ──────

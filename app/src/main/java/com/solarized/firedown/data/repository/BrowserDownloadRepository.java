@@ -303,6 +303,61 @@ public class BrowserDownloadRepository {
         return true;
     }
 
+    /**
+     * A later capture of a listed SABR video brings the streaming data the
+     * page holds NOW: a reload, an accepted consent page or a new page load
+     * mints a new streaming URL (its own session, its own expiry, its n
+     * solved with the player the page runs then), while the listed entry
+     * keeps the first one, so a download started after a reload used a URL
+     * captured before it. The fresh SABR fields take the listed entry's
+     * place; its name, picture and qualities stay. A copy replaces it in the
+     * copy, since the listed entity may be on screen.
+     */
+    public void refreshSabr(BrowserDownloadEntity fresh) {
+        String url = fresh.getSabrUrl();
+        if (url == null || url.isEmpty() || fresh.getSabrConfig() == null) {
+            return;
+        }
+        boolean changed = false;
+        synchronized (mInterceptedList) {
+            BrowserDownloadEntity listed = null;
+            for (BrowserDownloadEntity entity : mInterceptedList) {
+                if (isPresent(entity, fresh)) {
+                    listed = entity;
+                    break;
+                }
+            }
+            // Only a SABR entry takes SABR data (a live stream's HLS entry has
+            // the same identity), and only from a capture no older than it: a
+            // slow inspect task of an earlier page load must not undo a newer.
+            if (listed != null && listed.getSabrUrl() != null && !url.equals(listed.getSabrUrl())
+                    && fresh.getUpdateTime() >= listed.getUpdateTime()) {
+                BrowserDownloadEntity copy = new BrowserDownloadEntity(listed);
+                copy.setSabrUrl(url);
+                copy.setSabrConfig(fresh.getSabrConfig());
+                if (fresh.getSabrClientVersion() != null) {
+                    copy.setSabrClientVersion(fresh.getSabrClientVersion());
+                }
+                if (fresh.getSabrPoToken() != null) {
+                    copy.setSabrPoToken(fresh.getSabrPoToken());
+                }
+                if (fresh.getSabrVisitorData() != null) {
+                    copy.setSabrVisitorData(fresh.getSabrVisitorData());
+                }
+                // The queue has no positional replace: the copy goes in as the
+                // newest entry, as fillPageNameLocked's does.
+                copy.setUpdateTime(fresh.getUpdateTime());
+                mInterceptedList.remove(listed);
+                mInterceptedList.add(copy);
+                DebugLog.d(TAG, "refreshSabr: newer streaming URL for " + listed.getFileUrl());
+                changed = true;
+            }
+        }
+        if (changed) {
+            scheduleEmit();
+        }
+    }
+
     /** {@code larger} taking {@code listed}'s place keeps the name the page
      *  gave the listed copy when it has none of its own. */
     private static BrowserDownloadEntity keepPageName(BrowserDownloadEntity larger,

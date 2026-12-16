@@ -96,6 +96,10 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     private final ArrayList<AudioTrackEntity> mAudioTracks;
     private final String mSabrUrl;
     private final String mSabrConfig;
+    /** When the capture arrived, not when this task ran: tasks run on a pool
+     *  and a slow one can finish after a newer capture of the same video
+     *  (BrowserDownloadRepository.refreshSabr compares these). */
+    private final long mArrivedAt = System.currentTimeMillis();
     private final String mSabrClientVersion;
     private final String mSabrPoToken;
     private final String mSabrVideoId;
@@ -211,6 +215,11 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                 applyDisplayName(entity);
                 mBrowserDownloadRepository.adoptPageName(entity);
             }
+            // A SABR video captured again (a reload, a new page load) carries
+            // the page's current streaming URL: the listed entry takes it.
+            if (!TextUtils.isEmpty(entity.getSabrUrl())) {
+                mBrowserDownloadRepository.refreshSabr(entity);
+            }
             Log.w(TAG, "URL already intercepted, skipping: " + mUrl);
             return;
         }
@@ -269,7 +278,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         entity.setFileThumbnail(mImg);
         entity.setMimeType(mimeType);
         entity.setHeaders(mRequestHeaders);
-        entity.setUpdateTime(System.currentTimeMillis());
+        entity.setUpdateTime(mArrivedAt);
         entity.setTabId(mTabId);
         entity.setVisitId(mVisitId);
         entity.setPendingLoadSeq(mPendingLoadSeq);
@@ -757,7 +766,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         e.setPendingLoadSeq(mPendingLoadSeq);
         e.setRequestId(mRequestId);
         e.setIncognito(mIncognito);
-        e.setUpdateTime(System.currentTimeMillis());
+        e.setUpdateTime(mArrivedAt);
         mBrowserDownloadRepository.addValue(e);
     }
 

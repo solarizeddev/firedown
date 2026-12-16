@@ -19,12 +19,14 @@ const src = fs.readFileSync(path, "utf8");
 const ev = () => { const listeners = []; return { listeners,
   addListener(fn, filter, extra) { listeners.push({ fn, filter, extra }); }, removeListener() {}, hasListener() { return false; } }; };
 const native = [];
+const tabMsgs = [];
 const filters = [];
 const browser = {
   webRequest: { onBeforeRequest: ev(), onBeforeSendHeaders: ev(), onHeadersReceived: ev(), onSendHeaders: ev(),
     onCompleted: ev(), onErrorOccurred: ev(),
     filterResponseData() { const f = { written: [], closed: false, write(d) { this.written.push(d); }, close() { this.closed = true; } }; filters.push(f); return f; } },
-  tabs: { onUpdated: ev(), onRemoved: ev(), onActivated: ev(), query: async () => [], get: async () => ({}) },
+  tabs: { onUpdated: ev(), onRemoved: ev(), onActivated: ev(), query: async () => [], get: async () => ({}),
+    sendMessage: async (tabId, msg, opts) => { tabMsgs.push({ tabId, msg, opts }); return "ok"; } },
   runtime: { onMessage: ev(), onMessageExternal: ev(), onConnect: ev(), getURL: (p) => p,
     sendNativeMessage: async (_app, msg) => { if (msg && msg.kind === "get-debug-flag") return true; native.push(msg); return null; },
     connectNative() { return { onMessage: ev(), onDisconnect: ev(), postMessage() {}, disconnect() {} }; } },
@@ -37,7 +39,7 @@ const ctx = { browser, console: { log() {}, warn() {}, error() {}, info() {}, de
   URL, URLSearchParams, TextDecoder, TextEncoder, AbortSignal, AbortController, atob, btoa,
   setTimeout, clearTimeout, setInterval: (fn, ms) => { const h = setInterval(fn, ms); h.unref(); return h; }, clearInterval };
 vm.createContext(ctx);
-vm.runInContext(src + `\n;globalThis.__t = { protoBytesField, base64Url, rememberStreamId, streamIdToVideo,
+vm.runInContext(src + `\n;globalThis.__t = { protoBytesField, base64Url, rememberStreamId, streamIdToVideo, primeTabPlayer, lastPlayerTokenAt,
   waitForTabWatchResponse, watchRequestStarted, watchRequestEnded, takeInterceptedResponse, watchPending };`, ctx);
 const T = ctx.__t;
 
@@ -109,6 +111,9 @@ const sent = () => native.filter((m) => m.kind === "player-potoken");
   check("listener: a known stream's token goes to the native side for its video",
     sent().length === 1 && sent()[0].videoId === "vidAAAAAAAA"
     && Buffer.from(sent()[0].token, "base64url").equals(Buffer.from(t1)), JSON.stringify(sent()));
+  check("listener: the tab's top frame is told the token arrived, so it can pause the player",
+    tabMsgs.some((m) => m.tabId === 3 && m.msg.type === "fdPlayerTokenSeen" && m.msg.videoId === "vidAAAAAAAA" && m.opts?.frameId === 0),
+    JSON.stringify(tabMsgs));
   streamL.fn(req("o-AAA", sabrBody(t1)));
   check("listener: the same token again is not sent twice", sent().length === 1);
   streamL.fn(req("o-AAA", sabrBody(t2)));
@@ -241,6 +246,39 @@ const feed = async (bodyText, tabId = -1, how = "stop") => {
   for (const l of browser.tabs.onRemoved.listeners) l.fn(40);
   await w;
   check("wait: closing the tab ends the wait", Date.now() - t0 < 300 && !T.watchPending.has(40));
+}
+
+// 6. Priming the page player (no press of play): the page's own streaming
+//    URL ties a full page load's stream requests to its video, the tab is
+//    asked to start the player only while no player token exists, and a
+//    message from anything but a tab is not heard.
+{
+  const onMsg = browser.runtime.onMessage.listeners.map((l) => l.fn);
+  const r = await Promise.all(onMsg.map((fn) => fn({ type: "fdPageStream", videoId: "vidPAGEPAGE", url: url("o-PAGE") }, { tab: { id: 5 } })))
+    .then((a) => a.find((v) => v !== undefined));
+  check("prime: the page's streaming URL ties its stream requests to the video",
+    r === true && T.streamIdToVideo.get("o-PAGE") === "vidPAGEPAGE", JSON.stringify({ r }));
+  onMsg.forEach((fn) => fn({ type: "fdPageStream", videoId: "vidNOTAB000", url: url("o-NOTAB") }, {}));
+  check("prime: a page stream from no tab is not heard", !T.streamIdToVideo.has("o-NOTAB"));
+  const before = native.filter((m) => m.kind === "player-potoken").length;
+  streamL.fn({ ...req("o-PAGE", sabrBody(token(85, 0x61))), tabId: 5 });
+  check("prime: the player's first stream request after a full page load yields its token",
+    native.filter((m) => m.kind === "player-potoken").length === before + 1);
+  tabMsgs.length = 0;
+  T.primeTabPlayer(6, "vidFRESH000");
+  T.primeTabPlayer(5, "vidPAGEPAGE");
+  T.primeTabPlayer(-1, "vidNOTAB000");
+  await sleep(0);
+  const primes = tabMsgs.filter((m) => m.msg.type === "fdPrimePlayer");
+  tabMsgs.length = 0;
+  T.lastPlayerTokenAt.set("vidPAGEPAGE", Date.now() - 6 * 60 * 1000);
+  T.primeTabPlayer(5, "vidPAGEPAGE");
+  await sleep(0);
+  check("prime: a player token older than the freshness window no longer stops a re-prime",
+    tabMsgs.some((m) => m.msg.type === "fdPrimePlayer" && m.msg.videoId === "vidPAGEPAGE"), JSON.stringify(tabMsgs));
+  check("prime: asked only for a video with no player token, in a real tab, top frame",
+    primes.length === 1 && primes[0].tabId === 6 && primes[0].msg.videoId === "vidFRESH000" && primes[0].opts?.frameId === 0,
+    JSON.stringify(primes));
 }
 
 console.log(`${ok} passed, ${bad} failed`);
