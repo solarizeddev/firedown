@@ -76,10 +76,12 @@ async function loadSolver() {
         }
     }
 
-    // A stored or remote copy older than the one this build bundles never
-    // shadows it: the bundle ships fixes the stored copy predates.
+    // Only a stored or remote copy NEWER than the one this build bundles runs
+    // instead of it: an older one predates the bundle's fixes, and one of the
+    // same version can be a different file (a draft published under that
+    // number), which the bundle, tested with this build, must win over.
     const bundledVersion = parseInt((BUNDLED_SOLVER.match(/SOLVER_VERSION\s*=\s*(\d+)/) || [])[1] || "0");
-    if (cached?.code && (cached.version || 0) >= bundledVersion) {
+    if (cached?.code && (cached.version || 0) > bundledVersion) {
         try {
             solverModule = loadSolverCode(cached.code);
             log(`[Solver] Loaded solver v${cached.version}`);
@@ -2901,6 +2903,27 @@ const PLAYER_TOKEN_FRESH_MS = 5 * 60 * 1000;
 // page load has no intercepted watch answer to tie its stream requests to a
 // video), starts the player muted, and pauses it again once its first stream
 // request has delivered the token (fdPlayerTokenSeen).
+// The n the page's own player sent for a stream (its `ei`): transformed by
+// the player's own code, so right for every player build and locale, where
+// the n solved for a capture can miss a build. Native applies it to every
+// request of a download with the same ei (PagePlayerN). Deduped per ei.
+const PAGE_N_MAX = 64;
+const pageNSent = new Map();   // ei -> n
+function reportPagePlayerN(url) {
+    let ei = "", n = "";
+    try {
+        const q = new URL(url).searchParams;
+        ei = q.get("ei") || "";
+        n = q.get("n") || "";
+    } catch (e) { return; }
+    if (!ei || !n || n.length > 200 || pageNSent.get(ei) === n) return;
+    pageNSent.delete(ei);
+    pageNSent.set(ei, n);
+    while (pageNSent.size > PAGE_N_MAX) pageNSent.delete(pageNSent.keys().next().value);
+    log(`[PlayerN] page player's n for ei=${ei}: ${n}`);
+    browser.runtime.sendNativeMessage("youtube", { kind: "player-n", ei, n }).catch(() => {});
+}
+
 function primeTabPlayer(tabId, videoId) {
     if (!(tabId >= 0) || !videoId) return;
     if (Date.now() - (lastPlayerTokenAt.get(videoId) || 0) < PLAYER_TOKEN_FRESH_MS) return;
@@ -2967,6 +2990,7 @@ function base64Url(bytes) {
 browser.webRequest.onBeforeRequest.addListener(
     (details) => {
         if (details.method !== "POST" || !(details.tabId >= 0)) return;
+        reportPagePlayerN(details.url);
         const videoId = streamIdToVideo.get(streamIdOf(details.url));
         if (!videoId) return;
         const raw = details.requestBody && details.requestBody.raw;

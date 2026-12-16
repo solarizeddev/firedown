@@ -225,6 +225,26 @@ if (typeof ctx.fetchAndCachePlayer === "function") {
   check("an ES5 player's exported URL constructor still solves", es5.n === WANT, JSON.stringify(es5));
 }
 
+// 9. Which solver runs: a stored copy runs only when it is NEWER than the
+//    bundle. One of the same version can be a different file (a draft
+//    published under that number) and must not shadow the bundle.
+{
+  const bundled = Number((vm.runInContext("BUNDLED_SOLVER", ctx).match(/SOLVER_VERSION\s*=\s*(\d+)/) || [])[1]);
+  const fake = (v) => `var SOLVER_VERSION = ${v}; function preprocessPlayer(){ return "stored-v${v}"; }`;
+  const realGet = browser.storage.local.get;
+  const which = async (v) => {
+    browser.storage.local.get = async () => ({ "yt-solver-module": { code: fake(v), version: v, fetchedAt: Date.now() } });
+    vm.runInContext("solverModule = null", ctx);
+    const m = await ctx.loadSolver();
+    return m.preprocessPlayer("", null) === `stored-v${v}` ? "stored" : "bundled";
+  };
+  check("a stored solver of the bundle's own version does not shadow the bundle", await which(bundled) === "bundled");
+  check("an older stored solver does not either", await which(bundled - 1) === "bundled");
+  check("a newer stored solver runs", await which(bundled + 1) === "stored");
+  browser.storage.local.get = realGet;
+  vm.runInContext("solverModule = null", ctx);
+}
+
 for (const h of handles) { clearTimeout(h); clearInterval(h); }
 console.log(bad ? `FAILED ${bad} of ${ok + bad}` : `all ${ok} passed`);
 process.exit(bad ? 1 : 0);

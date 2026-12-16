@@ -652,11 +652,24 @@ public class SabrDownloader {
                     throw new SabrException("Stream URL refused: HTTP " + refused.code
                             + " — the capture must be taken again", refused);
                 }
-                if (BuildConfig.DEBUG) {
-                    Log.w(TAG, "HTTP " + refused.code + " on the stream URL, retrying once in "
-                            + STREAM_REFUSAL_RETRY_MS + "ms");
+                // A wrong n is the common refusal: wait for the page player's
+                // own n (the extension starts it muted after a capture) when
+                // none is known yet for this stream, then retry with it.
+                boolean havePageN = PagePlayerN.forUrl(streamingUrl) != null;
+                if (!havePageN) {
+                    try {
+                        havePageN = PagePlayerN.await(streamingUrl, PagePlayerN.WAIT_MS, () -> aborted);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new SabrException("Interrupted", ie);
+                    }
                 }
-                sleep(STREAM_REFUSAL_RETRY_MS);
+                if (BuildConfig.DEBUG) {
+                    Log.w(TAG, "HTTP " + refused.code + " on the stream URL, retrying "
+                            + (havePageN ? "with the page player's n" : "once"));
+                }
+                if (aborted) return null;
+                if (!havePageN) sleep(STREAM_REFUSAL_RETRY_MS);
             } catch (IOException e) {
                 String msg = e.getMessage() != null ? e.getMessage() : "";
                 boolean isDns = msg.contains("resolve host") || msg.contains("No address");
@@ -688,7 +701,9 @@ public class SabrDownloader {
 
     private SegmentResult fetchAndProcess(long playerTimeMs) throws IOException, SabrException {
         byte[] body = buildRequestBody(playerTimeMs);
-        String url = streamingUrl;
+        // The page player's own n for this stream, when it has sent one: right
+        // for any player build, where the n solved for the capture can miss.
+        String url = PagePlayerN.apply(streamingUrl);
 
         if (clientVersion == null) {
             throw new SabrException("No client version set — cannot build SABR request");

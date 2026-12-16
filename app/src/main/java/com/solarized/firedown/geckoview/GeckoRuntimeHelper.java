@@ -641,6 +641,12 @@ public class GeckoRuntimeHelper {
                         jsonObject.optString("token", ""));
                 return null;
             }
+            if ("youtube".equals(nativeApp)
+                    && "player-n".equals(jsonObject.optString("kind", null))) {
+                com.solarized.firedown.sabr.PagePlayerN.remember(
+                        jsonObject.optString("ei", ""), jsonObject.optString("n", ""));
+                return null;
+            }
             if ("parser".equals(nativeApp)
                     && "drm-protected".equals(jsonObject.optString("kind", null))) {
                 markProtectedMedia(jsonObject.optInt("tabId", -1));
