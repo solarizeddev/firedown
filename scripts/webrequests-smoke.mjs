@@ -426,6 +426,14 @@ expect(collectTwitterSsrBodies([
   { kind: "Result.Ok", value: { data: { tweet_result_by_rest_id: { result: { __typename: "Tweet", rest_id: "5" } } } } },
   { kind: "Result.Ok", value: "{\"data\":{\"user_result_by_screen_name\":{}}}" },
 ]).length === 0, "ssr-string: a broken string, an object value and a tweet-less body are not bodies");
+// The ok result written as its ordinal (kind:0, the logged-out status page's
+// build): the same body; an error result (kind:1) is not one.
+const ordinalBody = JSON.stringify({ data: { tweet_result_by_rest_id: { result: { __typename: "Tweet", rest_id: "6" } } } });
+expect(collectTwitterSsrBodies([{ kind: 0, value: ordinalBody }, { kind: 1, value: ordinalBody }]).length === 1,
+  "ssr-string: an ok result named by its ordinal (kind:0) is a body; kind:1 is not");
+const ordinalFixture = stringFixture.replace(/kind:"Result\.Ok"/g, "kind:0");
+expect(collectTwitterSsrBodies(parseTwitterSsrStreamValues(ordinalFixture)).length === 2,
+  "ssr-string: the whole document with ordinal kinds still yields both tweet bodies");
 
 // Shape-tolerant extractor on the OLD GraphQL layout (the shape the home feed
 // still uses): legacy.extended_entities.media + core.user_results screen_name.

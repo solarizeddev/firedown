@@ -779,7 +779,8 @@ function collectTwitterSsrBodies(values) {
             for (const v of node) walk(v, depth + 1);
             return;
         }
-        if (node.kind === "Result.Ok" && typeof node.value === "string") {
+        // The ok result's kind is its name or its ordinal, by build.
+        if ((node.kind === "Result.Ok" || node.kind === 0) && typeof node.value === "string") {
             const s = node.value;
             if (s.length <= TWITTER_SSR_BODY_MAX && s.charCodeAt(0) === 0x7b /* { */ && s.indexOf("tweet_result") !== -1) {
                 try {

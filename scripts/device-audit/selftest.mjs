@@ -81,6 +81,7 @@ writeSite(path.join(run, "02-cnn"), {
     ], iframes: [
       { src: "https://player.vimeo.com/video/76979871", loaded: true },
       { src: "https://geo.dailymotion.com/player/x1.html?video=x9abcde", loaded: false, placeholder: true },
+      { src: "https://geo.dailymotion.com/player/xtv3w.html?", loaded: true, w: 0, h: 0 },
     ], players: 0 })] },
   "requests.json": { tab: [{ u: "https://media.example/other.mp4", err: "NS_ERROR_ABORT" },
     { u: "https://cdn.example/videos/hop.mp4", s: 302, to: "https://signed.example/x/hop-copy.mp4" }], extension: [] },
@@ -186,7 +187,7 @@ check("a file captured under its redirect target is not a miss", !j2.issues.some
   JSON.stringify(j2.issues.map((i) => i.text)));
 check("the catcher's junk file is not a miss", !j2.issues.some((i) => i.text.includes("dummy.mp3")),
   JSON.stringify(j2.issues.map((i) => i.text)));
-check("missed-embed: vimeo and the click-to-load dailymotion", j2.issues.filter((i) => i.kind === "missed-embed").length === 2,
+check("missed-embed: vimeo and the click-to-load dailymotion (not the hidden reserve player)", j2.issues.filter((i) => i.kind === "missed-embed").length === 2,
   JSON.stringify(j2.issues.map((i) => i.text)));
 check("missed-embed: placeholder labelled", j2.issues.some((i) => i.kind === "missed-embed" && i.text.startsWith("click-to-load")));
 

@@ -335,6 +335,9 @@ export function judgeSite(dir) {
   for (const f of frames) {
     for (const ifr of f.iframes || []) {
       if (!EMBED_RE.test(ifr.src) || isAd(ifr.src)) continue;
+      // A loaded player of no size: one a page keeps in reserve (for a video
+      // opened later), playing nothing; its use is judged when it shows.
+      if (ifr.loaded && ifr.w === 0 && ifr.h === 0) continue;
       const token = embedToken(ifr.src);
       if (token && tokens.some((u) => u.includes(token))) continue;
       out.issues.push({ kind: "missed-embed", possible: true,
