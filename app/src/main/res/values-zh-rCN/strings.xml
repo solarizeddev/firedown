@@ -186,7 +186,8 @@
     <string name="cancel">取消</string>
     <string name="capture_empty_message">没有可供下载的媒体。</string>
     <string name="capture_empty_subtext">部分视频只有在点击播放后才会出现。</string>
-    <string name="capture_drm_notice">此页面上的视频使用了 DRM，无法下载</string>
+    <string name="capture_drm_title">此视频使用 DRM</string>
+    <string name="capture_drm_body">受 DRM 保护的视频无法下载</string>
     <string name="cert_connection_exception">安全例外</string>
     <string name="cert_connection_insecure">连接不安全</string>
     <string name="cert_connection_secure">连接安全</string>

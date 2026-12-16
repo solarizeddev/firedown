@@ -26,7 +26,9 @@
          edge. Tap opens Downloads (the Safe Folder in a private tab). Visibility
          and text come from BrowserOptionFragment.renderBatch; it lives as long
          as the sheet does. It sits on the sheet's 16dp gutter, where the
-         tiles and squares below start (CaptureSpacingDecoration). -->
+         tiles and squares below start (CaptureSpacingDecoration); its bottom
+         margin follows what sits under it
+         (BrowserOptionFragment.applyCardSpacing). -->
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/capture_batch_card"
         android:layout_width="match_parent"
@@ -94,7 +96,18 @@
     <!-- DRM card: the page holds a DRM-protected video, which is never
          offered (its renditions are encrypted), so the sheet says why the
          video is missing. Shown by BrowserOptionFragment.renderDrmNotice
-         while GeckoState.hasProtectedMediaHere. Not tappable. -->
+         while GeckoState.hasProtectedMediaHere and the card was not closed
+         on this visit.
+         Structure: the in-list banners' anatomy (item_sync_banner, see its
+         header for the measurements): colorSurfaceContainerHighest, 12dp
+         corners, a 24dp icon top-aligned with a titleMedium line, the body
+         in bodyMedium / onSurfaceVariant, a 48dp close with a 20dp glyph at
+         4dp from the top and end. Content: the security sheet's "DRM is off"
+         row (fragment_dialog_security drm_row), its key glyph in brandInk.
+         No action label and no card tap: nothing the user can turn on makes
+         the video downloadable, so the root is a plain card, not the
+         banners' BannerCardView button. The bottom margin is set with the
+         batch card's (BrowserOptionFragment.applyCardSpacing). -->
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/capture_drm_card"
         android:layout_width="match_parent"
@@ -103,39 +116,73 @@
         android:layout_marginEnd="16dp"
         android:layout_marginBottom="16dp"
         android:visibility="gone"
-        app:cardBackgroundColor="?attr/colorSurfaceContainerLow"
+        app:cardBackgroundColor="?attr/colorSurfaceContainerHighest"
         app:cardCornerRadius="12dp"
         app:cardElevation="0dp"
         app:strokeWidth="0dp">
 
-        <LinearLayout
+        <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:minHeight="48dp"
-            android:orientation="horizontal"
-            android:paddingStart="14dp"
-            android:paddingTop="10dp"
-            android:paddingEnd="14dp"
-            android:paddingBottom="10dp">
+            android:paddingStart="16dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="4dp"
+            android:paddingBottom="16dp">
 
             <androidx.appcompat.widget.AppCompatImageView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:id="@+id/capture_drm_icon"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_marginTop="12dp"
                 android:contentDescription="@null"
-                android:src="@drawable/drm_download_off_24"
-                app:tint="?attr/colorOnSurfaceVariant" />
+                android:importantForAccessibility="no"
+                android:src="@drawable/key_light_24"
+                app:tint="?attr/brandInk"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent" />
 
             <TextView
-                style="@style/TextAppearance.Material3.BodyMedium"
+                android:id="@+id/capture_drm_title"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_weight="1"
-                android:text="@string/capture_drm_notice"
-                android:textColor="?attr/colorOnSurfaceVariant" />
+                android:layout_marginStart="12dp"
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="12dp"
+                android:text="@string/capture_drm_title"
+                android:textAppearance="?attr/textAppearanceTitleMedium"
+                android:textColor="?attr/colorOnSurface"
+                app:layout_constraintStart_toEndOf="@id/capture_drm_icon"
+                app:layout_constraintEnd_toStartOf="@id/capture_drm_close"
+                app:layout_constraintTop_toTopOf="parent" />
 
-        </LinearLayout>
+            <TextView
+                android:id="@+id/capture_drm_body"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/capture_drm_body"
+                android:textAppearance="?attr/textAppearanceBodyMedium"
+                android:textColor="?attr/colorOnSurfaceVariant"
+                app:layout_constraintStart_toStartOf="@id/capture_drm_title"
+                app:layout_constraintEnd_toEndOf="@id/capture_drm_title"
+                app:layout_constraintTop_toBottomOf="@id/capture_drm_title" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/capture_drm_close"
+                style="@style/Widget.Material3.Button.IconButton"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="@string/task_dismiss"
+                android:padding="0dp"
+                app:icon="@drawable/ic_baseline_close_24"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="20dp"
+                app:iconTint="?attr/colorOnSurfaceVariant"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintTop_toTopOf="parent" />
+
+        </androidx.constraintlayout.widget.ConstraintLayout>
 
     </com.google.android.material.card.MaterialCardView>
 

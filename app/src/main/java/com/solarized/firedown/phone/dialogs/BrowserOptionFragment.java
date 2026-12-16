@@ -91,6 +91,8 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
     private TextView mBatchText;
     private LinearProgressIndicator mBatchProgress;
     private View mDrmCard;
+    // The list's first row (a CaptureItem type), for the cards' bottom gap.
+    private int mFirstItemType = RecyclerView.INVALID_TYPE;
     private boolean mIsIncognito;
     private int mScrollLimit;
     // Set by a tap that OPENS the fold, cleared by the first list that comes
@@ -140,6 +142,11 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
         mBatchProgress = view.findViewById(R.id.capture_batch_progress);
         mBatchCard.setOnClickListener(v -> openDownloads());
         mDrmCard = view.findViewById(R.id.capture_drm_card);
+        view.findViewById(R.id.capture_drm_close).setOnClickListener(v -> {
+            GeckoState state = currentGeckoState();
+            if (state != null) state.dismissProtectedMediaNotice();
+            renderDrmNotice();
+        });
 
         if (mIsIncognito) {
             mToolbar.setPopupTheme(R.style.Theme_FireDown_Popup_Vault);
@@ -332,6 +339,7 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
             if (mActionModeEnabled) return;
 
             mListEmpty = items == null || items.isEmpty();
+            mFirstItemType = mListEmpty ? RecyclerView.INVALID_TYPE : items.get(0).type;
             renderListState();
             renderDrmNotice();
             // The items carry their own presentation (sections, type labels,
@@ -511,27 +519,62 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
     }
 
     /**
+     * Shows the DRM card while the page on screen holds a DRM-protected video
+     * (GeckoState.hasProtectedMediaHere): that video is never offered, and
+     * without the card the sheet would leave it missing with no reason.
+     * Checked with each list change, so a notice that lands while the sheet
+     * is open shows too. Its close hides it for this visit of the page.
+     */
+    private void renderDrmNotice() {
+        if (mDrmCard == null) return;
+        GeckoState state = currentGeckoState();
+        boolean show = state != null && state.hasProtectedMediaHere()
+                && !state.isProtectedMediaNoticeDismissed();
+        mDrmCard.setVisibility(show ? View.VISIBLE : View.GONE);
+        applyCardSpacing();
+    }
+
+    @Nullable
+    private GeckoState currentGeckoState() {
+        return mIsIncognito
+                ? new ViewModelProvider(mActivity).get(IncognitoStateViewModel.class).peekCurrentGeckoState()
+                : new ViewModelProvider(mActivity).get(GeckoStateViewModel.class).peekCurrentGeckoState();
+    }
+
+    /**
+     * The gap under the cards above the list. The list's first row decides
+     * it, because rows bring different space of their own: a tile or a
+     * square none, so the card keeps the sheet's 16dp; a section header its
+     * own 16dp of top padding, so the card adds nothing; the fold 12dp
+     * (CaptureSpacingDecoration), so the card adds the rest. Either way the
+     * card sits 16dp above what follows. Two cards are one grid gap apart.
+     */
+    private void applyCardSpacing() {
+        if (mDrmCard == null || mBatchCard == null) return;
+        float density = getResources().getDisplayMetrics().density;
+        int toList;
+        if (mFirstItemType == CaptureItem.TYPE_HEADER) toList = 0;
+        else if (mFirstItemType == CaptureItem.TYPE_FOLD) toList = Math.round(4 * density);
+        else toList = Math.round(16 * density);
+        boolean drmShown = mDrmCard.getVisibility() == View.VISIBLE;
+        setBottomMargin(mDrmCard, toList);
+        setBottomMargin(mBatchCard, drmShown
+                ? getResources().getDimensionPixelSize(R.dimen.list_spacing) : toList);
+    }
+
+    private static void setBottomMargin(@NonNull View view, int margin) {
+        ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) view.getLayoutParams();
+        if (lp.bottomMargin == margin) return;
+        lp.bottomMargin = margin;
+        view.setLayoutParams(lp);
+    }
+
+    /**
      * The batch card above the list: "Saved 3 of 20 · 4 downloading · 13
      * pending", the batch's overall progress along its bottom edge. Hidden
      * while no batch is in flight; once every item settled it stays, as the
      * record of what the batch did, until the sheet closes.
      */
-    /**
-     * Shows the DRM card while the page on screen holds a DRM-protected video
-     * (GeckoState.hasProtectedMediaHere): that video is never offered, and
-     * without the card the sheet would leave it missing with no reason.
-     * Checked with each list change, so a notice that lands while the sheet
-     * is open shows too.
-     */
-    private void renderDrmNotice() {
-        if (mDrmCard == null) return;
-        GeckoState state = mIsIncognito
-                ? new ViewModelProvider(mActivity).get(IncognitoStateViewModel.class).peekCurrentGeckoState()
-                : new ViewModelProvider(mActivity).get(GeckoStateViewModel.class).peekCurrentGeckoState();
-        boolean show = state != null && state.hasProtectedMediaHere();
-        mDrmCard.setVisibility(show ? View.VISIBLE : View.GONE);
-    }
-
     private void renderBatch(@Nullable BatchSummary summary) {
         if (mBatchCard == null) return;
         if (summary == null || summary.total == 0) {
@@ -574,6 +617,7 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
             mBatchProgress.setVisibility(View.VISIBLE);
         }
         mBatchCard.setVisibility(View.VISIBLE);
+        applyCardSpacing();
     }
 
     /** Downloads, or the Safe Folder in a private tab (whose downloads land
@@ -745,6 +789,7 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
         mSpinnerHandler.removeCallbacks(mHideSpinner);
         mToolbar = null;
         mBatchCard = null;
+        mDrmCard = null;
         mBatchText = null;
         mBatchProgress = null;
         mAdapter = null;

@@ -294,6 +294,10 @@ public class GeckoState {
     private volatile int mProtectedMediaVisit;
     private volatile int mProtectedMediaLoad;
 
+    /** The visit on which the user closed the capture sheet's DRM card; 0
+     *  when none. Cleared on page start. Not persisted. */
+    private volatile int mProtectedMediaDismissedVisit;
+
     /**
      * The latest state Gecko's built-in translator reported for this tab's
      * CURRENT document (detected languages on load; requested pair, engine
@@ -800,6 +804,7 @@ public class GeckoState {
         mDrmGranted = false;
         mProtectedMediaVisit = 0;
         mProtectedMediaLoad = 0;
+        mProtectedMediaDismissedVisit = 0;
     }
 
     /** The media extension found a DRM-protected stream on this page. */
@@ -820,6 +825,20 @@ public class GeckoState {
     public boolean hasProtectedMediaHere() {
         int mark = mProtectedMediaVisit;
         return mark > 0 && mark == getVisitId();
+    }
+
+    /**
+     * The user closed the capture sheet's DRM card on this visit: it stays
+     * closed until the page changes, whatever the extension reports again.
+     */
+    public void dismissProtectedMediaNotice() {
+        mProtectedMediaDismissedVisit = getVisitId();
+    }
+
+    /** True while the DRM card closed on this visit should stay closed. */
+    public boolean isProtectedMediaNoticeDismissed() {
+        int visit = mProtectedMediaDismissedVisit;
+        return visit > 0 && visit == getVisitId();
     }
 
     public void markDrmGranted() {

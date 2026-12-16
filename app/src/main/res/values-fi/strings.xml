@@ -188,7 +188,8 @@
     <string name="cancel">Peruuttaa</string>
     <string name="capture_empty_message">Mediaa ei ole ladattavissa.</string>
     <string name="capture_empty_subtext">Jotkin videot näkyvät vasta, kun olet aloittanut toiston.</string>
-    <string name="capture_drm_notice">Tämän sivun video käyttää DRM:ää, eikä sitä voi ladata</string>
+    <string name="capture_drm_title">Tämä video käyttää DRM:ää</string>
+    <string name="capture_drm_body">DRM-videoita ei voi ladata</string>
     <string name="clipboard">Kopioitu leikepöydälle</string>
     <string name="clipboard_from">Leikepöydältä</string>
     <string name="close_tab">Sulje välilehti</string>

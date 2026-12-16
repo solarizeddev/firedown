@@ -186,7 +186,8 @@
     <string name="cancel">キャンセル</string>
     <string name="capture_empty_message">ダウンロードできるメディアがありません。</string>
     <string name="capture_empty_subtext">一部の動画は、再生を押した後にのみ表示されます。</string>
-    <string name="capture_drm_notice">このページの動画は DRM を使用しているため、ダウンロードできません</string>
+    <string name="capture_drm_title">この動画は DRM を使用しています</string>
+    <string name="capture_drm_body">DRM 動画はダウンロードできません</string>
     <string name="cert_connection_exception">セキュリティ例外</string>
     <string name="cert_connection_insecure">接続は安全ではありません</string>
     <string name="cert_connection_secure">接続は安全です</string>

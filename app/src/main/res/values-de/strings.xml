@@ -190,7 +190,8 @@
     <string name="cancel">Abbrechen</string>
     <string name="capture_empty_message">Es stehen keine Medien zum Download zur Verfügung.</string>
     <string name="capture_empty_subtext">Manche Videos erscheinen erst, nachdem du auf Wiedergabe getippt hast.</string>
-    <string name="capture_drm_notice">Ein Video auf dieser Seite nutzt DRM und kann nicht heruntergeladen werden</string>
+    <string name="capture_drm_title">Dieses Video verwendet DRM</string>
+    <string name="capture_drm_body">DRM-Videos können nicht heruntergeladen werden</string>
     <string name="cert_connection_exception">Sicherheits-Ausnahme</string>
     <string name="cert_connection_insecure">Verbindung ist nicht sicher</string>
     <string name="cert_connection_secure">Verbindung ist sicher</string>
