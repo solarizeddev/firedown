@@ -26,6 +26,7 @@ public class OkHttpClient {
         public Builder connectTimeout(long t, TimeUnit u){ return this; }
         public Builder callTimeout(long t, TimeUnit u){ return this; }
         public Builder retryOnConnectionFailure(boolean b){ return this; }
+        public Builder addNetworkInterceptor(Interceptor i){ return this; }
         public OkHttpClient build(){ return new OkHttpClient(); }
     }
 }

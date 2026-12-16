@@ -721,9 +721,24 @@ function transformUrl(urlString, solvers) {
                 }
             }
             if (newN && newN !== params.n) newValues.n = newN;
+            else warn(`[Transform] n NOT transformed: ${params.n} (solver returned ${newN === params.n ? "it unchanged" : String(newN)})`);
         } catch (e) { warn("[Transform] n-param error:", e); }
+    } else if (params.n) {
+        warn(`[Transform] n NOT transformed: ${params.n} (no n solver)`);
     }
     return Object.keys(newValues).length > 0 ? replaceUrlParams(urlString, newValues) : urlString;
+}
+
+// What the SABR URL leaves for native with: its n (solved or not, compare
+// with the [Transform] line and with the tab's own videoplayback request) and
+// the address it is bound to (ip=; the download must leave from that address,
+// in the same family). googlevideo answers 403 to either being wrong.
+function logSabrUrlOut(sabrData, videoId) {
+    if (!DEBUG || !sabrData?.serverAbrStreamingUrl) return;
+    try {
+        const q = new URL(sabrData.serverAbrStreamingUrl).searchParams;
+        log(`[Process] SABR URL out (${videoId}): n=${q.get("n")} ip=${q.get("ip")} c=${q.get("c")} ei=${q.get("ei")}`);
+    } catch (e) {}
 }
 
 // =============================================================================
@@ -2074,6 +2089,11 @@ async function processVideo(details, videoId) {
                 if (nativeResp?.html && nativeResp.html.length > 10000) {
                     html = nativeResp.html;
                     log(`[Process] Fetched HTML for n-param solving (${videoId})`);
+                } else {
+                    // A consent or robot-check page is short: without the
+                    // watch page there is no player to solve n with, and the
+                    // SABR URL goes out unsolved (googlevideo answers 403).
+                    warn(`[Process] HTML for n-param solving unusable (${videoId}): ${nativeResp?.html ? nativeResp.html.length + " chars" : "no body"}`);
                 }
             } catch (e) {
                 warn(`[Process] HTML fetch for n-param failed: ${e.message}`);
@@ -2397,6 +2417,9 @@ async function processVideo(details, videoId) {
                 audioTracks = built.audioTracks;
 
                 // Uncap n-parameter if we have solver
+                if (variants.length > 0 && !html) {
+                    warn(`[Process] No watch HTML: n NOT solved for ${variants.length} variant(s)${sabrData ? " and the SABR URL" : ""}`);
+                }
                 if (variants.length > 0 && html) {
                     try {
                         const playerInfo = await fetchAndCachePlayer(html);
@@ -2418,18 +2441,29 @@ async function processVideo(details, videoId) {
                                     } catch (e) {}
                                 }
                                 log(`[Process] Uncapped ${variants.length} variant URLs`);
+                            } else {
+                                warn(`[Process] No n-param solver for ${playerInfo.version}: n NOT solved`);
                             }
                             // Also solve n-param in SABR URL
                             if (sabrData && solvers?.n) {
                                 try {
+                                    const oldUrl = sabrData.serverAbrStreamingUrl;
                                     sabrData.serverAbrStreamingUrl = transformUrl(sabrData.serverAbrStreamingUrl, solvers);
-                                    log(`[Process] SABR URL n-param solved`);
+                                    if (sabrData.serverAbrStreamingUrl !== oldUrl) {
+                                        log(`[Process] SABR URL n-param solved`);
+                                    } else {
+                                        warn(`[Process] SABR URL n-param unchanged after transform!`);
+                                    }
                                 } catch (e) {
                                     warn(`[Process] Failed to solve SABR URL n-param: ${e.message}`);
                                 }
                             }
+                        } else {
+                            warn(`[Process] No player script from the watch HTML: n NOT solved`);
                         }
-                    } catch (e) {}
+                    } catch (e) {
+                        warn(`[Process] n-param solving failed: ${e?.message || e}`);
+                    }
                 }
             }
 
@@ -2455,6 +2489,7 @@ async function processVideo(details, videoId) {
                     // immediately instead of after probing the googlevideo URL.
                     skipProbe: true
                 };
+                logSabrUrlOut(sabrData, videoId);
                 await sendYouTubeNative(message);
                 log(`[Process] Sent ${variants.length} variant(s) to native: ${videoId} [${streamSource}]${sabrData ? ' (SABR)' : ''}`);
                 await emitYouTubeCaptions(details, playerResponse, videoTitle, videoUrl);
@@ -2481,10 +2516,14 @@ async function processVideo(details, videoId) {
                             } else {
                                 warn(`[Process] No n-param solver available - SABR will likely fail with 403`);
                             }
+                        } else {
+                            warn(`[Process] No player script from the watch HTML: SABR URL n NOT solved (expect 403)`);
                         }
                     } catch (e) {
                         warn(`[Process] Failed to solve SABR URL n-param: ${e.message}`);
                     }
+                } else {
+                    warn(`[Process] No watch HTML: SABR URL n NOT solved (expect 403)`);
                 }
 
                 // PO token is minted by Java's PoTokenGenerator inside
@@ -2505,6 +2544,7 @@ async function processVideo(details, videoId) {
                         sabr: sabrData,
                         skipProbe: true   // itag-based SABR metadata; no probe needed
                     };
+                    logSabrUrlOut(sabrData, videoId);
                     await sendYouTubeNative(message);
                     log(`[Process] Sent ${sabrVariants.length} SABR variant(s) to native: ${videoId} [${streamSource}] (SABR-only)`);
                     await emitYouTubeCaptions(details, playerResponse, videoTitle, videoUrl);

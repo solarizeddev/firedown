@@ -1763,6 +1763,25 @@ itag-pair variants + the shared SABR data; routed via `UrlType.SABR`, downloaded
 by `SabrStrategy`. `VariantProcessor` skips ffprobe for SABR variants (empty
 media URLs) and trusts the JS codec/resolution/duration.
 
+**An HTTP 403 on the first SABR POST is the URL, not the PO token (2026-12,
+a Samsung that refused every download while a Pixel worked).** A refused
+token has only ever come back as HTTP 200 with STREAM_PROTECTION_STATUS 2,
+then 3 (here and in vukko); the token rides in the body, never the URL. A
+403 on every retry of the same URL is an unsolved/wrong `n`, or a URL bound
+(`ip=`) to an address the request did not leave from (IPv4 in the URL, IPv6
+on the wire through OkHttp's system DNS). Length is not the test: 114
+characters is 85 bytes, the size YouTube's own accepted token had in the
+HAR. Diagnostics to read: `SabrDownloader` logs `HTTP 403 on the stream
+URL: bound to ip=… (IPv4), request went over IPv6 … — ADDRESS FAMILY
+MISMATCH, n=…, body=…` once per download (the connection's address comes
+from a network interceptor; pinned by case `10b` of the SABR harness);
+`background.js` logs `[Process] SABR URL out (<id>): n=… ip=…` before
+sending, and now WARNS on every path that used to skip the n solve silently
+(`HTML for n-param solving unusable`, `No watch HTML`, `No player script`,
+`[Transform] n NOT transformed`). Compare that `n` with the tab's own
+`videoplayback` request for the same `ei` in the `[req]` lines. Cause not
+yet confirmed on the device.
+
 **Attestation (STREAM_PROTECTION_STATUS 3) recovers by RE-MINTING, and a
 server-refused download ERRORS — it never finalizes.** The server can demand
 attestation MID-STREAM (seen in the wild ~60 s into a download whose

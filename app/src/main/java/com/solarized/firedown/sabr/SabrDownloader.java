@@ -15,6 +15,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
+import okhttp3.Connection;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -46,6 +47,16 @@ public class SabrDownloader {
     private static final MediaType PROTO_TYPE = MediaType.get("application/x-protobuf");
 
     private final OkHttpClient client;
+
+    /**
+     * The googlevideo address the last request's connection went to (set by
+     * the network interceptor), and whether this download has logged an HTTP
+     * refusal yet. Diagnostics only: a deterministic 403 on the stream URL is
+     * either an unsolved n or a URL bound (ip=) to an address the request did
+     * not leave from, typically IPv4 in the URL and IPv6 on the wire.
+     */
+    private volatile String lastRemoteAddress;
+    private boolean httpRefusalLogged;
 
     // Configuration (set before calling download())
     private String streamingUrl;
@@ -163,6 +174,13 @@ public class SabrDownloader {
         this.client = client.newBuilder()
                 .readTimeout(REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
+                .addNetworkInterceptor(chain -> {
+                    Connection connection = chain.connection();
+                    if (connection != null && connection.socket().getInetAddress() != null) {
+                        lastRemoteAddress = connection.socket().getInetAddress().getHostAddress();
+                    }
+                    return chain.proceed(chain.request());
+                })
                 .build();
     }
 
@@ -692,6 +710,7 @@ public class SabrDownloader {
 
         try (Response response = client.newCall(request).execute()) {
             if (!response.isSuccessful()) {
+                logHttpRefusal(response, url);
                 throw new IOException("SABR request failed: " + response.code() + " " + response.message());
             }
             return processUmpResponse(response.body().byteStream());
@@ -1009,6 +1028,47 @@ public class SabrDownloader {
 
     private void sleep(long ms) {
         try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+
+    /**
+     * Once per download: what an HTTP refusal of the stream URL can tell
+     * apart. The URL's ip= against the family the request left over (the
+     * connection's remote address family), the n it carried (compare with the
+     * capture's "[Process] SABR URL out" and "[Transform]" lines), and the
+     * body, which googlevideo usually leaves empty.
+     */
+    private void logHttpRefusal(Response response, String url) {
+        if (httpRefusalLogged) return;
+        httpRefusalLogged = true;
+        String body = "";
+        try {
+            if (response.body() != null) body = response.body().string();
+        } catch (Exception ignored) {
+        }
+        if (body.length() > 300) body = body.substring(0, 300) + "…";
+        String urlIp = queryParam(url, "ip");
+        String remote = lastRemoteAddress;
+        String urlFamily = urlIp == null ? "none" : urlIp.indexOf(':') >= 0 ? "IPv6" : "IPv4";
+        String wireFamily = remote == null ? "unknown" : remote.indexOf(':') >= 0 ? "IPv6" : "IPv4";
+        boolean mismatch = urlIp != null && remote != null && !urlFamily.equals(wireFamily);
+        Log.w(TAG, "HTTP " + response.code() + " on the stream URL: bound to ip=" + urlIp
+                + " (" + urlFamily + "), request went over " + wireFamily
+                + (remote != null ? " to " + remote : "")
+                + (mismatch ? " — ADDRESS FAMILY MISMATCH" : "")
+                + ", n=" + queryParam(url, "n") + ", c=" + queryParam(url, "c")
+                + ", body=" + (body.isEmpty() ? "(empty)" : "\"" + body + "\""));
+    }
+
+    /** One query parameter's raw (still percent-encoded) value, or null. */
+    private static String queryParam(String url, String name) {
+        int q = url.indexOf('?');
+        if (q < 0) return null;
+        for (String pair : url.substring(q + 1).split("&")) {
+            int eq = pair.indexOf('=');
+            String key = eq < 0 ? pair : pair.substring(0, eq);
+            if (key.equals(name)) return eq < 0 ? "" : pair.substring(eq + 1);
+        }
+        return null;
     }
 
     /** Generate a client playback nonce (cpn) — 16 random chars from [A-Za-z0-9_-] */

@@ -241,10 +241,17 @@ public class SabrHarness {
                     : new Response(403, "Forbidden", new byte[0], null);
             boolean threw = false;
             SabrDownloader.Result r = null;
+            Log.clear();
             try { r = d.download(); } catch (Exception e) { threw = true; }
             check("10 a mid-stream HTTP failure does not finalize as success",
                     threw || r == null || r.videoSegments < 12,
                     "threw=" + threw + " segs=" + (r == null ? "-" : r.videoSegments));
+            // The refusal is described once per download (address family,
+            // n, body), not once per retry.
+            check("10b the 403 is described once: ip family, n and body",
+                    Log.count("HTTP 403 on the stream URL") == 1
+                            && Log.saw("request went over unknown") && Log.saw("body=(empty)"),
+                    "lines=" + Log.count("HTTP 403 on the stream URL"));
         });
 
         // ── the inline fMP4 muxer: the ONLY copy of a SABR download ──────
