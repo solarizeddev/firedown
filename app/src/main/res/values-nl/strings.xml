@@ -190,8 +190,8 @@
     <string name="cancel">Annuleren</string>
     <string name="capture_empty_message">Er zijn geen media beschikbaar om te downloaden.</string>
     <string name="capture_empty_subtext">Sommige video\'s verschijnen pas nadat je op afspelen hebt getikt.</string>
-    <string name="capture_drm_title">Deze video gebruikt DRM</string>
-    <string name="capture_drm_body">DRM-video\'s kunnen niet worden gedownload</string>
+    <string name="capture_drm_title">Een video op deze pagina gebruikt DRM</string>
+    <string name="capture_drm_body">Deze kan niet worden gedownload</string>
     <string name="clipboard">Gekopieerd naar het klembord</string>
     <string name="clipboard_from">Van klembord</string>
     <string name="close_tab">Tabblad sluiten</string>

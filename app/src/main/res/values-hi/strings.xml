@@ -178,8 +178,8 @@
     <string name="cancel">रद्द करें</string>
     <string name="capture_empty_message">डाउनलोड करने के लिए कोई मीडिया उपलब्ध नहीं है.</string>
     <string name="capture_empty_subtext">कुछ वीडियो चलाने के बाद ही दिखाई देते हैं.</string>
-    <string name="capture_drm_title">यह वीडियो DRM का इस्तेमाल करता है</string>
-    <string name="capture_drm_body">DRM वीडियो डाउनलोड नहीं किए जा सकते</string>
+    <string name="capture_drm_title">इस पेज का एक वीडियो DRM का उपयोग करता है</string>
+    <string name="capture_drm_body">इसे डाउनलोड नहीं किया जा सकता</string>
     <string name="clipboard">क्लिपबोर्ड पर कॉपी किया गया</string>
 <string name="connection_secure">कनेक्शन सुरक्षित है</string>
     <string name="delete">मिटाएं</string>

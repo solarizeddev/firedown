@@ -198,8 +198,8 @@
     <string name="cancel">Отмена</string>
     <string name="capture_empty_message">Нет доступных для скачивания медиафайлов.</string>
     <string name="capture_empty_subtext">Некоторые видео появляются только после нажатия на воспроизведение.</string>
-    <string name="capture_drm_title">Это видео использует DRM</string>
-    <string name="capture_drm_body">Видео с DRM нельзя скачать</string>
+    <string name="capture_drm_title">Одно из видео на этой странице использует DRM</string>
+    <string name="capture_drm_body">Его нельзя скачать</string>
     <string name="clipboard">Скопировано в буфер обмена</string>
     <string name="clipboard_from">Из буфера обмена</string>
     <string name="close_tab">Закрыть вкладку</string>

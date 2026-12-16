@@ -196,8 +196,8 @@
     <string name="cancel">zrušení</string>
     <string name="capture_empty_message">Nejsou k dispozici žádná média ke stažení.</string>
     <string name="capture_empty_subtext">Některá videa se objeví až po spuštění přehrávání.</string>
-    <string name="capture_drm_title">Toto video používá DRM</string>
-    <string name="capture_drm_body">Videa s DRM nelze stáhnout</string>
+    <string name="capture_drm_title">Video na této stránce používá DRM</string>
+    <string name="capture_drm_body">Nelze ho stáhnout</string>
     <string name="clipboard">Zkopírováno do schránky</string>
     <string name="clipboard_from">Ze schránky</string>
     <string name="close_tab">Zavřít panel</string>

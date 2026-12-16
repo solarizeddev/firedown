@@ -188,8 +188,8 @@
     <string name="cancel">Отказ</string>
     <string name="capture_empty_message">Няма налични медии за изтегляне.</string>
     <string name="capture_empty_subtext">Някои видеа се появяват едва след като натиснете възпроизвеждане.</string>
-    <string name="capture_drm_title">Това видео използва DRM</string>
-    <string name="capture_drm_body">DRM видеоклиповете не могат да се изтеглят</string>
+    <string name="capture_drm_title">Видеоклип на тази страница използва DRM</string>
+    <string name="capture_drm_body">Не може да се изтегли</string>
     <string name="clipboard">Копирано в клипборда</string>
     <string name="close_tab">Затваряне на раздел</string>
 <string name="close_tabs_after_one_day">След един ден</string>

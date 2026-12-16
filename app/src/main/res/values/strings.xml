@@ -48,8 +48,8 @@
     <string name="cancel">Cancel</string>
     <string name="capture_empty_message">No media available for downloading.</string>
     <string name="capture_empty_subtext">Some videos appear only after you press play.</string>
-    <string name="capture_drm_title">This video uses DRM</string>
-    <string name="capture_drm_body">DRM videos can\'t be downloaded</string>
+    <string name="capture_drm_title">A video on this page uses DRM</string>
+    <string name="capture_drm_body">It can\'t be downloaded</string>
     <string name="capture_scanning">Checking for media…</string>
     <string name="capture_help_menu">Capture help</string>
     <!-- Copy/Share the captured resource's URL (issue #302) — the variant

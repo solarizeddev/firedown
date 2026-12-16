@@ -194,8 +194,8 @@
     <string name="cancel">Cancelar</string>
     <string name="capture_empty_message">No hay medios disponibles para descargar.</string>
     <string name="capture_empty_subtext">Algunos vídeos solo aparecen después de pulsar reproducir.</string>
-    <string name="capture_drm_title">Este vídeo usa DRM</string>
-    <string name="capture_drm_body">Los vídeos con DRM no se pueden descargar</string>
+    <string name="capture_drm_title">Un vídeo de esta página usa DRM</string>
+    <string name="capture_drm_body">No se puede descargar</string>
     <string name="cert_connection_exception">Excepción de seguridad</string>
     <string name="cert_connection_insecure">La conexión no es segura</string>
     <string name="cert_connection_secure">La conexión es segura</string>

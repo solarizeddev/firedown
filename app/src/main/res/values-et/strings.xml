@@ -186,8 +186,8 @@
     <string name="cancel">Tühista</string>
     <string name="capture_empty_message">Allalaadimiseks pole meediume saadaval.</string>
     <string name="capture_empty_subtext">Mõni video ilmub alles pärast esitamise alustamist.</string>
-    <string name="capture_drm_title">See video kasutab DRM-i</string>
-    <string name="capture_drm_body">DRM-videoid ei saa alla laadida</string>
+    <string name="capture_drm_title">Üks selle lehe videotest kasutab DRM-i</string>
+    <string name="capture_drm_body">Seda ei saa alla laadida</string>
     <string name="clipboard">Kopeeriti lõikelauale</string>
     <string name="close_tab">Sulge kaart</string>
 <string name="close_tabs_after_one_day">Ühe päeva pärast</string>

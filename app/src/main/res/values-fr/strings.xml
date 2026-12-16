@@ -194,8 +194,8 @@
     <string name="cancel">Annuler</string>
     <string name="capture_empty_message">Aucun média disponible en téléchargement.</string>
     <string name="capture_empty_subtext">Certaines vidéos n\'apparaissent qu\'après avoir lancé la lecture.</string>
-    <string name="capture_drm_title">Cette vidéo utilise un DRM</string>
-    <string name="capture_drm_body">Les vidéos avec DRM ne peuvent pas être téléchargées</string>
+    <string name="capture_drm_title">Une vidéo de cette page utilise des DRM</string>
+    <string name="capture_drm_body">Elle ne peut pas être téléchargée</string>
     <string name="cert_connection_exception">Exception de sécurité</string>
     <string name="cert_connection_insecure">La connexion n\'est pas sécurisée</string>
     <string name="cert_connection_secure">La connexion est sécurisée</string>

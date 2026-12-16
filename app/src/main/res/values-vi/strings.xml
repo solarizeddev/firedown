@@ -178,8 +178,8 @@
     <string name="cancel">Hủy</string>
     <string name="capture_empty_message">Không có sẵn phương tiện để tải xuống.</string>
     <string name="capture_empty_subtext">Một số video chỉ xuất hiện sau khi bạn nhấn phát.</string>
-    <string name="capture_drm_title">Video này dùng DRM</string>
-    <string name="capture_drm_body">Không thể tải xuống video có DRM</string>
+    <string name="capture_drm_title">Một video trên trang này dùng DRM</string>
+    <string name="capture_drm_body">Không thể tải xuống video đó</string>
     <string name="clipboard">Sao chép vào clipboard</string>
     <string name="clipboard_from">Từ bộ nhớ tạm</string>
     <string name="close_tab">Đóng thẻ</string>
