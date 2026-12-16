@@ -3,7 +3,7 @@
     <string name="app_lock">Unlock to use Firedown</string>
     <string name="app_name">Firedown</string>
     <string name="app_unlock">Unlock</string>
-    <string name="archive_banner_subtitle">Tap to view or reopen</string>
+    <string name="archive_banner_action">View archived tabs</string>
     <string name="browser_bookmark_added">Bookmark Saved!</string>
     <!-- Action-row bookmark star: short labels + toast copy. The star toggles
          in place; the toast's Edit/Undo mirror the mockup's confirmation. -->
@@ -221,12 +221,13 @@
     <string name="restore_downloads_none">No backup found in this folder</string>
     <string name="restore_downloads_wrong_device">This backup belongs to a different device</string>
     <!-- Bookmark sync (docs/BOOKMARKS_SYNC.md) -->
-    <string name="sync_banner_title">Sync your bookmarks across devices</string>
-    <string name="sync_banner_subtitle">End-to-end encrypted. Only your recovery code can read it. No account, no email.</string>
+    <string name="sync_banner_title">Sync your bookmarks</string>
+    <string name="sync_banner_subtitle">End-to-end encrypted. No account, no email.</string>
+    <string name="sync_banner_action">Turn on sync</string>
     <!-- Downloads list announce banner for the folder backup (same adapter/layout as
          the bookmarks one above, different copy). One-time, dismissible. -->
-    <string name="cloud_banner_title">Keep your downloads if you lose your phone</string>
-    <string name="cloud_banner_subtitle">Back them up encrypted to any folder: Google Drive, Dropbox, an SD card. Only your recovery code can read them.</string>
+    <string name="cloud_banner_title">Back up your downloads</string>
+    <string name="cloud_banner_subtitle">Encrypted, to any folder: Google Drive, Dropbox, an SD card.</string>
     <string name="settings_sync_title">Sync bookmarks</string>
     <!-- Backup settings entry — one recovery code covering bookmark sync and the
          encrypted download backup in a folder the user chooses. -->

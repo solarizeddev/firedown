@@ -305,8 +305,9 @@
     <string name="settings_sync_signed_out">Slökkt á bókamerkjasamstillingu</string>
     <string name="settings_sync_switch_summary">Slökkt. Bókamerkin þín haldast á þessu tæki</string>
     <string name="settings_sync_title">Samstilla bókamerki</string>
-    <string name="sync_banner_subtitle">Dulkóðað enda á milli. Aðeins endurheimtarkóðinn þinn getur lesið það. Enginn reikningur, enginn tölvupóstur.</string>
-    <string name="sync_banner_title">Samstilltu bókamerkin þín á milli tækja</string>
+    <string name="sync_banner_subtitle">Dulkóðað enda á milli. Enginn reikningur, enginn tölvupóstur.</string>
+    <string name="sync_banner_action">Kveikja á samstillingu</string>
+    <string name="sync_banner_title">Samstilltu bókamerkin þín</string>
 
 
 

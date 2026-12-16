@@ -162,7 +162,7 @@
     <string name="app_lock">解锁使用 Firedown</string>
     <string name="app_name">Firedown</string>
     <string name="app_unlock">解锁</string>
-    <string name="archive_banner_subtitle">点按以查看或重新打开</string>
+    <string name="archive_banner_action">查看已归档的标签页</string>
     <string name="audio_track_original_label">原声</string>
     <string name="audio_track_section_title">音轨</string>
     <string name="browser_bookmark_added">书签已保存！</string>
@@ -684,10 +684,11 @@
     <string name="most_visited_remove_title">从常访问中移除？</string>
     <string name="most_visited_remove">移除</string>
     <!-- Bookmark sync: announce banner + server-delete + backend validation -->
-    <string name="sync_banner_title">在多设备间同步书签</string>
-    <string name="sync_banner_subtitle">端到端加密。只有你的恢复码才能读取。无需账户，无需邮箱。</string>
-    <string name="cloud_banner_title">手机丢了，下载的文件也还在</string>
-    <string name="cloud_banner_subtitle">加密备份到任意文件夹：Google Drive、Dropbox 或 SD 卡。只有你的恢复码才能读取。</string>
+    <string name="sync_banner_title">同步你的书签</string>
+    <string name="sync_banner_subtitle">端到端加密。无需账户，无需邮箱。</string>
+    <string name="sync_banner_action">开启同步</string>
+    <string name="cloud_banner_title">备份你的下载</string>
+    <string name="cloud_banner_subtitle">加密保存到任意文件夹：Google Drive、Dropbox 或 SD 卡。</string>
     <string name="settings_sync_delete_title">从服务器删除书签</string>
     <string name="settings_sync_delete_message">这将从服务器永久删除你的加密书签，并关闭本设备上的同步。本设备上的书签会保留。其他设备将无法再从服务器恢复。</string>
     <string name="settings_sync_delete_action">删除</string>

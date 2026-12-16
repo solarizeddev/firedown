@@ -307,6 +307,7 @@
     <string name="settings_sync_signed_out">სანიშნეების სინქრონიზაცია გამოირთო</string>
     <string name="settings_sync_switch_summary">გამორთული. Თქვენი სანიშნეები ამ მოწყობილობაზე რჩება</string>
     <string name="settings_sync_title">სანიშნეების სინქრონიზაცია</string>
-    <string name="sync_banner_subtitle">ბოლომდე დაშიფრული. Მხოლოდ თქვენს აღდგენის კოდს შეუძლია მისი წაკითხვა. ანგარიშის გარეშე, ელფოსტის გარეშე.</string>
-    <string name="sync_banner_title">სინქრონიზაცია გაუკეთეთ თქვენს სანიშნეებს მოწყობილობებს შორის</string>
+    <string name="sync_banner_subtitle">ბოლომდე დაშიფრული. ანგარიშის გარეშე, ელფოსტის გარეშე.</string>
+    <string name="sync_banner_action">სინქრონიზაციის ჩართვა</string>
+    <string name="sync_banner_title">სანიშნეების სინქრონიზაცია</string>
 </resources>

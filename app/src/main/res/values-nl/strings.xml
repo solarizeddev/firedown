@@ -10,7 +10,7 @@
     <string name="popup_group_this_page">Deze pagina</string>
     <string name="settings_oled_theme">AMOLED-zwart</string>
     <string name="settings_oled_theme_summary">Zuiver zwarte oppervlakken. Bespaart batterij op OLED-schermen</string>
-    <string name="archive_banner_subtitle">Tik om te bekijken of opnieuw te openen</string>
+    <string name="archive_banner_action">Gearchiveerde tabbladen bekijken</string>
     <string name="action_mode_selected">%d geselecteerd</string>
     <string name="addon_blocked">Mozilla heeft %1$s geblokkeerd</string>
     <string name="addon_built_in">%1$s is ingebouwd in Firedown</string>
@@ -595,10 +595,11 @@
     <string name="most_visited_remove_title">Verwijderen uit Meest bezocht?</string>
     <string name="most_visited_remove">Verwijderen</string>
     <!-- Bookmark sync: announce banner + server-delete + backend validation -->
-    <string name="sync_banner_title">Synchroniseer je bladwijzers tussen apparaten</string>
-    <string name="sync_banner_subtitle">End-to-end versleuteld. Alleen jouw herstelcode kan ze lezen. Geen account, geen e-mail.</string>
-    <string name="cloud_banner_title">Behoud je downloads als je je telefoon kwijtraakt</string>
-    <string name="cloud_banner_subtitle">Maak er een versleutelde back-up van in elke map: Google Drive, Dropbox, een SD-kaart. Alleen je herstelcode kan ze lezen.</string>
+    <string name="sync_banner_title">Synchroniseer je bladwijzers</string>
+    <string name="sync_banner_subtitle">End-to-end versleuteld. Geen account, geen e-mail.</string>
+    <string name="sync_banner_action">Synchronisatie inschakelen</string>
+    <string name="cloud_banner_title">Back-up van je downloads</string>
+    <string name="cloud_banner_subtitle">Versleuteld, naar elke map: Google Drive, Dropbox, een SD-kaart.</string>
     <string name="settings_sync_delete_title">Bladwijzers van server verwijderen</string>
     <string name="settings_sync_delete_message">Hiermee worden je versleutelde bladwijzers permanent van de server verwijderd en wordt synchronisatie op dit apparaat uitgeschakeld. De bladwijzers op dit apparaat blijven behouden. Andere apparaten kunnen niet meer vanaf de server herstellen.</string>
     <string name="settings_sync_delete_action">Verwijderen</string>

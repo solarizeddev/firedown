@@ -151,7 +151,7 @@
     <string name="app_lock">Buka kunci untuk menggunakan Firedown</string>
     <string name="app_name">Firedown</string>
     <string name="app_unlock">Membuka kunci</string>
-    <string name="archive_banner_subtitle">Ketuk untuk melihat atau membuka lagi</string>
+    <string name="archive_banner_action">Lihat tab yang diarsipkan</string>
     <string name="audio_track_original_label">Asli</string>
     <string name="audio_track_section_title">Trek audio</string>
     <string name="backup_state_full">Penyimpanan penuh</string>
@@ -543,8 +543,8 @@
     <string name="cloud_backup_transfer_failed">Pencadangan gagal</string>
     <string name="cloud_backup_transfer_uploading">Mencadangkan…</string>
     <string name="cloud_backup_view">Lihat</string>
-    <string name="cloud_banner_subtitle">Cadangkan secara terenkripsi ke folder mana pun: Google Drive, Dropbox, kartu SD. Hanya kode pemulihan Anda yang dapat membacanya.</string>
-    <string name="cloud_banner_title">Unduhan Anda tetap ada meski ponsel hilang</string>
+    <string name="cloud_banner_subtitle">Terenkripsi, ke folder mana pun: Google Drive, Dropbox, kartu SD.</string>
+    <string name="cloud_banner_title">Cadangkan unduhan Anda</string>
     <string name="cloud_restore_all">Pulihkan semua ke ponsel ini</string>
     <string name="cloud_restore_all_message">%1$s akan diunduh ke Unduhan. %2$s tersedia di perangkat ini.</string>
     <string name="cloud_restore_all_message_no_free">%1$s akan diunduh ke Unduhan.</string>
@@ -1112,8 +1112,9 @@
     <string name="stream_type_audio">audio</string>
     <string name="stream_type_muxed">video+audio</string>
     <string name="stream_type_video">video</string>
-    <string name="sync_banner_subtitle">Terenkripsi ujung ke ujung. Hanya kode pemulihan Anda yang dapat membacanya. Tanpa akun, tanpa email.</string>
-    <string name="sync_banner_title">Sinkronkan markah Anda di seluruh perangkat</string>
+    <string name="sync_banner_subtitle">Terenkripsi ujung ke ujung. Tanpa akun, tanpa email.</string>
+    <string name="sync_banner_action">Aktifkan sinkronisasi</string>
+    <string name="sync_banner_title">Sinkronkan markah Anda</string>
     <string name="tab_crashed_again">Halaman ini terus mogok</string>
     <string name="tab_crashed_reload">Muat ulang</string>
     <string name="tabs_close_all_action">Tutup semua</string>

@@ -296,6 +296,7 @@
     <string name="settings_sync_signed_out">Xatcho\'p sinxronlashi o\'chirildi</string>
     <string name="settings_sync_switch_summary">O\'chiq. Xatcho\'plaringiz bu qurilmada qoladi</string>
     <string name="settings_sync_title">Xatcho\'plarni sinxronlash</string>
-    <string name="sync_banner_subtitle">Uchidan-uchigacha shifrlangan. Faqat tiklash kodingiz uni o\'qiy oladi. Hisob yo\'q, e-pochta yo\'q.</string>
-    <string name="sync_banner_title">Xatcho\'plaringizni qurilmalar o\'rtasida sinxronlang</string>
+    <string name="sync_banner_subtitle">Uchidan-uchigacha shifrlangan. Hisob yo\'q, e-pochta yo\'q.</string>
+    <string name="sync_banner_action">Sinxronlashni yoqish</string>
+    <string name="sync_banner_title">Xatcho\'plaringizni sinxronlang</string>
 </resources>

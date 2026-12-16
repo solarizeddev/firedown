@@ -308,8 +308,9 @@
     <string name="settings_sync_signed_out">Laster-marken sinkronizazioa desaktibatu da</string>
     <string name="settings_sync_switch_summary">Desaktibatuta. Zure laster-markak gailu honetan geratzen dira</string>
     <string name="settings_sync_title">Sinkronizatu laster-markak</string>
-    <string name="sync_banner_subtitle">Muturretik muturrera zifratuta. Zure berreskuratze-kodeak baino ezin du irakurri. Konturik ez, mezu elektronikorik ez.</string>
-    <string name="sync_banner_title">Sinkronizatu zure laster-markak gailuen artean</string>
+    <string name="sync_banner_subtitle">Muturretik muturrera zifratuta. Konturik ez, mezu elektronikorik ez.</string>
+    <string name="sync_banner_action">Aktibatu sinkronizazioa</string>
+    <string name="sync_banner_title">Sinkronizatu laster-markak</string>
 
 
 

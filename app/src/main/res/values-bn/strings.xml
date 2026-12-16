@@ -280,6 +280,7 @@
     <string name="settings_sync_signed_out">বুকমার্ক সিঙ্ক বন্ধ করা হয়েছে</string>
     <string name="settings_sync_switch_summary">বন্ধ। আপনার বুকমার্ক এই ডিভাইসেই থাকে</string>
     <string name="settings_sync_title">বুকমার্ক সিঙ্ক করুন</string>
-    <string name="sync_banner_subtitle">এন্ড-টু-এন্ড এনক্রিপ্ট করা। কেবল আপনার পুনরুদ্ধার কোড এটি পড়তে পারে। কোনো অ্যাকাউন্ট নেই, কোনো ইমেল নেই।</string>
-    <string name="sync_banner_title">আপনার বুকমার্ক ডিভাইসগুলির মধ্যে সিঙ্ক করুন</string>
+    <string name="sync_banner_subtitle">এন্ড-টু-এন্ড এনক্রিপ্ট করা। কোনো অ্যাকাউন্ট নেই, কোনো ইমেল নেই।</string>
+    <string name="sync_banner_action">সিঙ্ক চালু করুন</string>
+    <string name="sync_banner_title">আপনার বুকমার্ক সিঙ্ক করুন</string>
 </resources>

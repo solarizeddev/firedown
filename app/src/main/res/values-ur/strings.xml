@@ -281,6 +281,7 @@
     <string name="settings_sync_signed_out">بک مارک مطابقت پذیری بند کر دی گئی</string>
     <string name="settings_sync_switch_summary">بند۔ آپ کے بک مارکس اس آلے پر رہتے ہیں</string>
     <string name="settings_sync_title">بک مارکس مطابقت پذیر کریں</string>
-    <string name="sync_banner_subtitle">سرے تا سرے خفیہ۔ صرف آپ کا ریکوری کوڈ ہی اسے پڑھ سکتا ہے۔ کوئی اکاؤنٹ نہیں، کوئی ای میل نہیں۔</string>
-    <string name="sync_banner_title">اپنے بک مارکس آلات میں مطابقت پذیر کریں</string>
+    <string name="sync_banner_subtitle">سرے تا سرے خفیہ۔ کوئی اکاؤنٹ نہیں، کوئی ای میل نہیں۔</string>
+    <string name="sync_banner_action">مطابقت پذیری آن کریں</string>
+    <string name="sync_banner_title">اپنے بک مارکس مطابقت پذیر کریں</string>
 </resources>

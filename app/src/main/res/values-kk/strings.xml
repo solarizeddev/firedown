@@ -307,6 +307,7 @@
     <string name="settings_sync_signed_out">Бетбелгі синхрондауы өшірілді</string>
     <string name="settings_sync_switch_summary">Өшірулі. Бетбелгілеріңіз осы құрылғыда қалады</string>
     <string name="settings_sync_title">Бетбелгілерді синхрондау</string>
-    <string name="sync_banner_subtitle">Ұштан-ұшқа шифрланған. Оны тек қалпына келтіру кодыңыз оқи алады. Тіркелгі жоқ, электрондық пошта жоқ.</string>
-    <string name="sync_banner_title">Бетбелгілеріңізді құрылғылар арасында синхрондаңыз</string>
+    <string name="sync_banner_subtitle">Ұштан-ұшқа шифрланған. Тіркелгі жоқ, электрондық пошта жоқ.</string>
+    <string name="sync_banner_action">Синхрондауды қосу</string>
+    <string name="sync_banner_title">Бетбелгілеріңізді синхрондаңыз</string>
 </resources>

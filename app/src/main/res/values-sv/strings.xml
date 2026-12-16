@@ -350,6 +350,7 @@
     <string name="settings_sync_signed_out">Bokmärkessynkronisering avstängd</string>
     <string name="settings_sync_switch_summary">Av. Dina bokmärken stannar på den här enheten</string>
     <string name="settings_sync_title">Synkronisera bokmärken</string>
-    <string name="sync_banner_subtitle">Totalsträckskrypterad. Bara din återställningskod kan läsa det. Inget konto, ingen e-post.</string>
-    <string name="sync_banner_title">Synkronisera dina bokmärken mellan enheter</string>
+    <string name="sync_banner_subtitle">Totalsträckskrypterad. Inget konto, ingen e-post.</string>
+    <string name="sync_banner_action">Slå på synkronisering</string>
+    <string name="sync_banner_title">Synkronisera dina bokmärken</string>
 </resources>

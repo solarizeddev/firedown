@@ -350,6 +350,7 @@
     <string name="settings_sync_signed_out">סנכרון הסימניות כובה</string>
     <string name="settings_sync_switch_summary">כבוי. הסימניות שלך נשארות במכשיר זה</string>
     <string name="settings_sync_title">סנכרון סימניות</string>
-    <string name="sync_banner_subtitle">מוצפן מקצה לקצה. רק קוד השחזור שלך יכול לקרוא אותו. ללא חשבון, ללא אימייל.</string>
-    <string name="sync_banner_title">סנכרן את הסימניות שלך בין המכשירים</string>
+    <string name="sync_banner_subtitle">מוצפן מקצה לקצה. ללא חשבון, ללא אימייל.</string>
+    <string name="sync_banner_action">הפעלת סנכרון</string>
+    <string name="sync_banner_title">סנכרן את הסימניות שלך</string>
 </resources>

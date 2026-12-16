@@ -310,6 +310,7 @@
     <string name="settings_sync_signed_out">ปิดการซิงค์บุ๊กมาร์กแล้ว</string>
     <string name="settings_sync_switch_summary">ปิด บุ๊กมาร์กของคุณยังคงอยู่บนอุปกรณ์นี้</string>
     <string name="settings_sync_title">ซิงค์บุ๊กมาร์ก</string>
-    <string name="sync_banner_subtitle">เข้ารหัสครบวงจร มีเพียงรหัสกู้คืนของคุณเท่านั้นที่อ่านได้ ไม่ต้องมีบัญชี ไม่ต้องมีอีเมล</string>
-    <string name="sync_banner_title">ซิงค์บุ๊กมาร์กข้ามอุปกรณ์ของคุณ</string>
+    <string name="sync_banner_subtitle">เข้ารหัสครบวงจร ไม่ต้องมีบัญชี ไม่ต้องมีอีเมล</string>
+    <string name="sync_banner_action">เปิดการซิงค์</string>
+    <string name="sync_banner_title">ซิงค์บุ๊กมาร์กของคุณ</string>
 </resources>

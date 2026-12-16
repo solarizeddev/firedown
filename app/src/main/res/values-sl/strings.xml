@@ -308,6 +308,7 @@
     <string name="settings_sync_signed_out">Sinhronizacija zaznamkov izklopljena</string>
     <string name="settings_sync_switch_summary">Izklopljeno. Vaši zaznamki ostanejo na tej napravi</string>
     <string name="settings_sync_title">Sinhroniziraj zaznamke</string>
-    <string name="sync_banner_subtitle">Šifrirano od konca do konca. Prebere ga lahko le vaša obnovitvena koda. Brez računa, brez e-pošte.</string>
-    <string name="sync_banner_title">Sinhronizirajte svoje zaznamke med napravami</string>
+    <string name="sync_banner_subtitle">Šifrirano od konca do konca. Brez računa, brez e-pošte.</string>
+    <string name="sync_banner_action">Vklopite sinhronizacijo</string>
+    <string name="sync_banner_title">Sinhronizirajte svoje zaznamke</string>
 </resources>

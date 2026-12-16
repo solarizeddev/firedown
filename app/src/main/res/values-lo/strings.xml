@@ -301,8 +301,9 @@
     <string name="settings_sync_signed_out">ປິດການຊິງຄ໌ບຸກມາກແລ້ວ</string>
     <string name="settings_sync_switch_summary">ປິດ ບຸກມາກຂອງທ່ານຍັງຄົງຢູ່ໃນອຸປະກອນນີ້</string>
     <string name="settings_sync_title">ຊິງຄ໌ບຸກມາກ</string>
-    <string name="sync_banner_subtitle">ເຂົ້າລະຫັດຕົ້ນທາງເຖິງປາຍທາງ ມີພຽງລະຫັດກູ້ຄືນຂອງທ່ານເທົ່ານັ້ນທີ່ອ່ານໄດ້ ບໍ່ຕ້ອງມີບັນຊີ ບໍ່ຕ້ອງມີອີເມວ</string>
-    <string name="sync_banner_title">ຊິງຄ໌ບຸກມາກຂ້າມອຸປະກອນຂອງທ່ານ</string>
+    <string name="sync_banner_subtitle">ເຂົ້າລະຫັດຕົ້ນທາງເຖິງປາຍທາງ ບໍ່ຕ້ອງມີບັນຊີ ບໍ່ຕ້ອງມີອີເມວ</string>
+    <string name="sync_banner_action">ເປີດການຊິງຄ໌</string>
+    <string name="sync_banner_title">ຊິງຄ໌ບຸກມາກຂອງທ່ານ</string>
 
 
 

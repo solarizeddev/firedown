@@ -83,6 +83,7 @@
     <string name="settings_sync_signed_out">بُک مارک سِنک بند کیتا</string>
     <string name="settings_sync_switch_summary">بند۔ تہاڈے بُک مارک ایس ڈیوائس تے ای رہندے نیں</string>
     <string name="settings_sync_title">بُک مارک سِنک کرو</string>
-    <string name="sync_banner_subtitle">اینڈ ٹو اینڈ اینکرپٹ کیتا۔ صرف تہاڈا ریکوری کوڈ ایہنوں پڑھ سکدا اے۔ کوئی کھاتہ نئیں، کوئی ای میل نئیں۔</string>
-    <string name="sync_banner_title">اپنے بُک مارک ڈیوائساں وچکار سِنک کرو</string>
+    <string name="sync_banner_subtitle">اینڈ ٹو اینڈ اینکرپٹ کیتا۔ کوئی کھاتہ نئیں، کوئی ای میل نئیں۔</string>
+    <string name="sync_banner_action">سِنک چالو کرو</string>
+    <string name="sync_banner_title">اپنے بُک مارک سِنک کرو</string>
 </resources>

@@ -307,6 +307,7 @@
     <string name="settings_sync_signed_out">ਬੁੱਕਮਾਰਕ ਸਿੰਕ ਬੰਦ ਕੀਤਾ</string>
     <string name="settings_sync_switch_summary">ਬੰਦ। ਤੁਹਾਡੇ ਬੁੱਕਮਾਰਕ ਇਸ ਡਿਵਾਈਸ \'ਤੇ ਹੀ ਰਹਿੰਦੇ ਹਨ</string>
     <string name="settings_sync_title">ਬੁੱਕਮਾਰਕ ਸਿੰਕ ਕਰੋ</string>
-    <string name="sync_banner_subtitle">ਐਂਡ-ਟੂ-ਐਂਡ ਐਨਕ੍ਰਿਪਟ ਕੀਤਾ। ਸਿਰਫ਼ ਤੁਹਾਡਾ ਰਿਕਵਰੀ ਕੋਡ ਇਸਨੂੰ ਪੜ੍ਹ ਸਕਦਾ ਹੈ। ਕੋਈ ਖਾਤਾ ਨਹੀਂ, ਕੋਈ ਈਮੇਲ ਨਹੀਂ।</string>
-    <string name="sync_banner_title">ਆਪਣੇ ਬੁੱਕਮਾਰਕ ਡਿਵਾਈਸਾਂ ਵਿਚਕਾਰ ਸਿੰਕ ਕਰੋ</string>
+    <string name="sync_banner_subtitle">ਐਂਡ-ਟੂ-ਐਂਡ ਐਨਕ੍ਰਿਪਟ ਕੀਤਾ। ਕੋਈ ਖਾਤਾ ਨਹੀਂ, ਕੋਈ ਈਮੇਲ ਨਹੀਂ।</string>
+    <string name="sync_banner_action">ਸਿੰਕ ਚਾਲੂ ਕਰੋ</string>
+    <string name="sync_banner_title">ਆਪਣੇ ਬੁੱਕਮਾਰਕ ਸਿੰਕ ਕਰੋ</string>
 </resources>

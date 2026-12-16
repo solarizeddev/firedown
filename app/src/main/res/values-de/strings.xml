@@ -166,7 +166,7 @@
     <string name="app_lock">Freischalten, um Firedown zu verwenden</string>
     <string name="app_name">Firedown</string>
     <string name="app_unlock">Freischalten</string>
-    <string name="archive_banner_subtitle">Tippen, um anzuzeigen oder erneut zu öffnen</string>
+    <string name="archive_banner_action">Archivierte Tabs anzeigen</string>
     <string name="audio_track_original_label">Original</string>
     <string name="audio_track_section_title">Tonspur</string>
     <string name="browser_bookmark_added">Lesezeichen gespeichert!</string>
@@ -690,10 +690,11 @@
     <string name="most_visited_remove_title">Aus „Meistbesucht“ entfernen?</string>
     <string name="most_visited_remove">Entfernen</string>
     <!-- Bookmark sync: announce banner + server-delete + backend validation -->
-    <string name="sync_banner_title">Lesezeichen geräteübergreifend synchronisieren</string>
-    <string name="sync_banner_subtitle">Ende-zu-Ende-verschlüsselt. Nur dein Wiederherstellungscode kann sie lesen. Kein Konto, keine E-Mail.</string>
-    <string name="cloud_banner_title">Behalte deine Downloads, wenn du dein Handy verlierst</string>
-    <string name="cloud_banner_subtitle">Sichere sie verschlüsselt in einen beliebigen Ordner: Google Drive, Dropbox, SD-Karte. Nur dein Wiederherstellungscode kann sie lesen.</string>
+    <string name="sync_banner_title">Lesezeichen synchronisieren</string>
+    <string name="sync_banner_subtitle">Ende-zu-Ende-verschlüsselt. Kein Konto, keine E-Mail.</string>
+    <string name="sync_banner_action">Synchronisierung einschalten</string>
+    <string name="cloud_banner_title">Sichere deine Downloads</string>
+    <string name="cloud_banner_subtitle">Verschlüsselt in jeden Ordner: Google Drive, Dropbox, SD-Karte.</string>
     <string name="settings_sync_delete_title">Lesezeichen vom Server löschen</string>
     <string name="settings_sync_delete_message">Dadurch werden deine verschlüsselten Lesezeichen dauerhaft vom Server gelöscht und die Synchronisierung auf diesem Gerät deaktiviert. Die Lesezeichen auf diesem Gerät bleiben erhalten. Andere Geräte können dann nicht mehr vom Server wiederherstellen.</string>
     <string name="settings_sync_delete_action">Löschen</string>

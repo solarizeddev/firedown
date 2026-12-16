@@ -164,7 +164,7 @@
     <string name="app_lock">फायरडाउन का उपयोग करने के लिए अनलॉक करें</string>
     <string name="app_name">Firedown</string>
     <string name="app_unlock">अनलॉक करें</string>
-    <string name="archive_banner_subtitle">देखने या फिर से खोलने के लिए टैप करें</string>
+    <string name="archive_banner_action">संग्रहित टैब देखें</string>
     <string name="audio_track_original_label">मूल</string>
     <string name="audio_track_section_title">ऑडियो ट्रैक</string>
     <string name="browser_bookmark_added">बुकमार्क सहेजा गया!</string>
@@ -519,10 +519,11 @@
     <string name="most_visited_remove_title">सबसे ज़्यादा देखे गए से हटाएँ?</string>
     <string name="most_visited_remove">हटाएँ</string>
     <!-- Bookmark sync: announce banner + server-delete + backend validation -->
-    <string name="sync_banner_title">अपने बुकमार्क डिवाइसों के बीच सिंक करें</string>
-    <string name="sync_banner_subtitle">एंड-टू-एंड एन्क्रिप्टेड। इन्हें केवल आपका रिकवरी कोड ही पढ़ सकता है। कोई खाता नहीं, कोई ईमेल नहीं।</string>
-    <string name="cloud_banner_title">फ़ोन खो जाने पर भी अपने डाउनलोड सुरक्षित रखें</string>
-    <string name="cloud_banner_subtitle">उन्हें किसी भी फ़ोल्डर में एन्क्रिप्ट करके बैकअप लें: Google Drive, Dropbox, SD कार्ड। केवल आपका रिकवरी कोड ही उन्हें पढ़ सकता है।</string>
+    <string name="sync_banner_title">अपने बुकमार्क सिंक करें</string>
+    <string name="sync_banner_subtitle">एंड-टू-एंड एन्क्रिप्टेड। कोई खाता नहीं, कोई ईमेल नहीं।</string>
+    <string name="sync_banner_action">सिंक चालू करें</string>
+    <string name="cloud_banner_title">अपने डाउनलोड का बैकअप लें</string>
+    <string name="cloud_banner_subtitle">एन्क्रिप्ट करके, किसी भी फ़ोल्डर में: Google Drive, Dropbox, SD कार्ड।</string>
     <string name="settings_sync_delete_title">सर्वर से बुकमार्क हटाएँ</string>
     <string name="settings_sync_delete_message">यह आपके एन्क्रिप्टेड बुकमार्क सर्वर से स्थायी रूप से मिटा देता है और इस डिवाइस पर सिंक बंद कर देता है। इस डिवाइस के बुकमार्क बने रहते हैं। अन्य डिवाइस अब सर्वर से पुनर्स्थापित नहीं कर पाएँगे।</string>
     <string name="settings_sync_delete_action">हटाएँ</string>

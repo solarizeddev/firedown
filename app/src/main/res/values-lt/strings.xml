@@ -282,6 +282,7 @@
     <string name="settings_sync_signed_out">Žymių sinchronizavimas išjungtas</string>
     <string name="settings_sync_switch_summary">Išjungta. Jūsų žymės lieka šiame įrenginyje</string>
     <string name="settings_sync_title">Sinchronizuoti žymes</string>
-    <string name="sync_banner_subtitle">Visapusiškai užšifruota. Perskaityti gali tik jūsų atkūrimo kodas. Jokios paskyros, jokio el. pašto.</string>
-    <string name="sync_banner_title">Sinchronizuokite savo žymes tarp įrenginių</string>
+    <string name="sync_banner_subtitle">Visapusiškai užšifruota. Jokios paskyros, jokio el. pašto.</string>
+    <string name="sync_banner_action">Įjungti sinchronizavimą</string>
+    <string name="sync_banner_title">Sinchronizuokite savo žymes</string>
 </resources>

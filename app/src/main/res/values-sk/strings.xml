@@ -309,6 +309,7 @@
     <string name="settings_sync_signed_out">Synchronizácia záložiek vypnutá</string>
     <string name="settings_sync_switch_summary">Vypnuté. Vaše záložky zostávajú na tomto zariadení</string>
     <string name="settings_sync_title">Synchronizovať záložky</string>
-    <string name="sync_banner_subtitle">Šifrované od začiatku do konca. Prečítať ich môže iba váš kód na obnovenie. Žiadny účet, žiadny e-mail.</string>
-    <string name="sync_banner_title">Synchronizujte svoje záložky naprieč zariadeniami</string>
+    <string name="sync_banner_subtitle">Šifrované od začiatku do konca. Žiadny účet, žiadny e-mail.</string>
+    <string name="sync_banner_action">Zapnúť synchronizáciu</string>
+    <string name="sync_banner_title">Synchronizujte svoje záložky</string>
 </resources>

@@ -1,7 +1,7 @@
 <resources>
     <string name="settings_oled_theme">AMOLED 純黑</string>
     <string name="settings_oled_theme_summary">純黑背景。在 OLED 螢幕上省電</string>
-    <string name="archive_banner_subtitle">輕觸以檢視或重新開啟</string>
+    <string name="archive_banner_action">檢視已封存的分頁</string>
     <string name="action_mode_selected">已選擇 %d</string>
     <string name="app_lock">解鎖以使用 Firedown</string>
     <string name="app_name">Firedown</string>
@@ -321,6 +321,7 @@
     <string name="settings_sync_signed_out">已關閉書籤同步</string>
     <string name="settings_sync_switch_summary">關閉。您的書籤只保留在此裝置</string>
     <string name="settings_sync_title">同步書籤</string>
-    <string name="sync_banner_subtitle">端對端加密。只有您的復原碼能讀取。無需帳戶，無需電郵。</string>
-    <string name="sync_banner_title">跨裝置同步您的書籤</string>
+    <string name="sync_banner_subtitle">端對端加密。無需帳戶，無需電郵。</string>
+    <string name="sync_banner_action">開啟同步</string>
+    <string name="sync_banner_title">同步您的書籤</string>
 </resources>

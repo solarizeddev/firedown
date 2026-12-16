@@ -1,7 +1,7 @@
 <resources>
     <string name="settings_oled_theme">Nero AMOLED</string>
     <string name="settings_oled_theme_summary">Superfici nere pure. Risparmia batteria sugli schermi OLED</string>
-    <string name="archive_banner_subtitle">Tocca per visualizzare o riaprire</string>
+    <string name="archive_banner_action">Visualizza le schede archiviate</string>
     <string name="action_mode_selected">%d selezionato</string>
     <string name="app_lock">Sblocca per usare Firedown</string>
     <string name="app_name">Firedown</string>
@@ -370,6 +370,7 @@
     <string name="settings_sync_signed_out">Sincronizzazione dei segnalibri disattivata</string>
     <string name="settings_sync_switch_summary">Disattivata. I tuoi segnalibri restano su questo dispositivo</string>
     <string name="settings_sync_title">Sincronizza segnalibri</string>
-    <string name="sync_banner_subtitle">Crittografata end-to-end. Solo il tuo codice di recupero può leggerli. Senza account, senza e-mail.</string>
-    <string name="sync_banner_title">Sincronizza i tuoi segnalibri tra i dispositivi</string>
+    <string name="sync_banner_subtitle">Crittografata end-to-end. Senza account, senza e-mail.</string>
+    <string name="sync_banner_action">Attiva la sincronizzazione</string>
+    <string name="sync_banner_title">Sincronizza i tuoi segnalibri</string>
 </resources>

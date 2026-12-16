@@ -170,7 +170,7 @@
     <string name="app_lock">Desbloquear para usar Firedown</string>
     <string name="app_name">Firedown</string>
     <string name="app_unlock">Desbloquear</string>
-    <string name="archive_banner_subtitle">Toca para ver o reabrir</string>
+    <string name="archive_banner_action">Ver pestañas archivadas</string>
     <string name="audio_track_original_label">Original</string>
     <string name="audio_track_section_title">Pista de audio</string>
     <string name="browser_bookmark_added">¡Marcador guardado!</string>
@@ -695,10 +695,11 @@
     <string name="most_visited_remove_title">¿Quitar de Más visitados?</string>
     <string name="most_visited_remove">Quitar</string>
     <!-- Bookmark sync: announce banner + server-delete + backend validation -->
-    <string name="sync_banner_title">Sincroniza tus marcadores entre dispositivos</string>
-    <string name="sync_banner_subtitle">Cifrado de extremo a extremo: solo tu código de recuperación puede leerlos. Sin cuenta, sin correo.</string>
-    <string name="cloud_banner_title">Conserva tus descargas si pierdes el teléfono</string>
-    <string name="cloud_banner_subtitle">Haz una copia cifrada en cualquier carpeta: Google Drive, Dropbox, una tarjeta SD. Solo tu código de recuperación puede leerlas.</string>
+    <string name="sync_banner_title">Sincroniza tus marcadores</string>
+    <string name="sync_banner_subtitle">Cifrado de extremo a extremo. Sin cuenta, sin correo.</string>
+    <string name="sync_banner_action">Activar sincronización</string>
+    <string name="cloud_banner_title">Respalda tus descargas</string>
+    <string name="cloud_banner_subtitle">Cifradas en cualquier carpeta: Google Drive, Dropbox, tarjeta SD.</string>
     <string name="settings_sync_delete_title">Eliminar marcadores del servidor</string>
     <string name="settings_sync_delete_message">Esto borra permanentemente tus marcadores cifrados del servidor y desactiva la sincronización en este dispositivo. Los marcadores de este dispositivo se conservan. Esta acción no se puede deshacer: los demás dispositivos ya no podrán restaurar desde el servidor.</string>
     <string name="settings_sync_delete_action">Eliminar</string>

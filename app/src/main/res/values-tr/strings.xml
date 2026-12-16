@@ -10,7 +10,7 @@
     <string name="popup_group_this_page">Bu sayfa</string>
     <string name="settings_oled_theme">AMOLED siyah</string>
     <string name="settings_oled_theme_summary">Saf siyah yüzeyler. OLED ekranlarda pil tasarrufu sağlar</string>
-    <string name="archive_banner_subtitle">Görüntülemek veya yeniden açmak için dokunun</string>
+    <string name="archive_banner_action">Arşivlenen sekmeleri görüntüle</string>
     <string name="action_mode_selected">%d seçildi</string>
     <string name="addon_blocked">Mozilla, %1$s eklentisini engelledi</string>
     <string name="addon_built_in">%1$s, Firedown\'da yerleşik olarak bulunur</string>
@@ -595,10 +595,11 @@
     <string name="most_visited_remove_title">En çok ziyaret edilenlerden kaldırılsın mı?</string>
     <string name="most_visited_remove">Kaldır</string>
     <!-- Bookmark sync: announce banner + server-delete + backend validation -->
-    <string name="sync_banner_title">Yer imlerinizi cihazlar arasında eşitleyin</string>
-    <string name="sync_banner_subtitle">Uçtan uca şifreli. Bunları yalnızca kurtarma kodunuz okuyabilir. Hesap yok, e-posta yok.</string>
-    <string name="cloud_banner_title">Telefonunuzu kaybetseniz bile indirmelerinizi koruyun</string>
-    <string name="cloud_banner_subtitle">Herhangi bir klasöre şifreli olarak yedekleyin: Google Drive, Dropbox, SD kart. Onları yalnızca kurtarma kodunuz okuyabilir.</string>
+    <string name="sync_banner_title">Yer imlerinizi eşitleyin</string>
+    <string name="sync_banner_subtitle">Uçtan uca şifreli. Hesap yok, e-posta yok.</string>
+    <string name="sync_banner_action">Eşitlemeyi aç</string>
+    <string name="cloud_banner_title">İndirmelerinizi yedekleyin</string>
+    <string name="cloud_banner_subtitle">Şifreli, herhangi bir klasöre: Google Drive, Dropbox, SD kart.</string>
     <string name="settings_sync_delete_title">Yer imlerini sunucudan sil</string>
     <string name="settings_sync_delete_message">Bu işlem, şifrelenmiş yer imlerinizi sunucudan kalıcı olarak siler ve bu cihazda eşitlemeyi kapatır. Bu cihazdaki yer imleri korunur. Diğer cihazlar artık sunucudan geri yükleme yapamaz.</string>
     <string name="settings_sync_delete_action">Sil</string>

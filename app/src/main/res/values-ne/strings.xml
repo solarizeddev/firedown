@@ -259,6 +259,7 @@
     <string name="settings_sync_signed_out">बुकमार्क सिङ्क बन्द गरियो</string>
     <string name="settings_sync_switch_summary">बन्द। तपाईंका बुकमार्क यसै यन्त्रमा रहन्छन्</string>
     <string name="settings_sync_title">बुकमार्क सिङ्क गर्नुहोस्</string>
-    <string name="sync_banner_subtitle">एन्ड-टु-एन्ड इन्क्रिप्ट गरिएको। तपाईंको रिकभरी कोडले मात्र यसलाई पढ्न सक्छ। कुनै खाता छैन, कुनै इमेल छैन।</string>
-    <string name="sync_banner_title">आफ्ना बुकमार्क यन्त्रहरूबीच सिङ्क गर्नुहोस्</string>
+    <string name="sync_banner_subtitle">एन्ड-टु-एन्ड इन्क्रिप्ट गरिएको। कुनै खाता छैन, कुनै इमेल छैन।</string>
+    <string name="sync_banner_action">सिङ्क सक्रिय गर्नुहोस्</string>
+    <string name="sync_banner_title">आफ्ना बुकमार्क सिङ्क गर्नुहोस्</string>
 </resources>

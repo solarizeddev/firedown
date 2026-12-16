@@ -318,6 +318,7 @@
     <string name="settings_sync_signed_out">S\'ha desactivat la sincronització d\'adreces d\'interès</string>
     <string name="settings_sync_switch_summary">Desactivat. Les teves adreces d\'interès es queden en aquest dispositiu</string>
     <string name="settings_sync_title">Sincronitza les adreces d\'interès</string>
-    <string name="sync_banner_subtitle">Xifrat d\'extrem a extrem. Només el teu codi de recuperació ho pot llegir. Sense compte, sense correu electrònic.</string>
-    <string name="sync_banner_title">Sincronitza les teves adreces d\'interès entre dispositius</string>
+    <string name="sync_banner_subtitle">Xifrat d\'extrem a extrem. Sense compte, sense correu electrònic.</string>
+    <string name="sync_banner_action">Activa la sincronització</string>
+    <string name="sync_banner_title">Sincronitza les adreces d\'interès</string>
 </resources>

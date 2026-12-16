@@ -304,6 +304,7 @@
     <string name="settings_sync_signed_out">Синхронизација обележивача је искључена</string>
     <string name="settings_sync_switch_summary">Искључено. Ваши обележивачи остају на овом уређају</string>
     <string name="settings_sync_title">Синхронизуј обележиваче</string>
-    <string name="sync_banner_subtitle">Шифровано с краја на крај. Само ваш код за опоравак може да га прочита. Без налога, без имејла.</string>
-    <string name="sync_banner_title">Синхронизујте своје обележиваче на свим уређајима</string>
+    <string name="sync_banner_subtitle">Шифровано с краја на крај. Без налога, без имејла.</string>
+    <string name="sync_banner_action">Укључите синхронизацију</string>
+    <string name="sync_banner_title">Синхронизујте обележиваче</string>
 </resources>

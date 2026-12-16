@@ -10,14 +10,42 @@
   Card tap opens the relevant settings screen; the X retires it permanently. In
   both cases turning the feature ON also retires it.
 
-  The title/subtitle/icon are set from CODE (BannerViewHolder.bind), so the
-  android:text / android:src below are defaults for the layout preview only —
-  every bind overwrites them.
+  The title/subtitle/action/icon are set from CODE (BannerViewHolder.bind), so
+  the android:text / android:src below are defaults for the layout preview
+  only; every bind overwrites them. A third user, the yearly donation card,
+  takes the Downloads slot through SyncBannerAdapter.setContent.
 
-  Style matches the Downloads Safe Folder row (item_safe_folder_header):
-  paddingStart=16 + a NEUTRAL 24dp leading icon tinted colorOnSurface (the
-  cloud here, the lock there), plus the dismiss IconButton. The cloud is the OUTLINED contour (cloud_outline_24, "cloud_queue"),
-  NOT the filled cloud_24 — a banner accent reads better as an outline and the
+  Anatomy (2026-12 redesign, sketched against Material and the big apps
+  before it shipped): a TAPPABLE card whose action is NAMED, plus an X.
+    - Icon + title share the first line: the 24dp icon is top-aligned with the
+      titleMedium line (24 tall at font scale 1, both 16dp from the top), not
+      centred on the whole card, which read as floating once the body wrapped.
+    - Body in bodyMedium / colorOnSurfaceVariant (was bodySmall at 0.8 alpha).
+    - The action label (labelLarge, colorPrimary) names what the tap does,
+      "Set up backup" / "Turn on sync" / "Donate". The whole card stays the
+      tap target; the label is not a separate button, so it is hidden from
+      TalkBack and the card announces title, body and action as ONE button
+      (SyncBannerAdapter sets the description; the root is BannerCardView,
+      which keeps the Button role MaterialCardView would overwrite).
+    - The X is a 48dp target with a 20dp glyph in colorOnSurfaceVariant, at
+      4dp from the top and end edges so the glyph centres on the title line.
+      iconGravity=textStart + padding 0 centre the glyph in the box: the
+      IconButton style's default start gravity and 10dp padding drew it 4dp
+      off-centre at this size.
+      It was 36dp / 18dp, centred on the card. 20dp, not the icon-button
+      default 24: a dismiss is secondary and the big apps draw it smaller
+      than toolbar icons. The text column ends 12dp before the X's box so no
+      text ever runs under the dismiss target.
+    - Padding: 16 start / top / bottom. The container's top and end padding
+      are 4 (the X's inset) and the icon/title carry the other 12, because
+      ConstraintLayout ignores negative margins.
+  The alternatives that lost: a text-button pair ("Not now" / "Set up"), the
+  Material 2 banner shape, which made every card 48dp taller for a promo
+  people mostly dismiss; and an X with no action label, the old card, which
+  never said the card itself was tappable.
+
+  The cloud glyph is the OUTLINED contour (cloud_outline_24, "cloud_queue"),
+  NOT the filled cloud_24: a banner accent reads better as an outline and the
   filled glyph is reserved for the toolbar sync-state indicator.
 
   NO layout_marginHorizontal: the banner is a 1-span ConcatAdapter header, so
@@ -39,13 +67,14 @@
   that read cramped above populated bookmark rows; here we want the two gaps to
   match, not to tuck the list under the banner.)
 -->
-<com.google.android.material.card.MaterialCardView
+<com.solarized.firedown.ui.BannerCardView
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_marginTop="@dimen/list_spacing"
     android:layout_marginBottom="@dimen/list_spacing"
+    android:focusable="true"
     app:cardCornerRadius="12dp"
     app:cardElevation="0dp"
     app:strokeWidth="0dp"
@@ -55,28 +84,32 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:paddingStart="16dp"
-        android:paddingEnd="8dp"
-        android:paddingTop="12dp"
-        android:paddingBottom="12dp">
+        android:paddingTop="4dp"
+        android:paddingEnd="4dp"
+        android:paddingBottom="16dp">
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/sync_banner_icon"
             android:layout_width="24dp"
             android:layout_height="24dp"
+            android:layout_marginTop="12dp"
             android:contentDescription="@null"
+            android:importantForAccessibility="no"
             android:src="@drawable/cloud_outline_24"
             app:tint="?attr/colorOnSurface"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent"
-            app:layout_constraintBottom_toBottomOf="parent" />
+            app:layout_constraintTop_toTopOf="parent" />
 
         <TextView
             android:id="@+id/sync_banner_title"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="12dp"
+            android:layout_marginTop="12dp"
+            android:layout_marginEnd="12dp"
+            android:importantForAccessibility="no"
             android:text="@string/sync_banner_title"
-            android:textAppearance="?attr/textAppearanceTitleSmall"
+            android:textAppearance="?attr/textAppearanceTitleMedium"
             android:textColor="?attr/colorOnSurface"
             app:layout_constraintStart_toEndOf="@id/sync_banner_icon"
             app:layout_constraintEnd_toStartOf="@id/sync_banner_close"
@@ -86,32 +119,45 @@
             android:id="@+id/sync_banner_subtitle"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="4dp"
+            android:importantForAccessibility="no"
             android:text="@string/sync_banner_subtitle"
-            android:textAppearance="?attr/textAppearanceBodySmall"
-            android:textColor="?attr/colorOnSurface"
-            android:alpha="0.8"
-            app:layout_constraintStart_toEndOf="@id/sync_banner_icon"
-            app:layout_constraintEnd_toStartOf="@id/sync_banner_close"
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="?attr/colorOnSurfaceVariant"
+            app:layout_constraintStart_toStartOf="@id/sync_banner_title"
+            app:layout_constraintEnd_toEndOf="@id/sync_banner_title"
             app:layout_constraintTop_toBottomOf="@id/sync_banner_title" />
 
-        <!-- Dismiss is its own touch target; the rest of the card opens sync.
-             Material3 IconButton, 36dp / 18dp icon — same as the capture-help
-             and incognito banners. -->
+        <TextView
+            android:id="@+id/sync_banner_action"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:importantForAccessibility="no"
+            android:text="@string/sync_banner_action"
+            android:textAppearance="?attr/textAppearanceLabelLarge"
+            android:textColor="?attr/colorPrimary"
+            app:layout_constraintStart_toStartOf="@id/sync_banner_title"
+            app:layout_constraintEnd_toEndOf="@id/sync_banner_title"
+            app:layout_constraintTop_toBottomOf="@id/sync_banner_subtitle" />
+
+        <!-- Dismiss is its own touch target; the rest of the card runs the
+             action. 48dp target / 20dp glyph, see the header comment. -->
         <com.google.android.material.button.MaterialButton
             android:id="@+id/sync_banner_close"
             style="@style/Widget.Material3.Button.IconButton"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:contentDescription="@string/task_dismiss"
+            android:padding="0dp"
             app:icon="@drawable/ic_baseline_close_24"
-            app:iconSize="18dp"
-            app:iconTint="?attr/colorOnSurface"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="20dp"
+            app:iconTint="?attr/colorOnSurfaceVariant"
             app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintTop_toTopOf="parent"
-            app:layout_constraintBottom_toBottomOf="parent" />
+            app:layout_constraintTop_toTopOf="parent" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 
-</com.google.android.material.card.MaterialCardView>
+</com.solarized.firedown.ui.BannerCardView>

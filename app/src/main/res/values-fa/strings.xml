@@ -306,6 +306,7 @@
     <string name="settings_sync_signed_out">همگام‌سازی نشانک خاموش شد</string>
     <string name="settings_sync_switch_summary">خاموش. نشانک‌های شما روی این دستگاه می‌مانند</string>
     <string name="settings_sync_title">همگام‌سازی نشانک‌ها</string>
-    <string name="sync_banner_subtitle">رمزگذاری‌شدهٔ سرتاسری. تنها کد بازیابی شما می‌تواند آن را بخواند. بدون حساب، بدون رایانامه.</string>
-    <string name="sync_banner_title">نشانک‌های خود را در میان دستگاه‌ها همگام کنید</string>
+    <string name="sync_banner_subtitle">رمزگذاری‌شدهٔ سرتاسری. بدون حساب، بدون رایانامه.</string>
+    <string name="sync_banner_action">روشن کردن همگام‌سازی</string>
+    <string name="sync_banner_title">نشانک‌های خود را همگام کنید</string>
 </resources>

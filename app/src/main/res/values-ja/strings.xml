@@ -162,7 +162,7 @@
     <string name="app_lock">ロックを解除して Firedown を使用</string>
     <string name="app_name">Firedown</string>
     <string name="app_unlock">ロックを解除</string>
-    <string name="archive_banner_subtitle">タップして表示または再度開く</string>
+    <string name="archive_banner_action">アーカイブされたタブを表示</string>
     <string name="audio_track_original_label">オリジナル</string>
     <string name="audio_track_section_title">音声トラック</string>
     <string name="browser_bookmark_added">ブックマークが保存されました!</string>
@@ -684,10 +684,11 @@
     <string name="most_visited_remove_title">「よく見るサイト」から削除しますか？</string>
     <string name="most_visited_remove">削除</string>
     <!-- Bookmark sync: announce banner + server-delete + backend validation -->
-    <string name="sync_banner_title">ブックマークをデバイス間で同期</string>
-    <string name="sync_banner_subtitle">エンドツーエンドで暗号化。読み取れるのは復元コードを持つあなただけ。アカウントもメールも不要。</string>
-    <string name="cloud_banner_title">スマホを失くしてもダウンロードを残す</string>
-    <string name="cloud_banner_subtitle">Google Drive、Dropbox、SD カードなど、任意のフォルダーに暗号化してバックアップ。読めるのは復元コードを持つあなただけ。</string>
+    <string name="sync_banner_title">ブックマークを同期</string>
+    <string name="sync_banner_subtitle">エンドツーエンドで暗号化。アカウントもメールも不要。</string>
+    <string name="sync_banner_action">同期をオンにする</string>
+    <string name="cloud_banner_title">ダウンロードをバックアップ</string>
+    <string name="cloud_banner_subtitle">暗号化して任意のフォルダーへ。Google Drive、Dropbox、SD カードなど。</string>
     <string name="settings_sync_delete_title">サーバーからブックマークを削除</string>
     <string name="settings_sync_delete_message">暗号化されたブックマークをサーバーから完全に削除し、このデバイスの同期をオフにします。このデバイスのブックマークは残ります。他のデバイスはサーバーから復元できなくなります。</string>
     <string name="settings_sync_delete_action">削除</string>

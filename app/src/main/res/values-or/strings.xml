@@ -251,6 +251,7 @@
     <string name="settings_sync_signed_out">ବୁକମାର୍କ ସିଙ୍କ ବନ୍ଦ କରାଗଲା</string>
     <string name="settings_sync_switch_summary">ବନ୍ଦ। ଆପଣଙ୍କ ବୁକମାର୍କ ଏହି ଡିଭାଇସରେ ହିଁ ରହେ</string>
     <string name="settings_sync_title">ବୁକମାର୍କ ସିଙ୍କ କରନ୍ତୁ</string>
-    <string name="sync_banner_subtitle">ଏଣ୍ଡ-ଟୁ-ଏଣ୍ଡ ଏନକ୍ରିପ୍ଟ କରାଯାଇଛି। କେବଳ ଆପଣଙ୍କ ରିକଭରି କୋଡ୍ ଏହାକୁ ପଢ଼ିପାରେ। କୌଣସି ଏକାଉଣ୍ଟ ନାହିଁ, କୌଣସି ଇମେଲ୍ ନାହିଁ।</string>
-    <string name="sync_banner_title">ଆପଣଙ୍କ ବୁକମାର୍କକୁ ଡିଭାଇସଗୁଡ଼ିକ ମଧ୍ୟରେ ସିଙ୍କ କରନ୍ତୁ</string>
+    <string name="sync_banner_subtitle">ଏଣ୍ଡ-ଟୁ-ଏଣ୍ଡ ଏନକ୍ରିପ୍ଟ କରାଯାଇଛି। ଏକାଉଣ୍ଟ ନାହିଁ, ଇମେଲ୍ ନାହିଁ।</string>
+    <string name="sync_banner_action">ସିଙ୍କ ଚାଲୁ କରନ୍ତୁ</string>
+    <string name="sync_banner_title">ଆପଣଙ୍କ ବୁକମାର୍କ ସିଙ୍କ କରନ୍ତୁ</string>
 </resources>

@@ -300,6 +300,7 @@
     <string name="settings_sync_signed_out">පිටුසන් සමමුහුර්ත කිරීම ක්‍රියාවිරහිත කරන ලදී</string>
     <string name="settings_sync_switch_summary">ක්‍රියාවිරහිතයි. ඔබේ පිටුසන් මෙම උපාංගයේ රැඳී පවතී</string>
     <string name="settings_sync_title">පිටුසන් සමමුහුර්ත කරන්න</string>
-    <string name="sync_banner_subtitle">කෙළවරේ සිට කෙළවරට සංකේතනය කර ඇත. ඔබේ ප්‍රතිසාධන කේතයට පමණක් එය කියවිය හැක. ගිණුමක් නැත, විද්‍යුත් තැපෑලක් නැත.</string>
-    <string name="sync_banner_title">ඔබේ පිටුසන් උපාංග හරහා සමමුහුර්ත කරන්න</string>
+    <string name="sync_banner_subtitle">කෙළවරේ සිට කෙළවරට සංකේතනය කර ඇත. ගිණුමක් නැත, විද්‍යුත් තැපෑලක් නැත.</string>
+    <string name="sync_banner_action">සමමුහුර්තය සක්‍රිය කරන්න</string>
+    <string name="sync_banner_title">ඔබේ පිටුසන් සමමුහුර්ත කරන්න</string>
 </resources>

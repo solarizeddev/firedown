@@ -265,6 +265,7 @@
     <string name="settings_sync_signed_out">Əlfəcin sinxronizasiyası söndürüldü</string>
     <string name="settings_sync_switch_summary">Söndürülüb. Əlfəcinləriniz bu cihazda qalır</string>
     <string name="settings_sync_title">Əlfəcinləri sinxronlaşdır</string>
-    <string name="sync_banner_subtitle">Uçtan-uca şifrələnib. Yalnız bərpa kodunuz oxuya bilər. Hesab yoxdur, e-poçt yoxdur.</string>
-    <string name="sync_banner_title">Əlfəcinlərinizi cihazlar arasında sinxronlaşdırın</string>
+    <string name="sync_banner_subtitle">Uçtan-uca şifrələnib. Hesab yoxdur, e-poçt yoxdur.</string>
+    <string name="sync_banner_action">Sinxronlaşdırmanı açın</string>
+    <string name="sync_banner_title">Əlfəcinləri sinxronlaşdırın</string>
 </resources>

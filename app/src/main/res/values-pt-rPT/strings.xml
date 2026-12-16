@@ -274,6 +274,7 @@
     <string name="settings_sync_signed_out">Sincronização de marcadores desativada</string>
     <string name="settings_sync_switch_summary">Desativado. Os seus marcadores permanecem neste dispositivo</string>
     <string name="settings_sync_title">Sincronizar marcadores</string>
-    <string name="sync_banner_subtitle">Encriptado de ponta a ponta. Apenas o seu código de recuperação os pode ler. Sem conta, sem e-mail.</string>
-    <string name="sync_banner_title">Sincronize os seus marcadores entre dispositivos</string>
+    <string name="sync_banner_subtitle">Encriptado de ponta a ponta. Sem conta, sem e-mail.</string>
+    <string name="sync_banner_action">Ativar sincronização</string>
+    <string name="sync_banner_title">Sincronize os seus marcadores</string>
 </resources>

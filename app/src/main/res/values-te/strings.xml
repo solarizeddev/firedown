@@ -281,6 +281,7 @@
     <string name="settings_sync_signed_out">బుక్‌మార్క్ సింక్ ఆపివేయబడింది</string>
     <string name="settings_sync_switch_summary">ఆఫ్. మీ బుక్‌మార్క్‌లు ఈ పరికరంలోనే ఉంటాయి</string>
     <string name="settings_sync_title">బుక్‌మార్క్‌లను సింక్ చేయి</string>
-    <string name="sync_banner_subtitle">ఎండ్-టు-ఎండ్ గుప్తీకరించబడింది. మీ రికవరీ కోడ్ మాత్రమే దాన్ని చదవగలదు. ఖాతా లేదు, ఇమెయిల్ లేదు.</string>
-    <string name="sync_banner_title">మీ బుక్‌మార్క్‌లను పరికరాల అంతటా సింక్ చేయి</string>
+    <string name="sync_banner_subtitle">ఎండ్-టు-ఎండ్ గుప్తీకరించబడింది. ఖాతా లేదు, ఇమెయిల్ లేదు.</string>
+    <string name="sync_banner_action">సింక్‌ను ఆన్ చేయి</string>
+    <string name="sync_banner_title">మీ బుక్‌మార్క్‌లను సింక్ చేయి</string>
 </resources>

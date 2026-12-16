@@ -272,6 +272,7 @@
     <string name="settings_sync_signed_out">બુકમાર્ક સિંક બંધ કર્યું</string>
     <string name="settings_sync_switch_summary">બંધ. તમારા બુકમાર્ક આ ઉપકરણ પર જ રહે છે</string>
     <string name="settings_sync_title">બુકમાર્ક સિંક કરો</string>
-    <string name="sync_banner_subtitle">એન્ડ-ટુ-એન્ડ એન્ક્રિપ્ટ કરેલ. ફક્ત તમારો પુનઃપ્રાપ્તિ કોડ તેને વાંચી શકે છે. કોઈ એકાઉન્ટ નહીં, કોઈ ઇમેઇલ નહીં.</string>
-    <string name="sync_banner_title">તમારા બુકમાર્ક ઉપકરણો વચ્ચે સિંક કરો</string>
+    <string name="sync_banner_subtitle">એન્ડ-ટુ-એન્ડ એન્ક્રિપ્ટ કરેલ. કોઈ એકાઉન્ટ નહીં, કોઈ ઇમેઇલ નહીં.</string>
+    <string name="sync_banner_action">સિંક ચાલુ કરો</string>
+    <string name="sync_banner_title">તમારા બુકમાર્ક સિંક કરો</string>
 </resources>

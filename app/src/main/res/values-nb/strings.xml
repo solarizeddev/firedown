@@ -347,6 +347,7 @@
     <string name="settings_sync_signed_out">Bokmerkesynkronisering slått av</string>
     <string name="settings_sync_switch_summary">Av. Bokmerkene dine blir på denne enheten</string>
     <string name="settings_sync_title">Synkroniser bokmerker</string>
-    <string name="sync_banner_subtitle">Ende-til-ende-kryptert. Bare gjenopprettingskoden din kan lese det. Ingen konto, ingen e-post.</string>
-    <string name="sync_banner_title">Synkroniser bokmerkene dine på tvers av enheter</string>
+    <string name="sync_banner_subtitle">Ende-til-ende-kryptert. Ingen konto, ingen e-post.</string>
+    <string name="sync_banner_action">Slå på synkronisering</string>
+    <string name="sync_banner_title">Synkroniser bokmerkene dine</string>
 </resources>

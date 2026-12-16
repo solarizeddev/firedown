@@ -304,6 +304,7 @@
     <string name="settings_sync_signed_out">የዕልባት ማመሳሰል ጠፍቷል</string>
     <string name="settings_sync_switch_summary">ጠፍቷል። ዕልባቶችዎ በዚህ መሳሪያ ላይ ይቆያሉ</string>
     <string name="settings_sync_title">ዕልባቶችን አመሳስል</string>
-    <string name="sync_banner_subtitle">ከጫፍ እስከ ጫፍ የተመሰጠረ። የመልሶ ማግኛ ኮድዎ ብቻ ሊያነበው ይችላል። መለያ የለም፣ ኢሜይል የለም።</string>
-    <string name="sync_banner_title">ዕልባቶችዎን በመሳሪያዎች መካከል አመሳስሉ</string>
+    <string name="sync_banner_subtitle">ከጫፍ እስከ ጫፍ የተመሰጠረ። መለያ የለም፣ ኢሜይል የለም።</string>
+    <string name="sync_banner_action">ማመሳሰልን ያብሩ</string>
+    <string name="sync_banner_title">ዕልባቶችዎን አመሳስሉ</string>
 </resources>

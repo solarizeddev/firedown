@@ -242,6 +242,7 @@
     <string name="settings_sync_signed_out">Grāmatzīmju sinhronizācija izslēgta</string>
     <string name="settings_sync_switch_summary">Izslēgts. Jūsu grāmatzīmes paliek šajā ierīcē</string>
     <string name="settings_sync_title">Sinhronizēt grāmatzīmes</string>
-    <string name="sync_banner_subtitle">Pilnībā šifrēts. To var izlasīt tikai jūsu atkopšanas kods. Bez konta, bez e-pasta.</string>
-    <string name="sync_banner_title">Sinhronizējiet savas grāmatzīmes starp ierīcēm</string>
+    <string name="sync_banner_subtitle">Pilnībā šifrēts. Bez konta, bez e-pasta.</string>
+    <string name="sync_banner_action">Ieslēgt sinhronizāciju</string>
+    <string name="sync_banner_title">Sinhronizējiet grāmatzīmes</string>
 </resources>

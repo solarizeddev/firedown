@@ -18,7 +18,10 @@ import com.solarized.firedown.utils.SelectionStyling;
 
 /**
  * Single-card announce header for a list's RecyclerView: an icon, a title, a
- * subtitle and an X. Card tap runs the CTA; the X retires it permanently.
+ * subtitle, an action label naming what the tap does, and an X. Card tap runs
+ * the CTA; the X retires it permanently. The label is text, not a second
+ * button: the card is the one tap target, announced to TalkBack as a single
+ * button that reads title, subtitle and action (see item_sync_banner.xml).
  * Shown only while the feature it announces is OFF and the banner hasn't been
  * retired (dismissed, or the feature later turned on).
  *
@@ -53,22 +56,26 @@ public class SyncBannerAdapter extends RecyclerView.Adapter<SyncBannerAdapter.Ba
     private int mTitleRes;
     @StringRes
     private int mSubtitleRes;
+    @StringRes
+    private int mActionRes;
     @DrawableRes
     private int mIconRes;
 
     /** The bookmarks-sync banner (the original copy + glyph). */
     public SyncBannerAdapter(@Nullable OnBannerListener listener) {
         this(listener, R.string.sync_banner_title, R.string.sync_banner_subtitle,
-                R.drawable.cloud_outline_24);
+                R.string.sync_banner_action, R.drawable.cloud_outline_24);
     }
 
     public SyncBannerAdapter(@Nullable OnBannerListener listener,
                              @StringRes int titleRes,
                              @StringRes int subtitleRes,
+                             @StringRes int actionRes,
                              @DrawableRes int iconRes) {
         mListener = listener;
         mTitleRes = titleRes;
         mSubtitleRes = subtitleRes;
+        mActionRes = actionRes;
         mIconRes = iconRes;
     }
 
@@ -79,12 +86,14 @@ public class SyncBannerAdapter extends RecyclerView.Adapter<SyncBannerAdapter.Ba
      * one-affordance rule as the Backup screen's morphing CTA. Idempotent; a
      * visible card rebinds so the new copy paints immediately.
      */
-    public void setCopy(@StringRes int titleRes, @StringRes int subtitleRes) {
-        if (titleRes == mTitleRes && subtitleRes == mSubtitleRes) {
+    public void setCopy(@StringRes int titleRes, @StringRes int subtitleRes,
+                        @StringRes int actionRes) {
+        if (titleRes == mTitleRes && subtitleRes == mSubtitleRes && actionRes == mActionRes) {
             return;
         }
         mTitleRes = titleRes;
         mSubtitleRes = subtitleRes;
+        mActionRes = actionRes;
         if (mVisible) {
             notifyItemChanged(0);
         }
@@ -92,14 +101,15 @@ public class SyncBannerAdapter extends RecyclerView.Adapter<SyncBannerAdapter.Ba
 
     /** {@link #setCopy} plus the glyph: the slot changing to another card. */
     public void setContent(@StringRes int titleRes, @StringRes int subtitleRes,
-                           @DrawableRes int iconRes) {
+                           @StringRes int actionRes, @DrawableRes int iconRes) {
         if (iconRes != mIconRes) {
             mIconRes = iconRes;
-            if (titleRes == mTitleRes && subtitleRes == mSubtitleRes && mVisible) {
+            if (titleRes == mTitleRes && subtitleRes == mSubtitleRes
+                    && actionRes == mActionRes && mVisible) {
                 notifyItemChanged(0);
             }
         }
-        setCopy(titleRes, subtitleRes);
+        setCopy(titleRes, subtitleRes, actionRes);
     }
 
     /** Show/hide the card. Idempotent; animates via insert/remove at 0. */
@@ -137,7 +147,7 @@ public class SyncBannerAdapter extends RecyclerView.Adapter<SyncBannerAdapter.Ba
 
     @Override
     public void onBindViewHolder(@NonNull BannerViewHolder holder, int position) {
-        holder.bind(mListener, mTitleRes, mSubtitleRes, mIconRes);
+        holder.bind(mListener, mTitleRes, mSubtitleRes, mActionRes, mIconRes);
     }
 
     public static class BannerViewHolder extends RecyclerView.ViewHolder {
@@ -145,6 +155,7 @@ public class SyncBannerAdapter extends RecyclerView.Adapter<SyncBannerAdapter.Ba
         private final View mClose;
         private final TextView mTitle;
         private final TextView mSubtitle;
+        private final TextView mAction;
         private final AppCompatImageView mIcon;
 
         BannerViewHolder(@NonNull View itemView) {
@@ -152,14 +163,21 @@ public class SyncBannerAdapter extends RecyclerView.Adapter<SyncBannerAdapter.Ba
             mClose = itemView.findViewById(R.id.sync_banner_close);
             mTitle = itemView.findViewById(R.id.sync_banner_title);
             mSubtitle = itemView.findViewById(R.id.sync_banner_subtitle);
+            mAction = itemView.findViewById(R.id.sync_banner_action);
             mIcon = itemView.findViewById(R.id.sync_banner_icon);
         }
 
         void bind(@Nullable OnBannerListener listener, @StringRes int titleRes,
-                  @StringRes int subtitleRes, @DrawableRes int iconRes) {
+                  @StringRes int subtitleRes, @StringRes int actionRes,
+                  @DrawableRes int iconRes) {
             mTitle.setText(titleRes);
             mSubtitle.setText(subtitleRes);
+            mAction.setText(actionRes);
             mIcon.setImageResource(iconRes);
+            // Newline-joined: the subtitles end in their own full stop
+            // ("。" / "।" in some locales), so ". " would double it.
+            itemView.setContentDescription(mTitle.getText() + "\n" + mSubtitle.getText()
+                    + "\n" + mAction.getText());
             if (listener == null) {
                 itemView.setOnClickListener(null);
                 mClose.setOnClickListener(null);

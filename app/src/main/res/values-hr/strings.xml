@@ -308,6 +308,7 @@
     <string name="settings_sync_signed_out">Sinkronizacija knjižnih oznaka isključena</string>
     <string name="settings_sync_switch_summary">Isključeno. Vaše knjižne oznake ostaju na ovom uređaju</string>
     <string name="settings_sync_title">Sinkroniziraj knjižne oznake</string>
-    <string name="sync_banner_subtitle">Šifrirano od kraja do kraja. Samo vaš kôd za oporavak može ga pročitati. Bez računa, bez e-pošte.</string>
-    <string name="sync_banner_title">Sinkronizirajte svoje knjižne oznake na svim uređajima</string>
+    <string name="sync_banner_subtitle">Šifrirano od kraja do kraja. Bez računa, bez e-pošte.</string>
+    <string name="sync_banner_action">Uključite sinkronizaciju</string>
+    <string name="sync_banner_title">Sinkronizirajte knjižne oznake</string>
 </resources>

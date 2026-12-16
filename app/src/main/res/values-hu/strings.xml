@@ -319,6 +319,7 @@
     <string name="settings_sync_signed_out">Könyvjelző-szinkronizálás kikapcsolva</string>
     <string name="settings_sync_switch_summary">Kikapcsolva. A könyvjelzőid ezen az eszközön maradnak</string>
     <string name="settings_sync_title">Könyvjelzők szinkronizálása</string>
-    <string name="sync_banner_subtitle">Végpontok között titkosítva. Csak a helyreállítási kódod tudja olvasni. Nincs fiók, nincs e-mail.</string>
-    <string name="sync_banner_title">Szinkronizáld a könyvjelzőidet az eszközeid között</string>
+    <string name="sync_banner_subtitle">Végpontok között titkosítva. Nincs fiók, nincs e-mail.</string>
+    <string name="sync_banner_action">Szinkronizálás bekapcsolása</string>
+    <string name="sync_banner_title">Szinkronizáld a könyvjelzőidet</string>
 </resources>

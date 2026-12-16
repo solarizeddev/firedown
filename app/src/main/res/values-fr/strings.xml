@@ -170,7 +170,7 @@
     <string name="app_lock">Déverrouiller pour utiliser Firedown</string>
     <string name="app_name">Firedown</string>
     <string name="app_unlock">Ouvrir</string>
-    <string name="archive_banner_subtitle">Appuyez pour voir ou rouvrir</string>
+    <string name="archive_banner_action">Voir les onglets archivés</string>
     <string name="audio_track_original_label">Originale</string>
     <string name="audio_track_section_title">Piste audio</string>
     <string name="browser_bookmark_added">Marque-page enregistré !</string>
@@ -695,10 +695,11 @@
     <string name="most_visited_remove_title">Retirer des plus visités ?</string>
     <string name="most_visited_remove">Supprimer</string>
     <!-- Bookmark sync: announce banner + server-delete + backend validation -->
-    <string name="sync_banner_title">Synchronisez vos marque-pages entre appareils</string>
-    <string name="sync_banner_subtitle">Chiffré de bout en bout. Seul votre code de récupération peut les lire. Sans compte, sans e-mail.</string>
-    <string name="cloud_banner_title">Conservez vos téléchargements même si vous perdez votre téléphone</string>
-    <string name="cloud_banner_subtitle">Sauvegardez-les chiffrés dans n\'importe quel dossier : Google Drive, Dropbox, une carte SD. Seul votre code de récupération peut les lire.</string>
+    <string name="sync_banner_title">Synchronisez vos marque-pages</string>
+    <string name="sync_banner_subtitle">Chiffré de bout en bout. Sans compte, sans e-mail.</string>
+    <string name="sync_banner_action">Activer la synchronisation</string>
+    <string name="cloud_banner_title">Sauvegardez vos téléchargements</string>
+    <string name="cloud_banner_subtitle">Chiffrés, où vous voulez : Google Drive, Dropbox, une carte SD.</string>
     <string name="settings_sync_delete_title">Supprimer les marque-pages du serveur</string>
     <string name="settings_sync_delete_message">Cette action efface définitivement vos marque-pages chiffrés du serveur et désactive la synchronisation sur cet appareil. Les marque-pages de cet appareil sont conservés. Les autres appareils ne pourront plus restaurer depuis le serveur.</string>
     <string name="settings_sync_delete_action">Supprimer</string>

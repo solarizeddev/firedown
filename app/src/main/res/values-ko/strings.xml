@@ -1,7 +1,7 @@
 <resources>
     <string name="settings_oled_theme">AMOLED 블랙</string>
     <string name="settings_oled_theme_summary">순수 검정 배경. OLED 화면에서 배터리 절약</string>
-    <string name="archive_banner_subtitle">탭하여 보거나 다시 열기</string>
+    <string name="archive_banner_action">보관된 탭 보기</string>
     <string name="action_mode_selected">%d개 선택됨</string>
     <string name="app_lock">Firedown을 사용하려면 잠금 해제하세요</string>
     <string name="app_name">Firedown</string>
@@ -369,6 +369,7 @@
     <string name="settings_sync_signed_out">북마크 동기화를 껐습니다</string>
     <string name="settings_sync_switch_summary">꺼짐. 북마크가 이 기기에 유지됩니다</string>
     <string name="settings_sync_title">북마크 동기화</string>
-    <string name="sync_banner_subtitle">종단 간 암호화. 복구 코드만이 읽을 수 있습니다. 계정도, 이메일도 없습니다.</string>
-    <string name="sync_banner_title">기기 간 북마크 동기화</string>
+    <string name="sync_banner_subtitle">종단 간 암호화. 계정도, 이메일도 필요 없습니다.</string>
+    <string name="sync_banner_action">동기화 켜기</string>
+    <string name="sync_banner_title">북마크 동기화</string>
 </resources>

@@ -287,6 +287,7 @@
     <string name="settings_sync_signed_out">ബുക്ക്‌മാർക്ക് സിങ്ക് ഓഫാക്കി</string>
     <string name="settings_sync_switch_summary">ഓഫ്. നിങ്ങളുടെ ബുക്ക്‌മാർക്കുകൾ ഈ ഉപകരണത്തിൽ തന്നെ നിലനിൽക്കും</string>
     <string name="settings_sync_title">ബുക്ക്‌മാർക്കുകൾ സിങ്ക് ചെയ്യുക</string>
-    <string name="sync_banner_subtitle">എൻഡ്-ടു-എൻഡ് എൻക്രിപ്റ്റ് ചെയ്തു. നിങ്ങളുടെ വീണ്ടെടുക്കൽ കോഡിന് മാത്രമേ ഇത് വായിക്കാനാവൂ. അക്കൗണ്ടില്ല, ഇമെയിലില്ല.</string>
-    <string name="sync_banner_title">നിങ്ങളുടെ ബുക്ക്‌മാർക്കുകൾ ഉപകരണങ്ങളിലുടനീളം സിങ്ക് ചെയ്യുക</string>
+    <string name="sync_banner_subtitle">എൻഡ്-ടു-എൻഡ് എൻക്രിപ്റ്റ് ചെയ്തു. അക്കൗണ്ടില്ല, ഇമെയിലില്ല.</string>
+    <string name="sync_banner_action">സിങ്ക് ഓണാക്കുക</string>
+    <string name="sync_banner_title">ബുക്ക്‌മാർക്കുകൾ സിങ്ക് ചെയ്യുക</string>
 </resources>

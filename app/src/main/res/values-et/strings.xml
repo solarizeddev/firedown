@@ -164,7 +164,7 @@
     <string name="app_lock">Firedowni kasutamiseks avage lukustus</string>
     <string name="app_name">Firedown</string>
     <string name="app_unlock">Avage lukustus</string>
-    <string name="archive_banner_subtitle">Puuduta vaatamiseks või uuesti avamiseks</string>
+    <string name="archive_banner_action">Vaata arhiveeritud vahelehti</string>
     <string name="audio_track_original_label">Originaal</string>
     <string name="audio_track_section_title">Helirada</string>
     <string name="browser_bookmark_added">Järjehoidja salvestatud!</string>
@@ -481,10 +481,11 @@
     <string name="most_visited_remove_title">Kas eemaldada enim külastatute hulgast?</string>
     <string name="most_visited_remove">Eemalda</string>
     <!-- Bookmark sync: announce banner + server-delete + backend validation -->
-    <string name="sync_banner_title">Sünkrooni järjehoidjad seadmete vahel</string>
-    <string name="sync_banner_subtitle">Otspunktkrüpteeritud. Neid saab lugeda ainult sinu taastekood. Kontot ega e-posti pole vaja.</string>
-    <string name="cloud_banner_title">Säilita oma allalaadimised ka siis, kui kaotad telefoni</string>
-    <string name="cloud_banner_subtitle">Varunda need krüpteeritult mis tahes kausta: Google Drive, Dropbox, SD-kaart. Neid saab lugeda ainult sinu taastekoodiga.</string>
+    <string name="sync_banner_title">Sünkrooni oma järjehoidjad</string>
+    <string name="sync_banner_subtitle">Otspunktkrüpteeritud. Kontot ega e-posti pole vaja.</string>
+    <string name="sync_banner_action">Lülita sünkroonimine sisse</string>
+    <string name="cloud_banner_title">Varunda oma allalaadimised</string>
+    <string name="cloud_banner_subtitle">Krüpteeritult mis tahes kausta: Google Drive, Dropbox, SD-kaart.</string>
     <string name="settings_sync_delete_title">Kustuta järjehoidjad serverist</string>
     <string name="settings_sync_delete_message">See kustutab sinu krüpteeritud järjehoidjad serverist jäädavalt ja lülitab selles seadmes sünkroonimise välja. Selle seadme järjehoidjad jäävad alles. Teised seadmed ei saa enam serverist taastada.</string>
     <string name="settings_sync_delete_action">Kustuta</string>

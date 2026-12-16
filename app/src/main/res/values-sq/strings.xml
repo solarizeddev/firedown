@@ -307,6 +307,7 @@
     <string name="settings_sync_signed_out">Sinkronizimi i faqeshënuesve u çaktivizua</string>
     <string name="settings_sync_switch_summary">Joaktiv. Faqeshënuesit e tu mbeten në këtë pajisje</string>
     <string name="settings_sync_title">Sinkronizo faqeshënuesit</string>
-    <string name="sync_banner_subtitle">I enkriptuar fund-e-fund. Vetëm kodi yt i rikuperimit mund ta lexojë. Pa llogari, pa email.</string>
-    <string name="sync_banner_title">Sinkronizo faqeshënuesit e tu nëpër pajisje</string>
+    <string name="sync_banner_subtitle">I enkriptuar fund-e-fund. Pa llogari, pa email.</string>
+    <string name="sync_banner_action">Aktivizo sinkronizimin</string>
+    <string name="sync_banner_title">Sinkronizo faqeshënuesit e tu</string>
 </resources>

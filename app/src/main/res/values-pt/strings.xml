@@ -503,7 +503,7 @@
     <string name="tabs_incognito_empty">Sem separadores privados</string>
     <string name="settings_oled_theme">Preto AMOLED</string>
     <string name="settings_oled_theme_summary">Superfícies pretas puras. Economiza bateria em telas OLED</string>
-    <string name="archive_banner_subtitle">Toque para visualizar ou reabrir</string>
+    <string name="archive_banner_action">Ver abas arquivadas</string>
     <string name="audio_track_original_label">Original</string>
     <string name="audio_track_section_title">Faixa de áudio</string>
     <string name="browser_menu_back">Voltar</string>
@@ -600,10 +600,11 @@
     <string name="most_visited_remove_title">Remover de Mais visitados?</string>
     <string name="most_visited_remove">Remover</string>
     <!-- Bookmark sync: announce banner + server-delete + backend validation -->
-    <string name="sync_banner_title">Sincronize seus favoritos entre dispositivos</string>
-    <string name="sync_banner_subtitle">Criptografia de ponta a ponta. Só o seu código de recuperação pode lê-los. Sem conta, sem e-mail.</string>
-    <string name="cloud_banner_title">Mantenha seus downloads se perder o celular</string>
-    <string name="cloud_banner_subtitle">Faça backup criptografado para qualquer pasta: Google Drive, Dropbox, um cartão SD. Só o seu código de recuperação consegue lê-los.</string>
+    <string name="sync_banner_title">Sincronize seus favoritos</string>
+    <string name="sync_banner_subtitle">Criptografia de ponta a ponta. Sem conta, sem e-mail.</string>
+    <string name="sync_banner_action">Ativar sincronização</string>
+    <string name="cloud_banner_title">Faça backup dos seus downloads</string>
+    <string name="cloud_banner_subtitle">Criptografados, em qualquer pasta: Google Drive, Dropbox, cartão SD.</string>
     <string name="settings_sync_delete_title">Excluir favoritos do servidor</string>
     <string name="settings_sync_delete_message">Isso apaga permanentemente seus favoritos criptografados do servidor e desativa a sincronização neste dispositivo. Os favoritos deste dispositivo são mantidos. Outros dispositivos não poderão mais restaurar do servidor.</string>
     <string name="settings_sync_delete_action">Excluir</string>

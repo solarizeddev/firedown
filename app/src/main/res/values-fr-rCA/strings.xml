@@ -240,8 +240,9 @@
     <string name="settings_sync_signed_out">Synchronisation des favoris désactivée</string>
     <string name="settings_sync_switch_summary">Désactivé. Vos favoris restent sur cet appareil</string>
     <string name="settings_sync_title">Synchroniser les favoris</string>
-    <string name="sync_banner_subtitle">Chiffré de bout en bout. Seul votre code de récupération peut les lire. Sans compte, sans courriel.</string>
-    <string name="sync_banner_title">Synchronisez vos favoris entre appareils</string>
+    <string name="sync_banner_subtitle">Chiffré de bout en bout. Sans compte, sans courriel.</string>
+    <string name="sync_banner_action">Activer la synchronisation</string>
+    <string name="sync_banner_title">Synchronisez vos favoris</string>
 
 
 

@@ -242,8 +242,9 @@
     <string name="settings_sync_signed_out">Penyegerakan penanda halaman dimatikan</string>
     <string name="settings_sync_switch_summary">Mati. Penanda halaman anda kekal pada peranti ini</string>
     <string name="settings_sync_title">Segerakkan penanda halaman</string>
-    <string name="sync_banner_subtitle">Tersulit hujung ke hujung. Hanya kod pemulihan anda boleh membacanya. Tiada akaun, tiada e-mel.</string>
-    <string name="sync_banner_title">Segerakkan penanda halaman anda merentas peranti</string>
+    <string name="sync_banner_subtitle">Tersulit hujung ke hujung. Tiada akaun, tiada e-mel.</string>
+    <string name="sync_banner_action">Hidupkan penyegerakan</string>
+    <string name="sync_banner_title">Segerakkan penanda halaman</string>
 
 
 

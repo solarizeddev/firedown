@@ -342,6 +342,7 @@
     <string name="settings_sync_signed_out">تم إيقاف مزامنة الإشارات المرجعية</string>
     <string name="settings_sync_switch_summary">مُعطّلة. تبقى إشاراتك المرجعية على هذا الجهاز</string>
     <string name="settings_sync_title">مزامنة الإشارات المرجعية</string>
-    <string name="sync_banner_subtitle">مشفّرة من طرف إلى طرف. رمز الاسترداد الخاص بك وحده يستطيع قراءتها. بلا حساب، بلا بريد إلكتروني.</string>
-    <string name="sync_banner_title">زامن إشاراتك المرجعية عبر أجهزتك</string>
+    <string name="sync_banner_subtitle">مشفّرة من طرف إلى طرف. بلا حساب، بلا بريد إلكتروني.</string>
+    <string name="sync_banner_action">فعّل المزامنة</string>
+    <string name="sync_banner_title">زامن إشاراتك المرجعية</string>
 </resources>

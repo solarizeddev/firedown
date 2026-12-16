@@ -306,6 +306,7 @@
     <string name="settings_sync_signed_out">Էջանիշերի համաժամացումն անջատվեց</string>
     <string name="settings_sync_switch_summary">Անջատված է՝ ձեր էջանիշերը մնում են այս սարքում</string>
     <string name="settings_sync_title">Համաժամացնել էջանիշերը</string>
-    <string name="sync_banner_subtitle">Ծայրից ծայր գաղտնագրված՝ միայն ձեր վերականգնման կոդը կարող է կարդալ այն։ Առանց հաշվի, առանց էլ. փոստի։</string>
-    <string name="sync_banner_title">Համաժամացրեք ձեր էջանիշերը սարքերի միջև</string>
+    <string name="sync_banner_subtitle">Ծայրից ծայր գաղտնագրված։ Առանց հաշվի, առանց էլ. փոստի։</string>
+    <string name="sync_banner_action">Միացնել համաժամացումը</string>
+    <string name="sync_banner_title">Համաժամացրեք ձեր էջանիշերը</string>
 </resources>

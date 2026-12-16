@@ -9355,7 +9355,7 @@ children — the card edges do the grouping).
   left the app. The notification is not optional: a foreground service
   must post one, and this transfer is the kind the user walks away from.
 - **The Downloads banner is ONE stage** (`SyncBannerAdapter`, parameterized
-  by copy + glyph, never forked; prepended through the same `ConcatAdapter`
+  by title, body, action label and glyph, never forked; prepended through the same `ConcatAdapter`
   as the Safe Folder row, below it): shown while NOT set up, the list has
   rows and `CLOUD_BACKUP_BANNER_DISMISSED` is unset; retired permanently by
   dismissal or by setup. The hosted service had a second "your free credit
@@ -9363,6 +9363,26 @@ children — the card edges do the grouping).
   balance and nothing to activate. Visibility is driven from the AGGREGATES
   LiveData, not the paging load-state listener (a `notifyItemInserted` on a
   sibling adapter during layout throws); `onResume` re-evaluates it.
+- **One anatomy for every in-list banner (2026-12).** `item_sync_banner`
+  (Downloads backup, the donation card, Bookmarks sync) and
+  `fragment_tabs_archive_banner` (archived tabs) share it, settled on
+  mockups against Material and the big apps: icon top-aligned with a
+  titleMedium line, body in bodyMedium/onSurfaceVariant, an ACTION LABEL
+  (labelLarge, colorPrimary: "Set up backup", "Donate", "Turn on sync",
+  "View archived tabs") naming what the card tap does, and an X that is a
+  48dp target with a 20dp glyph (iconGravity textStart, padding 0, or the
+  IconButton style draws it off-centre) at 4dp from the top and end. The
+  whole card stays the one tap target; the label is text, not a button.
+  TalkBack hears ONE button per card: the texts are
+  importantForAccessibility=no, the holder sets a newline-joined
+  description, and the root is `ui/BannerCardView`, because
+  MaterialCardView overwrites any delegate's class name with CardView.
+  Rejected: a "Not now" / "Set up" text-button pair (the Material 2 banner,
+  48dp taller for a promo most people dismiss) and the old bare X (it
+  never said the card was tappable). The archive banner lost its "Tap to
+  view or reopen" body (`archive_banner_subtitle`, deleted everywhere) to
+  the label. Copy is short on purpose: title on one line, body in two, at
+  258dp of text column.
 - **The Safe Folder exclusion is a STATED promise.** Vault entries are
   excluded (the same "vault never leaves the device" contract as the mirror
   and P2P send) — deliberately NOT lifted: vault content is guarded by the
@@ -15233,7 +15253,7 @@ priming sheet; "Support Firedown", one sentence, Not now / Donate,
 `translate_not_now`, `settings_donate`). Every LATER ask is a dismissible
 card in the Downloads list's banner slot, the same `SyncBannerAdapter`
 instance as the Backup banner (`setContent`, `ic_favorite_24`, the sheet's
-two strings): the slot holds ONE card, and a donation card that is due
+two strings, `settings_donate` as the action label): the slot holds ONE card, and a donation card that is due
 takes it from the Backup banner rather than stacking a third card above
 the list. The card first shows on the visit AFTER the one where the ask starts
 (inserted above rows the user is reaching for, it would move them under

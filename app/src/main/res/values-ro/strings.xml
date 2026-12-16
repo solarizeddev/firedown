@@ -298,6 +298,7 @@
     <string name="settings_sync_signed_out">Sincronizarea marcajelor a fost dezactivată</string>
     <string name="settings_sync_switch_summary">Dezactivat. Marcajele tale rămân pe acest dispozitiv</string>
     <string name="settings_sync_title">Sincronizează marcajele</string>
-    <string name="sync_banner_subtitle">Criptat cap la cap. Doar codul tău de recuperare le poate citi. Fără cont, fără e-mail.</string>
-    <string name="sync_banner_title">Sincronizează-ți marcajele între dispozitive</string>
+    <string name="sync_banner_subtitle">Criptat cap la cap. Fără cont, fără e-mail.</string>
+    <string name="sync_banner_action">Activează sincronizarea</string>
+    <string name="sync_banner_title">Sincronizează-ți marcajele</string>
 </resources>

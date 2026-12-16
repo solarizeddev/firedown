@@ -10,7 +10,7 @@
     <string name="popup_group_this_page">Эта страница</string>
     <string name="settings_oled_theme">Чёрный AMOLED</string>
     <string name="settings_oled_theme_summary">Чисто чёрный фон. Экономит батарею на OLED-экранах</string>
-    <string name="archive_banner_subtitle">Нажмите, чтобы просмотреть или открыть снова</string>
+    <string name="archive_banner_action">Показать архивированные вкладки</string>
     <string name="action_mode_selected">%d выбрано</string>
     <string name="addon_blocked">Mozilla заблокировала %1$s</string>
     <string name="addon_built_in">Дополнение %1$s встроено в Firedown</string>
@@ -607,10 +607,11 @@
     <string name="most_visited_remove_title">Удалить из часто посещаемых?</string>
     <string name="most_visited_remove">Удалить</string>
     <!-- Bookmark sync: announce banner + server-delete + backend validation -->
-    <string name="sync_banner_title">Синхронизируйте закладки между устройствами</string>
-    <string name="sync_banner_subtitle">Сквозное шифрование. Прочитать их может только ваш код восстановления. Без аккаунта и почты.</string>
-    <string name="cloud_banner_title">Сохраните загрузки, даже если потеряете телефон</string>
-    <string name="cloud_banner_subtitle">Сохраняйте их зашифрованными в любую папку: Google Drive, Dropbox, SD-карта. Прочитать их можно только с вашим кодом восстановления.</string>
+    <string name="sync_banner_title">Синхронизируйте закладки</string>
+    <string name="sync_banner_subtitle">Сквозное шифрование. Без аккаунта и почты.</string>
+    <string name="sync_banner_action">Включить синхронизацию</string>
+    <string name="cloud_banner_title">Резервная копия загрузок</string>
+    <string name="cloud_banner_subtitle">В зашифрованном виде в любую папку: Google Drive, Dropbox, SD-карта.</string>
     <string name="settings_sync_delete_title">Удалить закладки с сервера</string>
     <string name="settings_sync_delete_message">Это безвозвратно удалит ваши зашифрованные закладки с сервера и отключит синхронизацию на этом устройстве. Закладки на этом устройстве сохранятся. Другие устройства больше не смогут восстановить данные с сервера.</string>
     <string name="settings_sync_delete_action">Удалить</string>

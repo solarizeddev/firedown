@@ -301,6 +301,7 @@
     <string name="settings_sync_signed_out">Сінхранізацыя закладак адключана</string>
     <string name="settings_sync_switch_summary">Выключана. Вашы закладкі застаюцца на гэтай прыладзе</string>
     <string name="settings_sync_title">Сінхранізаваць закладкі</string>
-    <string name="sync_banner_subtitle">Зашыфравана ад канца да канца. Толькі ваш код аднаўлення можа прачытаць гэта. Без акаўнта, без электроннай пошты.</string>
-    <string name="sync_banner_title">Сінхранізуйце свае закладкі паміж прыладамі</string>
+    <string name="sync_banner_subtitle">Зашыфравана ад канца да канца. Без акаўнта, без электроннай пошты.</string>
+    <string name="sync_banner_action">Уключыць сінхранізацыю</string>
+    <string name="sync_banner_title">Сінхранізуйце свае закладкі</string>
 </resources>

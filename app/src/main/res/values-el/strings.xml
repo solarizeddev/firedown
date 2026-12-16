@@ -319,6 +319,7 @@
     <string name="settings_sync_signed_out">Ο συγχρονισμός σελιδοδεικτών απενεργοποιήθηκε</string>
     <string name="settings_sync_switch_summary">Ανενεργό. Οι σελιδοδείκτες σας παραμένουν σε αυτήν τη συσκευή</string>
     <string name="settings_sync_title">Συγχρονισμός σελιδοδεικτών</string>
-    <string name="sync_banner_subtitle">Κρυπτογραφημένο από άκρο σε άκρο. Μόνο ο κωδικός ανάκτησής σας μπορεί να το διαβάσει. Χωρίς λογαριασμό, χωρίς email.</string>
-    <string name="sync_banner_title">Συγχρονίστε τους σελιδοδείκτες σας σε όλες τις συσκευές</string>
+    <string name="sync_banner_subtitle">Κρυπτογραφημένο από άκρο σε άκρο. Χωρίς λογαριασμό, χωρίς email.</string>
+    <string name="sync_banner_action">Ενεργοποίηση συγχρονισμού</string>
+    <string name="sync_banner_title">Συγχρονίστε τους σελιδοδείκτες</string>
 </resources>

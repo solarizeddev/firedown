@@ -272,6 +272,7 @@
     <string name="settings_sync_signed_out">ಬುಕ್‌ಮಾರ್ಕ್ ಸಿಂಕ್ ಆಫ್ ಮಾಡಲಾಗಿದೆ</string>
     <string name="settings_sync_switch_summary">ಆಫ್. ನಿಮ್ಮ ಬುಕ್‌ಮಾರ್ಕ್‌ಗಳು ಈ ಸಾಧನದಲ್ಲಿಯೇ ಉಳಿಯುತ್ತವೆ</string>
     <string name="settings_sync_title">ಬುಕ್‌ಮಾರ್ಕ್‌ಗಳನ್ನು ಸಿಂಕ್ ಮಾಡಿ</string>
-    <string name="sync_banner_subtitle">ಎಂಡ್-ಟು-ಎಂಡ್ ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡಲಾಗಿದೆ. ನಿಮ್ಮ ಮರುಪಡೆಯುವ ಕೋಡ್ ಮಾತ್ರ ಅದನ್ನು ಓದಬಲ್ಲದು. ಖಾತೆ ಇಲ್ಲ, ಇಮೇಲ್ ಇಲ್ಲ.</string>
-    <string name="sync_banner_title">ನಿಮ್ಮ ಬುಕ್‌ಮಾರ್ಕ್‌ಗಳನ್ನು ಸಾಧನಗಳಾದ್ಯಂತ ಸಿಂಕ್ ಮಾಡಿ</string>
+    <string name="sync_banner_subtitle">ಎಂಡ್-ಟು-ಎಂಡ್ ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡಲಾಗಿದೆ. ಖಾತೆ ಇಲ್ಲ, ಇಮೇಲ್ ಇಲ್ಲ.</string>
+    <string name="sync_banner_action">ಸಿಂಕ್ ಆನ್ ಮಾಡಿ</string>
+    <string name="sync_banner_title">ಬುಕ್‌ಮಾರ್ಕ್‌ಗಳನ್ನು ಸಿಂಕ್ ಮಾಡಿ</string>
 </resources>

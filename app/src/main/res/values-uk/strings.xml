@@ -172,7 +172,7 @@
     <string name="app_lock">Розблокуйте, щоб використовувати Firedown</string>
     <string name="app_name">Firedown</string>
     <string name="app_unlock">Розблокувати</string>
-    <string name="archive_banner_subtitle">Торкніться, щоб переглянути або відкрити знову</string>
+    <string name="archive_banner_action">Переглянути архівовані вкладки</string>
     <string name="audio_track_original_label">Оригінал</string>
     <string name="audio_track_section_title">Аудіодоріжка</string>
     <string name="browser_bookmark_added">Закладку збережено!</string>
@@ -534,10 +534,11 @@
     <string name="most_visited_remove_title">Вилучити з найвідвідуваніших?</string>
     <string name="most_visited_remove">Вилучити</string>
     <!-- Bookmark sync: announce banner + server-delete + backend validation -->
-    <string name="sync_banner_title">Синхронізуйте закладки між пристроями</string>
-    <string name="sync_banner_subtitle">Наскрізне шифрування. Прочитати їх може лише ваш код відновлення. Без облікового запису та пошти.</string>
-    <string name="cloud_banner_title">Збережіть завантаження, навіть якщо загубите телефон</string>
-    <string name="cloud_banner_subtitle">Зберігайте їх зашифрованими в будь-яку теку: Google Drive, Dropbox, SD-карта. Прочитати їх можна лише з вашим кодом відновлення.</string>
+    <string name="sync_banner_title">Синхронізуйте закладки</string>
+    <string name="sync_banner_subtitle">Наскрізне шифрування. Без облікового запису та пошти.</string>
+    <string name="sync_banner_action">Увімкнути синхронізацію</string>
+    <string name="cloud_banner_title">Резервна копія завантажень</string>
+    <string name="cloud_banner_subtitle">Із шифруванням, у будь-яку теку: Google Drive, Dropbox, SD-карта.</string>
     <string name="settings_sync_delete_title">Видалити закладки із сервера</string>
     <string name="settings_sync_delete_message">Це назавжди зітре ваші зашифровані закладки із сервера й вимкне синхронізацію на цьому пристрої. Закладки на цьому пристрої збережуться. Інші пристрої більше не зможуть відновити дані із сервера.</string>
     <string name="settings_sync_delete_action">Видалити</string>

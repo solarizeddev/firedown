@@ -280,8 +280,9 @@
     <string name="settings_sync_signed_out">ဘွတ်မှတ်ထပ်တူပြုခြင်း ပိတ်လိုက်ပြီ</string>
     <string name="settings_sync_switch_summary">ပိတ်။ သင့်ဘွတ်မှတ်များ ဤစက်ပစ္စည်းတွင် ရှိနေဆဲဖြစ်သည်</string>
     <string name="settings_sync_title">ဘွတ်မှတ်များ ထပ်တူပြုရန်</string>
-    <string name="sync_banner_subtitle">အစအဆုံး ကုဒ်ဝှက်ထား။ သင့်ပြန်လည်ရယူရေးကုဒ်ကသာ ဖတ်နိုင်သည်။ အကောင့်မလို၊ အီးမေးလ်မလို။</string>
-    <string name="sync_banner_title">သင့်စက်ပစ္စည်းများတစ်လျှောက် ဘွတ်မှတ်များကို ထပ်တူပြုပါ</string>
+    <string name="sync_banner_subtitle">အစအဆုံး ကုဒ်ဝှက်ထား။ အကောင့်မလို၊ အီးမေးလ်မလို။</string>
+    <string name="sync_banner_action">ထပ်တူပြုခြင်းကို ဖွင့်ပါ</string>
+    <string name="sync_banner_title">ဘွတ်မှတ်များကို ထပ်တူပြုပါ</string>
 
 
 

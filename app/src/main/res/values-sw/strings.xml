@@ -242,6 +242,7 @@
     <string name="settings_sync_signed_out">Usawazishaji wa alamisho umezimwa</string>
     <string name="settings_sync_switch_summary">Imezimwa. Alamisho zako zinabaki kwenye kifaa hiki</string>
     <string name="settings_sync_title">Sawazisha alamisho</string>
-    <string name="sync_banner_subtitle">Imesimbwa mwanzo hadi mwisho. Msimbo wako wa kurejesha pekee ndio unaweza kuisoma. Hakuna akaunti, hakuna barua pepe.</string>
-    <string name="sync_banner_title">Sawazisha alamisho zako katika vifaa vyote</string>
+    <string name="sync_banner_subtitle">Imesimbwa mwanzo hadi mwisho. Hakuna akaunti, hakuna barua pepe.</string>
+    <string name="sync_banner_action">Washa usawazishaji</string>
+    <string name="sync_banner_title">Sawazisha alamisho zako</string>
 </resources>

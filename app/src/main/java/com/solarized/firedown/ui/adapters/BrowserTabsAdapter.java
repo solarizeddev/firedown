@@ -497,13 +497,13 @@ public class BrowserTabsAdapter extends GridListBaseAdapter<GeckoStateEntity, Re
     static class BannerViewHolder extends RecyclerView.ViewHolder {
 
         private final TextView mTitle;
-        private final TextView mSubtitle;
+        private final TextView mAction;
         private final View mDismiss;
 
         BannerViewHolder(@NonNull View itemView) {
             super(itemView);
             mTitle = itemView.findViewById(R.id.archive_banner_title);
-            mSubtitle = itemView.findViewById(R.id.archive_banner_subtitle);
+            mAction = itemView.findViewById(R.id.archive_banner_action);
             mDismiss = itemView.findViewById(R.id.archive_banner_dismiss);
         }
 
@@ -527,7 +527,7 @@ public class BrowserTabsAdapter extends GridListBaseAdapter<GeckoStateEntity, Re
         void bind(int count, @PluralsRes int titleResId,
                   @Nullable OnBannerActionListener listener) {
             mTitle.setText(itemView.getResources().getQuantityString(titleResId, count, count));
-            mSubtitle.setText(R.string.archive_banner_subtitle);
+            itemView.setContentDescription(mTitle.getText() + "\n" + mAction.getText());
             if (listener == null) {
                 itemView.setOnClickListener(null);
                 mDismiss.setOnClickListener(null);

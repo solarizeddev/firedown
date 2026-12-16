@@ -350,6 +350,7 @@
     <string name="settings_sync_signed_out">Bogmærkesynkronisering slået fra</string>
     <string name="settings_sync_switch_summary">Fra. Dine bogmærker bliver på denne enhed</string>
     <string name="settings_sync_title">Synkronisér bogmærker</string>
-    <string name="sync_banner_subtitle">End-to-end-krypteret. Kun din gendannelseskode kan læse det. Ingen konto, ingen e-mail.</string>
-    <string name="sync_banner_title">Synkronisér dine bogmærker på tværs af enheder</string>
+    <string name="sync_banner_subtitle">End-to-end-krypteret. Ingen konto, ingen e-mail.</string>
+    <string name="sync_banner_action">Slå synkronisering til</string>
+    <string name="sync_banner_title">Synkronisér dine bogmærker</string>
 </resources>

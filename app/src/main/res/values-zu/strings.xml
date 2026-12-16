@@ -240,6 +240,7 @@
     <string name="settings_sync_signed_out">Ukuvumelanisa kwamabhukumaka kuvaliwe</string>
     <string name="settings_sync_switch_summary">Kuvaliwe. Amabhukumaka akho ahlala kule divayisi</string>
     <string name="settings_sync_title">Vumelanisa amabhukumaka</string>
-    <string name="sync_banner_subtitle">Kubethelwe ukusuka ekuqaleni kuya ekugcineni. Ikhodi yakho yokubuyisela kuphela engayifunda. Akukho akhawunti, akukho i-imeyili.</string>
-    <string name="sync_banner_title">Vumelanisa amabhukumaka akho kuwo wonke amadivayisi</string>
+    <string name="sync_banner_subtitle">Kubethelwe ukusuka ekuqaleni kuya ekugcineni. Akukho akhawunti noma i-imeyili.</string>
+    <string name="sync_banner_action">Vula ukuvumelanisa</string>
+    <string name="sync_banner_title">Vumelanisa amabhukumaka akho</string>
 </resources>

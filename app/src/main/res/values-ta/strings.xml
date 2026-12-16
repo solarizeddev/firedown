@@ -275,6 +275,7 @@
     <string name="settings_sync_signed_out">புக்மார்க் ஒத்திசைவு அணைக்கப்பட்டது</string>
     <string name="settings_sync_switch_summary">அணைப்பு. உங்கள் புக்மார்க்குகள் இந்த சாதனத்திலேயே இருக்கும்</string>
     <string name="settings_sync_title">புக்மார்க்குகளை ஒத்திசை</string>
-    <string name="sync_banner_subtitle">முனை-முதல்-முனை குறியாக்கப்பட்டது. உங்கள் மீட்பு குறியீடு மட்டுமே அதைப் படிக்க முடியும். கணக்கு இல்லை, மின்னஞ்சல் இல்லை.</string>
-    <string name="sync_banner_title">உங்கள் புக்மார்க்குகளை சாதனங்களில் ஒத்திசை</string>
+    <string name="sync_banner_subtitle">முனை-முதல்-முனை குறியாக்கம். கணக்கு இல்லை, மின்னஞ்சல் இல்லை.</string>
+    <string name="sync_banner_action">ஒத்திசைவை இயக்கு</string>
+    <string name="sync_banner_title">புக்மார்க்குகளை ஒத்திசை</string>
 </resources>

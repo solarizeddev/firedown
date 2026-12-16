@@ -307,6 +307,7 @@
     <string name="settings_sync_signed_out">Sinhronizacija zabilješki isključena</string>
     <string name="settings_sync_switch_summary">Isključeno. Vaše zabilješke ostaju na ovom uređaju</string>
     <string name="settings_sync_title">Sinhroniziraj zabilješke</string>
-    <string name="sync_banner_subtitle">Šifrirano od kraja do kraja. Samo vaš kôd za oporavak može ga pročitati. Bez naloga, bez e-pošte.</string>
-    <string name="sync_banner_title">Sinhronizirajte svoje zabilješke na svim uređajima</string>
+    <string name="sync_banner_subtitle">Šifrirano od kraja do kraja. Bez naloga, bez e-pošte.</string>
+    <string name="sync_banner_action">Uključite sinhronizaciju</string>
+    <string name="sync_banner_title">Sinhronizirajte zabilješke</string>
 </resources>

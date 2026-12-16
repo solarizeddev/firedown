@@ -151,7 +151,7 @@
     <string name="app_lock">Mở khóa để sử dụng Firedown</string>
     <string name="app_name">Firedown</string>
     <string name="app_unlock">Mở khóa</string>
-    <string name="archive_banner_subtitle">Nhấn để xem hoặc mở lại</string>
+    <string name="archive_banner_action">Xem các thẻ đã lưu trữ</string>
     <string name="audio_track_original_label">Gốc</string>
     <string name="audio_track_section_title">Bản âm thanh</string>
     <string name="backup_state_full">Bộ nhớ đầy</string>
@@ -468,8 +468,9 @@
     <string name="settings_sync_signed_out">Đã tắt đồng bộ dấu trang</string>
     <string name="settings_sync_switch_summary">Tắt. Dấu trang của bạn vẫn ở thiết bị này</string>
     <string name="settings_sync_title">Đồng bộ dấu trang</string>
-    <string name="sync_banner_subtitle">Mã hóa đầu cuối. Chỉ mã khôi phục của bạn mới đọc được. Không tài khoản, không email.</string>
-    <string name="sync_banner_title">Đồng bộ dấu trang trên các thiết bị</string>
+    <string name="sync_banner_subtitle">Mã hóa đầu cuối. Không tài khoản, không email.</string>
+    <string name="sync_banner_action">Bật đồng bộ</string>
+    <string name="sync_banner_title">Đồng bộ dấu trang của bạn</string>
     <string name="trackers_info_section_types_today">Hôm nay theo loại yêu cầu</string>
     <string name="trackers_info_section_domains_today">Tên miền bị chặn nhiều nhất hôm nay</string>
     <string name="trackers_info_type_scripts">Tập lệnh</string>
@@ -583,8 +584,8 @@
     <string name="cloud_backup_transfer_failed">Sao lưu thất bại</string>
     <string name="cloud_backup_transfer_uploading">Đang sao lưu…</string>
     <string name="cloud_backup_view">Xem</string>
-    <string name="cloud_banner_subtitle">Sao lưu được mã hóa vào bất kỳ thư mục nào: Google Drive, Dropbox, thẻ SD. Chỉ mã khôi phục của bạn mới đọc được.</string>
-    <string name="cloud_banner_title">Giữ lại tải xuống nếu bạn mất điện thoại</string>
+    <string name="cloud_banner_subtitle">Đã mã hóa, vào thư mục bất kỳ: Google Drive, Dropbox, thẻ SD.</string>
+    <string name="cloud_banner_title">Sao lưu các tải xuống của bạn</string>
     <string name="cloud_restore_all">Khôi phục tất cả về điện thoại này</string>
     <string name="cloud_restore_all_message">%1$s sẽ được tải về Tải xuống. Thiết bị này còn trống %2$s.</string>
     <string name="cloud_restore_all_message_no_free">%1$s sẽ được tải về Tải xuống.</string>

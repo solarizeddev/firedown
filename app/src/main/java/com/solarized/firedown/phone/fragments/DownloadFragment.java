@@ -297,7 +297,8 @@ public class DownloadFragment extends BaseDownloadFragment implements
         mSafeFolderAdapter = new SafeFolderHeaderAdapter(() ->
                 startActivity(new Intent(requireContext(), VaultActivity.class)));
         mCloudBannerAdapter = new SyncBannerAdapter(this, R.string.cloud_banner_title,
-                R.string.cloud_banner_subtitle, R.drawable.cloud_upload_24);
+                R.string.cloud_banner_subtitle, R.string.backup_hero_setup_cta,
+                R.drawable.cloud_upload_24);
         // ConcatAdapter stacks at most TWO cards above the first section:
         // the Safe Folder row (furniture — permanent on the unfiltered list,
         // carrying the live incognito-download state when there is any) and
@@ -1020,13 +1021,15 @@ public class DownloadFragment extends BaseDownloadFragment implements
     private void showBannerStage(int stage) {
         if (stage == BANNER_DONATION) {
             mCloudBannerAdapter.setContent(R.string.donation_prompt_title,
-                    R.string.donation_prompt_body, R.drawable.ic_favorite_24);
+                    R.string.donation_prompt_body, R.string.settings_donate,
+                    R.drawable.ic_favorite_24);
             if (mBannerStage != BANNER_DONATION) {
                 mDonationCardShownAt = SystemClock.uptimeMillis();
             }
         } else if (stage == BANNER_BACKUP) {
             mCloudBannerAdapter.setContent(R.string.cloud_banner_title,
-                    R.string.cloud_banner_subtitle, R.drawable.cloud_upload_24);
+                    R.string.cloud_banner_subtitle, R.string.backup_hero_setup_cta,
+                    R.drawable.cloud_upload_24);
         }
         mBannerStage = stage;
         mCloudBannerAdapter.setVisible(stage != BANNER_NONE);

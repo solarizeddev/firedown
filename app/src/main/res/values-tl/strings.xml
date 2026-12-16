@@ -302,8 +302,9 @@
     <string name="settings_sync_signed_out">Na-off ang bookmark sync</string>
     <string name="settings_sync_switch_summary">Naka-off. Mananatili sa device na ito ang iyong mga bookmark</string>
     <string name="settings_sync_title">I-sync ang mga bookmark</string>
-    <string name="sync_banner_subtitle">End-to-end encrypted. Ang iyong recovery code lang ang makakabasa nito. Walang account, walang email.</string>
-    <string name="sync_banner_title">I-sync ang iyong mga bookmark sa iba\'t ibang device</string>
+    <string name="sync_banner_subtitle">End-to-end encrypted. Walang account, walang email.</string>
+    <string name="sync_banner_action">I-on ang sync</string>
+    <string name="sync_banner_title">I-sync ang iyong mga bookmark</string>
 
 
 

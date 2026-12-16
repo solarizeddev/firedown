@@ -164,7 +164,7 @@
     <string name="app_lock">Отключете, за да използвате Firedown</string>
     <string name="app_name">Firedown</string>
     <string name="app_unlock">Отключване</string>
-    <string name="archive_banner_subtitle">Докоснете, за да видите или отворите отново</string>
+    <string name="archive_banner_action">Преглед на архивираните раздели</string>
     <string name="audio_track_original_label">Оригинал</string>
     <string name="audio_track_section_title">Аудиопътечка</string>
     <string name="browser_bookmark_added">Отметката е запазена!</string>
@@ -506,10 +506,11 @@
     <string name="most_visited_remove_title">Премахване от най-посещаваните?</string>
     <string name="most_visited_remove">Премахни</string>
     <!-- Bookmark sync: announce banner + server-delete + backend validation -->
-    <string name="sync_banner_title">Синхронизирайте отметките си между устройства</string>
-    <string name="sync_banner_subtitle">Шифровано от край до край. Само вашият код за възстановяване може да го прочете. Без акаунт, без имейл.</string>
-    <string name="cloud_banner_title">Запазете изтеглянията си, ако загубите телефона си</string>
-    <string name="cloud_banner_subtitle">Архивирайте ги шифровано в която и да е папка: Google Drive, Dropbox, SD карта. Само вашият код за възстановяване може да ги прочете.</string>
+    <string name="sync_banner_title">Синхронизирайте отметките си</string>
+    <string name="sync_banner_subtitle">Шифровано от край до край. Без акаунт, без имейл.</string>
+    <string name="sync_banner_action">Включване на синхронизацията</string>
+    <string name="cloud_banner_title">Архивирайте изтеглянията си</string>
+    <string name="cloud_banner_subtitle">Шифровани, в папка по ваш избор: Google Drive, Dropbox, SD карта.</string>
     <string name="settings_sync_delete_title">Изтриване на отметките от сървъра</string>
     <string name="settings_sync_delete_message">Това окончателно изтрива шифрованите ви отметки от сървъра и изключва синхронизацията на това устройство. Отметките на това устройство се запазват. Другите устройства вече няма да могат да възстановяват от сървъра.</string>
     <string name="settings_sync_delete_action">Изтриване</string>
