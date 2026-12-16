@@ -641,6 +641,11 @@ public class GeckoRuntimeHelper {
                         jsonObject.optString("token", ""));
                 return null;
             }
+            if ("parser".equals(nativeApp)
+                    && "drm-protected".equals(jsonObject.optString("kind", null))) {
+                markProtectedMedia(jsonObject.optInt("tabId", -1));
+                return null;
+            }
             Log.d(TAG, "onMessage: " + jsonObject);
             try {
                 switch (nativeApp) {
@@ -663,6 +668,28 @@ public class GeckoRuntimeHelper {
             return null;
         }
 
+
+        /**
+         * A parser found a DRM-protected stream in {@code tabId} and offers
+         * nothing for it (its renditions are encrypted). The tab's state is
+         * resolved like a capture's anchor (the page on screen first, then a
+         * state that is not a stale duplicate; private tabs: the one on
+         * screen), and the capture sheet is nudged so an open one shows the
+         * notice at once.
+         */
+        private void markProtectedMedia(int tabId) {
+            if (tabId < 0) return;
+            GeckoState state = mGeckoStateDataRepository.geckoStateForTab(tabId);
+            if (state == null) {
+                GeckoState incognito = mIncognitoStateRepository.peekCurrentGeckoState();
+                if (incognito != null && !incognito.isHome() && incognito.getTabId() == tabId) {
+                    state = incognito;
+                }
+            }
+            if (state == null) return;
+            state.markProtectedMedia();
+            mBrowserDownloadRepository.postComplete();
+        }
 
         private void handleBrowserMessage(JSONObject json, GeckoSession senderSession) throws JSONException {
             Log.d(TAG, "handleBrowserMessage: " + json);

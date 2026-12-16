@@ -178,6 +178,7 @@
     <string name="cancel">Membatalkan</string>
     <string name="capture_empty_message">Tidak ada media yang tersedia untuk diunduh.</string>
     <string name="capture_empty_subtext">Beberapa video baru muncul setelah Anda menekan putar.</string>
+    <string name="capture_drm_notice">Video di halaman ini menggunakan DRM dan tidak dapat diunduh</string>
     <string name="clipboard">Disalin ke papan klip</string>
     <string name="clipboard_from">Dari papan klip</string>
     <string name="close_tab">Tutup tab</string>

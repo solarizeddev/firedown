@@ -925,6 +925,8 @@ const { __setVimeoMasterGraceMs } = await import(pathToFileURL(join(parserDir, "
     r = decideCapture(cdata(`https://vod-adaptive-ak.vimeocdn.com/exp=1~acl=x~hmac=y/v2/${DRM.replace("cbcs", "cenc")}/remux/avf/4480c26b-53e3-4010-ad68-760990ff74d3/segment.mp4?pathsig=s&st=video`, { tabId: 46 }),
         "onHeadersReceived", false);
     check("vimeo: a protected-layout segment is block-listed too", r.action === "reject", JSON.stringify(r));
+    const drmNoticesBefore = nativeSent.length;
+    const drmNotices = () => nativeSent.slice(drmNoticesBefore).filter(s => s.msg?.kind === "drm-protected").map(s => s.msg.tabId);
     const drmMaster = await wire(`https://vod-adaptive-ak.vimeocdn.com/exp=1~acl=x~hmac=y/v2/playlist/${DRM}/av/primary/sub/170/playlist.m3u8?pathsig=s`,
         "xmlhttprequest", 52, "vimeoDrm", { documentUrl: PLAYER, originUrl: PLAYER });
     check("vimeo backbone: a protected (DRM) master is not offered: its renditions are encrypted",
@@ -941,6 +943,10 @@ const { __setVimeoMasterGraceMs } = await import(pathToFileURL(join(parserDir, "
     r = decideCapture(cdata(progressive(DRM_CLIP), { tabId: 53 }), "onHeadersReceived", false);
     check("vimeo: …and its files are still claimed against the catcher",
         r.action === "reject", JSON.stringify(r));
+    check("vimeo: both refusals tell the app the page holds a DRM stream (no capture)",
+        drmNotices().includes(52) && drmNotices().includes(53)
+            && !nativeSent.slice(drmNoticesBefore).some(s => s.msg?.kind === "drm-protected" && isCapture(s)),
+        JSON.stringify(drmNotices()));
 
     // The wire master: the same clip again in the same tab is deduped; in a
     // second tab (no config read there) it captures, titled from the cache.
@@ -1116,6 +1122,58 @@ const { __setVimeoMasterGraceMs } = await import(pathToFileURL(join(parserDir, "
         shorts.emits.length === 1 && shorts.emits[0].msg.description === "Short one"
             && shorts.emits[0].msg.origin === "https://rumble.com/shorts/v999one",
         JSON.stringify(shorts.emits.map(s => [s.msg.description, s.msg.origin])));
+}
+
+
+// Rumble live previews: a feed card plays a live stream's master with no
+// embedJS; the card holding the same id names it.
+{
+    const { __setRumbleLiveGraceMs } = await import(pathToFileURL(join(parserDir, "rumble.js")));
+    __setRumbleLiveGraceMs(150);
+    const realSend = browser.tabs.sendMessage;
+    const cards = {
+        "CardLive01": { tag: "rum-card-video", attrs: { "video-eid": "CardLive01", "video-title": "Morning Live Show",
+            url: "/v7abc12-morning-live.html?e9s=src_v1&pri=x", "creator-name": "Sample Channel",
+            src: "https://hugh.cdn.rumble.example/thumb.jpg" } },
+    };
+    browser.tabs.sendMessage = async (tabId, msg) => {
+        if (msg?.kind === "describe-clip-element") return cards[msg.clipId] || null;
+        if (msg?.kind === "get-page-metadata") return { title: "Rumble page", ogTitle: "Rumble page" };
+        return undefined;
+    };
+    const live = async (url, tabId, requestId) => {
+        const before = nativeSent.length;
+        for (const r of listenersMatching(url, "xmlhttprequest")) {
+            r.fn({ url, type: "xmlhttprequest", tabId, requestId, method: "GET", frameId: 0,
+                documentUrl: "https://rumble.com/", originUrl: "https://rumble.com/" });
+        }
+        await new Promise(r => setTimeout(r, 400));
+        return nativeSent.slice(before).filter(isCapture);
+    };
+    const named = await live("https://rumble.com/live-hls-dvr/CardLive01/playlist.m3u8?esp=hd", 60, "rl1");
+    check("rumble live: a feed preview's master is named by its card (title, channel, watch URL, poster)",
+        named.length === 1 && named[0].msg.type === "hls-master" && named[0].msg.description === "Morning Live Show"
+            && named[0].msg.name === "Sample Channel" && named[0].msg.origin === "https://rumble.com/v7abc12-morning-live.html",
+        JSON.stringify(named.map(e => [e.msg.name, e.msg.description, e.msg.origin])));
+    const again = await live("https://rumble.com/live-hls-dvr/CardLive01/playlist.m3u8?esp=hd", 60, "rl2");
+    check("rumble live: the same stream fetched again is not sent again", again.length === 0, again.length);
+
+    // A watch page: embedJS names the master first; the wire master is left to it.
+    await drive("https://rumble.com/embedJS/u3/?request=video&ver=2&v=w1", "xmlhttprequest", 61, "rlw", JSON.stringify({
+        title: "Watch page live", author: { name: "Sample Channel" }, l: "/v7zzz-watch.html",
+        u: { hls: { url: "https://rumble.com/live-hls-dvr/WatchLive1/playlist.m3u8?esp=hd" } } }));
+    const watch = await live("https://rumble.com/live-hls-dvr/WatchLive1/playlist.m3u8?esp=hd", 61, "rlw2");
+    check("rumble live: a master embedJS already named is not sent a second time", watch.length === 0,
+        JSON.stringify(watch.map(e => e.msg.origin)));
+
+    // No card and no embedJS: still captured, under the page.
+    const bare = await live("https://rumble.com/live-hls-dvr/NoCard0001/playlist.m3u8", 62, "rl3");
+    check("rumble live: a master nothing names still lands (no capture lost to the block rule)",
+        bare.length === 1 && bare[0].msg.url.includes("NoCard0001"), JSON.stringify(bare.map(e => e.msg.origin)));
+    const sub = await live("https://www.rumble.com/live-hls/SubDomain1/playlist.m3u8", 63, "rl4");
+    check("rumble live: a master on www. or under live-hls/ is read too (the block rule covers no more than this)",
+        sub.length === 1, JSON.stringify(sub.map(e => e.msg.url)));
+    browser.tabs.sendMessage = realSend;
 }
 
 // ---------------------------------------------------------------------------

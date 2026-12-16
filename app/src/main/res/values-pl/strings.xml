@@ -198,6 +198,7 @@
     <string name="cancel">Anulować</string>
     <string name="capture_empty_message">Brak multimediów do pobrania.</string>
     <string name="capture_empty_subtext">Niektóre filmy pojawiają się dopiero po naciśnięciu odtwarzania.</string>
+    <string name="capture_drm_notice">Film na tej stronie korzysta z DRM i nie można go pobrać</string>
     <string name="clipboard">Skopiowane do schowka</string>
     <string name="clipboard_from">Ze schowka</string>
     <string name="close_tab">Zamknij kartę</string>

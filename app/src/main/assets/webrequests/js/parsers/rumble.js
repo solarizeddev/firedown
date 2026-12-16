@@ -1,5 +1,6 @@
 // Rumble parser — split verbatim out of the former parser-background.js.
-import { log, tryParseJson, isOwnRequest, markOwnRequest, sendVariants, enumerateMasterNative, cacheTabUrl, readFilteredBody, registerPlaceholderHandler, queuePlaceholderCapture } from './common.js';
+import { log, tryParseJson, isOwnRequest, markOwnRequest, sendVariants, enumerateMasterNative, cacheTabUrl, readFilteredBody, registerPlaceholderHandler, queuePlaceholderCapture, tabOfDetails, tabClaims, resolveTabId } from './common.js';
+import { pickCaptureMeta } from '../requests.js';
 
 // Rumble
 // ----------------------------------------------------------------------------
@@ -31,6 +32,9 @@ const RUMBLE_EMBED_PATTERNS = [
 // to the ffmpeg probe of the master (the previous behaviour).
 async function emitRumbleHls(details, { hls, origin, title, author, thumb, durationSec }) {
     if (!hls || !origin) return;
+    // The live reader below leaves a master this emit already names alone.
+    const tabId = await resolveTabId(details);
+    if (tabId >= 0) rumbleNamedMasters(tabId).add(rumbleMasterKey(hls));
     log("RUMBLE", "emitting HLS master", { origin, title, hls: hls.slice(0, 80) });
     enumerateMasterNative(details, {
         url: hls,
@@ -268,6 +272,94 @@ browser.webRequest.onBeforeRequest.addListener(
     ["blocking"]
 );
 
+// FEED PREVIEWS of live streams: a page's card for a live stream plays a
+// muted preview through MSE, and its player fetches the stream's master
+// straight (rumble.com/live-hls-dvr/<id>/playlist.m3u8), with no embedJS to
+// name it. The card holds the same id (video-eid) beside the title, the
+// watch URL, the channel and the poster, so the content script's
+// describe-clip-element names it. A master no card names (a watch page's
+// own player) is left to the embedJS emit that names it; one still unnamed
+// after the grace lands under the page's metadata, so nothing the player
+// fetched is lost (the master and its chunklists are block-listed for the
+// catcher).
+const RUMBLE_LIVE_MASTER_RE = /^https?:\/\/(?:[a-z0-9-]+\.)*rumble\.com\/live-hls(?:-dvr)?\/([A-Za-z0-9_-]{6,64})\/playlist\.m3u8(?:[?#]|$)/;
+let rumbleLiveGraceMs = 2000;
+const RUMBLE_ASK_MS = 1500;
+
+function rumbleMasterKey(url) {
+    return String(url).split(/[?#]/)[0];
+}
+
+function rumbleNamedMasters(tabId) {
+    return tabClaims(tabId, "rumble-named", 10 * 60_000, 64);
+}
+
+function rumbleLiveClaims(tabId) {
+    return tabClaims(tabId, "rumble-live", 10 * 60_000, 64);
+}
+
+function askFrame(tabId, frameId, message) {
+    return Promise.race([
+        browser.tabs.sendMessage(tabId, message, { frameId }).catch(() => null),
+        new Promise((resolve) => setTimeout(() => resolve(null), RUMBLE_ASK_MS)),
+    ]);
+}
+
+function absoluteRumbleUrl(href) {
+    try {
+        const u = new URL(href, "https://rumble.com/");
+        if (!/(^|\.)rumble\.com$/i.test(u.hostname)) return null;
+        return `${u.origin}${u.pathname}`;
+    } catch (_) {
+        return null;
+    }
+}
+
+async function captureRumbleLive(details, tabId, clipId) {
+    const frameId = typeof details.frameId === "number" ? details.frameId : 0;
+    const card = await askFrame(tabId, frameId,
+        { kind: "describe-clip-element", clipId, require: ["video-title", "url"] });
+    const a = card?.attrs || {};
+    const title = a["video-title"];
+    const origin = absoluteRumbleUrl(a["url"] || "");
+    if (title && origin) {
+        log("RUMBLE", "live preview named by its card", { clipId, title });
+        await emitRumbleHls(details, {
+            hls: details.url, origin, title, author: a["creator-name"] || undefined,
+            thumb: a["src"] || a["poster"] || undefined, durationSec: 0
+        });
+        return;
+    }
+    // No card: a player whose embedJS emit names this master, or will.
+    await new Promise((r) => setTimeout(r, rumbleLiveGraceMs));
+    if (rumbleNamedMasters(tabId).has(rumbleMasterKey(details.url))) return;
+    const page = await askFrame(tabId, frameId, { kind: "get-page-metadata", mediaUrl: details.url });
+    const picked = page && typeof page === "object" ? pickCaptureMeta(page) : {};
+    const pageUrl = absoluteRumbleUrl(details.documentUrl || details.originUrl || "")
+        || details.documentUrl || details.originUrl || details.url;
+    log("RUMBLE", "live master with no card, named by the page", { clipId });
+    await emitRumbleHls(details, {
+        hls: details.url, origin: `${pageUrl}#live-${clipId}`, title: picked.description || picked.name,
+        author: picked.name, thumb: picked.img, durationSec: 0
+    });
+}
+
+// Read-only (no filter, no blocking); one decision per (tab, stream).
+function listenerRumbleLiveMaster(details) {
+    if (details.tabId < 0) return;
+    const m = RUMBLE_LIVE_MASTER_RE.exec(details.url);
+    if (!m) return;
+    const tabId = tabOfDetails(details);
+    if (!rumbleLiveClaims(tabId).claim(rumbleMasterKey(details.url))) return;
+    captureRumbleLive(details, tabId, m[1]).catch((e) => log("RUMBLE", "live capture failed", e.message));
+}
+
+browser.webRequest.onBeforeRequest.addListener(
+    listenerRumbleLiveMaster,
+    { urls: ["*://*.rumble.com/live-hls/*", "*://*.rumble.com/live-hls-dvr/*"],
+      types: ["xmlhttprequest", "media", "other"] }
+);
+
 // ============================================================================
 
 // CLICK-TO-LOAD placeholders (common.js `player-placeholders`): a Rumble
@@ -311,3 +403,6 @@ function handleRumblePlaceholder(url, details) {
 }
 
 registerPlaceholderHandler(handleRumblePlaceholder);
+
+// Test hook: the replay shortens the grace.
+export function __setRumbleLiveGraceMs(ms) { rumbleLiveGraceMs = ms; }

@@ -27,7 +27,7 @@
 // direct file links in their own <video> (progressive_redirect), with no
 // Vimeo player and no config for this parser to read.
 import {
-    log, tryParseJson, ensureTabId, enumerateMasterNative, isOwnRequest, markOwnRequest,
+    log, tryParseJson, ensureTabId, enumerateMasterNative, reportProtectedMedia, isOwnRequest, markOwnRequest,
     tabClaims, tabOfDetails, filterResponseText, MetaCache,
     registerPlaceholderHandler, queuePlaceholderCapture,
 } from './common.js';
@@ -199,6 +199,7 @@ async function deliverVimeoConfig(details, parsed, frameUrl, { stillOnPage = nul
     claimPlayerMedia(tabOfDetails(details), frameUrl, parsed.urls);
     if (parsed.isProtected) {
         log("VIMEO", `DRM-protected, not offered`, { name: parsed.meta.name });
+        reportProtectedMedia(details);
         return true;
     }
     log("VIMEO", `Found video`, { name: parsed.meta.name, url: parsed.masterUrl.slice(0, 80) });
@@ -330,7 +331,10 @@ async function captureVimeoMaster(details, tabId, clip) {
 function listenerVimeoMaster(details) {
     if (details.tabId < 0) return {};            // the page's player only
     if (!VIMEO_MASTER_RE.test(details.url)) return {};
-    if (VIMEO_PROTECTED_RE.test(details.url)) return {};   // encrypted: nothing to offer
+    if (VIMEO_PROTECTED_RE.test(details.url)) {          // encrypted: nothing to offer
+        reportProtectedMedia(details);
+        return {};
+    }
     const tabId = tabOfDetails(details);
     const clip = vimeoClipOf(details.url);
     if (!vimeoMasterClaims(tabId).claim(clip || details.url.split("?")[0])) return {};

@@ -190,6 +190,7 @@
     <string name="cancel">İptal etmek</string>
     <string name="capture_empty_message">İndirilebilecek medya yok.</string>
     <string name="capture_empty_subtext">Bazı videolar yalnızca oynat\'a bastıktan sonra görünür.</string>
+    <string name="capture_drm_notice">Bu sayfadaki bir video DRM kullanıyor ve indirilemez</string>
     <string name="clipboard">Panoya kopyalandı</string>
     <string name="clipboard_from">Panodan</string>
     <string name="close_tab">Sekmeyi kapat</string>

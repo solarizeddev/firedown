@@ -8,7 +8,8 @@
 - Downloads cut short when the app closes can be retried, and no longer look stuck
 - Podcast episodes on show pages and newsletter sites are found again, without pressing play
 - Profile pages offer their videos, and app sound effects no longer appear as downloads
-- DRM-protected videos are no longer offered as downloads that cannot play
+- DRM-protected videos are no longer offered as downloads that cannot play; the Captured sheet says why
+- Live stream previews on video home pages are named after their stream
 
 ## [1.2.14] - 2026-12-11
 

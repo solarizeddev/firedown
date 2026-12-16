@@ -109,7 +109,9 @@ const count = (path) => (registrations[path] ?? []).length;
 // js/parsers/drive.js).
 // The 53rd: Apple Podcasts' show page document, read for the episodes its
 // serialized server data lists (a response filter, js/parsers/apple-podcasts.js).
-expect(count("webRequest.onBeforeRequest") === 53, `webRequest.onBeforeRequest registrations == 53 (got ${count("webRequest.onBeforeRequest")})`);
+// The 54th: Rumble's live master as a feed preview fetches it, named by the
+// page's card (read-only, js/parsers/rumble.js).
+expect(count("webRequest.onBeforeRequest") === 54, `webRequest.onBeforeRequest registrations == 54 (got ${count("webRequest.onBeforeRequest")})`);
 // The snapshot archiver's Referer rewrite for its own privileged fetches
 // (requests.js snapshotReferers) — the one blocking onBeforeSendHeaders.
 expect(count("webRequest.onBeforeSendHeaders") === 1, `webRequest.onBeforeSendHeaders registrations == 1 (got ${count("webRequest.onBeforeSendHeaders")})`);
@@ -546,6 +548,12 @@ expect(matchInParserBlocklist("https://static.cdninstagram.com/rsrc.php/yQ/r/97q
   "blocklist: an Instagram/Threads interface sound is blocked");
 expect(!matchInParserBlocklist("https://static.cdninstagram.com/rsrc.php/y-/r/3i9QkhvTpGM.webp"),
   "blocklist: the static host's pictures are not");
+// Rumble live: the master the parser emits and the chunklists it lists are
+// blocked; the stream's segments are not media tiles either way.
+expect(matchInParserBlocklist("https://rumble.com/live-hls-dvr/5RH_b6bktP8/playlist.m3u8?esp=hd"),
+  "blocklist: a Rumble live master is the parser's");
+expect(matchInParserBlocklist("https://hugh.cdn.rumble.cloud/live/d5a20b4d/live-hls/hdd5-xj4l/chunklist_360p_i0_DVR.m3u8"),
+  "blocklist: a Rumble live chunklist is the parser's");
 expect(matchInParserBlocklist("https://cdn4.cdn-telegram.org/file/abc.mp4?token=XYZ"),
   "tg: emitted .mp4 is parser-block-listed");
 expect(matchInParserBlocklist("https://cdn4.telesco.pe/file/two.mp4"),

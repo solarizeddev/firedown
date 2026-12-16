@@ -179,6 +179,7 @@
     <string name="cancel">Cancelar</string>
     <string name="capture_empty_message">Nenhuma mídia disponível para download.</string>
     <string name="capture_empty_subtext">Alguns vídeos só aparecem depois de você tocar em reproduzir.</string>
+    <string name="capture_drm_notice">Um vídeo desta página usa DRM e não pode ser baixado</string>
     <string name="clipboard">Copiado para a área de transferência</string>
     <string name="clipboard_from">Da área de transferência</string>
     <string name="connection_secure">A conexão é segura</string>

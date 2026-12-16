@@ -196,6 +196,7 @@
     <string name="cancel">Скасувати</string>
     <string name="capture_empty_message">Немає медіафайлів, доступних для завантаження.</string>
     <string name="capture_empty_subtext">Деякі відео з\'являються лише після натискання відтворення.</string>
+    <string name="capture_drm_notice">Відео на цій сторінці використовує DRM, і його не можна завантажити</string>
     <string name="clipboard">Скопійовано в буфер обміну</string>
     <string name="clipboard_from">З буфера обміну</string>
     <string name="close_tab">Закрити вкладку</string>

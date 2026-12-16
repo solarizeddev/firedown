@@ -185,6 +185,18 @@ async function sendNative(message) {
 }
 
 /**
+ * Tells the app that the page in this tab holds a DRM-protected stream the
+ * parser does not offer (every rendition is encrypted), so the capture sheet
+ * can say why there is no video instead of showing nothing. Not a capture.
+ */
+function reportProtectedMedia(details) {
+    const tabId = tabOfDetails(details);
+    if (tabId < 0) return;
+    browser.runtime.sendNativeMessage("parser", { kind: "drm-protected", tabId })
+        .catch((e) => log("NATIVE", `drm notice failed`, e?.message));
+}
+
+/**
  * Unified variant sender for every parser.
  * Handles dedup, sorting, and message construction.
  */
@@ -1068,7 +1080,7 @@ export {
     alreadySent, markSent, alreadySentUnder,
     markOwnRequest, isOwnRequest,
     cookieStoreIdForTab, cookieQueryForTab,
-    sendNative, sendVariants, sendSubtitles,
+    sendNative, sendVariants, sendSubtitles, reportProtectedMedia,
     parseHlsMaster, enumerateMasterNative, emitHlsMasterOrSingle,
     filterResponseText, readFilteredBody, readFilteredJson, collectFilteredResponse,
     FILTER_BODY_MAX_BYTES,

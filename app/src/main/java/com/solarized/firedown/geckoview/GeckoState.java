@@ -284,6 +284,17 @@ public class GeckoState {
     private boolean mDrmGranted;
 
     /**
+     * The visit (see {@link #getVisitId()}) on which the media extension found
+     * a DRM-protected stream it does not offer; 0 when none. The capture
+     * sheet says so instead of leaving the user with no video and no reason.
+     * A mark that lands while a load is still pending (a document read before
+     * its commit) waits in {@link #mProtectedMediaLoad} and takes the visit
+     * id that load commits. Cleared on page start. Not persisted.
+     */
+    private volatile int mProtectedMediaVisit;
+    private volatile int mProtectedMediaLoad;
+
+    /**
      * The latest state Gecko's built-in translator reported for this tab's
      * CURRENT document (detected languages on load; requested pair, engine
      * readiness and any error after a translate request). Stored ungated on
@@ -787,6 +798,28 @@ public class GeckoState {
         mDrmNoticeShown = false;
         mDrmNoticePending = false;
         mDrmGranted = false;
+        mProtectedMediaVisit = 0;
+        mProtectedMediaLoad = 0;
+    }
+
+    /** The media extension found a DRM-protected stream on this page. */
+    public void markProtectedMedia() {
+        int pending = pendingLoadSeq();
+        if (pending > 0) {
+            mProtectedMediaLoad = pending;
+        } else {
+            mProtectedMediaVisit = getVisitId();
+        }
+    }
+
+    /**
+     * True when the page on screen holds a DRM-protected stream (see
+     * {@link #mProtectedMediaVisit}). A mark from an earlier visit of the
+     * same document (an in-page navigation) no longer counts.
+     */
+    public boolean hasProtectedMediaHere() {
+        int mark = mProtectedMediaVisit;
+        return mark > 0 && mark == getVisitId();
     }
 
     public void markDrmGranted() {
@@ -890,6 +923,11 @@ public class GeckoState {
         // own tracked previous-page key (mCurrentPageKey) instead.
         boolean moved = updateVisit(uri);
         int pending = pendingLoadSeq();
+        // A DRM mark made before this commit belongs to the visit it commits.
+        if (pending > 0 && mProtectedMediaLoad == pending) {
+            mProtectedMediaVisit = getVisitId();
+            mProtectedMediaLoad = 0;
+        }
         mCommittedLoadSeq = mLoadSeq;
         return moved ? pending : 0;
     }

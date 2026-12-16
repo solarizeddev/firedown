@@ -334,6 +334,28 @@ public class GeckoStateDataRepository {
      * that arrives BEFORE the commit (a document-filter parser) can be
      * re-stamped when the commit moves the id — see GeckoState.mLoadSeq.
      */
+    /**
+     * The state owning {@code tabId}, by the {@link #visitIdForTab} rule (the
+     * page on screen first, then the first non-home state with a visit id or
+     * a pending load); null when none does.
+     */
+    @Nullable
+    public GeckoState geckoStateForTab(int tabId) {
+        GeckoState current = peekCurrentGeckoState();
+        if (current != null && !current.isHome() && current.getTabId() == tabId) {
+            return current;
+        }
+        synchronized (mGeckoStates) {
+            for (GeckoState state : mGeckoStates) {
+                if (!state.isHome() && state.getTabId() == tabId
+                        && (state.getVisitId() > 0 || state.pendingLoadSeq() > 0)) {
+                    return state;
+                }
+            }
+        }
+        return null;
+    }
+
     public int pendingLoadSeqForTab(int tabId) {
         GeckoState current = peekCurrentGeckoState();
         if (current != null && !current.isHome() && current.getTabId() == tabId) {

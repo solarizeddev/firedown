@@ -3519,6 +3519,38 @@ function sweepShadowRoots(root, onRoot) {
     if (!msg || msg.kind !== 'get-page-metadata') return;
     return Promise.resolve(buildPageMetadata(msg.mediaUrl));
   });
+
+  // The element that names a clip by the id its media URL carries: a feed
+  // card whose muted preview plays through MSE (a blob: src, so no element
+  // shows the URL) and that holds the same id as an attribute's whole value.
+  // Its attributes, bounded; the asking parser knows which hold the title,
+  // and names them in `require`: an element holding the id without them (a
+  // wrapper, a button) is passed over. null when no element does.
+  const CLIP_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
+  const CLIP_SCAN_MAX = 20000;
+  browser.runtime.onMessage.addListener((msg) => {
+    if (!msg || msg.kind !== 'describe-clip-element') return;
+    const id = typeof msg.clipId === 'string' ? msg.clipId : '';
+    if (!CLIP_ID_RE.test(id)) return Promise.resolve(null);
+    const need = Array.isArray(msg.require)
+      ? msg.require.filter((n) => typeof n === 'string').slice(0, 8) : [];
+    const all = document.getElementsByTagName('*');
+    const n = Math.min(all.length, CLIP_SCAN_MAX);
+    for (let i = 0; i < n; i++) {
+      const el = all[i];
+      const attrs = el.attributes;
+      for (let j = 0; j < attrs.length; j++) {
+        if (attrs[j].value !== id) continue;
+        if (!need.every((n) => el.hasAttribute(n))) break;
+        const out = {};
+        for (let k = 0; k < attrs.length && k < 40; k++) {
+          out[attrs[k].name] = attrs[k].value.slice(0, 500);
+        }
+        return Promise.resolve({ tag: el.localName, attrs: out });
+      }
+    }
+    return Promise.resolve(null);
+  });
 }
 
 (() => {

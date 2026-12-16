@@ -57,6 +57,9 @@ import com.solarized.firedown.data.models.BrowserDownloadViewModel;
 import com.solarized.firedown.data.models.FragmentsOptionsViewModel;
 import com.solarized.firedown.manager.DownloadRequest;
 import com.solarized.firedown.phone.DownloadsActivity;
+import com.solarized.firedown.data.models.GeckoStateViewModel;
+import com.solarized.firedown.data.models.IncognitoStateViewModel;
+import com.solarized.firedown.geckoview.GeckoState;
 import com.solarized.firedown.phone.SettingsActivity;
 import com.solarized.firedown.phone.VaultActivity;
 import com.solarized.firedown.phone.fragments.BaseFocusFragment;
@@ -87,6 +90,7 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
     private MaterialCardView mBatchCard;
     private TextView mBatchText;
     private LinearProgressIndicator mBatchProgress;
+    private View mDrmCard;
     private boolean mIsIncognito;
     private int mScrollLimit;
     // Set by a tap that OPENS the fold, cleared by the first list that comes
@@ -135,6 +139,7 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
         mBatchText = view.findViewById(R.id.capture_batch_text);
         mBatchProgress = view.findViewById(R.id.capture_batch_progress);
         mBatchCard.setOnClickListener(v -> openDownloads());
+        mDrmCard = view.findViewById(R.id.capture_drm_card);
 
         if (mIsIncognito) {
             mToolbar.setPopupTheme(R.style.Theme_FireDown_Popup_Vault);
@@ -328,6 +333,7 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
 
             mListEmpty = items == null || items.isEmpty();
             renderListState();
+            renderDrmNotice();
             // The items carry their own presentation (sections, type labels,
             // marks), built in the view model for the list they belong to:
             // no adapter flags, no commit callback to flip them.
@@ -510,6 +516,22 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
      * while no batch is in flight; once every item settled it stays, as the
      * record of what the batch did, until the sheet closes.
      */
+    /**
+     * Shows the DRM card while the page on screen holds a DRM-protected video
+     * (GeckoState.hasProtectedMediaHere): that video is never offered, and
+     * without the card the sheet would leave it missing with no reason.
+     * Checked with each list change, so a notice that lands while the sheet
+     * is open shows too.
+     */
+    private void renderDrmNotice() {
+        if (mDrmCard == null) return;
+        GeckoState state = mIsIncognito
+                ? new ViewModelProvider(mActivity).get(IncognitoStateViewModel.class).peekCurrentGeckoState()
+                : new ViewModelProvider(mActivity).get(GeckoStateViewModel.class).peekCurrentGeckoState();
+        boolean show = state != null && state.hasProtectedMediaHere();
+        mDrmCard.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
     private void renderBatch(@Nullable BatchSummary summary) {
         if (mBatchCard == null) return;
         if (summary == null || summary.total == 0) {
