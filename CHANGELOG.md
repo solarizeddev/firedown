@@ -3,6 +3,8 @@
 - Updated the GeckoView browser engine to 162.0.1
 - Banners in Downloads, Bookmarks and Tabs say what a tap does
 - Phones without a file picker no longer crash when saving the recovery code or importing bookmarks
+- Phones without a fingerprint setup or security settings screen no longer crash when turning on App lock; sharing several files at once no longer crashes either
+- The browser's disk cache is on by default for new installs
 - Streaming videos that failed to download on some phones download again, with no need to press play
 - A download whose link has expired says so and leaves no broken file behind
 - Downloads cut short when the app closes can be retried, and no longer look stuck
