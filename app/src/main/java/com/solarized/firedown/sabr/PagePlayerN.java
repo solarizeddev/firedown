@@ -42,7 +42,12 @@ public final class PagePlayerN {
     static void requestPrime(@Nullable String url) {
         String ei = param(url, "ei");
         java.util.function.Consumer<String> primer = sPrimer;
-        if (ei == null || primer == null) return;
+        if (ei == null) return;
+        if (primer == null) {
+            // Nothing to ask (no browser runtime): no n can come, don't wait.
+            markUnavailable(ei);
+            return;
+        }
         synchronized (BY_EI) {
             if (BY_EI.containsKey(ei) || UNAVAILABLE.contains(ei)) return;
         }

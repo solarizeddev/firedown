@@ -418,7 +418,10 @@ if (window.self === window.top && location.pathname !== '/robots.txt') {
     // BUFFERING (or even not paused) for a player that never loaded media.
     const pageVideo = () => {
         const d = pageDoc();
-        try { return d && d.querySelector('video'); } catch (e) { return null; }
+        try {
+            return d && (d.querySelector('#movie_player video, .html5-video-player video')
+                || d.querySelector('video'));
+        } catch (e) { return null; }
     };
     const videoIsPlaying = () => {
         const v = pageVideo();
@@ -461,7 +464,10 @@ if (window.self === window.top && location.pathname !== '/robots.txt') {
             const pr = mp.getPlayerResponse();
             const vid = pr && pr.videoDetails && String(pr.videoDetails.videoId);
             const url = pr && pr.streamingData && pr.streamingData.serverAbrStreamingUrl;
-            if (vid !== videoId || !url) return 'player holds ' + vid;
+            if (vid !== videoId) return 'player holds ' + vid;
+            // The video, but no stream to read (sign-in or age gate, an
+            // error, a live stream without one): nothing to wait for.
+            if (!url) return 'no stream';
             return { mp, url: String(url) };
         } catch (e) { return 'player unreadable'; }
     };
@@ -472,7 +478,7 @@ if (window.self === window.top && location.pathname !== '/robots.txt') {
         const t0 = Date.now();
         const tick = () => {
             const r = readPlayer(videoId);
-            if (typeof r === 'object' || Date.now() - t0 > PRIME_WAIT_MS) { resolve(r); return; }
+            if (typeof r === 'object' || r === 'no stream' || Date.now() - t0 > PRIME_WAIT_MS) { resolve(r); return; }
             setTimeout(tick, 250);
         };
         tick();
@@ -549,16 +555,21 @@ if (window.self === window.top && location.pathname !== '/robots.txt') {
                     if (typeof text !== 'string' || text.length >= 4000000) return null;
                     // The session's own identity, from the page's config: a
                     // token minted for this stream must name this visitor.
-                    let visitorData = null, clientVersion = null;
+                    let visitorData = null, clientVersion = null, playerJsUrl = null;
                     try {
                         const cfg = window.wrappedJSObject.ytcfg;
                         visitorData = cfg && cfg.get('VISITOR_DATA');
                         clientVersion = cfg && cfg.get('INNERTUBE_CLIENT_VERSION');
+                        // The player script this page runs: the solver uses
+                        // the same build (another locale or tcl differs).
+                        playerJsUrl = cfg && cfg.get('PLAYER_JS_URL');
                     } catch (e) {}
+                    const str = (v) => (typeof v === 'string' ? v : null);
                     return {
                         pr: text,
-                        visitorData: typeof visitorData === 'string' ? visitorData : null,
-                        clientVersion: typeof clientVersion === 'string' ? clientVersion : null,
+                        visitorData: str(visitorData),
+                        clientVersion: str(clientVersion),
+                        playerJsUrl: str(playerJsUrl),
                     };
                 } catch (e) { return null; }
             });

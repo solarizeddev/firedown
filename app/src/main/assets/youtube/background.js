@@ -378,13 +378,14 @@ function getFromPrepared(code) {
 // A build whose solve found no n, and when: not solved again for
 // FAILED_SOLVE_RETRY_MS (a failed ES6 solve can spend its whole search budget
 // synchronously, and every capture would pay it again).
-let failedSolveVersion = null;
-let failedSolveAt = 0;
+const failedSolveAt = new Map();   // build -> when its solve found no n (bounded)
+const FAILED_SOLVE_MAX = 16;
 const FAILED_SOLVE_RETRY_MS = 10 * 60 * 1000;
 
 async function getOrCreateSolvers(playerSource, playerVersion) {
-    if (failedSolveVersion === playerVersion && Date.now() - failedSolveAt < FAILED_SOLVE_RETRY_MS) {
-        warn(`[Solver] ${playerVersion} found no n ${Math.round((Date.now() - failedSolveAt) / 1000)}s ago, not retried yet`);
+    const failedAt = failedSolveAt.get(playerVersion) || 0;
+    if (Date.now() - failedAt < FAILED_SOLVE_RETRY_MS) {
+        warn(`[Solver] ${playerVersion} found no n ${Math.round((Date.now() - failedAt) / 1000)}s ago, not retried yet`);
         return { n: null, sig: null };
     }
     if (cachedSolvers && cachedPlayerVersion === playerVersion) {
@@ -456,8 +457,9 @@ async function getOrCreateSolvers(playerSource, playerVersion) {
     cachedSolvers = solvers;
     cachedPlayerVersion = playerVersion;
     if (!solvers.n) {
-        failedSolveVersion = playerVersion;
-        failedSolveAt = Date.now();
+        failedSolveAt.delete(playerVersion);
+        failedSolveAt.set(playerVersion, Date.now());
+        while (failedSolveAt.size > FAILED_SOLVE_MAX) failedSolveAt.delete(failedSolveAt.keys().next().value);
     }
 
     if (solvers.n && !solvedCache) {
@@ -2396,8 +2398,8 @@ async function processVideo(details, videoId) {
                 // every segment fetch will also have the transformed n.
                 let finalManifestUrl = hlsManifestUrl;
                 try {
-                    if (html) {
-                        const playerInfo = await fetchAndCachePlayer(html);
+                    if (html || pageSession?.playerJsUrl) {
+                        const playerInfo = await fetchAndCachePlayer(solverHtml(html, pageSession));
                         if (playerInfo) {
                             const solvers = await getOrCreateSolvers(playerInfo.source, playerInfo.version);
                             if (solvers?.n) {
@@ -2516,9 +2518,9 @@ async function processVideo(details, videoId) {
 
             // For intercepted/HTML responses, formats may have signatureCipher
             // Try solving cipher if we have cipher ops available
-            if (cipherCount > 0 && html) {
+            if (cipherCount > 0 && (html || pageSession?.playerJsUrl)) {
                 try {
-                    const playerInfo = await fetchAndCachePlayer(html);
+                    const playerInfo = await fetchAndCachePlayer(solverHtml(html, pageSession));
                     if (playerInfo) {
                         cipherOps = await getOrCreateCipherOps(playerInfo.version);
                     }
@@ -2531,12 +2533,12 @@ async function processVideo(details, videoId) {
                 audioTracks = built.audioTracks;
 
                 // Uncap n-parameter if we have solver
-                if (variants.length > 0 && !html) {
+                if (variants.length > 0 && !html && !pageSession?.playerJsUrl) {
                     warn(`[Process] No watch HTML: n NOT solved for ${variants.length} variant(s)${sabrData ? " and the SABR URL" : ""}`);
                 }
-                if (variants.length > 0 && html) {
+                if (variants.length > 0 && (html || pageSession?.playerJsUrl)) {
                     try {
-                        const playerInfo = await fetchAndCachePlayer(html);
+                        const playerInfo = await fetchAndCachePlayer(solverHtml(html, pageSession));
                         if (playerInfo) {
                             const solvers = await getOrCreateSolvers(playerInfo.source, playerInfo.version);
                             if (solvers?.n) {
@@ -2604,7 +2606,7 @@ async function processVideo(details, videoId) {
                     skipProbe: true
                 };
                 logSabrUrlOut(sabrData, videoId);
-                rememberStreamTab(sabrData?.serverAbrStreamingUrl, details._resolvedTabId ?? details.tabId, videoId);
+                if (streamSource?.startsWith("intercepted")) rememberStreamTab(sabrData?.serverAbrStreamingUrl, details._resolvedTabId ?? details.tabId, videoId);
                 primeTabPlayer(details._resolvedTabId ?? details.tabId, videoId);
                 await sendYouTubeNative(message);
                 log(`[Process] Sent ${variants.length} variant(s) to native: ${videoId} [${streamSource}]${sabrData ? ' (SABR)' : ''}`);
@@ -2615,10 +2617,11 @@ async function processVideo(details, videoId) {
 
             // SABR-only (no direct URLs — MWEB response has SABR data but formats lack URLs)
             if (sabrData && urlCount === 0) {
-                // N-param transform is REQUIRED for SABR URLs.
-                if (html) {
+                // N-param transform is REQUIRED for SABR URLs. The page's own
+                // player script is enough when the watch fetch failed.
+                if (html || pageSession?.playerJsUrl) {
                     try {
-                        const playerInfo = await fetchAndCachePlayer(html);
+                        const playerInfo = await fetchAndCachePlayer(solverHtml(html, pageSession));
                         if (playerInfo) {
                             const solvers = await getOrCreateSolvers(playerInfo.source, playerInfo.version);
                             if (solvers?.n) {
@@ -2661,7 +2664,7 @@ async function processVideo(details, videoId) {
                         skipProbe: true   // itag-based SABR metadata; no probe needed
                     };
                     logSabrUrlOut(sabrData, videoId);
-                    rememberStreamTab(sabrData?.serverAbrStreamingUrl, details._resolvedTabId ?? details.tabId, videoId);
+                    if (streamSource?.startsWith("intercepted")) rememberStreamTab(sabrData?.serverAbrStreamingUrl, details._resolvedTabId ?? details.tabId, videoId);
                     primeTabPlayer(details._resolvedTabId ?? details.tabId, videoId);
                     await sendYouTubeNative(message);
                     log(`[Process] Sent ${sabrVariants.length} SABR variant(s) to native: ${videoId} [${streamSource}] (SABR-only)`);
@@ -2970,7 +2973,14 @@ function reportPagePlayerN(url) {
     while (pageNSent.size > PAGE_N_MAX) pageNSent.delete(pageNSent.keys().next().value);
     log(`[PlayerN] page player's n for ei=${ei}: ${n}`);
     const ours = solvedNByEi.get(ei);
-    if (ours && ours !== n) warn(`[PlayerN] solver disagrees with the page player for ei=${ei}: sent ${ours}, page ${n}`);
+    if (ours && ours !== n) {
+        warn(`[PlayerN] solver disagrees with the page player for ei=${ei}: sent ${ours}, page ${n}`);
+        // A wrong solve must not be reused: the next capture solves afresh.
+        cachedSolvers = null;
+        cachedPlayerVersion = null;
+        nParamCache.clear();
+        browser.storage.local.remove(PLAYER_CACHE_KEY).catch(() => {});
+    }
     else if (ours) log(`[PlayerN] solver agrees with the page player for ei=${ei}`);
     browser.runtime.sendNativeMessage("youtube", { kind: "player-n", ei, n }).catch(() => {});
 }
@@ -3002,7 +3012,19 @@ async function readTabPlayerResponse(tabId, videoId) {
     if (!pr || String(pr.videoDetails?.videoId || "") !== videoId) return null;
     if (!pr.streamingData?.serverAbrStreamingUrl && !(pr.streamingData?.adaptiveFormats || []).length) return null;
     const str = (v) => (typeof v === "string" && v.length > 0 && v.length < 1000 ? v : null);
-    return { pr, visitorData: str(text.visitorData), clientVersion: str(text.clientVersion) };
+    return { pr, visitorData: str(text.visitorData), clientVersion: str(text.clientVersion),
+        playerJsUrl: str(text.playerJsUrl) };
+}
+
+// The HTML the solver reads its player build from: the page's own player
+// script when the capture came from the page (its build can differ from the
+// one a fetch of our own is served), else the fetched watch page.
+function solverHtml(html, pageSession) {
+    const js = pageSession?.playerJsUrl;
+    if (js && /\/s\/player\/[0-9a-zA-Z_-]+\//.test(js)) {
+        return `<script>ytcfg.set({"PLAYER_JS_URL":${JSON.stringify(js)}});</script>` + (html || "");
+    }
+    return html;
 }
 
 // Only a tab whose top page IS this video's watch or Shorts page has a
@@ -3018,7 +3040,7 @@ async function tabShowsVideo(tabId, videoId, details) {
     try {
         const u = new URL(url);
         if (!/(^|\.)youtube\.com$/.test(u.hostname)) return false;
-        if (!/^\/(watch|shorts\/)/.test(u.pathname)) return false;
+        if (!/^\/(watch|shorts\/|live\/)/.test(u.pathname)) return false;
     } catch (e) { return false; }
     return extractVideoId(url) === videoId;
 }
@@ -3035,9 +3057,11 @@ function primeTabPlayer(tabId, videoId, force = false) {
     } catch (e) { return Promise.resolve("no content script"); }
 }
 
-// The tab and video of every stream this extension sent (ei -> {tabId,
-// videoId}), so native can ask, when a download starts or is refused, for
-// that tab's player to be started and send its own n for the stream.
+// The tab and video of every stream this extension sent from the page's own
+// session (ei -> {tabId, videoId}), so native can ask, when a download starts
+// or is refused, for that tab's player to be started and send its own n for
+// the stream. A stream from a fetch of our own is another session: the page
+// player's n can never match it, so it is not kept (native is told at once).
 const streamTabs = new Map();
 function rememberStreamTab(url, tabId, videoId) {
     let ei = "";

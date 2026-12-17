@@ -1106,6 +1106,9 @@ public class SabrDownloader {
      * body, which googlevideo usually leaves empty.
      */
     private void logHttpRefusal(Response response, String url) {
+        // The line carries the user's own address: debug and diagnostic
+        // builds only (a published build strips logging anyway).
+        if (!BuildConfig.DEBUG && !BuildConfig.DIAGNOSTIC) return;
         if (httpRefusalLogged) return;
         httpRefusalLogged = true;
         String body = "";
