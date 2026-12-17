@@ -1,4 +1,4 @@
-## [1.2.15] - 2026-12-16
+## [1.2.15] - 2026-12-17
 
 - Updated the GeckoView browser engine to 162.0.1
 - Banners in Downloads, Bookmarks and Tabs say what a tap does
