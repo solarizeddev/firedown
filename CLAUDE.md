@@ -1986,9 +1986,35 @@ ones**: stopping an active task frees its pool thread at once, and a queued
 runnable the loop had not reached yet started in it and re-reserved its
 path (engine harness `8c`/`8d`, which failed on main; found by Fable with
 prints: the pool queue emptied after the third active stop).
-Known and not fixed: the other strategies (Http, GeckoStream, Mega, Deezer,
-TimedText) only set a flag on stop, so a server stalled mid-body delays a
-Finish/Delete up to the read timeout; `DownloadTask.onFilePathResolved`
+**Every download type was measured on a device (2026-12, SM-A536B), Delete
+→ row gone**: SABR 1-4 ms; a plain file (`HttpDownloadStrategy`) 147 ms; HLS
+(`FFmpegMuxStrategy`) 0.3-1.6 s → 36-72 ms; a two-track merge
+(`FFmpegMergeStrategy`) 421 ms; a direct file the browser hands over
+(`GeckoStreamStrategy`) ~0.9 s. Finish keeps a playable file on HLS (3:40)
+and on a merge (1:20, video + audio). **A Delete DISCARDS an FFmpeg
+download** (`FFmpegDownloader.discard()` → native `discardDownloader()`:
+`discard` set, then the same stop): the mux thread skips `av_write_trailer`,
+which with `movflags=faststart` rewrote the whole partial file to move its
+index to the front, for a file the engine deletes right after; a Finish (and
+the timeout, `cancelAll`) still stops with the trailer. The mux and merge
+strategies, and SABR's remux, use it when `context.isDeleted()`; both
+FFmpeg strategies keep the downloader under `ffmpegLock` across `free()`
+(stop()/discard() from the engine thread must never reach a native object
+being freed: the native side reads the pointer, then dereferences it).
+`FFmpegMergeStrategy` had no stop flag: a Stop before its downloader existed
+was lost and the merge ran to the end (now `stopped`, checked before and
+after the downloader is created). A merge was tested by injecting a
+page-state DASH global on example.com (the generic `findDash` reader) with
+one progressive mp4 as both tracks. **`GeckoStreamStrategy` is bounded by
+GeckoView**: `GeckoInputStream.read` waits in `while (!mEOF && no buffers)
+wait()`, swallows the interrupt, and `close()` neither notifies nor is
+checked by that loop, so a blocked read wakes only on the next buffer or
+the read timeout; `sendEof()` is JNI-called by Gecko and throws on a second
+EOF, so forcing it from the app risks an abort. The fix belongs in the
+firedown-geckoview fork (the wait loop checks `mClosed`, `close()` calls
+`notifyAll()`). Known and not fixed: Http, Mega, Deezer and TimedText only
+set a flag on stop, so a server stalled mid-body delays a Finish/Delete up
+to the read timeout; `DownloadTask.onFilePathResolved`
 holds the path lock across DB I/O (a delay, no lock inversion); the
 "Deleted" snackbar is sent before a running task's row is gone (now
 milliseconds for SABR).

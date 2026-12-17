@@ -25,6 +25,7 @@ int jni_downloader_start(JNIEnv *env, jobject thiz, jobjectArray jurls, jobjectA
 						 jobject metadata, jstring outputPath, jintArray videoStreams,
 						 jintArray audioStreams, jlong totalLength);
 void jni_downloader_stop(JNIEnv *env, jobject thiz);
+void jni_downloader_discard(JNIEnv *env, jobject thiz);
 
 
 static JNINativeMethod downloader_methods[] = {
@@ -32,6 +33,7 @@ static JNINativeMethod downloader_methods[] = {
 		{"initDownloader", "()I", (void*) jni_downloader_init},
 		{"startDownloader", "([Ljava/lang/String;[Ljava/util/Map;Ljava/util/Map;Ljava/lang/String;[I[IJ)I", (void*) jni_downloader_start},
 		{"stopDownloader", "()V", (void*) jni_downloader_stop},
+		{"discardDownloader", "()V", (void*) jni_downloader_discard},
 		{"deallocDownloader", "()V", (void*) jni_downloader_dealloc},
 };
 

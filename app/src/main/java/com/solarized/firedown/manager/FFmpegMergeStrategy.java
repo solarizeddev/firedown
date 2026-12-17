@@ -27,12 +27,22 @@ public class FFmpegMergeStrategy implements DownloadStrategy, FFmpegListener {
     private static final String TAG = FFmpegMergeStrategy.class.getSimpleName();
     private static final long UPDATE_RATE = 1500;
 
-    private FFmpegDownloader downloader;
+    private volatile FFmpegDownloader downloader;
     private DownloadCallback callback;
     private long lastUpdated;
 
+    /** Guards {@link #downloader} across free(): stop()/discard() from the
+     *  engine thread must never reach a native object the download thread is
+     *  freeing (the native side reads the pointer, then dereferences it). */
+    private final Object ffmpegLock = new Object();
+    /** The running download's context (stop() asks it whether this is a Delete). */
+    private volatile DownloadContext runContext;
+    /** A stop before the downloader exists must still stop it (it was lost). */
+    private volatile boolean stopped;
+
     @Override
     public void execute(DownloadRequest request, DownloadContext context, DownloadCallback callback) throws IOException {
+        runContext = context;
         this.callback = callback;
 
         String videoUrl = request.getUrl();
@@ -60,8 +70,15 @@ public class FFmpegMergeStrategy implements DownloadStrategy, FFmpegListener {
 
         Log.d(TAG, "Multi-input merge: video=" + videoUrl + " audio=" + audioUrl);
 
+        if (stopped || context.isInterrupted()) {
+            return;   // stopped before FFmpeg was started
+        }
         downloader = new FFmpegDownloader();
         downloader.addListener(this);
+        // A stop that landed between the check above and the assignment.
+        if (stopped) {
+            if (context.isDeleted()) downloader.discard(); else downloader.stop();
+        }
 
         Map<String, String> headersMap = context.getHeaders();
 
@@ -73,7 +90,10 @@ public class FFmpegMergeStrategy implements DownloadStrategy, FFmpegListener {
                 -1);  // unknown total length — FFmpeg reports progress via duration
 
         // Free after start() returns (C threads have exited at this point)
-        downloader.free();
+        synchronized (ffmpegLock) {
+            downloader.free();
+            downloader = null;
+        }
 
         // User cancel: ffmpeg unwound via the NATIVE interrupt flag (stop()
         // never sets the worker's Java interrupt status), and its HTTP/2
@@ -113,8 +133,14 @@ public class FFmpegMergeStrategy implements DownloadStrategy, FFmpegListener {
 
     @Override
     public void stop() {
-        if (downloader != null) {
-            downloader.stop();
+        stopped = true;
+        synchronized (ffmpegLock) {
+            FFmpegDownloader d = downloader;
+            if (d != null) {
+                DownloadContext c = runContext;
+                if (c != null && c.isDeleted()) d.discard();
+                else d.stop();
+            }
         }
     }
 

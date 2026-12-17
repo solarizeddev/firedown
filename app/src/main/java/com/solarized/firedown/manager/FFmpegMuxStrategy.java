@@ -52,13 +52,21 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
     /** Bound on the extra fetch of a master's first rendition. */
     private static final long VARIANT_FETCH_TIMEOUT_S = 10;
 
-    private FFmpegDownloader downloader;
+    private volatile FFmpegDownloader downloader;
     private DownloadCallback callback;
     private long lastUpdated;
     private volatile boolean stopped;
 
+    /** Guards {@link #downloader} across free(): stop()/discard() from the
+     *  engine thread must never reach a native object the download thread is
+     *  freeing (the native side reads the pointer, then dereferences it). */
+    private final Object ffmpegLock = new Object();
+    /** The running download's context (stop() asks it whether this is a Delete). */
+    private volatile DownloadContext runContext;
+
     @Override
     public void execute(DownloadRequest request, DownloadContext context, DownloadCallback callback) throws IOException {
+        runContext = context;
         this.callback = callback;
 
         Response httpResponse = null;
@@ -184,7 +192,10 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
                     file.getAbsolutePath(), videoStream, audioStream, totalLength);
 
             // Free after start() returns (C threads have exited)
-            downloader.free();
+            synchronized (ffmpegLock) {
+                downloader.free();
+                downloader = null;
+            }
 
             if (error < 0) {
                 Log.e(TAG, "FFmpegDownloader error: " + error);
@@ -261,8 +272,15 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
     @Override
     public void stop() {
         stopped = true;
-        if (downloader != null) {
-            downloader.stop();
+        synchronized (ffmpegLock) {
+            FFmpegDownloader d = downloader;
+            if (d != null) {
+                // A Delete discards the output: no trailer (faststart's rewrite
+                // of the whole partial file) for a file about to be deleted.
+                DownloadContext c = runContext;
+                if (c != null && c.isDeleted()) d.discard();
+                else d.stop();
+            }
         }
     }
 

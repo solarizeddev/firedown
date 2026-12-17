@@ -450,7 +450,7 @@ public class SabrStrategy implements DownloadStrategy {
         if (isDeleted()) {
             synchronized (ffmpegLock) {
                 if (activeReader != null) activeReader.stop();
-                if (activeRemux != null) activeRemux.stop();
+                if (activeRemux != null) activeRemux.discard();
             }
         }
     }

@@ -162,6 +162,11 @@ struct Downloader {
     int muxing_thread_created;
     int read_thread_created;
     volatile int interrupt; /* lock-free: see header comment */
+    /* discard: the caller is DELETING the output, so the muxer skips
+     * av_write_trailer (with faststart that rewrites the whole partial file
+     * to move its index to the front, seconds of disk work on a large file
+     * that is deleted right after). Set before `stop`; monotonic. */
+    volatile int discard;
     int stop;
     int stop_stream;
 
@@ -1560,7 +1565,7 @@ void *downloader_mux(void *data) {
     pthread_mutex_unlock(&downloader->mutex_queue);
 
     detach_current_thread:
-    if (!err && !downloader->mux_error) {
+    if (!err && !downloader->mux_error && !downloader->discard) {
         av_write_trailer(downloader->output_format_ctx);
     }
 
@@ -1740,6 +1745,18 @@ void jni_downloader_stop(JNIEnv *env, jobject thiz) {
     downloader->stop = TRUE;
     pthread_cond_broadcast(&downloader->cond_queue);
     pthread_mutex_unlock(&downloader->mutex_queue);
+}
+
+/* As stop, for an output the caller is about to delete: no trailer. */
+void jni_downloader_discard(JNIEnv *env, jobject thiz) {
+    struct Downloader *downloader = get_downloader_field(env, thiz);
+    LOGI(1, "jni_downloader_discard");
+    if (downloader == NULL) {
+        LOGW(1, "jni_downloader_discard already freed");
+        return;
+    }
+    downloader->discard = TRUE;
+    jni_downloader_stop(env, thiz);
 }
 
 

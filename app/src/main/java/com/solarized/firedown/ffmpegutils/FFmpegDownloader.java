@@ -207,6 +207,20 @@ public class FFmpegDownloader {
 
     }
 
+    /** As {@link #stop()}, for an output that is about to be deleted: the
+     *  muxer skips its trailer (with faststart a rewrite of the whole partial
+     *  file). For a Delete only; a Finish needs the trailer. */
+    public void discard(){
+
+        if(!SUPPORTED){
+            Log.w(TAG, "discard system NOT SUPPORTED");
+            return;
+        }
+
+        discardDownloader();
+
+    }
+
     public void free(){
 
         if(!SUPPORTED){
@@ -227,6 +241,8 @@ public class FFmpegDownloader {
     private native void deallocDownloader();
 
     private native void stopDownloader();
+
+    private native void discardDownloader();
 
     private native int initDownloader();
 
