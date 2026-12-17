@@ -43,7 +43,8 @@ import okhttp3.Response;
 public class SabrDownloader {
     private static final String TAG = "SabrDownloader";
 
-    private static final int MAX_RETRIES = 10;
+    /** Attempts per request on a network error. (Test hook: the harness lowers it.) */
+    static int MAX_RETRIES = 10;
     private static final int MAX_BACKOFF_MS = 8000;
     private static final int BACKOFF_MULTIPLIER_MS = 500;
     private static final int REQUEST_TIMEOUT_MS = 60000;
@@ -142,13 +143,10 @@ public class SabrDownloader {
     private PoTokenRefresher poTokenRefresher;
 
     /**
-     * CONSECUTIVE failed re-mints tolerated. One fresh token normally
-     * settles a demand. Three is what {@link StreamTokenBinding} needs when
-     * it does not: a fresh token over the same identifier, one over the
-     * other identifier, and one more over the first (a mint that raced a
-     * session rotation, or a binding it could not tell was wrong). Past
-     * this the token is being REJECTED (not missing) and more minting
-     * won't change the answer.
+     * CONSECUTIVE failed renewals tolerated (each a new hidden player
+     * session and its token). One normally settles a demand; past three in
+     * a row with no progress the server is refusing the session, and more
+     * renewals won't change the answer.
      *
      * <p>Consecutive, not lifetime: {@link #attestationRefreshCount} resets
      * on forward progress, because that proves the recovery worked. Demands
@@ -181,7 +179,7 @@ public class SabrDownloader {
      * plausible real cadence while still being finite.
      */
     private int attestationBudgetTotal() {
-        return (int) Math.max(8, durationMs / (5 * 60 * 1000));
+        return (int) Math.max(8, (live ? LIVE_MAX_MS : durationMs) / (5 * 60 * 1000));
     }
 
     public SabrDownloader(OkHttpClient client) {
@@ -232,6 +230,70 @@ public class SabrDownloader {
     public void setVideoFormat(SabrMessages.FormatId fmt) { this.videoFormat = fmt; }
     public void setAudioFormat(SabrMessages.FormatId fmt) { this.audioFormat = fmt; }
     public void setDurationMs(long ms) { this.durationMs = ms; }
+
+    // --- Live broadcasts (a stream URL with source=yt_live_broadcast) ---
+    //
+    // Learned on a device (2026-12, a 24/7 stream): the first request at the
+    // live edge (playerTimeMs = MAX_SAFE_INTEGER, what the player sends)
+    // answers with LIVE_METADATA (head sequence + time), a SABR_SEEK and the
+    // head segment of each track. Every segment is self-initialising (its own
+    // ftyp+moov, see Fmp4Muxer's live mode), its media header names a start
+    // time but no duration, segments are 5 s, FORMAT_INITIALIZATION_METADATA
+    // comes again in EVERY response, and a request from 0 is answered from
+    // the far end of the DVR window (12 h back), so the next request always
+    // asks from the newest segment's end.
+
+    /** A live broadcast: recorded from the live edge until it ends, the user
+     *  finishes it, or {@link #LIVE_MAX_MS}. */
+    private boolean live;
+    public void setLive(boolean live) { this.live = live; }
+    public boolean isLive() { return live; }
+    /** The video the stream is (a live stream can carry stitched ad segments
+     *  of other videos; those are dropped). Null = not checked. */
+    private String expectedVideoId;
+    public void setExpectedVideoId(String id) { this.expectedVideoId = id; }
+
+    /** The first request at the live edge: JavaScript's MAX_SAFE_INTEGER. */
+    static final long LIVE_EDGE_MS = 9007199254740991L;
+    /** A recording stops at this much media. */
+    public static final long LIVE_MAX_MS = 6L * 60 * 60 * 1000;
+    /** No new segment, and the head not moving, for this long: the broadcast
+     *  ended. (Test hook: the harness shortens it.) */
+    static long LIVE_END_MS = 90_000;
+    /** No new segment for this long even with the head moving: the recording
+     *  is stuck, it ends there. (Test hook.) */
+    static long LIVE_STUCK_MS = 5 * 60_000;
+    /** The wait between requests at the head when nothing new came. */
+    static long LIVE_POLL_MS = 2_500;
+    /** A segment's length when neither its trun nor two in a row say. */
+    static final long LIVE_DEFAULT_SEGMENT_MS = 5000;
+    /** Session reloads in a row (no new media between) a recording allows. */
+    static final int LIVE_MAX_RELOADS = 5;
+
+    private long liveFirstVideoStartMs = -1;
+    private long liveLastVideoStartMs = -1;
+    private long liveSegmentMs = 0;
+    private long liveSeekMs = -1;
+    private long liveHeadSeq = -1;
+    /** When the stream last showed it is alive: its head moved, or it sent
+     *  a segment (an ad's included). */
+    private long liveAliveAt;
+    private boolean reloadRequested;
+
+    /** Live: media recorded so far (the first video segment's start to the
+     *  newest one's end). */
+    public long getLiveRecordedMs() {
+        if (liveFirstVideoStartMs < 0) return 0;
+        return liveLastVideoStartMs + (liveSegmentMs > 0 ? liveSegmentMs : LIVE_DEFAULT_SEGMENT_MS) - liveFirstVideoStartMs;
+    }
+
+    /** Live: where the next request asks from. */
+    private long liveNextPosition(long current) {
+        if (liveLastVideoStartMs >= 0) {
+            return liveLastVideoStartMs + (liveSegmentMs > 0 ? liveSegmentMs : LIVE_DEFAULT_SEGMENT_MS);
+        }
+        return liveSeekMs >= 0 ? liveSeekMs : current;
+    }
     public void setAudioTrackId(String id) { this.audioTrackId = id; }
     public void setTargetResolution(int height) { this.targetResolution = height; }
     public void setClientInfo(int clientName, String clientVersion) {
@@ -317,6 +379,10 @@ public class SabrDownloader {
         SabrMessages.FormatInitMetadata metadata;
         long downloadedDurationMs;
         int lastSegmentNumber = -1;
+        /** Live: the first and newest segment start times, and the cadence. */
+        long liveFirstStartMs = -1;
+        long liveLastStartMs = -1;
+        long liveSegmentMs = 0;
         final Set<Integer> downloadedSegments = new HashSet<>();
     }
 
@@ -345,21 +411,6 @@ public class SabrDownloader {
         audioFormatKey = null;
         fatalError = null;
 
-        // The page player's own n for this stream, when none is known yet:
-        // ask the extension to start the stream's tab player (muted) and wait
-        // a little for its first request. Without it the solved n is used.
-        if (PagePlayerN.forUrl(streamingUrl) == null) {
-            PagePlayerN.clearUnavailable(streamingUrl);
-            PagePlayerN.requestPrime(streamingUrl);
-            try {
-                boolean got = PagePlayerN.await(streamingUrl, PagePlayerN.START_WAIT_MS, () -> aborted);
-                if (BuildConfig.DEBUG) Log.d(TAG, "page player's n at start: " + (got ? "received" : "none"));
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-                throw new SabrException("Interrupted", ie);
-            }
-        }
-
         // Auto-detect client identity from c= param in the streaming URL.
         // The serverAbrStreamingUrl already has c=WEB or c=MWEB baked in by YouTube.
         // The protobuf body's clientInfo.clientName MUST match this, or we get 403.
@@ -377,7 +428,16 @@ public class SabrDownloader {
         Log.d(TAG, "Using client identity: " + (clientName == SabrMessages.CLIENT_MWEB ? "MWEB" : "WEB")
                 + " (cver=" + clientVersion + ")");
 
-        long playerTimeMs = 0;
+        liveFirstVideoStartMs = -1;
+        liveLastVideoStartMs = -1;
+        liveSegmentMs = 0;
+        liveSeekMs = -1;
+        liveHeadSeq = -1;
+        reloadRequested = false;
+        int liveReloads = 0;
+        long liveLastProgressAt = System.currentTimeMillis();
+        liveAliveAt = liveLastProgressAt;
+        long playerTimeMs = live ? LIVE_EDGE_MS : 0;
         int totalVideoSegments = 0;
         int totalAudioSegments = 0;
         long totalVideoBytes = 0;
@@ -385,7 +445,7 @@ public class SabrDownloader {
         int noProgressCount = 0;
         int redirectCount = 0;
 
-        while (playerTimeMs < durationMs && !aborted) {
+        while ((live || playerTimeMs < durationMs) && !aborted) {
             Log.d(TAG, "Fetching segments at position " + playerTimeMs + "ms / " + durationMs + "ms");
 
             // Respect server backoff
@@ -398,7 +458,44 @@ public class SabrDownloader {
             SegmentResult segResult;
             try {
                 segResult = fetchWithRetry(playerTimeMs);
+            } catch (IOException ioe) {
+                if (live && liveFirstVideoStartMs >= 0) {
+                    // The network gave out (after fetchWithRetry's retries):
+                    // what was recorded is the recording.
+                    Log.w(TAG, "Live: the connection failed, the recording ends here: " + ioe.getMessage());
+                    break;
+                }
+                throw ioe;
             } catch (SabrException se) {
+                if (live && reloadRequested && poTokenRefresher != null
+                        && liveReloads < LIVE_MAX_RELOADS && !aborted) {
+                    // The server wants a new player session (a long
+                    // recording outlives its URL): lease one and go on.
+                    reloadRequested = false;
+                    liveReloads++;
+                    Log.w(TAG, "Live: player reload requested, renewing the session ("
+                            + liveReloads + "/" + LIVE_MAX_RELOADS + ")");
+                    String fresh = null;
+                    try {
+                        fresh = poTokenRefresher.refreshPoToken();
+                    } catch (Exception e) {
+                        Log.w(TAG, "Live: session renewal failed", e);
+                    }
+                    if (fresh != null && !fresh.isEmpty()) {
+                        setPoToken(fresh);
+                        liveLastProgressAt = System.currentTimeMillis();
+                        liveAliveAt = liveLastProgressAt;
+                        continue;
+                    }
+                }
+                if (aborted) break; // a Stop or Finish during the renewal
+                if (live && liveFirstVideoStartMs >= 0) {
+                    // A recording is what was recorded: the server ending the
+                    // stream session ends the recording, it does not void it.
+                    Log.w(TAG, "Live: the server ended the session, the recording ends here: "
+                            + se.getMessage());
+                    break;
+                }
                 // Protocol-level error from the server (sabr.malformed_config,
                 // reload requested, etc.). Not transient — stop downloading and
                 // surface the failure to the caller.
@@ -429,9 +526,10 @@ public class SabrDownloader {
                 newSegments++;
             }
 
-            // Update player time from format state
+            // Update player time from format state (live: from the segments'
+            // own start times; their headers carry no duration)
             long prevPlayerTime = playerTimeMs;
-            playerTimeMs = getDownloadedDuration();
+            playerTimeMs = live ? liveNextPosition(playerTimeMs) : getDownloadedDuration();
 
             // Forward progress proves the last re-mint WORKED, so the
             // budget resets. Without this the count is a LIFETIME cap per
@@ -465,10 +563,10 @@ public class SabrDownloader {
                 attestationRefreshCount = 0;
             }
 
-            // Report progress
+            // Report progress (live: the media recorded, no total)
             if (progressListener != null) {
-                progressListener.onProgress(playerTimeMs, durationMs,
-                        totalVideoSegments, totalAudioSegments);
+                progressListener.onProgress(live ? getLiveRecordedMs() : playerTimeMs,
+                        live ? 0 : durationMs, totalVideoSegments, totalAudioSegments);
             }
 
             // Attestation demanded (status=3 seen while parsing this
@@ -485,9 +583,14 @@ public class SabrDownloader {
                 // (consecutive cap) or this download has re-minted far more
                 // often than any real one should (loop backstop). More
                 // minting will not change the answer.
+                if (aborted) break; // a Stop or Finish: the partial is the download
                 if (poTokenRefresher == null
                         || attestationRefreshCount >= MAX_ATTESTATION_REFRESHES
                         || attestationRefreshTotal >= attestationBudgetTotal()) {
+                    if (live && liveFirstVideoStartMs >= 0) {
+                        Log.w(TAG, "Live: attestation refused, the recording ends here");
+                        break;
+                    }
                     throw new SabrException("Attestation required by server — PO token "
                             + (poToken == null ? "missing" : "rejected")
                             + " after " + attestationRefreshCount + " consecutive ("
@@ -497,16 +600,21 @@ public class SabrDownloader {
                 attestationRefreshCount++;
                 attestationRefreshTotal++;
                 Log.w(TAG, "Attestation required at " + playerTimeMs + "ms"
-                        + " — minting a fresh PO token (attempt "
+                        + " — a new player session for its token (attempt "
                         + attestationRefreshCount + "/" + MAX_ATTESTATION_REFRESHES
                         + ", " + attestationRefreshTotal + " total)");
                 String fresh = null;
                 try {
                     fresh = poTokenRefresher.refreshPoToken();
                 } catch (Exception e) {
-                    Log.w(TAG, "PO token mint failed", e);
+                    Log.w(TAG, "New player session failed", e);
                 }
                 if (fresh == null || fresh.isEmpty()) {
+                    if (aborted) break;
+                    if (live && liveFirstVideoStartMs >= 0) {
+                        Log.w(TAG, "Live: no new player session, the recording ends here");
+                        break;
+                    }
                     // Nothing was minted AT ALL — the page was unreachable,
                     // the attestation fetch failed, or it timed out. That is
                     // a connection failure, not a refused token, and it must
@@ -519,13 +627,51 @@ public class SabrDownloader {
                     // just repeats the failure, and the honest end state is
                     // an ERROR row the user retries when they have signal —
                     // which restarts cleanly.
-                    throw new SabrException("Could not mint a PO token — network or"
-                            + " attestation page unavailable ("
+                    throw new SabrException("Could not get a new player session — network or"
+                            + " YouTube page unavailable ("
                             + playerTimeMs + "ms / " + durationMs + "ms downloaded)");
                 }
                 setPoToken(fresh);
                 attestationRequired = false;
-                Log.i(TAG, "Fresh PO token applied, resuming at " + playerTimeMs + "ms");
+                if (live) {
+                    liveLastProgressAt = System.currentTimeMillis();
+                    liveAliveAt = liveLastProgressAt;
+                }
+                Log.i(TAG, "New player session applied, resuming at " + playerTimeMs + "ms");
+                continue;
+            }
+
+            if (live) {
+                if (segResult.gotRedirect) {
+                    if (++redirectCount > 10) {
+                        Log.w(TAG, "Live: too many redirects (" + redirectCount + "), the recording ends");
+                        break;
+                    }
+                    continue;
+                }
+                long now = System.currentTimeMillis();
+                if (newSegments > 0 && playerTimeMs > prevPlayerTime) {
+                    liveLastProgressAt = now;
+                    liveAliveAt = now;
+                    redirectCount = 0;
+                    liveReloads = 0;
+                } else if (now - liveLastProgressAt >= LIVE_END_MS && now - liveAliveAt >= LIVE_END_MS) {
+                    Log.i(TAG, "Live: nothing new for " + (now - liveLastProgressAt)
+                            + "ms and the head still (" + liveHeadSeq + "), the broadcast ended");
+                    break;
+                } else if (now - liveLastProgressAt >= LIVE_STUCK_MS) {
+                    Log.w(TAG, "Live: no new segment for " + (now - liveLastProgressAt)
+                            + "ms while the head moves (" + liveHeadSeq + "), the recording ends here");
+                    break;
+                }
+                if (getLiveRecordedMs() >= LIVE_MAX_MS) {
+                    Log.i(TAG, "Live: the recording reached its cap (" + LIVE_MAX_MS + "ms)");
+                    break;
+                }
+                if (newSegments == 0) {
+                    // At the head: the next segment is not out yet.
+                    sleep(LIVE_POLL_MS);
+                }
                 continue;
             }
 
@@ -619,6 +765,25 @@ public class SabrDownloader {
         List<byte[]> ranges = new ArrayList<>();
         for (FormatState state : initializedFormats.values()) {
             if (state.downloadedSegments.isEmpty() || state.metadata == null) continue;
+            if (live) {
+                // What is held, on the stream's own clock: the server sends
+                // the segments after it.
+                if (state.liveFirstStartMs < 0) continue;
+                int first = Integer.MAX_VALUE, last = 0;
+                for (int seg : state.downloadedSegments) {
+                    first = Math.min(first, seg);
+                    last = Math.max(last, seg);
+                }
+                long seg = state.liveSegmentMs > 0 ? state.liveSegmentMs : LIVE_DEFAULT_SEGMENT_MS;
+                long dur = state.liveLastStartMs + seg - state.liveFirstStartMs;
+                SabrMessages.TimeRange tr = new SabrMessages.TimeRange();
+                tr.startTicks = state.liveFirstStartMs;
+                tr.durationTicks = dur;
+                tr.timescale = 1000;
+                ranges.add(SabrMessages.buildBufferedRange(state.metadata.formatId,
+                        state.liveFirstStartMs, dur, first, last, tr));
+                continue;
+            }
 
             // Use accumulated duration and actual segment range
             long totalDurationMs = state.downloadedDurationMs;
@@ -683,25 +848,11 @@ public class SabrDownloader {
                     throw new SabrException("Stream URL refused: HTTP " + refused.code
                             + " — the capture must be taken again", refused);
                 }
-                // A wrong n is the common refusal: wait for the page player's
-                // own n (the extension starts it muted after a capture) when
-                // none is known yet for this stream, then retry with it.
-                boolean havePageN = PagePlayerN.forUrl(streamingUrl) != null;
-                if (!havePageN) {
-                    PagePlayerN.requestPrime(streamingUrl);
-                    try {
-                        havePageN = PagePlayerN.await(streamingUrl, PagePlayerN.WAIT_MS, () -> aborted);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        throw new SabrException("Interrupted", ie);
-                    }
-                }
                 if (BuildConfig.DEBUG) {
-                    Log.w(TAG, "HTTP " + refused.code + " on the stream URL, retrying "
-                            + (havePageN ? "with the page player's n" : "once"));
+                    Log.w(TAG, "HTTP " + refused.code + " on the stream URL, retrying once in "
+                            + STREAM_REFUSAL_RETRY_MS + "ms");
                 }
-                if (aborted) return null;
-                if (!havePageN) sleep(STREAM_REFUSAL_RETRY_MS);
+                sleep(STREAM_REFUSAL_RETRY_MS);
             } catch (IOException e) {
                 String msg = e.getMessage() != null ? e.getMessage() : "";
                 boolean isDns = msg.contains("resolve host") || msg.contains("No address");
@@ -733,9 +884,7 @@ public class SabrDownloader {
 
     private SegmentResult fetchAndProcess(long playerTimeMs) throws IOException, SabrException {
         byte[] body = buildRequestBody(playerTimeMs);
-        // The page player's own n for this stream, when it has sent one: right
-        // for any player build, where the n solved for the capture can miss.
-        String url = PagePlayerN.apply(streamingUrl);
+        String url = streamingUrl;
 
         if (clientVersion == null) {
             throw new SabrException("No client version set — cannot build SABR request");
@@ -900,8 +1049,41 @@ public class SabrDownloader {
                         }
                         break;
 
+                    case UmpReader.LIVE_METADATA:
+                        if (live) {
+                            ProtobufWire.Reader r = new ProtobufWire.Reader(data, offset, length);
+                            while (r.hasRemaining()) {
+                                int tag = r.readTag();
+                                if ((tag >>> 3) == 3 && (tag & 7) == 0) {
+                                    long h = r.readVarint();
+                                    if (h > liveHeadSeq) {
+                                        if (liveHeadSeq >= 0) liveAliveAt = System.currentTimeMillis();
+                                        liveHeadSeq = h;
+                                    }
+                                } else {
+                                    r.skipField(tag & 7);
+                                }
+                            }
+                        }
+                        break;
+
+                    case UmpReader.SABR_SEEK:
+                        if (live) {
+                            long ticks = -1, scale = 0;
+                            ProtobufWire.Reader r = new ProtobufWire.Reader(data, offset, length);
+                            while (r.hasRemaining()) {
+                                int tag = r.readTag();
+                                if ((tag >>> 3) == 1 && (tag & 7) == 0) ticks = r.readVarint();
+                                else if ((tag >>> 3) == 2 && (tag & 7) == 0) scale = r.readVarint();
+                                else r.skipField(tag & 7);
+                            }
+                            if (ticks >= 0 && scale > 0) liveSeekMs = ticks * 1000 / scale;
+                        }
+                        break;
+
                     case UmpReader.RELOAD_PLAYER_RESPONSE:
                         Log.w(TAG, "Server requested player reload");
+                        reloadRequested = true;
                         fatalError = new SabrException("Player reload requested");
                         return true; // stop reading — caller will throw fatalError
 
@@ -964,10 +1146,20 @@ public class SabrDownloader {
         SabrMessages.FormatInitMetadata meta = SabrMessages.FormatInitMetadata.decode(data, offset, length);
         String key = meta.formatKey();
 
-        FormatState state = new FormatState();
+        FormatState state = live ? initializedFormats.get(key) : null;
+        if (state == null) {
+            state = new FormatState();
+            initializedFormats.put(key, state);
+        }
         state.metadata = meta;
-
-        initializedFormats.put(key, state);
+        if (live) {
+            // Every live response repeats it: what was recorded stays recorded.
+            if (meta.formatId != null) {
+                if (meta.mimeType.startsWith("audio/")) audioFormatKey = key;
+                else videoFormatKey = key;
+            }
+            return;
+        }
 
         // Correct duration if metadata provides a reasonable value
         long metaDuration = meta.durationMs();
@@ -1012,6 +1204,14 @@ public class SabrDownloader {
         FormatState state = initializedFormats.get(formatKey);
         if (state == null) {
             Log.w(TAG, "MediaHeader for unknown format: " + formatKey);
+            return;
+        }
+
+        // A live stream's stitched ad is another video's segment: not ours.
+        if (live && expectedVideoId != null && header.videoId != null
+                && !header.videoId.isEmpty() && !header.videoId.equals(expectedVideoId)) {
+            Log.d(TAG, "Live: segment of another video (" + header.videoId + ") dropped");
+            liveAliveAt = System.currentTimeMillis(); // an ad break: the stream is alive
             return;
         }
 
@@ -1073,6 +1273,29 @@ public class SabrDownloader {
             segDurationMs = (long) Math.ceil(
                     (double) partial.header.timeRange.durationTicks
                             / partial.header.timeRange.timescale * 1000.0);
+        }
+
+        if (live) {
+            long start = partial.header.startMs;
+            if (state.liveFirstStartMs < 0 || start < state.liveFirstStartMs) state.liveFirstStartMs = start;
+            if (start > state.liveLastStartMs) {
+                int seqDelta = partial.header.sequenceNumber - state.lastSegmentNumber;
+                if (state.liveLastStartMs >= 0 && state.lastSegmentNumber >= 0 && seqDelta > 0) {
+                    // The cadence, also across a gap.
+                    state.liveSegmentMs = (start - state.liveLastStartMs) / seqDelta;
+                } else if (state.liveSegmentMs <= 0) {
+                    // The first segment: its own length, from its trun.
+                    long own = Fmp4Muxer.segmentDurationMs(segmentData);
+                    if (own > 0) state.liveSegmentMs = own;
+                }
+                state.liveLastStartMs = start;
+            }
+            boolean video = !partial.formatKey.equals(audioFormatKey) && !partial.header.isAudio();
+            if (video) {
+                if (liveFirstVideoStartMs < 0) liveFirstVideoStartMs = start;
+                if (state.liveSegmentMs > 0) liveSegmentMs = state.liveSegmentMs;
+                liveLastVideoStartMs = Math.max(liveLastVideoStartMs, start);
+            }
         }
 
         // Build completed segment

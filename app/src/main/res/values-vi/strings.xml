@@ -634,6 +634,7 @@
     <string name="error_open_settings">Không thể mở cài đặt hệ thống</string>
     <string name="error_system_timeout">Bị hệ thống dừng. Thử lại để tiếp tục.</string>
     <string name="error_stream_refused">Liên kết đã hết hạn. Hãy mở lại trang để tải xuống.</string>
+    <string name="error_youtube_unavailable">YouTube không phát video này ở đây. Video có thể bị hạn chế hoặc không khả dụng.</string>
     <string name="extensions_stopped">Chụp nội dung và chặn quảng cáo đã ngừng hoạt động</string>
     <string name="extensions_stopped_restart">Khởi động lại</string>
     <string name="extract">Giải nén</string>

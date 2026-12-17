@@ -1747,9 +1747,9 @@ placeholder claim and retry on the next report, a repeat within
 `trackVideo`'s 60 s window replies `true` without a second run. A later tap
 is quiet for that minute and dedups natively after it. Residual: the emit
 lands under the tab's page at arrival, seconds after the hand-over; a tab
-that moves meanwhile files the video under its next page. Pinned by the
-solver smoke's section 6 (sender check, owned repeat, malformed id, a
-no-streams run answering false), `parsers-replay.mjs`'s `youtube facade:`
+that moves meanwhile files the video under its next page. Pinned by
+section 2 of `youtube-capture-smoke.mjs` (sender check, owned repeat,
+malformed id, a no-streams run answering false), `parsers-replay.mjs`'s `youtube facade:`
 checks and `placeholder-harness.mjs`'s `/youtube` page; `har-replay.mjs
 --background` prints the hand-over for a real page. On-device unverified at
 write time (the cross-extension message in GeckoView in particular; the
@@ -1757,77 +1757,190 @@ former cross-extension `get-ambient-headers` lookup is the precedent that
 it works).
 
 YouTube isn't HLS/DASH — it's Google's SABR (itag formats, a
-`serverAbrStreamingUrl` + ustreamer config, and a PoToken minted by BotGuard via
-`PoTokenGenerator`). The `youtube@` extension emits adaptive video+audio
+`serverAbrStreamingUrl` + ustreamer config, and a PO token; at download time
+all three come from YouTube's own player in a hidden page, below). The `youtube@` extension emits adaptive video+audio
 itag-pair variants + the shared SABR data; routed via `UrlType.SABR`, downloaded
 by `SabrStrategy`. `VariantProcessor` skips ffprobe for SABR variants (empty
 media URLs) and trusts the JS codec/resolution/duration.
 
-**An HTTP 403 on the first SABR POST is the URL, not the PO token (2026-12,
-a Samsung that refused every download while a Pixel worked).** A refused
-token has only ever come back as HTTP 200 with STREAM_PROTECTION_STATUS 2,
-then 3 (here and in vukko); the token rides in the body, never the URL. A
-403 on every retry of the same URL is an unsolved/wrong `n`, or a URL bound
-(`ip=`) to an address the request did not leave from (IPv4 in the URL, IPv6
-on the wire through OkHttp's system DNS). Length is not the test: 114
-characters is 85 bytes, the size YouTube's own accepted token had in the
-HAR. Diagnostics to read: `SabrDownloader` logs `HTTP 403 on the stream
-URL: bound to ip=… (IPv4), request went over IPv6 … — ADDRESS FAMILY
-MISMATCH, n=…, body=…` once per download (the connection's address comes
-from a network interceptor; pinned by case `10b` of the SABR harness);
-`background.js` logs `[Process] SABR URL out (<id>): n=… ip=…` before
-sending, and now WARNS on every path that used to skip the n solve silently
-(`HTML for n-param solving unusable`, `No watch HTML`, `No player script`,
-`[Transform] n NOT transformed`). Compare that `n` with the tab's own
-`videoplayback` request for the same `ei` in the `[req]` lines.
+**Every download's stream comes from YouTube's own player, in a hidden
+page: no n solver, no minted stream token, no TV client, no fallback
+(2026-12).** Everything before this (an n solver run over the page's player
+build, BotGuard-minted stream tokens with a video/visitor binding table,
+adopting the visible tab's player token, priming the visible player) worked
+on one phone and failed on the next: the solver broke with every player
+build (a stored older solver shadowed the bundled one on a Pixel; the
+`-tcl-` builds had no solvable n at all), and minted tokens were held
+"pending" and refused a minute into the media for sessions the server
+distrusts, while the real player's own token was always accepted. All of
+it is deleted (`PagePlayerN`, `PlayerTokenSource`, `StreamTokenBinding`,
+the solver, the cipher, the TV/WEB clients, priming, `player-potoken`);
+`background.js` removes the storage keys an older build kept the solver
+under (`yt-solver-module`, `yt-player-cache`, `yt-cipher-ops-cache`) at
+start. Minting survives for ONE caller, captions (`TimedTextStrategy` →
+`PoTokenGenerator.generate`).
 
-**The cause, confirmed on both Samsungs: `n` solved with the wrong player
-BUILD.** One player version is served as several builds (desktop
-`player_es6_tcl.vflset/<locale>`, mobile `player-plasma-es6[-tcl]-<locale>`,
-`player_ias.vflset/en_US`) whose n functions differ, and `fetchAndCachePlayer`
-always fetched `player_ias`: on a mobile page the n came out wrong and the
-first POST got an empty-body 403 (the real player's own request, on the
-same IP and cookies, got 200 with the plasma value). Now `findPagePlayerJs`
-reads the build the watch HTML names (`PLAYER_JS_URL`, `jsUrl`, the preload
-link, the script src; a `base.js` only, the page also links `<ver>/*.css`)
-and the solver caches are keyed `<version>/<build>`; the variant list is a
-fallback that warns. Pinned by section 7 of `youtube-solver-smoke.mjs`.
+What a download does instead (`SabrStrategy.acquireSession`, off the main
+thread, guarded): it leases a hidden page from **`sabr/HiddenPlayerPool`**
+(pure Java; the GeckoView half is `geckoview/HiddenPlayerSessions`, owned by
+`PoTokenGenerator.players()`). The page is a `GeckoSession` with an
+off-screen window (`HiddenSessionDisplay`), loading
+`https://m.youtube.com/watch?v=<id>&fdh=<lease>` (a query parameter YouTube
+ignores; a `#fragment` stopped the mobile player). Its own player starts by
+itself (`fdPlayHidden`, the player API's `playVideo()`), muted at the media
+elements and the media session, never through `mute()`, which YouTube saves
+for the site and the user's tabs would start muted (`content.js` also
+restores `yt-player-volume`). **The muting must not depend on events**: a
+`play`/`volumechange` handler runs after the fact, and on an A42 with ten
+downloads queued about 0.4 s of a hidden page's sound reached the speaker
+(`dumpsys audio`: a Firedown player started on the speaker, paused 383 ms
+later). So a pool page (the `fdh=` mark at document_start, or the hello)
+mutes every media element as it enters the document (a MutationObserver)
+and pins the page world's `HTMLMediaElement.prototype.muted` setter to
+`true`. Never wrap `play()` from the content script: called through the
+Xray it returns a promise from the content compartment, which the page
+cannot use, and every hidden player stalled after its first request (seen
+on a device). Check with `adb shell dumpsys audio | grep 'player piid:.*uid:<firedown uid>'`
+after a burst: no `state:started` line may appear. The background reads the player's response
+(`readTabPlayerResponse`), then waits for the tab's FIRST real stream POST
+for that streaming session (same tab, same `ei`, a token of 16+ bytes: the
+first request carries a 10-byte placeholder) and hands Java
+`player-session {leaseId, videoId, url (the page's own n), ustreamerConfig,
+formats [itag, lastModified, xtags], clientVersion, visitorData, token,
+live}`. Two cases the first cut missed, both seen on a device: (1) a SHORT
+video ("Me at the zoo", 19 s) arrives whole in the answer to the
+placeholder request, so the player never asks again and no real token ever
+comes; once the placeholder was seen and the player reports the whole
+video loaded (`fdLoadedAll` → `getVideoLoadedFraction() >= 0.999`), that
+first request's session is handed over: only for a video that is not live,
+at most `SHORT_VIDEO_MAX_S` (120 s) long, whose player duration matches the
+video's `lengthSeconds` (at the live edge, or while a pre-roll ad plays, the
+player can also say "all loaded", and a long or live stream on the
+placeholder would hit the attestation wall). (The real token's request comes
+when the player needs more media, 6-16 s after the first on the A53, so a
+timeout would hand the placeholder over too early.) (2) The page's player
+autoplays, so its requests can come before `runHiddenSession` waits for
+them; they are kept on the tab's entry (`entry.early`, keyed by stream id
+AND `ei`, first placeholder and first real token, at most four) and a
+waiter starts from them. The capture no longer fetches the watch page a
+second time when the page player answered (that fetch fed the n solver).
+The page is closed as soon as the session is in hand. A player that will
+not play says why (`player-session-failed` with the playability status, or
+`NO_STREAM` for an `OK` status with no stream:
+`LOGIN_REQUIRED` → `NEEDS_LOGIN`, `UNPLAYABLE`/`ERROR`/`AGE_*`/
+`LIVE_STREAM_OFFLINE`/`NO_STREAM` → `YOUTUBE_UNAVAILABLE` "YouTube won't play this
+video here", anything else (no answer in time) → a connection error;
+`SabrStrategy.sessionError`, pinned by `SabrSessionErrorTest`). Autoplay
+in a hidden page is ALLOWed by its permission delegate, as in the user's
+tabs (Gecko stores the answer per site); with no delegate the player
+buffers and never plays. Everything else a page asks for is refused.
 
-**Solver v13 (the bundled one; a stored or remote copy older than the
-bundle never shadows it) solves the ES6 builds by behaviour, with no
-source names.** Their URL class is a `class`, closure-local, out of reach of
-v12's walk over exported objects. (1) A static block appended to every
-class head (keyed on the `class` keyword) registers each class from inside
-its own scope; Phase A3 runs the `new C(url,true).get("n")` test over the
-registry. (2) Class heads inside a STRING TABLE (a literal followed by
-`.split("x")`) are left alone: one build's table, split on `{`, holds a
-`class` entry, and a block inserted there shifted 1251 entries. (3) KEYED
-CALLS: some builds guard the URL class with a runtime key (each call site
-writes a slot of a namespace array, e.g. `g.K[50]=…`, just before `new`, and
-the constructor derives its field names from it). For a class whose `get`
-throws, one construct behind recording proxies names the empty slots it
-reads, in first-read order, and a bounded search finds a value that makes
-it answer; the key is cached per build and written first next time. (4)
-For a build with ten or more class heads the XOR scan is skipped (it never
-finishes there); a build whose solve failed is not solved again for 10 min.
-Pinned by section 8 of `youtube-solver-smoke.mjs` (scripted players for each
-shape; mutants with no table exclusion, no key search, no registry, a
-single-slot search each fail it). Checked against real fa0822aa players:
-plasma-tcl gives the real player's accepted n, `player_ias` matches yt-dlp.
+**The pool's rules (Fable-reviewed and hardened; `HiddenPlayerPoolTest`,
+25 JUnit cases with a fake clock, every one ending in "every handle closed
+exactly once"):** at most `MAX_OPEN` (2) pages; the rest queue; after any page's process
+dies, one page at a time for `SINGLE_AFTER_DEATH_MS` (2 min): on a phone
+short of memory Android's low-memory killer takes tab processes, and with
+ten downloads queued on an A42 a reopened page died again and its download
+failed. A re-queued lease's `openedAt` is reset to 0, so time spent waiting
+behind another page is not counted against its download's wait. A lease
+lives at most `LEASE_DEADLINE_MS` (60 s); a page that never says hello
+(`pool-hello`, recognised by the GeckoSession that sent it, so a redirect
+cannot lose the mark) within `HELLO_DEADLINE_MS` (10 s) is reopened once;
+a page that dies (`onKill`/`onCrash`) is reopened once at the head of the
+queue; a waiter that gives up (timeout, Stop) leaves, and a lease nobody
+waits for is closed; closing every private tab closes the private leases
+(`IncognitoStateRepository.sOnAllPrivateClosed`); a download in the vault
+leases a PRIVATE page. `closeLease` is the only closer and is idempotent. A
+sweep runs every 5 s while any page is open. Captures from a hidden tab
+never reach the user's list (`isHiddenTab`, with 64 tombstones for pages
+already closed). A debug build has a leak check:
+`adb shell am broadcast -n com.solarized.firedown/.leakcheck.HiddenPlayersLeakCheck`
+logs `HiddenPlayers LEAKCHECK pages= open= opened= closed= leases= queued=`
+(`opened == closed` and `pages=0` when idle). Accepted cost: each download
+plays the video once in a hidden page, which counts in the account's watch
+history when signed in.
 
-**A download never needs a press of play: the page's player is PRIMED for
-its PO token.** A minted token can be refused a minute into the media for a
-session the server distrusts, while the player's own token is accepted, and
-the player sends one only once it streams. After a SABR capture with no
-player token in the last 5 min, `primeTabPlayer` asks the tab's top frame
-(`content.js`, PLAYER PRIMING): it waits for the player to hold the video,
-hands over the page's own streaming URL (`fdPageStream`, which ties a full
-page load's stream requests to the video), and, unless the `<video>` is
-really playing, mutes and `playVideo()`s it. On the token
-(`fdPlayerTokenSeen`) or after 15 s it pauses it again only if it was
-paused before, is still muted by us, still holds that video, and was not
-clicked in the player's on-screen box; the sound is always restored, also
-on `pagehide`. Pinned by section 6 of `youtube-token-smoke.mjs`.
+**A status-3 demand mid-download is answered with a NEW hidden session**
+(the `PoTokenRefresher` re-acquires urgently, at the head of the queue, and
+`SabrDownloader.renewSession` swaps URL, config and token and drops the
+SABR contexts); a session that serves other encodes (`lastModified`
+changed) ends the download, which a retry restarts. The JS side is pinned by
+`node scripts/youtube-token-smoke.mjs` (the hand-over: another tab, the
+placeholder token and another `ei` never resolve the waiter; the URL keeps
+the player's n; a playability refusal passes its status on; a short video
+handed over on its placeholder only once loaded whole; a request made
+before the wait is not lost) and
+`node scripts/youtube-capture-smoke.mjs` (nothing of the solver left, its
+storage cleared, the embed-facade hand-over).
+
+**An HTTP 403 on the first SABR POST is the URL, not the token.** A refused
+token comes back as HTTP 200 with STREAM_PROTECTION_STATUS 2, then 3; a 403
+on every retry is a wrong `n` or a URL bound (`ip=`) to another address
+(`SabrDownloader` logs `HTTP 403 on the stream URL: bound to ip=… (IPv4),
+request went over IPv6 … — ADDRESS FAMILY MISMATCH` once per download in a
+debug build; case `10b` of the SABR harness). With the page's own URL the
+`n` is the player's.
+
+**Live broadcasts are recorded over SABR from the live edge (2026-12).**
+The mobile live player streams SABR too (its HLS manifest answers 200 and
+every segment with a raw `n` 403s). The player's own `videoDetails.isLive`
+(sent in `player-session` as `live`) puts `SabrDownloader` in live mode,
+NOT the URL's `source=yt_live_broadcast`, which a broadcast that just ended
+still carries (recorded "live" it would finish as its last seconds: the
+truncation-as-FINISHED shape); it also puts and the row in the app's live state
+(`onLiveStream(true)`: no percentage, the existing Finish). What a device
+showed (a 24/7 stream): the first request at `playerTimeMs =
+MAX_SAFE_INTEGER` (what the player sends) is answered with LIVE_METADATA
+(part 31: field 3 head sequence, 4 head time ms), SABR_SEEK (part 45:
+ticks, timescale, reason) and the head segment; FORMAT_INITIALIZATION_METADATA
+comes in EVERY response (it used to reset the format's state and with it
+the dedupe set; live keeps the state); segments are 5 s and
+SELF-INITIALISING (`ftyp`+`moov`+`emsg`+`moof`+`mdat`), their headers name
+a start time and no duration; a request from 0 is answered from the far
+end of the DVR window (12 h back), so every next request asks from the
+newest video segment's start + its cadence (start delta over SEQUENCE
+delta, so a gap still teaches it; the first segment's own length from its
+`trun` via `Fmp4Muxer.segmentDurationMs`; 5 s only when neither says),
+with buffered ranges on the stream's clock; at the head the server holds the request until the next
+segment exists (no empty polls; `LIVE_POLL_MS` only paces a response with
+nothing new). A segment of another video (a stitched ad) is dropped. The
+recording ends on Finish, at `LIVE_MAX_MS` (6 h of media), after
+`LIVE_END_MS` (90 s) with no new segment AND the head not moving (the
+broadcast ended; a dropped ad segment or a moving head counts as alive, so
+an ad break or a slow renewal is not the end), after `LIVE_STUCK_MS`
+(5 min) with no new segment while the head moves, or when anything ends the
+stream session once something was recorded: a server error, the network
+after `fetchWithRetry`'s retries, a refused attestation or a renewal that
+brings no session. A recording is what was recorded: all of these keep the
+file; only a failure before any media is an error. A Stop or Finish while a
+renewal is awaited returns the partial normally (VOD too), instead of an
+error. A RELOAD_PLAYER_RESPONSE renews the session through the refresher,
+at most `LIVE_MAX_RELOADS` (5) times in a row with no media between; the
+attestation budget for a live recording is scaled from `LIVE_MAX_MS`.
+Live progress reports no total, and `reportProgress` no longer writes the
+row on every 0 % report (only the very first). `LIVE_END_MS`,
+`LIVE_STUCK_MS`, `LIVE_POLL_MS` and `MAX_RETRIES` are mutable statics only
+so the harness can shorten them. **`Fmp4Muxer` live mode** (`new
+Fmp4Muxer(file, LIVE_MAX_MS, true)`, the sidx slot sized for the cap):
+each track's first segment is its init, `ftyp`/`moov`/`emsg` are dropped
+from every fragment, every `tfdt` is rebased on ONE base for both tracks
+(the earlier first fragment, so A/V keep their offset; a fragment older
+than the base is dropped), and a fragment's duration is read from its own
+`trun` (`trunDurationMs`). Verified on a device (SM-A536B): a 110 s
+recording of a live stream finished with Finish, video at 0.0007 s, audio
+at 0.0083 s, decodes cleanly, seeks. Pinned by the `L` cases of `sh
+scripts/sabr-harness/run.sh` (edge first, then the newest end, never 0;
+buffered ranges; the head stopping ends it with every segment; repeated
+format metadata; an ad dropped; an error after media keeps the recording,
+before media errors; reloads renewed and bounded; Finish; progress with
+no total; end to end through the live muxer: one ftyp/moov, no emsg, video
+at 0, audio a segment later at 5 s, durations from the trun, the sidx;
+an older fragment dropped; a network failure, a refused attestation and a
+Stop during a renewal; 2 s segments; a long stretch with no segment while
+the head moves). Mutants (format state reset, no ad drop, a start from 0,
+no rebase, an error or a network failure voiding the recording, no `trun`
+seed, the head ignored) each fail it.
+Not built: recording from the start of the DVR window.
 
 **A refused stream URL fails fast and honestly.** A 401/403/404/410 gets one
 retry, then `SabrException` with `isStreamUrlRefused()`, and the row says
@@ -1839,14 +1952,14 @@ streaming URL and config. Rows a dead process left PROGRESS/QUEUED are
 sealed as `SYSTEM_TIMEOUT` at startup (`DownloadDao.sealInterruptedSync`).
 Pinned by the `10`-`10g` cases of `sh scripts/sabr-harness/run.sh`.
 
-**Attestation (STREAM_PROTECTION_STATUS 3) recovers by RE-MINTING, and a
+**Attestation (STREAM_PROTECTION_STATUS 3) recovers with a NEW SESSION, and a
 server-refused download ERRORS — it never finalizes.** The server can demand
 attestation MID-STREAM (seen in the wild ~60 s into a download whose
-start-time token it had accepted). `SabrDownloader` reacts by minting a fresh
-per-video PO token through `PoTokenRefresher` (wired by `SabrStrategy` to
-`mintAfterDemand`, set unconditionally so a download whose initial mint
-failed gets its chance here too) and resuming from position; after
-`MAX_ATTESTATION_REFRESHES` (3) failed re-mints the token is being REJECTED,
+start-time token it had accepted). `SabrDownloader` reacts through
+`PoTokenRefresher` (wired by `SabrStrategy` to an urgent re-lease of a
+hidden page, whose player's token, URL and config replace the old ones) and
+resumes from position; the code and this section still say "mint" for
+that step. After `MAX_ATTESTATION_REFRESHES` (3) failed renewals the token is being REJECTED,
 not missing, and it throws `SabrException`. **That budget is CONSECUTIVE —
 it resets on forward progress (`playerTimeMs > prevPlayerTime`).** It was a
 lifetime cap, so a download challenged a third time was failed even though
@@ -1978,204 +2091,9 @@ the 16-bit `reference_count` unchecked):
   the partial-write case passed. With both fixes all three cases pass on
   that device, the remux fallback's first green anywhere.
 
-**The SABR / `videoplayback` token is bound to the video id OR the visitor
-data, depending on the session, and `SabrStrategy` TRIES the binding instead
-of assuming it.** A PO token is minted over one identifier (BotGuard's
-content binding) and the server checks it against the request it rides on.
-The player request and `timedtext` take the VIDEO id. The Google Video
-Server takes one of two for a logged-out web client: the video id when the
-session that produced the streaming URL runs the player experiment
-`html5_generate_content_po_token` (yt-dlp's `_gvs_bind_to_video_id`), the
-visitor data without it. Nothing on the capture says which, and a wrong
-binding fails SILENTLY: `STREAM_PROTECTION_STATUS 2` ("pending") from the
-first data response, status 3 around a minute of media, and every re-mint
-over the same identifier refused at once however fresh. Recognise the
-shape: **a status-3 death where FRESH re-mints are refused immediately is a
-BINDING problem, not a token-TTL or network one.** It shipped twice, once
-per fixed choice: every token video-bound ("fails, then works after a
-restart", the session's experiment having changed), then the stream token
-always visitor-bound (2026-11 log: an 836-char token over a 548-char
-visitor data, pending from the first response, both fresh re-mints
-refused). Now the choice is `sabr/StreamTokenBinding` (pure Java, one per
-download): it starts from the binding the server last ACCEPTED in this
-process (VIDEO at start; always VIDEO with no visitor data), and at each
-status-3 demand `SabrStrategy.mintAfterDemand` mints FRESH over the
-identifier `onDemand(accepted, pending, consecutive)` names, from three
-facts the downloader reports about the current token:
-`isTokenAccepted()` (media arrived while the server reported nothing: no
-status 2 since `setPoToken`, no status 3 in that response),
-`isAttestationPending()` (status 2 since `setPoToken`) and
-`getConsecutiveAttestationRefreshes()`. The rules:
-- a token never accepted and kept pending switches at the first demand;
-- with no "pending" from the server, the same binding is tried fresh once
-  and the other one on the second refusal in a row;
-- a binding accepted earlier in the download is PROVEN: an ordinary
-  mid-stream demand, even one that comes with a status 2, is answered over
-  it (switching on every status 3, the first cut, put a long download on
-  the wrong identifier for a minute of media at each demand);
-- a proven binding refused fresh with no progress is given up, and media on
-  a given-up binding proves nothing again (a server that serves a wrong
-  token for a while without saying "pending" would otherwise swing forever);
-- three refusals in a row are: this binding fresh, the other, this again,
-  which is why `MAX_ATTESTATION_REFRESHES` is 3 (a mint that raced a
-  session rotation gets its retry on the right identifier);
-- a download whose first mint failed has tried nothing and does not switch
-  on its first demand;
-- however the download ends (finished, refused, a dropped connection: a
-  `finally`), an accepted or proven binding is where the next one starts.
-A visitor binding left behind has its cache key invalidated; the video key
-is left alone on a switch, since that token is still right for the video's
-subtitles. The two bindings stay two cache entries
-(`PoTokenGenerator.Binding`: `generate` / `generateFresh` / `invalidate`
-keyed by videoId, the `…ForStream` twins keyed `visitor:<visitorData>`);
-a video-bound stream token and the subtitles token are the same token, and
-a failed download invalidates both keys. `invalidate*` also marks the key
-so the NEXT mint runs `forceFresh`. Not built: reading the experiment flag
-from the watch page at capture to pick the first binding (it would save
-the one refused request and its backoff). Pinned by
-`StreamTokenBindingTest` (JUnit: the decision table and whole downloads
-against a model of the server;
-`./gradlew testDebugUnitTest --tests 'com.solarized.firedown.sabr.StreamTokenBindingTest'`)
-and the `B` cases of `sh scripts/sabr-harness/run.sh` (the REAL
-`SabrDownloader` with the real class against a server that checks the
-binding: the device log's case, both directions, ordinary demands, a server
-that never says pending, a session that accepts neither, no visitor data, a
-failed first mint, a failed re-mint, a failure after a correction, a
-rotation retry, media arriving with a demand; mutants that never switch,
-always switch, or switch before any token was tried each fail it). The
-harness's refresher repeats `mintAfterDemand`'s three lines; the
-`SabrStrategy` glue itself and the whole path on a device are unverified.
-
-**The token page attests with the challenge the PAGE carries, not att/get
-(2026-11, an experiment not yet confirmed on a device).** With the binding
-right (`contentPot=true` on the capture's `[Session]` debug line, a 120-char
-video-bound token) the video server still kept every token pending, in the
-same browser session where YouTube's own player was accepted at once. A HAR
-of the tab shows what the player does: no `att/get` at all, the BotGuard
-challenge (`bgChallenge`: interpreter URL, program, global name) is inline in
-the m.youtube.com page's HTML, one `GenerateIT` with the same request key,
-then a token minted over the plain video id (`dv` → `wY(this, a.videoId)`,
-with `html5_bandaid_attach_content_po_token=true`) that is 85 bytes where
-ours was 90; its first media response carries `STREAM_PROTECTION_STATUS 1`.
-The hidden page asked `att/get` as the WEB client with a client version
-hardcoded in April. Now `content.js` fetches `https://m.youtube.com/` from
-the content script (`__fdGetChallenge`, with the browser's cookies) and
-`assets/youtube/challenge.js` (`fdExtractInlineChallenge`, pure; pinned by
-`node scripts/youtube-challenge-smoke.mjs`, and checked against the HAR's
-real page) reads the challenge out of the JS string literal it sits in;
-`att/get` is only the fallback, asked as MWEB with the page's client
-version. A debug line says which was used:
-`[BG-robots] attested: challenge=page|att/get cver=… interpreter=… snapshot=…
-integrity=… ttl=…`. The capture also logs `[Session]` (cookie names, login,
-visitor ids, the two PO-token experiment flags). **The hidden token page has a window of the screen's size**
-(`HiddenSessionDisplay`: a `GeckoDisplay` over an off-screen
-`SurfaceTexture`, attached after `open()`, released before every
-`close()`). A session with no display reads `innerWidth`/`outerWidth` as
-0x0, which a device log showed on the page the VM attests from
-(`page=visible focus=true inner=0x0 outer=0x0 … type=text/plain` on the
-`mintResult` line) while every token was kept pending; not yet confirmed
-on a device as the cause. The same log: the page's inline challenge is
-answered by `GenerateIT` with no integrity token from this page, and
-`attest()` falls back to `att/get` as MWEB, then WEB. **If the token is still
-kept pending with `challenge=page`, the challenge was not the cause either:
-what then differs from the real player is where the attestation runs
-(www.youtube.com/robots.txt in a hidden session against the m.youtube.com
-watch page) and the session the streaming URL comes from (the capture's
-OkHttp fetch of the watch page, a different visitor id from the tab's).**
-Ruled out along the way, each by a device log: the binding (both refused),
-being logged in, and uBlock blocking the VM's `generate_204` ping (the tab
-is blocked the same way and plays).
-
-**The re-mint MUST bypass every token cache — a cache-first "refresh" is a
-no-op that only looks like recovery.** The refresher goes through
-`PoTokenGenerator.generateFresh`, NOT `generate`, because the token is cached
-at TWO layers and on this path both hold exactly the token the server just
-refused: (1) `PoTokenGenerator.tokenCache` (videoId → token, session-lived),
-and (2) the page's cached `WebPoMinter` in `content.js` (`cm`, ~5 h) — bound
-to ONE integrity token and minting over the identifier, so re-minting through
-it reproduces the same refused bytes. **Clearing only (1) would still recover
-nothing**, which is why `generateFresh` evicts its entry AND sets
-`forceFresh` on the port `mint` message so `content.js` drops `cm` and re-runs
-the full BotGuard attestation (att/get → interpreter VM → snapshot →
-GenerateIT → new minter). Shipped bug: both "fresh PO token" attempts logged
-`generate: cache hit ... (0ms)`, so a 100-minute download died ~4 s after the
-demand having never once asked the page to mint anything — the logs read like
-YouTube hard-rejecting us when the recovery had simply never run. Cost is a
-real ~3 s attestation instead of ~100 ms, correct when the alternative is
-failing the download. **The eviction happens BEFORE the mint** so a failed
-refresh can't leave the rejected token behind as a future "hit", and
-`SabrStrategy`'s `SabrException` catch calls `PoTokenGenerator.invalidate`
-when `SabrDownloader.isAttestationRejected()` — a flag that is TRUE on both
-attestation-wall endings, refused AND unmintable-over-a-dead-network, since
-the cached token drew the status-3 either way — otherwise the stale token
-survives ~5 h in the cache and the user's obvious next move (retry the ERROR
-row) starts from the very token that just failed. Don't "simplify" the
-refresher back to the plain cache-first mint, and don't add a cache layer
-under it without a force-fresh path through it.
-
-**The page must honour the integrity token's OWN lifetime, and every
-PoTokenGenerator change is verified by `sh scripts/potoken-harness/run.sh`.**
-`GenerateIT` answers `[integrityToken, estimatedTtlSecs, …]` and
-`content.js` used only `[0]`, trusting the derived `WebPoMinter` for a
-hardcoded 5 h. Every token a minter produces is bound to THAT integrity
-token, so once the server expires it every later mint is refused — a
-well-formed 120-char token the server rejects, intermittently, depending
-only on how long the hidden session had been up. That is the shape to
-recognise: **attestation failures that come and go with session age are a
-TTL problem, not a token-content problem.** `cml` is now bounded by
-`ij[1]` minus a 5-minute margin (the 5 h survives only as the
-no-value-from-server fallback), the attestation is **single-flight**
-(`cmp`) so a video and its subtitles don't each run their own att/get →
-VM-fetch → GenerateIT, and `tokenCache` entries expire after 10 min.
-**Timing is not the cause** (ruled out on a device, 2026-11): tokens
-minted 15 s after their attestation, and 30 s after the session's first
-one with the attestation made when YouTube opened, were kept pending like
-one minted at once. The `mintResult` line carries `minterAge=` and
-`sinceFirstAttest=`. A re-mint after status 3 has never been accepted in
-any log, and the SABR request bytes are the same in runs that were served
-and runs that were refused. **The working reading (an experiment, not
-confirmed): the server judges the session that issued the streaming URL.**
-The page's player sends its own PO token in the watch request
-(`youtubei/v1/get_watch` on m.youtube.com, `serviceIntegrityDimensions`),
-and the URL in that answer belongs to an attested request; ours came from
-a separate watch-page GET that carries no token. So on an in-page
-navigation `processVideo` waits for the page's own watch answer
-(`waitForTabWatchResponse`: 1.5 s for the request to start, 8 s for its
-answer) and uses its player response; the interceptor reads `get_watch`
-beside `/player`. A full page load has no such request and still takes the
-HTML path. That alone changed nothing on a device (the page's own URL
-with our token was kept pending). **So a download starts with the token
-the page's own player sends** (confirmed on a device, 2026-11: the first
-download of a fresh install ran with no "pending" and past the minute where
-every minted token was refused; tokens minted in the hidden page from the
-`att/get` attestation are the ones the server holds pending): `background.js` reads each stream request a
-tab makes (`googlevideo.com/videoplayback`, request body field 19.2), ties
-it to its video by the streaming URL's `id`, and hands it over as
-`player-potoken`; `PoTokenGenerator.adoptPlayerToken` keeps the newest per
-video and `SabrStrategy.mintPoToken` uses it before minting. It exists only
-once the page's player has asked for media; otherwise the minted token is
-used as before. Across every log the first download of a process was
-refused and a later one usually served, with our own token both times;
-why is not known. Which player token a download may still use is
-`sabr/PlayerTokenSource` (pure: the newest one, once; a token the server
-answered with a demand is not offered again, a newer one is taken at the
-next demand, so a token that arrives after a download began with a minted
-one rescues it). The native store keeps the newest per video for 6 h, 32
-videos. **A player token that stops being accepted with nothing newer
-from the page ends in an error**: minting is all that is left. Verify with
-`node scripts/youtube-token-smoke.mjs` (the real background.js in a vm: the
-protobuf reader, the stream-request listener, the watch-answer interceptor,
-the wait; 50 checks, six mutants fail it), the `P` cases of
-`sh scripts/sabr-harness/run.sh` (whole downloads against a server that
-serves player tokens and holds minted ones pending: start, late arrival,
-expiry with and without a newer token, a refused one; a source that
-repeats a token or never offers one fails) and `15p`-`15y` of
-`sh scripts/potoken-harness/run.sh` (the store: newest wins, the cap, the
-lifetime). Not covered by any test: `processVideo`'s use of the wait, the
-native hand-over, and a real download on a device. A video opened by a
-full page load is tied through priming (above). Not built: sending our
-token in a player request of our own.
-**Note what is and isn't a prediction here.** A PO token's own lifetime
+**Minting (captions only now): what is and isn't a prediction.** (Since the hidden player pool nothing calls `generateFresh`/`invalidate`
+or mints `forceFresh` in the app; the harness still pins them, and the
+recovery paths below describe the class, not a live download path.) A PO token's own lifetime
 is NOT predictable — yt-dlp's guide puts observed validity anywhere from
 ~12 h to several months, and their issue asking for a figure is still
 unanswered — so the only authority on whether a token works is the
@@ -2184,8 +2102,8 @@ integrity token is the opposite: the server STATES its TTL in
 `GenerateIT`'s reply, and minting from one it has already retired
 produces a token guaranteed to be refused. Honour `ij[1]`; never invent
 a PO-token expiry. The 10-min `tokenCache` window is scope, not
-prophecy: minting is DOWNLOAD-time only (`SabrStrategy` /
-`TimedTextStrategy` are the sole callers — nothing mints at capture), so
+prophecy: minting is DOWNLOAD-time only (`TimedTextStrategy`, captions, is
+the sole caller since the hidden player pool), so
 it covers a download and its timedtext sibling seconds apart and
 declines to reuse across unrelated later downloads, where a warm re-mint
 is ~100 ms and no network. Four recovery paths were fixed with it, each invisible to the
@@ -2207,7 +2125,7 @@ exactly on the slow devices needing it (now `MINT_FRESH_TIMEOUT_MS`, with
 `content.js`'s own ceiling kept ABOVE it so Java gives up first — a
 page-side timeout arrives as an error reply, which by the rule above must
 NOT recycle). The harness compiles the REAL class against stubs and drives
-all of it (36 assertions, ~80 s — five cases wait out real timeouts because
+all of it (39 + 6 assertions, ~80 s — five cases wait out real timeouts because
 the constants' relationship to each other is what is under test); it was
 written by running it against the pre-fix class first, where exactly the
 8 assertions covering these defects fail. **Why none of this was caught
@@ -2245,39 +2163,6 @@ re-attestation orphans a BotGuard VM (we hold only the minter, not the
 `BotGuardClient`, and shutting the VM down would break a minter still
 closing over it) — at most a few per 5 h session, which the session
 recycle then clears.
-
-**The solvers EXECUTE the YouTube player inside the youtube@ background
-page, so the player gets no live scheduler (`runPlayer` behind
-`getFromPrepared`, the one `Function("_result", …)` site — the n-param solve
-and both cipher solves go through it).** The solver's SETUP_CODE stubs
-`setTimeout`/`setInterval`/`requestAnimationFrame` only when they are
-`undefined`, which holds in the runtimes it was written for and never in a
-background page, so whatever the player's init scheduled ran LIVE there after
-the solve: on-device (2026-10) a stream of `SyntaxError: expected expression,
-got end of script … background.js line 267 > Function` every ~4.6 ms (the
-nested-timer clamp). **Read that signature correctly: it is not the solve
-failing to compile.** Every solver caller sits inside try/catch and this
-Gecko reports no caught exception (`dom.report_all_js_exceptions` is unset),
-so an uncaught error at timer cadence attributed to the compiled function is
-one of its CALLBACKS. A try/catch around `Function()` would have changed
-nothing; it was proposed and dropped for exactly that reason. Now the four
-schedulers are no-ops for the synchronous run (globals patched, restored in
-`finally`, which also undoes a scheduler the player installs on
-`globalThis`) and the same no-ops are the compiled function's parameters, so
-a bare `setTimeout(…)` — a captured reference, a microtask after the run, a
-later `n()`/`sig()` call — stays inert for the player's lifetime. The solve
-sees nothing different (a deferred callback never ran before the probe, which
-executes in the same synchronous call). Ids start at 2^30 so a later real
-`clearTimeout(id)` cannot cancel one of the page's own timers, and a debug
-build logs what was blocked (`[Solver] quarantined N scheduler call(s)`).
-Residual: a chain the player starts after the run through a PROPERTY access
-(`window.setTimeout`) still gets the real scheduler. **Verify with
-`node scripts/youtube-solver-smoke.mjs`** — the real `background.js` in a vm,
-scripted players starting chains through every door; on the pre-fix file it
-counts 128 `SyntaxError`s in 80 ms and fails 8 of 13 checks. It needs no
-network, so it pins the CONTAINMENT, not whether the solver still finds `n`
-on today's `base.js`; that is a device question
-(`adb logcat -s GeckoConsole:* | grep -E 'Solver|Cipher'`).
 
 **YouTube background playback: the page always reads visible, and two of
 Firefox's YouTube fixes.** YouTube pauses when the Page Visibility API says
@@ -2351,7 +2236,7 @@ choice is its own SECTION in the quality sheet, never resolution×track
 variant rows** (dozens of dubs on big channels would explode the sheet): the
 emit carries `audioTracks` — one entry per distinct track (original first +
 flagged, each entry the track's best non-DRC AAC rendition:
-id/name/itag/lastModified/xtags/n-param-transformed url; empty for
+id/name/itag/lastModified/xtags/url; empty for
 single-track videos) — which rides
 `JsonHelper.parseAudioTracks` → `GeckoInspectEntity` → `GeckoInspectTask` →
 `BrowserDownloadEntity.mAudioTracks` (parcelled) into an "Audio track"
@@ -2376,26 +2261,18 @@ gone — JSON is never a capture), and its URL never equals the parser's (the
 player adds its own `pot`/client params), so every captioned video showed a
 bare "timedtext" subtitle beside the parser's track in the Captured sheet.
 Pinned by the smoke's `youtube:` and `decide:` checks, which fail on the old
-catcher. **YouTube LIVE is the exception: HLS, not SABR** —
-`isLive` → the `hlsManifestUrl` (n-param-transformed), emitted as
-**`type:"hls-master"`, NOT `type:"media"`**. This matters: `type:"media"` →
-`UrlType.MEDIA` runs the capture-time ffmpeg probe, which on a LIVE stream opens
-the `rr*.googlevideo` segments — every one 403s (n-param/live edge) and the
-demuxer reload loop spins until patch-0005 bails, all wasted on an item already
-captured. `type:"hls-master"` → `processHlsMaster` fetches only the master text
-from the lenient manifest host and `M3U8Parser` enumerates the qualities (no
-segment opened, `skipProbe`), and the capture is **origin-deduped** (a re-signed
-manifest URL per refresh won't dupe, unlike `MEDIA`'s url-hash uid). Same
-no-probe master rule as Twitch/Kick/niconico. **The parser is only one of two
-probe sources for live, though** — a live stream plays over HLS, so the player
-also puts a clean `.m3u8` on the wire (`manifest.googlevideo.com/.../hls_variant/`
+catcher. **YouTube LIVE is SABR too (since 2026-12)**: the HLS
+manifest's segments 403 with a raw `n` and there is no solver any more, so
+a live stream is listed through the same SABR path as VOD and recorded from
+the live edge (see "Live broadcasts are recorded over SABR"); the old
+`isLive` → `hlsManifestUrl` → `type:"hls-master"` branch is gone. **The catcher block still matters
+for live**: a player that streams live over HLS (the desktop site) puts a
+clean `.m3u8` on the wire (`manifest.googlevideo.com/.../hls_variant/`
 master + `.../hls_playlist/` child), which the **generic catcher** would grab and
 probe as `type:"media"` (the cardinal-rule violation). So `googlevideo.com` is
 host-block-listed in `parser-blocklist.js` (the `youtube` key) — YouTube is fully
 parser-owned and googlevideo is its exclusive media CDN. VOD never tripped this
-(SABR = `videoplayback` chunks, no `.m3u8`); only live did. Both the parser
-`type:"hls-master"` emit AND the catcher block are needed to fully kill the live
-probe.
+(SABR = `videoplayback` chunks, no `.m3u8`); only live did.
 
 ### TikTok — filterResponseData (item_list feeds + document SSR)
 
@@ -4474,12 +4351,9 @@ point: the timer existed only because the dependency was external.) Rule: count 
 detectable failure condition; time-box only a best-effort external dependency
 with a fallback.
 
-(YouTube **live** is HLS, not SABR — `youtube@` routes `isLive` → `hlsManifestUrl`;
-SABR is VOD-only. It's emitted as `type:"hls-master"` so **capture** only fetches
-the master text and enumerates — it does NOT probe the segments, so the
-403-on-every-segment loop can no longer happen at capture time. A live
-403-on-every-segment loop *at DOWNLOAD* is the HLS n-param transform not taking
-effect, not a transport bug.)
+(YouTube **live** was HLS until 2026-12 and is SABR now, recorded from the
+live edge by `SabrDownloader`'s live mode; nothing YouTube-live is probed at
+capture.)
 
 ## Debugging "video not captured" — do this, in order
 

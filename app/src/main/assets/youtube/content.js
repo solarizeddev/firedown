@@ -432,34 +432,68 @@ if (window.self === window.top && location.pathname !== '/robots.txt') {
         document.addEventListener('volumechange', () => { setTimeout(keepVolume, 0); setTimeout(keepVolume, 500); }, true);
         try { for (const el of document.querySelectorAll('video, audio')) silence({ target: el }); } catch (e) {}
     };
+    // The events above are dispatched after the fact: on a slow phone the
+    // first few hundred ms of a player's sound reached the speaker before
+    // `play` was heard (seen on an A42, 2026-12). So in a pool page every
+    // media element is muted as it enters the document (a mutation
+    // observer from document_start, before the player can play it), and the
+    // page world's `muted = x` always sets true, so the player cannot unmute
+    // it. Pool pages only; never the user's tabs. NOT a wrapper of play():
+    // called through the Xray it returns a promise from this compartment,
+    // which the page cannot use, and the player never started (seen).
+    let pinned = false;
+    const muteEl = (el) => {
+        try { if (el && typeof el.muted === 'boolean') { el.muted = true; el.volume = 0; } } catch (e) {}
+    };
+    const pinMuted = () => {
+        if (pinned) return;
+        pinned = true;
+        try {
+            const w = window.wrappedJSObject;
+            const proto = w.HTMLMediaElement.prototype;
+            const d = w.Object.getOwnPropertyDescriptor(proto, 'muted');
+            const setMuted = d.set;
+            const desc = new w.Object();
+            desc.configurable = true;
+            desc.enumerable = true;
+            desc.get = d.get;
+            desc.set = exportFunction(function () { setMuted.call(this, true); }, w);
+            w.Object.defineProperty(proto, 'muted', desc);
+        } catch (e) {}
+        try {
+            new MutationObserver((records) => {
+                for (const r of records) {
+                    for (const n of r.addedNodes) {
+                        if (n.nodeType !== 1) continue;
+                        if (n.localName === 'video' || n.localName === 'audio') muteEl(n);
+                        else if (n.querySelectorAll) for (const m of n.querySelectorAll('video, audio')) muteEl(m);
+                    }
+                }
+            }).observe(document, { childList: true, subtree: true });
+        } catch (e) {}
+        try { for (const el of document.querySelectorAll('video, audio')) muteEl(el); } catch (e) {}
+    };
     // The first load carries the mark: silence at once, before the answer.
-    if (/[?&]fdh=L\d+/.test(location.search)) silencePage();
+    if (/[?&]fdh=L\d+/.test(location.search)) { pinMuted(); silencePage(); }
     let hello = null;
     try { hello = browser.runtime.sendNativeMessage('youtube', { kind: 'pool-hello' }); } catch (e) {}
     if (hello) hello.then((answer) => {
         if (typeof answer !== 'string' || answer.indexOf('|') < 1) return;
         const sep = answer.indexOf('|');
         fdHidden = { leaseId: answer.slice(0, sep), videoId: answer.slice(sep + 1) };
+        pinMuted();
         silencePage();
         browser.runtime.sendMessage({ type: 'fdPoolHello', leaseId: fdHidden.leaseId, videoId: fdHidden.videoId })
             .catch(() => {});
     }, () => {});
 }
 
-// PLAYER PRIMING (top frame of a YouTube page). A download must not need a
-// press of play: the page player's own PO token is the one the server
-// accepts, and the player sends it only once it streams. On fdPrimePlayer
-// (background, after a SABR capture with no recent player token) hand over
-// the streaming URL the page was given, so the background can tie the
-// player's stream requests to this video, then start the player muted when
-// it is not already playing. Once the token was seen (fdPlayerTokenSeen) or
-// after PRIME_MAX_MS, put it back as it was: paused and with its sound, but
-// never pause a video the user took over (a touch or key on the page, an
-// unmute) or one the player moved on from (an in-page navigation).
+// THE PAGE PLAYER (top frame of a YouTube page): its answer for a video,
+// read for the listing (a capture of the page's own session) and, in a pool
+// page, its start for the stream request that hands a download its session.
+// The user's own player is never started, paused or muted from here.
 if (window.self === window.top && location.pathname !== '/robots.txt') {
-    const PRIME_MAX_MS = 15000;
-    const PRIME_WAIT_MS = 10000;
-    let primed = null;   // { videoId, wasMuted, wasPaused, touched, timer, onTouch }
+    const PLAYER_WAIT_MS = 10000;
 
     const pageDoc = () => {
         try { return window.wrappedJSObject.document; } catch (e) { return null; }
@@ -468,47 +502,6 @@ if (window.self === window.top && location.pathname !== '/robots.txt') {
         const d = pageDoc();
         try { return d && (d.getElementById('movie_player') || d.querySelector('.html5-video-player')); }
         catch (e) { return null; }
-    };
-    // Real playback, read off the <video>: the player's own state can say
-    // BUFFERING (or even not paused) for a player that never loaded media.
-    const pageVideo = () => {
-        const d = pageDoc();
-        try {
-            return d && (d.querySelector('#movie_player video, .html5-video-player video')
-                || d.querySelector('video'));
-        } catch (e) { return null; }
-    };
-    const videoIsPlaying = () => {
-        const v = pageVideo();
-        try { return !!v && !v.paused && v.readyState >= 3 && v.currentTime > 0; }
-        catch (e) { return false; }
-    };
-    const playerVideoId = (mp) => {
-        try {
-            const pr = mp.getPlayerResponse();
-            return pr && pr.videoDetails ? String(pr.videoDetails.videoId) : null;
-        } catch (e) { return null; }
-    };
-
-    const unprime = (videoId) => {
-        if (!primed || (videoId && primed.videoId !== videoId)) return;
-        const p = primed;
-        primed = null;
-        clearTimeout(p.timer);
-        for (const t of ['click', 'keydown']) {
-            window.removeEventListener(t, p.onTouch, true);
-        }
-        const mp = pagePlayer();
-        if (!mp) return;
-        try {
-            const sameVideo = playerVideoId(mp) === p.videoId;
-            const stillOurs = mp.isMuted();   // an unmute is the user's
-            // Pause only what was paused before we started it: a video that
-            // was already on its way (autoplay with no frame yet) keeps
-            // playing, and so does one the user touched in the player.
-            if (sameVideo && stillOurs && p.wasPaused && !p.touched) mp.pauseVideo();
-            if (stillOurs && !p.wasMuted) mp.unMute();
-        } catch (e) {}
     };
 
     // The player as it holds `videoId`: { mp, url }, or why not.
@@ -521,15 +514,14 @@ if (window.self === window.top && location.pathname !== '/robots.txt') {
             const url = pr && pr.streamingData && pr.streamingData.serverAbrStreamingUrl;
             if (vid !== videoId) return 'player holds ' + vid;
             // The video, but no stream to read (sign-in or age gate, an
-            // error, a live stream without one): nothing to wait for.
+            // error): nothing to wait for.
             if (!url) return 'no stream';
             return { mp, url: String(url) };
         } catch (e) { return 'player unreadable'; }
     };
 
-    // A capture can land before the page has built its player (a fresh
-    // page load): wait for it to hold the video, up to PRIME_WAIT_MS.
-    const awaitPlayer = (videoId, waitMs = PRIME_WAIT_MS) => new Promise((resolve) => {
+    // A page still building its player: wait for it to hold the video.
+    const awaitPlayer = (videoId, waitMs = PLAYER_WAIT_MS) => new Promise((resolve) => {
         const t0 = Date.now();
         const tick = () => {
             const r = readPlayer(videoId);
@@ -538,63 +530,6 @@ if (window.self === window.top && location.pathname !== '/robots.txt') {
         };
         tick();
     });
-
-    const prime = (vid, { mp, url }) => {
-        // Tie the stream first: the player's first request may follow at once.
-        return browser.runtime.sendMessage({ type: 'fdPageStream', videoId: vid, url })
-            .then(() => {
-                // Read after the round trip: autoplay, or the user's own tap,
-                // may have started it meanwhile. Its requests are then going
-                // out already, and it is not ours to pause.
-                if (videoIsPlaying()) return 'already playing';
-                if (primed && primed.videoId === vid) return 'already primed';
-                // The page moved on from an earlier primed video: let it go
-                // (its sound back, no pause: the player holds this one now).
-                if (primed) unprime(primed.videoId);
-                if (playerVideoId(mp) !== vid) return 'player moved on';
-                let wasMuted = true, wasPaused = true;
-                try {
-                    const v = pageVideo();
-                    wasPaused = !v || v.paused;
-                    wasMuted = mp.isMuted();
-                    mp.mute();
-                    mp.playVideo();
-                } catch (e) { return 'play failed'; }
-                const p = { videoId: vid, wasMuted, wasPaused, touched: false, timer: 0, onTouch: null };
-                // A tap or key ON the player (play, unmute, seek) makes the
-                // video the user's. Judged by where the click lands, inside the
-                // player's on-screen box: the mobile page draws its controls in
-                // elements beside the player, not inside it. A scroll fires no
-                // click; a tap elsewhere on the page is outside the box. The
-                // player is read through this script's own view of the DOM,
-                // which the page cannot override.
-                p.onTouch = (e) => {
-                    try {
-                        if (!e.isTrusted) return;
-                        const own = document.getElementById('movie_player')
-                            || document.querySelector('.html5-video-player');
-                        if (!own) return;
-                        if (e.type === 'keydown') {
-                            if (own.contains(e.target) || own.contains(document.activeElement)) p.touched = true;
-                            return;
-                        }
-                        const r = own.getBoundingClientRect();
-                        if (e.clientX >= r.left && e.clientX <= r.right
-                                && e.clientY >= r.top && e.clientY <= r.bottom) p.touched = true;
-                    } catch (err) {}
-                };
-                for (const t of ['click', 'keydown']) {
-                    window.addEventListener(t, p.onTouch, true);
-                }
-                p.timer = setTimeout(() => unprime(vid), PRIME_MAX_MS);
-                primed = p;
-                return 'started muted';
-            }, () => 'not tied');
-    };
-
-    // A navigation away while primed: put the sound back (YouTube may keep
-    // the muted state for the next page).
-    window.addEventListener('pagehide', () => { if (primed) unprime(primed.videoId); }, true);
 
     browser.runtime.onMessage.addListener((msg) => {
         // A pool page's player is started for its stream request; it is
@@ -608,47 +543,56 @@ if (window.self === window.top && location.pathname !== '/robots.txt') {
                 try { r.mp.playVideo(); return 'playing'; } catch (e) { return 'play failed'; }
             });
         }
-        if (msg?.type === 'fdPlayerTokenSeen') { unprime(msg.videoId); return; }
-        // The page player's own answer for the video, as text: a capture
-        // built from it is the page's own stream session, so the n the
-        // player itself sends for that stream applies to the download.
+        // Whether a pool page's player holds the whole video (it will ask
+        // for nothing more).
+        if (msg?.type === 'fdLoadedAll' && fdHidden && msg.videoId === fdHidden.videoId) {
+            const r = readPlayer(msg.videoId);
+            if (typeof r !== 'object') return Promise.resolve(false);
+            try {
+                // The player's duration is the video's (not an ad's), and all of it is in.
+                const len = Number(msg.lengthSeconds) || 0;
+                const dur = Number(r.mp.getDuration()) || 0;
+                return Promise.resolve(len > 0 && Math.abs(dur - len) <= 1.5
+                    && Number(r.mp.getVideoLoadedFraction()) >= 0.999);
+            }
+            catch (e) { return Promise.resolve(false); }
+        }
+        // The page player's own answer for the video, as text, with the
+        // session's own client version and visitor.
         if (msg?.type === 'fdGetPlayerResponse' && msg.videoId) {
             // A pool page (its hello answered, or the mark still in its URL
-            // while a redirected document waits for that answer).
+            // while a redirected document waits for that answer) may wait as
+            // long as its lease.
             const hidden = fdHidden || /[?&]fdh=L\d+/.test(location.search);
-            const wait = hidden && typeof msg.waitMs === 'number' ? Math.min(msg.waitMs, 60000) : PRIME_WAIT_MS;
+            const wait = hidden && typeof msg.waitMs === 'number' ? Math.min(msg.waitMs, 60000) : PLAYER_WAIT_MS;
             return awaitPlayer(msg.videoId, wait).then((r) => {
+                if (r === 'no stream') {
+                    // The player's own reason (sign-in, age, region...), so
+                    // the download can say why.
+                    try {
+                        const ps = pagePlayer().getPlayerResponse().playabilityStatus;
+                        const s = (v) => (typeof v === 'string' ? v.slice(0, 300) : null);
+                        const st = s(ps && ps.status);
+                        // "OK" with no stream: nothing a retry changes either.
+                        return { blocked: st && st !== 'OK' ? st : 'NO_STREAM', reason: s(ps && ps.reason) };
+                    } catch (e) { return { blocked: 'UNPLAYABLE', reason: null }; }
+                }
                 if (typeof r !== 'object') return null;
                 try {
                     const pr = r.mp.getPlayerResponse();
                     const text = window.wrappedJSObject.JSON.stringify(pr);
                     if (typeof text !== 'string' || text.length >= 4000000) return null;
-                    // The session's own identity, from the page's config: a
-                    // token minted for this stream must name this visitor.
-                    let visitorData = null, clientVersion = null, playerJsUrl = null;
+                    let visitorData = null, clientVersion = null;
                     try {
                         const cfg = window.wrappedJSObject.ytcfg;
                         visitorData = cfg && cfg.get('VISITOR_DATA');
                         clientVersion = cfg && cfg.get('INNERTUBE_CLIENT_VERSION');
-                        // The player script this page runs: the solver uses
-                        // the same build (another locale or tcl differs).
-                        playerJsUrl = cfg && cfg.get('PLAYER_JS_URL');
                     } catch (e) {}
                     const str = (v) => (typeof v === 'string' ? v : null);
-                    return {
-                        pr: text,
-                        visitorData: str(visitorData),
-                        clientVersion: str(clientVersion),
-                        playerJsUrl: str(playerJsUrl),
-                    };
+                    return { pr: text, visitorData: str(visitorData), clientVersion: str(clientVersion) };
                 } catch (e) { return null; }
             });
         }
-        if (msg?.type !== 'fdPrimePlayer' || !msg.videoId) return;
-        return awaitPlayer(msg.videoId).then((r) => {
-            if (typeof r !== 'object') return r;
-            return prime(msg.videoId, r);
-        });
     });
 }
 

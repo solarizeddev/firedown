@@ -30,6 +30,9 @@ public class UmpReader {
     public static final int FORMAT_INITIALIZATION_METADATA = 42;
     public static final int SABR_REDIRECT = 43;
     public static final int SABR_ERROR = 44;
+    /** {1: seek time in ticks, 2: timescale, 3: reason}; the answer to a live
+     *  request from the edge (seen on a device, 2026-12). */
+    public static final int SABR_SEEK = 45;
     public static final int RELOAD_PLAYER_RESPONSE = 46;
     public static final int PLAYBACK_START_POLICY = 47;
     public static final int ALLOWED_CACHED_FORMATS = 48;
@@ -282,6 +285,8 @@ public class UmpReader {
             case SABR_REDIRECT -> "SABR_REDIRECT";
             case SABR_ERROR -> "SABR_ERROR";
             case RELOAD_PLAYER_RESPONSE -> "RELOAD_PLAYER_RESPONSE";
+            case LIVE_METADATA -> "LIVE_METADATA";
+            case SABR_SEEK -> "SABR_SEEK";
             case SERVER_DRIVEN_CANCELLATION -> "SERVER_DRIVEN_CANCELLATION";
             case SABR_CONTEXT_UPDATE -> "SABR_CONTEXT_UPDATE";
             case STREAM_PROTECTION_STATUS -> "STREAM_PROTECTION_STATUS";

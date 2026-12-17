@@ -6,6 +6,8 @@
 - Phones without a fingerprint setup or security settings screen no longer crash when turning on App lock; sharing several files at once no longer crashes either
 - The browser's disk cache is on by default for new installs
 - Streaming videos that failed to download on some phones download again, with no need to press play
+- YouTube live streams can be recorded from the live edge; tap Finish to stop
+- A YouTube video that cannot be played here says so instead of showing a connection error
 - A download whose link has expired says so and leaves no broken file behind
 - Downloads cut short when the app closes can be retried, and no longer look stuck
 - Updated parsers

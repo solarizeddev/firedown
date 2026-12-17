@@ -1,5 +1,7 @@
 package com.solarized.firedown.manager;
 
+import com.solarized.firedown.BuildConfig;
+
 import com.solarized.firedown.utils.BrowserHeaders;
 import android.os.Build;
 import android.os.SystemClock;
@@ -20,11 +22,9 @@ import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
 import com.solarized.firedown.ffmpegutils.FFmpegStreamInfo;
 import com.solarized.firedown.sabr.Fmp4Muxer;
-import com.solarized.firedown.sabr.PlayerTokenSource;
 import com.solarized.firedown.sabr.HiddenPlayerPool;
 import com.solarized.firedown.sabr.SabrDownloader;
 import com.solarized.firedown.sabr.SabrMessages;
-import com.solarized.firedown.sabr.StreamTokenBinding;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.MessageHelper;
 import com.solarized.firedown.utils.WebUtils;
@@ -202,6 +202,21 @@ public class SabrStrategy implements DownloadStrategy {
         // expects milliseconds, so convert once here.
         long durationMs = request.getDurationTime() / 1000;
         sabrDownloader.setDurationMs(durationMs);
+        // A live broadcast, as the player says (videoDetails.isLive): no end to
+        // reach. Not the URL's source=yt_live_broadcast alone: a broadcast that
+        // just ended still carries it, and recorded "live" it would finish as
+        // its last few seconds.
+        boolean live = session.live;
+        if (!live && session.streamingUrl.contains("source=yt_live_broadcast")) {
+            Log.i(TAG, "A past broadcast (not live now): downloaded as a video");
+        }
+        sabrDownloader.setLive(live);
+        sabrDownloader.setExpectedVideoId(session.videoId);
+        if (live) {
+            Log.i(TAG, "Live broadcast: recording from the live edge");
+            // The row shows a recording (no percentage) and offers Finish.
+            callback.onLiveStream(true);
+        }
         sabrDownloader.setTargetResolution(request.getSabrTargetHeight());
 
         String audioTrackId = request.getSabrAudioTrackId();
@@ -228,7 +243,8 @@ public class SabrStrategy implements DownloadStrategy {
         // kept beside it (they doubled the disk writes and the peak disk space
         // of every download). It self-fails on anything it can't handle, and
         // the end of the download probe-validates `file`; see step 5.
-        muxer = new Fmp4Muxer(file, durationMs);
+        muxer = live ? new Fmp4Muxer(file, SabrDownloader.LIVE_MAX_MS, true)
+                : new Fmp4Muxer(file, durationMs);
         sabrDownloader.setMuxSink(muxer);
 
         Log.d(TAG, "Starting SABR download: video=" + request.getSabrVideoItag()
@@ -246,16 +262,8 @@ public class SabrStrategy implements DownloadStrategy {
         } catch (SabrDownloader.SabrException e) {
             Log.e(TAG, "SABR download failed: " + e.getMessage(), e);
 
-            // A download that ended at the attestation wall leaves a stale
-            // token in PoTokenGenerator's per-video cache: on the rejected
-            // path it is the token fresh mints kept reproducing, and on the
-            // mint-failed (network) path it is the token the server just
-            // answered status-3 to. Either way the ERROR row's obvious next
-            // step — the user hitting retry — must not start from it, or the
-            // retry burns another ~60 s of media reaching the same wall.
-            // Drop it so the retry mints from scratch.
-
             if (isDeleted()) {
+                if (muxer != null) muxer.close();   // before the file goes (else its sidx write fails on a deleted file)
                 if (file.exists()) file.delete();
                 return;
             }
@@ -287,10 +295,6 @@ public class SabrStrategy implements DownloadStrategy {
             callback.onError(sabrDownloader.isStreamUrlRefused()
                     ? MessageHelper.STREAM_REFUSED : MessageHelper.IOEXCEPTION);
             return;
-        } finally {
-            // However it ended (finished, refused, a dropped connection),
-            // a binding the server accepted is where the next download
-            // starts.
         }
 
         // ====================================================================
@@ -299,6 +303,7 @@ public class SabrStrategy implements DownloadStrategy {
 
         if (isDeleted()) {
             Log.d(TAG, "Download deleted, cleaning up");
+            if (muxer != null) muxer.close();
             if (file.exists()) file.delete();
             return;
         }
@@ -437,122 +442,6 @@ public class SabrStrategy implements DownloadStrategy {
     // Helpers
     // ========================================================================
 
-    /**
-     * Mint a PO token for this download via {@link PoTokenGenerator}. Returns
-     * {@code null} on failure — the SABR download will start without one and
-     * YouTube will cut it at ~60s with status=3 (attestation required), which
-     * is the correct fail-mode: better to fail fast than to ship a cold-start
-     * placeholder that fakes a head start and dies the same way.
-     */
-    @Nullable
-    private String mintPoToken(@NonNull DownloadRequest request) {
-        return mintPoToken(request, false);
-    }
-
-    /** Which identifier this download's token is minted over, and when to
-     *  switch (worker thread). Built in {@link #executeInternal}. */
-    private StreamTokenBinding streamBinding;
-
-    /** The page player's tokens this download may still use (worker
-     *  thread). */
-    private PlayerTokenSource playerTokens;
-
-    /** Drop the cached tokens of BOTH bindings (this download may have
-     *  carried either) so the next mint re-attests in the page. */
-    private void invalidatePoToken(@NonNull DownloadRequest request) {
-        PoTokenGenerator gen = context.getPoTokenGenerator();
-        if (gen == null) return;
-        String videoId = request.getSabrVideoId();
-        String visitorData = request.getSabrVisitorData();
-        if (!TextUtils.isEmpty(videoId)) {
-            gen.invalidate(videoId);
-        }
-        if (!TextUtils.isEmpty(visitorData)) {
-            gen.invalidateStream(visitorData);
-        }
-    }
-
-    /**
-     * The server demanded attestation (status 3): mint a fresh token over
-     * the identifier {@link StreamTokenBinding#onDemand} names. A visitor
-     * binding left behind has its cached token dropped, so a later download
-     * never starts from a token the server did not accept.
-     */
-    @Nullable
-    private String mintAfterDemand(@NonNull DownloadRequest request,
-                                   @NonNull SabrDownloader downloader) {
-        StreamTokenBinding.Kind before = streamBinding.current();
-        StreamTokenBinding.Kind now = streamBinding.onDemand(
-                downloader.isTokenAccepted(),
-                downloader.isAttestationPending(),
-                downloader.getConsecutiveAttestationRefreshes());
-        if (now != before) {
-            Log.d(TAG, "PO token bound to " + before + " not accepted, minting one bound to "
-                    + now);
-            // The visitor key only: a video-bound token the stream did not
-            // take is still the right one for this video's subtitles.
-            if (before == StreamTokenBinding.Kind.VISITOR) {
-                String visitorData = request.getSabrVisitorData();
-                PoTokenGenerator gen = context.getPoTokenGenerator();
-                if (gen != null && !TextUtils.isEmpty(visitorData)) {
-                    gen.invalidateStream(visitorData);
-                }
-            }
-        }
-        return mintPoToken(request, true);
-    }
-
-    @Nullable
-    private String mintPoToken(@NonNull DownloadRequest request, boolean forceFresh) {
-        PoTokenGenerator gen = context.getPoTokenGenerator();
-        String videoId = request.getSabrVideoId();
-        String visitorData = request.getSabrVisitorData();
-
-        if (gen == null) {
-            Log.w(TAG, "mintPoToken: PoTokenGenerator unavailable");
-            return null;
-        }
-        if (TextUtils.isEmpty(videoId)) {
-            Log.w(TAG, "mintPoToken: missing videoId on request");
-            return null;
-        }
-
-        // The token the page's own player sent for this video, when there
-        // is one this download has not been refused with.
-        String fromPlayer = playerTokens.next(gen.playerToken(videoId));
-        if (fromPlayer != null) {
-            Log.d(TAG, "PO token from the page's player: " + fromPlayer.length() + " chars");
-            return fromPlayer;
-        }
-
-        StreamTokenBinding.Kind binding = streamBinding.current();
-        long t0 = System.currentTimeMillis();
-        try {
-            String token;
-            if (binding == StreamTokenBinding.Kind.VISITOR) {
-                token = forceFresh
-                        ? gen.generateFreshForStream(videoId, visitorData)
-                        : gen.generateForStream(videoId, visitorData);
-            } else {
-                token = forceFresh
-                        ? gen.generateFresh(videoId, visitorData)
-                        : gen.generate(videoId, visitorData);
-            }
-            long dt = System.currentTimeMillis() - t0;
-            if (!TextUtils.isEmpty(token)) {
-                streamBinding.onMinted();
-                Log.d(TAG, "Native PO token: " + token.length() + " chars, bound to "
-                        + binding + " (" + dt + "ms" + (forceFresh ? ", fresh" : "") + ")");
-                return token;
-            }
-            Log.w(TAG, "Native mint returned empty after " + dt + "ms");
-        } catch (Exception e) {
-            long dt = System.currentTimeMillis() - t0;
-            Log.w(TAG, "Native mint failed after " + dt + "ms: " + e.getMessage());
-        }
-        return null;
-    }
-
     /** Interruptible sleep — re-flags the thread interrupt on wake so the
      *  download thread's cancellation path still sees it. */
     private static void sleep(long ms) {
@@ -577,7 +466,9 @@ public class SabrStrategy implements DownloadStrategy {
     private void reportProgress(int percent, long downloaded, long total, long bytes) {
         if (callback == null) return;
         long now = System.currentTimeMillis();
-        if (now - lastUpdated > UPDATE_RATE || percent >= 100 || percent == 0) {
+        // The first report (0, nothing yet) always goes out; a live recording
+        // reports 0 % throughout and must not write on every segment.
+        if (now - lastUpdated > UPDATE_RATE || percent >= 100 || (percent == 0 && downloaded <= 0)) {
             lastUpdated = now;
             if (bytes > 0) callback.onFileSizeKnown(bytes);
             callback.onProgress(Math.min(percent, 100), downloaded, total);
@@ -698,6 +589,14 @@ public class SabrStrategy implements DownloadStrategy {
             if (!urgent) callback.onError(MessageHelper.IOEXCEPTION);
             return null;
         }
+        // acquire() blocks for up to SESSION_WAIT_MS while the pool's own work
+        // runs on the main thread: from there it could only time out.
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            if (BuildConfig.DEBUG) throw new IllegalStateException("acquireSession on the main thread");
+            Log.e(TAG, "acquireSession on the main thread");
+            if (!urgent) callback.onError(MessageHelper.IOEXCEPTION);
+            return null;
+        }
         long t0 = SystemClock.elapsedRealtime();
         try {
             HiddenPlayerPool.PlayerSession s = gen.players().pool().acquire(videoId, request.isSaveToVault(),
@@ -706,12 +605,30 @@ public class SabrStrategy implements DownloadStrategy {
             return s;
         } catch (HiddenPlayerPool.SessionFailure e) {
             Log.w(TAG, "No player session for " + videoId + ": " + e.getMessage());
-            if (!urgent && !stopped && !context.isStopped()) callback.onError(MessageHelper.IOEXCEPTION);
+            if (!urgent && !stopped && !context.isStopped()) callback.onError(sessionError(e.getMessage()));
             return null;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return null;
         }
+    }
+
+    /**
+     * The row's error for a session that never came: the page's own answer
+     * when it said why (sign-in; a video its player will not play), else a
+     * connection error (the page did not load or its player did not start in
+     * time, which a retry with signal can fix).
+     */
+    static int sessionError(@Nullable String reason) {
+        if (reason == null) return MessageHelper.IOEXCEPTION;
+        if (reason.startsWith("LOGIN_REQUIRED")) return MessageHelper.NEEDS_LOGIN;
+        if (reason.startsWith("UNPLAYABLE") || reason.startsWith("ERROR")
+                || reason.startsWith("LIVE_STREAM_OFFLINE") || reason.startsWith("AGE_")
+                || reason.startsWith("CONTENT_CHECK_REQUIRED") || reason.startsWith("no SABR stream")
+                || reason.startsWith("NO_STREAM")) {
+            return MessageHelper.YOUTUBE_UNAVAILABLE;
+        }
+        return MessageHelper.IOEXCEPTION;
     }
 
     private void applySession(@NonNull HiddenPlayerPool.PlayerSession s) {

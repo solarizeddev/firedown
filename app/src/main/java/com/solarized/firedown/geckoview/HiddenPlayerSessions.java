@@ -223,7 +223,8 @@ public final class HiddenPlayerSessions implements HiddenPlayerPool.Opener {
                 json.optString("clientVersion", ""),
                 json.optString("visitorData", ""),
                 json.optString("token", ""),
-                formats));
+                formats,
+                json.optBoolean("live", false)));
     }
 
     /** The page reported that no session will come (and why). */

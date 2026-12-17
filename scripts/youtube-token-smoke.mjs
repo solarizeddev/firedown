@@ -1,8 +1,9 @@
 // Runs the REAL youtube/background.js in a vm and drives the parts that take
 // the page player's PO token and the page's own watch answer:
 //   - the protobuf reader and the base64url encoder;
-//   - the stream-request listener (which requests yield a token, when it is
-//     sent to the native side, what is ignored);
+//   - a hidden pool page's session hand-over: the page player's response,
+//     its first stream request for that stream (its tab, its ei, a real
+//     token), the player-session message, and the failures;
 //   - the watch-answer interceptor (get_watch's list, /player's object, bad
 //     bodies) and the stream id it remembers;
 //   - the wait for the page's own watch answer.
@@ -39,7 +40,7 @@ const ctx = { browser, console: { log() {}, warn() {}, error() {}, info() {}, de
   URL, URLSearchParams, TextDecoder, TextEncoder, AbortSignal, AbortController, atob, btoa,
   setTimeout, clearTimeout, setInterval: (fn, ms) => { const h = setInterval(fn, ms); h.unref(); return h; }, clearInterval };
 vm.createContext(ctx);
-vm.runInContext(src + `\n;globalThis.__t = { protoBytesField, base64Url, rememberStreamId, streamIdToVideo, primeTabPlayer, lastPlayerTokenAt,
+vm.runInContext(src + `\n;globalThis.__t = { protoBytesField, base64Url, markHiddenTab, runHiddenSession, hiddenTabs, hiddenStreamWaiters,
   waitForTabWatchResponse, watchRequestStarted, watchRequestEnded, takeInterceptedResponse, watchPending };`, ctx);
 const T = ctx.__t;
 
@@ -95,67 +96,120 @@ await sleep(10);
   check("encoder: empty input is an empty string", T.base64Url(u8([])) === "");
 }
 
-// 3. the stream-request listener
+// 3. a hidden pool page hands its player's session over
 const streamL = browser.webRequest.onBeforeRequest.listeners.find((l) => l.filter?.urls?.some((u) => u.includes("googlevideo")));
 check("listener: registered for googlevideo stream requests, with the request body, not blocking",
   !!streamL && streamL.extra.includes("requestBody") && !streamL.extra.includes("blocking"));
 const url = (id) => `https://rr1---sn-x.googlevideo.com/videoplayback?expire=1&id=${id}&sabr=1`;
-const req = (id, body, over = {}) => ({ method: "POST", tabId: 3, url: url(id),
+const streamUrl = (id, ei, n = "RAWN") => `https://rr1---sn-x.googlevideo.com/videoplayback?expire=1&ei=${ei}&id=${id}&n=${n}&sabr=1`;
+const req = (tabId, url, body, over = {}) => ({ method: "POST", tabId, url,
   requestBody: body ? { raw: [{ bytes: body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) }] } : undefined, ...over });
-const sent = () => native.filter((m) => m.kind === "player-potoken");
+const sessions = () => native.filter((m) => m.kind === "player-session");
+const failures = () => native.filter((m) => m.kind === "player-session-failed");
+// The page answers fdGetPlayerResponse with its player's own response.
+const pageAnswers = new Map();   // tabId -> answer
+const loadedAll = new Set();     // tabs whose player holds the whole video
+browser.tabs.sendMessage = async (tabId, msg, opts) => {
+  tabMsgs.push({ tabId, msg, opts });
+  if (msg.type === "fdGetPlayerResponse") return pageAnswers.get(tabId) ?? null;
+  if (msg.type === "fdPlayHidden") return "playing";
+  if (msg.type === "fdLoadedAll") return loadedAll.has(tabId);
+  return null;
+};
+const playerResponse = (videoId, id, ei, extra = {}) => JSON.stringify({
+  videoDetails: { videoId }, playabilityStatus: { status: "OK" },
+  streamingData: { serverAbrStreamingUrl: streamUrl(id, ei), videoPlaybackUstreamerConfig: "CFG",
+    adaptiveFormats: [{ itag: 137, lastModified: "111", xtags: "" }, { itag: 140, lastModified: "222", xtags: "x" }] },
+  ...extra });
+const runFor = async (tabId, leaseId, videoId) => {
+  const entry = T.markHiddenTab(tabId, leaseId, videoId);
+  const p = T.runHiddenSession(tabId, entry);
+  await sleep(20);
+  return p;
+};
 {
-  T.rememberStreamId(url("o-AAA"), "vidAAAAAAAA");
-  const t1 = token(85, 0x10), t2 = token(85, 0x40);
-  streamL.fn(req("o-AAA", sabrBody(t1)));
-  await sleep(0);
-  check("listener: a known stream's token goes to the native side for its video",
-    sent().length === 1 && sent()[0].videoId === "vidAAAAAAAA"
-    && Buffer.from(sent()[0].token, "base64url").equals(Buffer.from(t1)), JSON.stringify(sent()));
-  check("listener: the tab's top frame is told the token arrived, so it can pause the player",
-    tabMsgs.some((m) => m.tabId === 3 && m.msg.type === "fdPlayerTokenSeen" && m.msg.videoId === "vidAAAAAAAA" && m.opts?.frameId === 0),
-    JSON.stringify(tabMsgs));
-  streamL.fn(req("o-AAA", sabrBody(t1)));
-  check("listener: the same token again is not sent twice", sent().length === 1);
-  streamL.fn(req("o-AAA", sabrBody(t2)));
-  check("listener: a new token for the video is sent", sent().length === 2 && Buffer.from(sent()[1].token, "base64url")[0] === 0x40);
-  const n = sent().length;
-  streamL.fn(req("o-ZZZ", sabrBody(token(85, 0x50))));
-  check("listener: a stream of an unknown video is ignored", sent().length === n);
-  streamL.fn(req("o-AAA", sabrBody(token(85, 0x51)), { method: "GET" }));
-  check("listener: a GET is ignored", sent().length === n);
-  streamL.fn(req("o-AAA", sabrBody(token(85, 0x52)), { tabId: -1 }));
-  check("listener: a request from no tab (our own) is ignored", sent().length === n);
-  streamL.fn(req("o-AAA", null));
-  check("listener: a request with no body is ignored", sent().length === n);
-  streamL.fn(req("o-AAA", sabrBody(token(85, 0x53), { withToken: false })));
-  check("listener: a body with no token is ignored", sent().length === n);
-  streamL.fn(req("o-AAA", sabrBody(token(8, 0x54))));
-  check("listener: a token too short to be one is ignored", sent().length === n);
-  streamL.fn(req("o-AAA", sabrBody(token(85, 0x55), { pad: 70000 })));
-  check("listener: an oversized body is not read", sent().length === n);
-  streamL.fn(req("o-AAA", u8([1, 2, 3, 250, 250, 250])));
-  check("listener: a body that is not protobuf is ignored", sent().length === n);
-  streamL.fn({ method: "POST", tabId: 3, url: "not a url", requestBody: { raw: [] } });
-  check("listener: a malformed URL does not throw", sent().length === n);
-  // split across two raw parts, as a browser may hand it over
-  const whole = sabrBody(token(85, 0x60));
-  const a = whole.slice(0, 40), b = whole.slice(40);
-  streamL.fn({ method: "POST", tabId: 3, url: url("o-AAA"), requestBody: { raw: [{ bytes: a.buffer }, { file: "x" }, { bytes: b.buffer }] } });
-  check("listener: a body in several parts is joined", sent().length === n + 1 && Buffer.from(sent()[n].token, "base64url")[0] === 0x60);
-  // two videos at once keep their own tokens
-  T.rememberStreamId(url("o-BBB"), "vidBBBBBBBB");
-  streamL.fn(req("o-BBB", sabrBody(token(85, 0x70))));
-  check("listener: a second video's token is filed under that video", sent().at(-1).videoId === "vidBBBBBBBB");
-  streamL.fn(req("o-BBB", sabrBody(token(85, 0x60))));
-  check("listener: the same bytes for another video are still sent (dedup is per video)", sent().at(-1).videoId === "vidBBBBBBBB" && sent().length === n + 3);
+  pageAnswers.set(11, { pr: playerResponse("vidHIDDEN01", "o-H1", "EI1"), visitorData: "VIS", clientVersion: "2.2026" });
+  const done = runFor(11, "L7", "vidHIDDEN01");
+  check("hidden: the page's tab is told it is a pool page (hidden-tab to native)",
+    native.some((m) => m.kind === "hidden-tab" && m.leaseId === "L7" && m.tabId === 11));
+  // A visible tab playing the same video, same stream id: not this page's.
+  streamL.fn(req(3, streamUrl("o-H1", "EI1", "VISN"), sabrBody(token(85, 0x20))));
+  // The page's first request: the 10-byte placeholder.
+  streamL.fn(req(11, streamUrl("o-H1", "EI1", "PAGEN"), sabrBody(token(10, 0x21))));
+  // Another stream session (another ei) in the page: not the one given.
+  streamL.fn(req(11, streamUrl("o-H1", "EI-OTHER", "OTHERN"), sabrBody(token(85, 0x22))));
+  await sleep(10);
+  check("hidden: nothing is handed over yet (another tab, a placeholder, another session)", sessions().length === 0,
+    JSON.stringify(sessions()));
+  streamL.fn(req(11, streamUrl("o-H1", "EI1", "PAGEN"), sabrBody(token(85, 0x30))));
+  await done;
+  const s = sessions()[0] || {};
+  check("hidden: the player's own request hands over the session",
+    sessions().length === 1 && s.leaseId === "L7" && s.videoId === "vidHIDDEN01", JSON.stringify(s));
+  check("hidden: the URL is the page's own with the player's n, the token the player's",
+    /[?&]n=PAGEN(&|$)/.test(s.url) && /ei=EI1/.test(s.url) && Buffer.from(s.token, "base64url")[0] === 0x30, s.url);
+  check("hidden: config, formats, client version and visitor come with it",
+    s.ustreamerConfig === "CFG" && s.formats.length === 2 && s.formats[1].lastModified === "222"
+      && s.clientVersion === "2.2026" && s.visitorData === "VIS", JSON.stringify(s));
+  check("hidden: the waiter is gone once served", T.hiddenStreamWaiters.size === 0);
+  check("hidden: the player was started for its stream request",
+    tabMsgs.some((m) => m.tabId === 11 && m.msg.type === "fdPlayHidden" && m.opts?.frameId === 0), JSON.stringify(tabMsgs.map(m => m.msg.type)));
 }
-
-// 4. the stream-id map is bounded
 {
-  for (let i = 0; i < 40; i++) T.rememberStreamId(url("o-N" + i), "vidN" + i);
-  check("map: bounded at 32, oldest dropped", T.streamIdToVideo.size === 32 && !T.streamIdToVideo.has("o-AAA") && T.streamIdToVideo.has("o-N39"));
-  T.rememberStreamId("", "x"); T.rememberStreamId("garbage", "x"); T.rememberStreamId(url(""), "x");
-  check("map: a URL with no id adds nothing", T.streamIdToVideo.size === 32);
+  pageAnswers.set(12, { pr: JSON.stringify({ videoDetails: { videoId: "vidAGE00001" },
+    playabilityStatus: { status: "LOGIN_REQUIRED", reason: "Sign in to confirm your age" },
+    streamingData: { serverAbrStreamingUrl: streamUrl("o-H2", "EI2"), videoPlaybackUstreamerConfig: "CFG" } }) });
+  await runFor(12, "L8", "vidAGE00001");
+  check("hidden: a page that cannot play says why (playability)",
+    failures().some((f) => f.leaseId === "L8" && /LOGIN_REQUIRED/.test(f.reason)), JSON.stringify(failures()));
+  pageAnswers.set(13, { blocked: "LOGIN_REQUIRED", reason: "Sign in to confirm your age" });
+  await runFor(13, "L9", "vidNOSTRM01");
+  check("hidden: a player that holds the video with no stream passes on its own status and reason",
+    failures().some((f) => f.leaseId === "L9" && f.reason === "LOGIN_REQUIRED: Sign in to confirm your age"),
+    JSON.stringify(failures()));
+  // A short video: the first request (the placeholder) brings it whole.
+  pageAnswers.set(16, { pr: playerResponse("vidSHORT001", "o-H6", "EI6", { videoDetails: { videoId: "vidSHORT001", lengthSeconds: "19" } }),
+    visitorData: "V", clientVersion: "2" });
+  const short = runFor(16, "L10", "vidSHORT001");
+  streamL.fn(req(16, streamUrl("o-H6", "EI6", "SHORTN"), sabrBody(token(10, 0x11))));
+  await sleep(1300);
+  check("hidden: a placeholder alone is not the session while the player may ask again",
+    !sessions().some((x) => x.leaseId === "L10"));
+  loadedAll.add(16);
+  await short;
+  const sh = sessions().find((x) => x.leaseId === "L10") || {};
+  check("hidden: once the player holds the whole video, the first request's session is handed over",
+    /[?&]n=SHORTN(&|$)/.test(sh.url || "") && Buffer.from(sh.token || "", "base64url").length === 10, JSON.stringify(sh));
+  // A long video or a live stream is never handed over on its placeholder,
+  // whatever the player says it has loaded (the live edge, an ad).
+  for (const [tab, lease, vid, details] of [
+    [18, "L12", "vidLONG0001", { lengthSeconds: "600" }],
+    [19, "L13", "vidLIVE0001", { lengthSeconds: "0", isLive: true }],
+  ]) {
+    pageAnswers.set(tab, { pr: playerResponse(vid, "o-L" + tab, "EIL" + tab, { videoDetails: { videoId: vid, ...details } }),
+      visitorData: "V", clientVersion: "2" });
+    loadedAll.add(tab);
+    runFor(tab, lease, vid);
+    await sleep(30);
+    streamL.fn(req(tab, streamUrl("o-L" + tab, "EIL" + tab, "PLN"), sabrBody(token(10, 0x14))));
+  }
+  await sleep(1300);
+  check("hidden: a long video or a live stream is not handed over on its placeholder",
+    !sessions().some((x) => x.leaseId === "L12" || x.leaseId === "L13")
+      && !tabMsgs.some((m) => (m.tabId === 18 || m.tabId === 19) && m.msg.type === "fdLoadedAll"),
+    JSON.stringify(sessions().map((x) => x.leaseId)));
+  // The player autoplays: its request can come before the session waits.
+  pageAnswers.set(17, { pr: playerResponse("vidEARLY001", "o-H7", "EI7"), visitorData: "V", clientVersion: "2" });
+  const e17 = T.markHiddenTab(17, "L11", "vidEARLY001");
+  streamL.fn(req(17, streamUrl("o-H7", "EI-OLD", "OLDN"), sabrBody(token(85, 0x12))));
+  streamL.fn(req(17, streamUrl("o-H7", "EI7", "EARLYN"), sabrBody(token(85, 0x13))));
+  await T.runHiddenSession(17, e17);
+  const ea = sessions().find((x) => x.leaseId === "L11") || {};
+  check("hidden: a request made before the session waited is not lost (another ei still ignored)",
+    /[?&]n=EARLYN(&|$)/.test(ea.url || "") && Buffer.from(ea.token || "", "base64url")[0] === 0x13, JSON.stringify(ea));
+  const before = sessions().length;
+  streamL.fn(req(14, streamUrl("o-H9", "EI9"), sabrBody(token(85, 0x40))));
+  check("hidden: a tab that is no pool page is never read", sessions().length === before);
 }
 
 // 5. the watch-answer interceptor
@@ -178,13 +232,12 @@ const feed = async (bodyText, tabId = -1, how = "stop") => {
   const got = T.takeInterceptedResponse("vidWATCH001");
   check("interceptor: get_watch's list yields the player response", got?.videoDetails?.videoId === "vidWATCH001");
   check("interceptor: ...with the list part's visitor data carried over", got?.responseContext?.visitorData === "VD1");
-  check("interceptor: ...and its stream id remembered for the token", T.streamIdToVideo.get("o-W1") === "vidWATCH001");
   await feed(JSON.stringify(player("vidPLAYER01", "o-P1")));
   check("interceptor: /player's plain object still works", T.takeInterceptedResponse("vidPLAYER01")?.videoDetails?.videoId === "vidPLAYER01");
   await feed(JSON.stringify({ playerResponse: player("vidWRAPPED1", "o-R1") }));
   check("interceptor: an object holding playerResponse works", T.takeInterceptedResponse("vidWRAPPED1") !== null);
   await feed(JSON.stringify([{ playerResponse: player("vidBLOCKED1", "o-X1", "LOGIN_REQUIRED") }]));
-  check("interceptor: a response that is not playable is not kept", T.takeInterceptedResponse("vidBLOCKED1") === null && !T.streamIdToVideo.has("o-X1"));
+  check("interceptor: a response that is not playable is not kept", T.takeInterceptedResponse("vidBLOCKED1") === null);
   await feed(JSON.stringify([{ watchNextResponse: {} }]));
   await feed("not json at all");
   await feed("[]");
@@ -246,39 +299,6 @@ const feed = async (bodyText, tabId = -1, how = "stop") => {
   for (const l of browser.tabs.onRemoved.listeners) l.fn(40);
   await w;
   check("wait: closing the tab ends the wait", Date.now() - t0 < 300 && !T.watchPending.has(40));
-}
-
-// 6. Priming the page player (no press of play): the page's own streaming
-//    URL ties a full page load's stream requests to its video, the tab is
-//    asked to start the player only while no player token exists, and a
-//    message from anything but a tab is not heard.
-{
-  const onMsg = browser.runtime.onMessage.listeners.map((l) => l.fn);
-  const r = await Promise.all(onMsg.map((fn) => fn({ type: "fdPageStream", videoId: "vidPAGEPAGE", url: url("o-PAGE") }, { tab: { id: 5 } })))
-    .then((a) => a.find((v) => v !== undefined));
-  check("prime: the page's streaming URL ties its stream requests to the video",
-    r === true && T.streamIdToVideo.get("o-PAGE") === "vidPAGEPAGE", JSON.stringify({ r }));
-  onMsg.forEach((fn) => fn({ type: "fdPageStream", videoId: "vidNOTAB000", url: url("o-NOTAB") }, {}));
-  check("prime: a page stream from no tab is not heard", !T.streamIdToVideo.has("o-NOTAB"));
-  const before = native.filter((m) => m.kind === "player-potoken").length;
-  streamL.fn({ ...req("o-PAGE", sabrBody(token(85, 0x61))), tabId: 5 });
-  check("prime: the player's first stream request after a full page load yields its token",
-    native.filter((m) => m.kind === "player-potoken").length === before + 1);
-  tabMsgs.length = 0;
-  T.primeTabPlayer(6, "vidFRESH000");
-  T.primeTabPlayer(5, "vidPAGEPAGE");
-  T.primeTabPlayer(-1, "vidNOTAB000");
-  await sleep(0);
-  const primes = tabMsgs.filter((m) => m.msg.type === "fdPrimePlayer");
-  tabMsgs.length = 0;
-  T.lastPlayerTokenAt.set("vidPAGEPAGE", Date.now() - 6 * 60 * 1000);
-  T.primeTabPlayer(5, "vidPAGEPAGE");
-  await sleep(0);
-  check("prime: a player token older than the freshness window no longer stops a re-prime",
-    tabMsgs.some((m) => m.msg.type === "fdPrimePlayer" && m.msg.videoId === "vidPAGEPAGE"), JSON.stringify(tabMsgs));
-  check("prime: asked only for a video with no player token, in a real tab, top frame",
-    primes.length === 1 && primes[0].tabId === 6 && primes[0].msg.videoId === "vidFRESH000" && primes[0].opts?.frameId === 0,
-    JSON.stringify(primes));
 }
 
 console.log(`${ok} passed, ${bad} failed`);

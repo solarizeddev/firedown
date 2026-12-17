@@ -160,24 +160,6 @@ public class GeckoRuntimeHelper {
         this.mBrowserDownloadRepository = browserDownloadRepository;
         this.mGeckoStateDataRepository = geckoStateDataRepository;
         this.mIncognitoStateRepository = incognitoStateRepository;
-        // A SABR download with no page-player n for its stream asks the
-        // YouTube extension (its native port) to start that tab's player.
-        // No port: no n can come, so the download does not wait for one.
-        com.solarized.firedown.sabr.PagePlayerN.setPrimer(ei -> mainExecutor.execute(() -> {
-            WebExtension.Port port = mPorts.get("youtube");
-            if (port == null) {
-                com.solarized.firedown.sabr.PagePlayerN.markUnavailable(ei);
-                return;
-            }
-            try {
-                JSONObject msg = new JSONObject();
-                msg.put("type", "fdPrimeForStream");
-                msg.put("ei", ei);
-                port.postMessage(msg);
-            } catch (JSONException e) {
-                com.solarized.firedown.sabr.PagePlayerN.markUnavailable(ei);
-            }
-        }));
         this.mGeckoUblockHelper = geckoUblockHelper;
         this.mPriorityExecutor = priorityExecutor;
         this.mMainExecutor = mainExecutor;
@@ -653,12 +635,6 @@ public class GeckoRuntimeHelper {
                 // for callback". Primitives serialize cleanly.
                 return GeckoResult.fromValue(BuildConfig.DEBUG);
             }
-            if ("youtube".equals(nativeApp)
-                    && "player-potoken".equals(jsonObject.optString("kind", null))) {
-                mPoTokenGenerator.adoptPlayerToken(jsonObject.optString("videoId", ""),
-                        jsonObject.optString("token", ""));
-                return null;
-            }
             // The hidden watch pages of the player pool (HiddenPlayerSessions).
             if ("youtube".equals(nativeApp)) {
                 String kind = jsonObject.optString("kind", "");
@@ -681,12 +657,6 @@ public class GeckoRuntimeHelper {
                     default:
                         break;
                 }
-            }
-            if ("youtube".equals(nativeApp)
-                    && "player-n".equals(jsonObject.optString("kind", null))) {
-                com.solarized.firedown.sabr.PagePlayerN.remember(
-                        jsonObject.optString("ei", ""), jsonObject.optString("n", ""));
-                return null;
             }
             if ("parser".equals(nativeApp)
                     && "drm-protected".equals(jsonObject.optString("kind", null))) {
@@ -1128,10 +1098,6 @@ public class GeckoRuntimeHelper {
                             }
                         }
                     });
-                } else if (type.equals("primeResult")) {
-                    if (!json.optBoolean("ok", false)) {
-                        com.solarized.firedown.sabr.PagePlayerN.markUnavailable(json.optString("ei", ""));
-                    }
                 } else if (type.equals("cookiesResult")) {
                     int sessionId = json.getInt("id");
                     String cookieHeader = json.getString("cookieHeader");

@@ -126,52 +126,6 @@ public class Harness {
                 !livePort.sent.get(livePort.sent.size()-1).optBoolean("forceFresh",false),
                 livePort.sent.get(livePort.sent.size()-1).toString());
 
-        // ── 8e. CONTENT BINDING — stream vs video tokens ──────────────────
-        // The SABR/videoplayback token is bound to the VISITOR DATA, the
-        // timedtext token to the VIDEO ID. Sending the video-bound token on
-        // videoplayback is the shipped intermittent status-3 death.
-        newGen(true);
-        String tv = gen.generate("vidE","VD");
-        JSONObject wv = livePort.sent.get(livePort.sent.size()-1);
-        String ts = gen.generateForStream("vidE","VD");
-        JSONObject ws = livePort.sent.get(livePort.sent.size()-1);
-        check("8e a video token says binding=video on the wire",
-                "video".equals(wv.optString("binding","")), wv.toString());
-        check("8f a stream token says binding=visitor on the wire",
-                "visitor".equals(ws.optString("binding","")), ws.toString());
-        check("8g the two are separate cache entries — a stream mint is never served the video token",
-                ts != null && tv != null && !ts.equals(tv) && ws != wv
-                && cache().containsKey("vidE") && cache().containsKey("visitor:VD"),
-                "cache="+cache().keySet());
-        before = livePort.sent.size();
-        String ts2 = gen.generateForStream("vidF","VD");
-        check("8h a stream token is shared across VIDEOS of one visitor (cache hit, no mint)",
-                ts.equals(ts2) && livePort.sent.size()==before, "sent="+(livePort.sent.size()-before));
-        before = livePort.sent.size();
-        String tv2 = gen.generate("vidF","VD");
-        check("8i ...while the video token for another video mints anew",
-                tv2 != null && !tv2.equals(tv) && livePort.sent.size()==before+1, "");
-        check("8j a stream mint without visitorData is refused, not minted over nothing",
-                gen.generateForStream("vidF","")==null && !cache().containsKey("visitor:"), "");
-        before = livePort.sent.size();
-        String tsf = gen.generateFreshForStream("vidE","VD");
-        JSONObject wsf = livePort.sent.get(livePort.sent.size()-1);
-        check("8k generateFreshForStream sets forceFresh + binding=visitor",
-                tsf != null && !tsf.equals(ts) && wsf.optBoolean("forceFresh",false)
-                && "visitor".equals(wsf.optString("binding","")), wsf.toString());
-        gen.invalidateStream("VD");
-        check("8l invalidateStream drops the stream token and leaves the video token",
-                !cache().containsKey("visitor:VD") && cache().containsKey("vidE"), "cache="+cache().keySet());
-        before = livePort.sent.size();
-        gen.generateForStream("vidE","VD");
-        check("8m the retry after invalidateStream re-attests (forceFresh on the wire)",
-                livePort.sent.get(livePort.sent.size()-1).optBoolean("forceFresh",false),
-                livePort.sent.get(livePort.sent.size()-1).toString());
-        before = livePort.sent.size();
-        gen.generate("vidE","VD");
-        check("8n ...and the video token is untouched by it (still a cache hit)",
-                livePort.sent.size()==before, "");
-
         // ── 9. concurrent callers share ONE session creation ─────────────
         newGen(true);
         ExecutorService ex = Executors.newFixedThreadPool(4);
@@ -248,33 +202,6 @@ public class Harness {
         gen.generateFresh("f1","VD");
         dt = System.currentTimeMillis()-t0;
         check("15 a forceFresh mint waits MINT_FRESH_TIMEOUT_MS, not 15s", dt>=30000 && dt<35000, dt+"ms");
-
-        // ── 15p. tokens the page's own player sent ───────────────────────
-        newGen(true);
-        check("15p no player token for an unknown video", gen.playerToken("pv1")==null, "");
-        gen.adoptPlayerToken("pv1","tokA");
-        check("15q an adopted token is returned", "tokA".equals(gen.playerToken("pv1")), "");
-        gen.adoptPlayerToken("pv1","tokB");
-        check("15r the newest one replaces it", "tokB".equals(gen.playerToken("pv1")), "");
-        gen.adoptPlayerToken("pv1",""); gen.adoptPlayerToken("","tokC");
-        check("15s an empty token or video id changes nothing", "tokB".equals(gen.playerToken("pv1")) && gen.playerToken("")==null, "");
-        check("15t another video has its own", gen.playerToken("pv2")==null, "");
-        for (int i=0;i<40;i++) gen.adoptPlayerToken("many"+i,"t"+i);
-        @SuppressWarnings("unchecked") Map<String,Object> pt = (Map<String,Object>) f("playerTokens");
-        check("15u the store is bounded and drops the oldest", pt.size()==32 && gen.playerToken("pv1")==null
-                && "t39".equals(gen.playerToken("many39")) && gen.playerToken("many0")==null, "size="+pt.size());
-        gen.adoptPlayerToken("many10","t10b");
-        gen.adoptPlayerToken("fresh","tf");
-        check("15v a re-adopted video counts as the newest", "t10b".equals(gen.playerToken("many10")), "");
-        Object kept = pt.get("many39");
-        Field at = kept.getClass().getDeclaredField("mintedAt"); at.setAccessible(true);
-        at.setLong(kept, at.getLong(kept) - (6L*60*60*1000 + 1000));
-        check("15w a token older than its lifetime is not offered and is dropped",
-                gen.playerToken("many39")==null && !pt.containsKey("many39"), "");
-        at.setLong(pt.get("fresh"), System.currentTimeMillis() - (6L*60*60*1000 - 60000));
-        check("15x one just inside its lifetime still is", "tf".equals(gen.playerToken("fresh")), "");
-        gen.generate("pv9","VD");
-        check("15y minting does not touch the player's tokens", "tf".equals(gen.playerToken("fresh")), "");
 
         // ── 16. init timeout: young session is LEFT LOADING ──────────────
         newGen(false);                                    // port never connects

@@ -274,6 +274,70 @@ public class HiddenPlayerPoolTest {
     }
 
     @Test
+    public void afterAPageDies_onePageAtATime_thenTwoAgain() throws Exception {
+        Future<HiddenPlayerPool.PlayerSession> a = download("vidLOWMEM01", false, new AtomicBoolean());
+        Future<HiddenPlayerPool.PlayerSession> b = download("vidLOWMEM02", false, new AtomicBoolean());
+        awaitOpened(2);
+        pool.onPageDied(pool.openLeaseIdsForTest().get(0));   // short of memory
+        settle();
+        assertEquals("the dead page's lease waits for the one still open", 1, pool.openLeaseIdsForTest().size());
+        String other = pool.openLeaseIdsForTest().get(0);
+        pool.onSession(other, session(pool.videoOfForTest(other)));
+        awaitOpened(3);
+        assertEquals("then reopened, alone", 1, pool.openLeaseIdsForTest().size());
+        String reopened = pool.openLeaseIdsForTest().get(0);
+        pool.onSession(reopened, session(pool.videoOfForTest(reopened)));
+        assertNotNull(a.get(3, TimeUnit.SECONDS));
+        assertNotNull(b.get(3, TimeUnit.SECONDS));
+        // Still inside the window: two new downloads, one page at a time.
+        Future<HiddenPlayerPool.PlayerSession> c = download("vidLOWMEM03", false, new AtomicBoolean());
+        Future<HiddenPlayerPool.PlayerSession> d = download("vidLOWMEM04", false, new AtomicBoolean());
+        awaitOpened(4);
+        assertEquals("one at a time while the window lasts", 1, pool.openLeaseIdsForTest().size());
+        String cId = pool.openLeaseIdsForTest().get(0);
+        pool.onSession(cId, session(pool.videoOfForTest(cId)));
+        awaitOpened(5);
+        String dId = pool.openLeaseIdsForTest().get(0);
+        pool.onSession(dId, session(pool.videoOfForTest(dId)));
+        assertNotNull(c.get(3, TimeUnit.SECONDS));
+        assertNotNull(d.get(3, TimeUnit.SECONDS));
+        // After it, two at a time again.
+        now.addAndGet(HiddenPlayerPool.SINGLE_AFTER_DEATH_MS + 1);
+        Future<HiddenPlayerPool.PlayerSession> e = download("vidLOWMEM05", false, new AtomicBoolean());
+        Future<HiddenPlayerPool.PlayerSession> f = download("vidLOWMEM06", false, new AtomicBoolean());
+        awaitOpened(7);
+        assertEquals("two at a time again after the window", 2, pool.openLeaseIdsForTest().size());
+        for (String id : new java.util.ArrayList<>(pool.openLeaseIdsForTest())) pool.onSession(id, session(pool.videoOfForTest(id)));
+        assertNotNull(e.get(3, TimeUnit.SECONDS));
+        assertNotNull(f.get(3, TimeUnit.SECONDS));
+        assertNothingLeft();
+    }
+
+    @Test
+    public void reopenWaitingBehindAnotherPage_isNotCountedAgainstItsDownload() throws Exception {
+        Future<HiddenPlayerPool.PlayerSession> a = download("vidWAITRE01", false, new AtomicBoolean());
+        awaitOpened(1);
+        String dead = pool.openLeaseIdsForTest().get(0);
+        now.addAndGet(3_000);
+        Future<HiddenPlayerPool.PlayerSession> b = download("vidWAITRE02", false, new AtomicBoolean());
+        awaitOpened(2);
+        pool.onPageDied(dead);                       // queued behind the other page (one at a time)
+        settle();
+        now.addAndGet(3_000);                        // past a's 5 s from its first opening, inside b's
+        pool.sweep();
+        settle();
+        Thread.sleep(600);                           // the waiters poll every 250 ms
+        String other = pool.openLeaseIdsForTest().get(0);
+        pool.onSession(other, session(pool.videoOfForTest(other)));
+        awaitOpened(3);
+        String reopened = pool.openLeaseIdsForTest().get(0);
+        pool.onSession(reopened, session(pool.videoOfForTest(reopened)));
+        assertNotNull(a.get(3, TimeUnit.SECONDS));
+        assertNotNull(b.get(3, TimeUnit.SECONDS));
+        assertNothingLeft();
+    }
+
+    @Test
     public void pageDiesTwice_downloadFails_nothingLeft() throws Exception {
         Future<HiddenPlayerPool.PlayerSession> d = download("vidKILLED02", false, new AtomicBoolean());
         awaitOpened(1);

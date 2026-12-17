@@ -50,6 +50,11 @@ public final class HiddenPlayerPool {
     public static final long HELLO_DEADLINE_MS = 10_000;
     /** A page that died (its process killed, no hello) is opened again this many times. */
     public static final int REOPENS = 1;
+    /** After a page's process dies (on a phone short of memory, Android's
+     *  low-memory killer takes tab processes: seen on an A42 with ten
+     *  downloads queued), one page at a time for this long, so the queue
+     *  drains slower instead of losing pages again. */
+    public static final long SINGLE_AFTER_DEATH_MS = 2 * 60_000;
     /** However long the queue, a download gives up after this. */
     public static final long MAX_TOTAL_WAIT_MS = 5 * 60_000;
 
@@ -63,10 +68,19 @@ public final class HiddenPlayerPool {
         public final String poToken;
         /** itag -> {lastModified, xtags} of the formats this session serves. */
         public final Map<Integer, String[]> formats;
+        /** The player says the video is live now (videoDetails.isLive). */
+        public final boolean live;
 
         public PlayerSession(String videoId, String streamingUrl, String ustreamerConfig,
                              String clientVersion, String visitorData, String poToken,
                              Map<Integer, String[]> formats) {
+            this(videoId, streamingUrl, ustreamerConfig, clientVersion, visitorData, poToken, formats, false);
+        }
+
+        public PlayerSession(String videoId, String streamingUrl, String ustreamerConfig,
+                             String clientVersion, String visitorData, String poToken,
+                             Map<Integer, String[]> formats, boolean live) {
+            this.live = live;
             this.videoId = videoId;
             this.streamingUrl = streamingUrl;
             this.ustreamerConfig = ustreamerConfig;
@@ -216,6 +230,7 @@ public final class HiddenPlayerPool {
      */
     public void onPageDied(String leaseId) {
         main.execute(() -> {
+            singleUntil = clock.getAsLong() + SINGLE_AFTER_DEATH_MS;
             Lease lease = byId.get(leaseId);
             if (lease != null) reopenOrClose(lease, "page process died");
         });
@@ -253,6 +268,7 @@ public final class HiddenPlayerPool {
                     reopenOrClose(lease, "page never loaded");
                 }
             }
+            pump(); // the one-at-a-time window may have ended
         });
     }
 
@@ -296,8 +312,12 @@ public final class HiddenPlayerPool {
         if (lease.waiters <= 0 && !lease.closed) closeLease(lease, "no one waiting");
     }
 
+    /** Pool time until which one page at a time is open (a page died). */
+    private long singleUntil = Long.MIN_VALUE;
+
     private void pump() {
-        while (open < MAX_OPEN && !queued.isEmpty()) {
+        int cap = clock.getAsLong() < singleUntil ? 1 : MAX_OPEN;
+        while (open < cap && !queued.isEmpty()) {
             Lease lease = queued.pollFirst();
             if (lease.closed) continue;                         // abandoned while queued: never opened
             try {
@@ -328,6 +348,9 @@ public final class HiddenPlayerPool {
         Object h = lease.handle;
         lease.handle = null;
         lease.helloSeen = false;
+        // Not open until it is reopened: with one page at a time (a death)
+        // it may wait behind another, and that wait is not its waiter's.
+        lease.openedAt = 0;
         open--;
         closed++;
         try {

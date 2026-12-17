@@ -123,9 +123,34 @@ public final class Fmp4Muxer implements SabrDownloader.SegmentSink, Closeable {
      *                           sidx slot ({@code <= 0} = the floor)
      */
     public Fmp4Muxer(File output, long expectedDurationMs) {
+        this(output, expectedDurationMs, false);
+    }
+
+    /**
+     * @param live a live broadcast's segments: each one SELF-INITIALISING
+     *             ({@code ftyp}+{@code moov}+{@code emsg}+{@code moof}+{@code mdat},
+     *             seen on a device, 2026-12), its media header naming no
+     *             duration, and its decode time counted from the broadcast's
+     *             start (days of ticks). The first segment of each track is its
+     *             init; {@code ftyp}/{@code moov}/{@code emsg} are dropped from
+     *             every fragment; every {@code tfdt} is rebased on ONE base for
+     *             both tracks (the earlier of their first fragments, so A/V
+     *             keep their offset); a fragment's duration is read from its
+     *             own {@code trun}; and a fragment older than the base is
+     *             dropped. {@code expectedDurationMs} is the recording's cap.
+     */
+    public Fmp4Muxer(File output, long expectedDurationMs, boolean live) {
         this.output = output;
         this.sidxReserve = reserveFor(expectedDurationMs);
+        this.live = live;
     }
+
+    private final boolean live;
+    /** Live: each track's first fragment's decode time (its timescale), -1 = none yet. */
+    private long liveFirstVideoTfdt = -1;
+    private long liveFirstAudioTfdt = -1;
+    /** Live: the common base in ms, -1 until the first fragment is written. */
+    private long liveBaseMs = -1;
 
     /** Bytes reserved for the sidx and its pad for a clip of this length. */
     static int reserveFor(long expectedDurationMs) {
@@ -174,6 +199,20 @@ public final class Fmp4Muxer implements SabrDownloader.SegmentSink, Closeable {
             return;
         }
         try {
+            if (live && !isInit) {
+                // The segment's own init, once per track; its tfdt, the base.
+                if (isAudio ? audioInit == null : videoInit == null) {
+                    byte[] ftyp = findTopLevel(data, "ftyp");
+                    byte[] moov = findTopLevel(data, "moov");
+                    if (ftyp == null || moov == null) {
+                        fail("live segment with no init", null);
+                        return;
+                    }
+                    if (isAudio) liveFirstAudioTfdt = readTfdt(data);
+                    else liveFirstVideoTfdt = readTfdt(data);
+                    onInit(isAudio, concat(ftyp, moov));
+                }
+            }
             if (isInit) {
                 onInit(isAudio, data);
             } else {
@@ -285,6 +324,17 @@ public final class Fmp4Muxer implements SabrDownloader.SegmentSink, Closeable {
      *  brand marker, and a per-segment {@code sidx} carries a {@code reference_ID}
      *  that our renumbering would invalidate (we write one whole-file sidx). */
     private void writeFragment(boolean isAudio, long durationMs, byte[] seg) throws IOException {
+        if (live) {
+            if (!rebaseLive(isAudio, seg)) {
+                return; // older than the recording's start
+            }
+            long d = trunDurationMs(seg, isAudio ? audioMediaTimescale : videoMediaTimescale);
+            if (d > 0) {
+                durationMs = d;
+                if (isAudio) audioDurationMs += d;
+                else videoDurationMs += d;
+            }
+        }
         if (!isAudio) {
             // Record the video moof's file offset (= current position; the
             // skipped styp/sidx aren't written, so the moof lands here) and its
@@ -309,7 +359,8 @@ public final class Fmp4Muxer implements SabrDownloader.SegmentSink, Closeable {
                 fail("fragment box overrun", null);
                 return;
             }
-            if ("styp".equals(type) || "sidx".equals(type)) {
+            if ("styp".equals(type) || "sidx".equals(type)
+                    || (live && ("ftyp".equals(type) || "moov".equals(type) || "emsg".equals(type)))) {
                 p = boxEnd;
                 continue;
             }
@@ -501,6 +552,164 @@ public final class Fmp4Muxer implements SabrDownloader.SegmentSink, Closeable {
                 else { aMdhdDurOff = off; aMdhdDurW = w; audioMediaTimescale = ts; }
             }
         }
+    }
+
+    /**
+     * Live: rewrites the fragment's {@code tfdt} to count from the recording's
+     * start. False when the fragment starts before it (it is not written).
+     */
+    private boolean rebaseLive(boolean isAudio, byte[] seg) {
+        long vts = videoMediaTimescale, ats = audioMediaTimescale;
+        if (vts <= 0 || ats <= 0) {
+            fail("live: no timescale", null);
+            return false;
+        }
+        if (liveBaseMs < 0) {
+            long v = liveFirstVideoTfdt >= 0 ? liveFirstVideoTfdt * 1000 / vts : Long.MAX_VALUE;
+            long a = liveFirstAudioTfdt >= 0 ? liveFirstAudioTfdt * 1000 / ats : Long.MAX_VALUE;
+            liveBaseMs = Math.min(v, a);
+            if (liveBaseMs == Long.MAX_VALUE) {
+                fail("live: no first decode time", null);
+                return false;
+            }
+        }
+        long ts = isAudio ? ats : vts;
+        long baseTicks = liveBaseMs * ts / 1000;
+        int tfdt = tfdtOffset(seg);
+        if (tfdt < 0) {
+            fail("live: fragment with no tfdt", null);
+            return false;
+        }
+        int v = seg[tfdt + 8] & 0xFF;
+        long t = (v == 1) ? readU64(seg, tfdt + 12) : u32(seg, tfdt + 12);
+        if (t < baseTicks) {
+            return false;
+        }
+        long r = t - baseTicks;
+        if (v == 1) {
+            for (int i = 0; i < 8; i++) seg[tfdt + 12 + i] = (byte) (r >>> (56 - 8 * i));
+        } else {
+            if (r > 0xFFFFFFFFL) {
+                fail("live: rebased tfdt overflows 32 bits", null);
+                return false;
+            }
+            putU32(seg, tfdt + 12, (int) r);
+        }
+        return true;
+    }
+
+    /** Offset of the first traf's tfdt box in a fragment, or -1. */
+    private int tfdtOffset(byte[] seg) {
+        int p = 0;
+        while (p + 8 <= seg.length) {
+            long size = u32(seg, p);
+            if (size < 8) return -1;
+            int end = p + (int) size;
+            if (end > seg.length || end <= p) return -1;
+            if ("moof".equals(type(seg, p + 4))) {
+                int traf = childOffsetWithin(seg, p + 8, end, "traf");
+                if (traf < 0) return -1;
+                int trafEnd = traf + (int) u32(seg, traf);
+                return childOffsetWithin(seg, traf + 8, trafEnd, "tfdt");
+            }
+            p = end;
+        }
+        return -1;
+    }
+
+    /**
+     * The fragment's duration from its first traf: the {@code trun}'s sample
+     * durations, else sample count x the {@code tfhd} default. 0 when neither
+     * says (the trex default is not read).
+     */
+    static long trunDurationMs(byte[] seg, long timescale) {
+        if (timescale <= 0) return 0;
+        int p = 0;
+        while (p + 8 <= seg.length) {
+            long size = u32(seg, p);
+            if (size < 8) return 0;
+            int end = p + (int) size;
+            if (end > seg.length || end <= p) return 0;
+            if ("moof".equals(type(seg, p + 4))) {
+                int traf = staticChild(seg, p + 8, end, "traf");
+                if (traf < 0) return 0;
+                int trafEnd = traf + (int) u32(seg, traf);
+                long defDur = 0;
+                int tfhd = staticChild(seg, traf + 8, trafEnd, "tfhd");
+                if (tfhd >= 0) {
+                    int flags = (int) (u32(seg, tfhd + 8) & 0xFFFFFF);
+                    int o = tfhd + 16; // after the track_ID
+                    if ((flags & 0x01) != 0) o += 8;
+                    if ((flags & 0x02) != 0) o += 4;
+                    if ((flags & 0x08) != 0 && o + 4 <= trafEnd) defDur = u32(seg, o);
+                }
+                int trun = staticChild(seg, traf + 8, trafEnd, "trun");
+                if (trun < 0) return 0;
+                int trunEnd = trun + (int) u32(seg, trun);
+                int flags = (int) (u32(seg, trun + 8) & 0xFFFFFF);
+                long count = u32(seg, trun + 12);
+                int o = trun + 16;
+                if ((flags & 0x01) != 0) o += 4;
+                if ((flags & 0x04) != 0) o += 4;
+                long ticks = 0;
+                if ((flags & 0x100) != 0) {
+                    int per = 4 + ((flags & 0x200) != 0 ? 4 : 0) + ((flags & 0x400) != 0 ? 4 : 0)
+                            + ((flags & 0x800) != 0 ? 4 : 0);
+                    for (long i = 0; i < count && o + 4 <= trunEnd; i++, o += per) {
+                        ticks += u32(seg, o);
+                    }
+                } else {
+                    ticks = count * defDur;
+                }
+                return ticks * 1000 / timescale;
+            }
+            p = end;
+        }
+        return 0;
+    }
+
+    /**
+     * A self-initialising segment's length: the trun of its fragment over the
+     * timescale of the mdhd in its own moov. 0 when either is missing.
+     */
+    static long segmentDurationMs(byte[] seg) {
+        try {
+            int p = 0;
+            while (p + 8 <= seg.length) {
+                long size = u32(seg, p);
+                if (size < 8) return 0;
+                int end = p + (int) size;
+                if (end > seg.length || end <= p) return 0;
+                if ("moov".equals(type(seg, p + 4))) {
+                    int trak = staticChild(seg, p + 8, end, "trak");
+                    if (trak < 0) return 0;
+                    int mdia = staticChild(seg, trak + 8, trak + (int) u32(seg, trak), "mdia");
+                    if (mdia < 0) return 0;
+                    int mdhd = staticChild(seg, mdia + 8, mdia + (int) u32(seg, mdia), "mdhd");
+                    if (mdhd < 0) return 0;
+                    int v = seg[mdhd + 8] & 0xFF;
+                    long ts = u32(seg, mdhd + (v == 1 ? 28 : 20));
+                    return trunDurationMs(seg, ts);
+                }
+                p = end;
+            }
+        } catch (RuntimeException e) {
+            // malformed: no length
+        }
+        return 0;
+    }
+
+    private static int staticChild(byte[] data, int start, int end, String wanted) {
+        int p = start;
+        while (p + 8 <= end) {
+            long size = u32(data, p);
+            if (size < 8) return -1;
+            int e = p + (int) size;
+            if (e > end || e <= p) return -1;
+            if (type(data, p + 4).equals(wanted)) return p;
+            p = e;
+        }
+        return -1;
     }
 
     /** base_media_decode_time of the first traf in a fragment (track timescale). */

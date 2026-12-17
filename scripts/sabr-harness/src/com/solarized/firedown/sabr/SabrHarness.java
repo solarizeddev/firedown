@@ -146,8 +146,8 @@ public class SabrHarness {
             };
             String msg = null;
             try { d.download(); } catch (SabrDownloader.SabrException e) { msg = e.getMessage(); }
-            check("4  a mint returning nothing fails as a network error, not 'rejected'",
-                    msg != null && msg.contains("Could not mint") && !msg.contains("rejected"),
+            check("4  no new session at all fails as a network error, not 'rejected'",
+                    msg != null && msg.contains("Could not get a new player session") && !msg.contains("rejected"),
                     String.valueOf(msg));
             check("4b ...on the FIRST attempt, without burning the second",
                     mints.get() == 1, "mints=" + mints.get());
@@ -312,9 +312,10 @@ public class SabrHarness {
         });
 
         // ── the inline fMP4 muxer: the ONLY copy of a SABR download ──────
-        StreamBindingCases.run();
-        PlayerTokenCases.run();
         Fmp4MuxerCases.run();
+
+        // ── live broadcasts: the recording loop and the live muxer ──────
+        LiveCases.run();
 
         System.out.println("\n"+pass+" passed, "+fail+" failed");
         System.exit(fail==0?0:1);

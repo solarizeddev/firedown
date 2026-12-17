@@ -52,6 +52,13 @@ public class MessageHelper {
      */
     public static final int STREAM_REFUSED = 16;
 
+    /**
+     * YouTube's own player would not play the video in the hidden page that
+     * hands a download its stream (age or region restriction, a private or
+     * removed video, an offline live stream). A retry gets the same answer.
+     */
+    public static final int YOUTUBE_UNAVAILABLE = 17;
+
     public static int getResourceIdFromCode(int error) {
         return switch (error) {
             case BAD_REQUEST, HttpURLConnection.HTTP_BAD_REQUEST -> R.string.error_http_400;
@@ -76,6 +83,7 @@ public class MessageHelper {
             case NEEDS_LOGIN -> R.string.error_needs_login;
             case SYSTEM_TIMEOUT -> R.string.error_system_timeout;
             case STREAM_REFUSED -> R.string.error_stream_refused;
+            case YOUTUBE_UNAVAILABLE -> R.string.error_youtube_unavailable;
             default -> R.string.error_http_400;
         };
 

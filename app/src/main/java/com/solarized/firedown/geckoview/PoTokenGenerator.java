@@ -266,21 +266,13 @@ public class PoTokenGenerator {
     @GuardedBy("lock") private final Map<String, CachedToken> tokenCache = new HashMap<>();
 
     /** Cache keys whose NEXT mint must run {@code forceFresh}, set by
-     *  {@link #invalidate}/{@link #invalidateStream}. Dropping the cached
+     *  {@link #invalidate}. Dropping the cached
      *  token alone is not enough there: the page's minter ({@code cm} in
      *  {@code content.js}) is the one whose output the server refused, and a
      *  plain re-mint through it reproduces the refused bytes ~100 ms later
      *  (see {@link #generateFresh}). A retry after a refusal therefore pays
      *  one real attestation. Consumed on the first mint of that key. */
     @GuardedBy("lock") private final Set<String> forceFreshNext = new HashSet<>();
-
-    /** Tokens the page's own player sent for a video, newest last. */
-    @GuardedBy("lock") private final LinkedHashMap<String, CachedToken> playerTokens = new LinkedHashMap<>();
-    private static final int MAX_PLAYER_TOKENS = 32;
-    /** How long a token the page's player sent is offered to a download.
-     *  Half the lifetime the server states for the attestation behind a
-     *  token (12 h): how old the player's attestation was is not known. */
-    private static final long PLAYER_TOKEN_TTL_MS = 6L * 60 * 60 * 1000;
 
     /** When this hidden session's first attestation was made (0 = none
      *  yet) and how many it has made, as the page reports them. */
@@ -346,7 +338,7 @@ public class PoTokenGenerator {
      * Mint a PO token bound to the given VIDEO ({@link Binding#VIDEO}) — the
      * token the player request and the timedtext (subtitles) request check.
      * NOT the token a SABR / {@code videoplayback} request carries; that one
-     * is {@link #generateForStream}. Blocking call — run from a background
+     * is gone (streams use the hidden player's token). Blocking call — run from a background
      * thread (NOT the main thread, NOT a Gecko thread).
      *
      * @param videoId YouTube video ID, used as the BotGuard {@code contentBinding}.
@@ -360,18 +352,6 @@ public class PoTokenGenerator {
     @Nullable
     public String generate(@NonNull String videoId, @Nullable String visitorData) {
         return generate(Binding.VIDEO, videoId, visitorData, false);
-    }
-
-    /**
-     * Mint a PO token bound to the VISITOR DATA ({@link Binding#VISITOR}):
-     * the stream token of a session whose Google Video Server checks the
-     * visitor and not the video (see {@link Binding}). Same blocking
-     * contract as {@link #generate}. {@code videoId} is only carried for
-     * logging and for the page to fall back on when visitorData is empty.
-     */
-    @Nullable
-    public String generateForStream(@NonNull String videoId, @NonNull String visitorData) {
-        return generate(Binding.VISITOR, videoId, visitorData, false);
     }
 
     /**
@@ -410,43 +390,6 @@ public class PoTokenGenerator {
     @Nullable
     public String generateFresh(@NonNull String videoId, @Nullable String visitorData) {
         return generate(Binding.VIDEO, videoId, visitorData, true);
-    }
-
-    /** Keeps the PO token the page's own player sent in a stream request
-     *  for {@code videoId}; the newest one replaces an earlier one. */
-    public void adoptPlayerToken(@NonNull String videoId, @NonNull String token) {
-        if (TextUtils.isEmpty(videoId) || TextUtils.isEmpty(token)) return;
-        synchronized (lock) {
-            playerTokens.remove(videoId);
-            playerTokens.put(videoId, new CachedToken(token, System.currentTimeMillis()));
-            Iterator<String> it = playerTokens.keySet().iterator();
-            while (playerTokens.size() > MAX_PLAYER_TOKENS && it.hasNext()) {
-                it.next();
-                it.remove();
-            }
-        }
-        Log.i(TAG, "adoptPlayerToken: " + videoId + " " + token.length() + " chars");
-    }
-
-    /** The page player's own token for {@code videoId}, or null. */
-    @Nullable
-    public String playerToken(@NonNull String videoId) {
-        synchronized (lock) {
-            CachedToken kept = playerTokens.get(videoId);
-            if (kept == null) return null;
-            if (System.currentTimeMillis() - kept.mintedAt > PLAYER_TOKEN_TTL_MS) {
-                playerTokens.remove(videoId);
-                return null;
-            }
-            return kept.token;
-        }
-    }
-
-    /** {@link #generateFresh} for the visitor-bound stream token — the
-     *  mid-stream attestation recovery of a SABR download. */
-    @Nullable
-    public String generateFreshForStream(@NonNull String videoId, @NonNull String visitorData) {
-        return generate(Binding.VISITOR, videoId, visitorData, true);
     }
 
     /** The {@link #tokenCache} key for one binding: the identifier the token
@@ -609,15 +552,6 @@ public class PoTokenGenerator {
      */
     public void invalidate(@NonNull String videoId) {
         invalidateKey(videoId);
-    }
-
-    /** {@link #invalidate} for the visitor-bound stream token: the server
-     *  refused it on {@code videoplayback}, so drop it AND make the next
-     *  {@link #generateForStream} re-attest. Called by {@code SabrStrategy}
-     *  when a download ends at the attestation wall, so the user's retry
-     *  does not start from the very token that just failed. */
-    public void invalidateStream(@NonNull String visitorData) {
-        invalidateKey(cacheKey(Binding.VISITOR, "", visitorData));
     }
 
     private void invalidateKey(@NonNull String key) {
