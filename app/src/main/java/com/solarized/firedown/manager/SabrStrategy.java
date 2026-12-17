@@ -60,7 +60,13 @@ public class SabrStrategy implements DownloadStrategy {
      *  before FINISHED replaces it; this guarantees it's perceptible. */
     private static final long MIN_FINISHING_VISIBLE_MS = 700;
 
-    private SabrDownloader sabrDownloader;
+    /** Written by the download thread, read by stop() on the engine thread. */
+    private volatile SabrDownloader sabrDownloader;
+    /** The FFmpeg work of the finalization (probe, remux), so a Delete can stop
+     *  it; guarded by {@link #ffmpegLock} (never stop a freed object). */
+    private final Object ffmpegLock = new Object();
+    private FFmpegMetaDataReader activeReader;
+    private FFmpegDownloader activeRemux;
     private DownloadCallback callback;
     private DownloadContext context;
     private long lastUpdated;
@@ -334,6 +340,10 @@ public class SabrStrategy implements DownloadStrategy {
         // indeterminate "Finishing…" state for its duration. onProcessing() is
         // honoured even when sealed, so this also covers the user-finish path
         // (which seals to FINISHED first).
+        // A Finish interrupts this thread as well as stopping it; the flag
+        // would cut every wait below short (the "Finishing…" hold) and make
+        // any interruptible IO here fail. The stop itself is `stopped`.
+        if (stopped) Thread.interrupted();
         callback.onProcessing();
         long finishingShownAt = System.currentTimeMillis();
 
@@ -429,8 +439,19 @@ public class SabrStrategy implements DownloadStrategy {
     @Override
     public void stop() {
         stopped = true;
-        if (sabrDownloader != null) {
-            sabrDownloader.abort();
+        SabrDownloader d = sabrDownloader;
+        if (d != null) {
+            d.abort();
+        }
+        // A Delete also stops the finalization's FFmpeg work (a probe, or the
+        // stream-copy remux of a large file, which could otherwise hold the
+        // row on "Finishing…" after the "deleted" snackbar). A Finish or the
+        // system timeout leaves it alone: they want the file.
+        if (isDeleted()) {
+            synchronized (ffmpegLock) {
+                if (activeReader != null) activeReader.stop();
+                if (activeRemux != null) activeRemux.stop();
+            }
         }
     }
 
@@ -487,9 +508,13 @@ public class SabrStrategy implements DownloadStrategy {
      *         caller forward it via {@code onFileDurationProbed} so the task's
      *         post-download refresh doesn't probe the same file a second time.
      */
-    private static long probePlayableDuration(File file) {
+    private long probePlayableDuration(File file) {
         FFmpegMetaDataReader reader = new FFmpegMetaDataReader();
+        synchronized (ffmpegLock) {
+            activeReader = reader;
+        }
         try {
+            if (isDeleted()) return 0;   // deleted already: nothing to validate
             FFmpegMetaData meta = reader.getStreamInfo(file.getAbsolutePath(), null, false);
             if (meta == null || meta.getDuration() <= 0) {
                 return 0;
@@ -508,8 +533,11 @@ public class SabrStrategy implements DownloadStrategy {
         } catch (Exception e) {
             return 0;
         } finally {
-            reader.stop();
-            reader.release();
+            synchronized (ffmpegLock) {
+                activeReader = null;
+                reader.stop();
+                reader.release();
+            }
         }
     }
 
@@ -546,7 +574,11 @@ public class SabrStrategy implements DownloadStrategy {
             public void onFinished() {}
         });
         int muxResult;
+        synchronized (ffmpegLock) {
+            activeRemux = ffmpegDownloader;
+        }
         try {
+            if (isDeleted()) return 0;   // deleted already: no remux (the finally frees it)
             muxResult = ffmpegDownloader.start(
                     new String[]{ file.getAbsolutePath() },
                     (Map<String, String>) null,
@@ -554,7 +586,10 @@ public class SabrStrategy implements DownloadStrategy {
                     tmp.getAbsolutePath(),
                     file.length());
         } finally {
-            ffmpegDownloader.free();
+            synchronized (ffmpegLock) {
+                activeRemux = null;
+                ffmpegDownloader.free();
+            }
         }
         long duration = 0;
         if (muxResult >= 0 && tmp.exists() && tmp.length() > 0) {

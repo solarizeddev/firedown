@@ -379,7 +379,13 @@ public class DownloadEngine {
 	 * sealed, so the two compose in that order.)
 	 */
 	public void sealTasksAsSystemStopped() {
-		List<DownloadTask> tasks = getTasks();
+		// QUEUED tasks first: stopping an active one frees its pool thread at
+		// once, and a queued runnable the loop had not reached yet started in
+		// it (and re-reserved its path). Stopped and pulled from the pool
+		// first, a queued runnable the pool dequeues anyway sees the stop and
+		// returns (engine harness 8c/8d).
+		List<DownloadTask> tasks = new ArrayList<>(mQueueTasks);
+		tasks.addAll(mActiveTasks);
 		DebugLog.d(TAG, "sealTasksAsSystemStopped count=" + tasks.size());
 		for (DownloadTask task : tasks) {
 			// Never re-seal (the cancelAll rule): a task the user already
@@ -389,8 +395,18 @@ public class DownloadEngine {
 			// unconditional seal stamped ERROR/SYSTEM_TIMEOUT over a
 			// user-finished row.
 			if (!task.isSealed()) {
-				task.sealWithError(MessageHelper.SYSTEM_TIMEOUT);
-				task.updateRepository();
+				if (task.isLive()) {
+					// A live recording has no end to resume to: what it
+					// recorded IS the download, exactly as a user Finish.
+					// The strategy finalizes the partial (stop → `stopped`)
+					// and onRunComplete writes the row, as for that Finish.
+					// Sealing ERROR put a good file behind an error row, and
+					// its Retry would record over it from the live edge.
+					task.sealWithStatus(Download.FINISHED);
+				} else {
+					task.sealWithError(MessageHelper.SYSTEM_TIMEOUT);
+					task.updateRepository();
+				}
 			}
 			DownloadRunnable runnable = task.getRunnable();
 			if (runnable != null) {
@@ -983,13 +999,9 @@ public class DownloadEngine {
 
 		Log.d(TAG, "Executor cancelAll IN");
 
-		for (DownloadTask task : mActiveTasks) {
-			Log.d(TAG, "cancelAll active: " + task.getFileId());
-			// Never re-seal: a task already sealed carries a terminal status
-			// somebody decided deliberately — the system-timeout path seals
-			// ERROR so the partial file stays retryable, and blindly stamping
-			// FINISHED over it here (onDestroy runs right after stopSelf)
-			// would strand a half file as a completed download.
+		// Queued first, for the reason sealTasksAsSystemStopped gives.
+		for (DownloadTask task : mQueueTasks) {
+			Log.d(TAG, "cancelAll queued: " + task.getFileId());
 			if (!task.isSealed()) {
 				task.sealWithStatus(Download.FINISHED);
 			}
@@ -1003,8 +1015,13 @@ public class DownloadEngine {
 			}
 		}
 
-		for (DownloadTask task : mQueueTasks) {
-			Log.d(TAG, "cancelAll queued: " + task.getFileId());
+		for (DownloadTask task : mActiveTasks) {
+			Log.d(TAG, "cancelAll active: " + task.getFileId());
+			// Never re-seal: a task already sealed carries a terminal status
+			// somebody decided deliberately — the system-timeout path seals
+			// ERROR so the partial file stays retryable, and blindly stamping
+			// FINISHED over it here (onDestroy runs right after stopSelf)
+			// would strand a half file as a completed download.
 			if (!task.isSealed()) {
 				task.sealWithStatus(Download.FINISHED);
 			}

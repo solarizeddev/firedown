@@ -56,6 +56,15 @@ public class DownloadTask implements DownloadCallback {
     private final OkHttpClient okHttpClient;
     private final DownloadEntity entity;
 
+    /** A live RECORDING: only a strategy's onLiveStream(true) says so. Not the
+     *  entity's live flag, which onProgress also sets for any download of
+     *  unknown length (no Content-Length), whose partial is NOT complete. */
+    private volatile boolean liveRecording;
+
+    public boolean isLive() {
+        return liveRecording;
+    }
+
     /** Once set, no callback may mutate the entity or write to the repository. */
     private final AtomicBoolean sealed = new AtomicBoolean(false);
 
@@ -496,6 +505,7 @@ public class DownloadTask implements DownloadCallback {
 
     @Override
     public void onLiveStream(boolean isLive) {
+        liveRecording = isLive;
         if (sealed.get()) return;
         entity.setFilelive(isLive);
         repository.add(entity);

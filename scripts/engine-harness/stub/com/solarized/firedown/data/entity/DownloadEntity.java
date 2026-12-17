@@ -6,12 +6,14 @@ public class DownloadEntity implements Parcelable {
     private int id;
     private String fileUrl = "", fileName = "", filePath, mimeType = "";
     private int fileStatus = Download.PROGRESS, fileErrorType, fileProgress;
-    private boolean fileSafe;
+    private boolean fileSafe, fileLive;
+    public boolean getFileIsLive() { return fileLive; }
+    public void setFilelive(boolean l) { fileLive = l; }
     public DownloadEntity() {}
     public DownloadEntity(DownloadEntity o) { parseDownload(o); }
     public void parseDownload(DownloadEntity o) {
         id = o.id; fileUrl = o.fileUrl; fileName = o.fileName; filePath = o.filePath; mimeType = o.mimeType;
-        fileStatus = o.fileStatus; fileErrorType = o.fileErrorType; fileProgress = o.fileProgress; fileSafe = o.fileSafe;
+        fileStatus = o.fileStatus; fileErrorType = o.fileErrorType; fileProgress = o.fileProgress; fileSafe = o.fileSafe; fileLive = o.fileLive;
     }
     public int getId() { return id; }
     public void setId(int id) { this.id = id; }

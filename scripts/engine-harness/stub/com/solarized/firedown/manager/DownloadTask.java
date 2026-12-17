@@ -41,6 +41,11 @@ public class DownloadTask {
     private final DownloadEngine engine;
     private final DownloadDataRepository repository;
     private final DownloadEntity entity = new DownloadEntity();
+
+    /** Mirrors the real task: only onLiveStream(true) makes a live recording
+     *  (the entity's live flag also marks downloads of unknown length). */
+    public volatile boolean liveRecording;
+    public boolean isLive() { return liveRecording; }
     private final AtomicBoolean sealed = new AtomicBoolean(false);
     private final AtomicBoolean terminalMessageSent = new AtomicBoolean(false);
     private volatile DownloadRunnable runnable;

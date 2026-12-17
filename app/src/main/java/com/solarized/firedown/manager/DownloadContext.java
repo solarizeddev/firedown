@@ -36,7 +36,8 @@ public class DownloadContext {
     @Nullable private final PoTokenGenerator poTokenGenerator;
     private volatile boolean stopped;
     private volatile boolean deleted;
-    private Thread currentThread;
+    /** Written by the download thread, read by the engine thread (interrupt). */
+    private volatile Thread currentThread;
 
     public DownloadContext(@NonNull OkHttpClient okHttpClient,
                            @NonNull Context context,

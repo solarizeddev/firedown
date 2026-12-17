@@ -1968,7 +1968,30 @@ the format state, the `FormatState` objects included: a response that
 repeats a format's metadata replaces its object on a VOD): they used to stay marked, were reported as buffered on
 the retry, and the file finished with a hole the download never saw (11 of
 12 segments, "complete"). Pinned by harness cases `10h`, `10i` and `L17`,
-each failing on the old code.
+each failing on the old code. The finalization after a stop: a Finish
+interrupts the thread as well as stopping it, so `SabrStrategy` clears the
+interrupt flag before it (it cut the "Finishing…" hold to nothing and would
+fail any interruptible IO there); a DELETE during the finalization stops its
+FFmpeg work (the probe and the stream-copy remux are kept in fields under
+`ffmpegLock`, never stopped after being freed), a Finish or the system
+timeout leaves it running. **The system timeout (Android's 6 h dataSync
+limit) seals a LIVE recording FINISHED**, as a user Finish: sealing it
+ERROR/SYSTEM_TIMEOUT put a good recording behind an error row whose Retry
+would record over it from the live edge (`DownloadEngine.sealTasksAsSystemStopped`,
+`DownloadTask.isLive`, true only after a strategy's `onLiveStream(true)`:
+the entity's live flag also marks any download of unknown length, whose
+partial is NOT complete; engine harness `8h`/`8i`, failing on the old
+engine). **The timeout and `cancelAll` stop QUEUED tasks before active
+ones**: stopping an active task frees its pool thread at once, and a queued
+runnable the loop had not reached yet started in it and re-reserved its
+path (engine harness `8c`/`8d`, which failed on main; found by Fable with
+prints: the pool queue emptied after the third active stop).
+Known and not fixed: the other strategies (Http, GeckoStream, Mega, Deezer,
+TimedText) only set a flag on stop, so a server stalled mid-body delays a
+Finish/Delete up to the read timeout; `DownloadTask.onFilePathResolved`
+holds the path lock across DB I/O (a delay, no lock inversion); the
+"Deleted" snackbar is sent before a running task's row is gone (now
+milliseconds for SABR).
 
 **The long-press menu offers image actions only for an image with a
 source** (`BrowserContentDialogFragment.offersImageActions`, and the

@@ -365,6 +365,26 @@ public class EngineHarness {
                 && repo.latest(t.getFileId()).getFileErrorType() == MessageHelper.SYSTEM_TIMEOUT;
         check("8g … and their final repository write is still ERROR/SYSTEM_TIMEOUT", finalRows, "");
 
+        // ── 8h. the timeout on a LIVE recording: what it recorded is the download ─
+        freshEngine();
+        DownloadTask live8 = startAndWait("https://cdn.example/l/live.mp4", "live.mp4", false);
+        DownloadTask vod8 = startAndWait("https://cdn.example/l/vod.mp4", "vod.mp4", false);
+        live8.liveRecording = true;
+        live8.entity().setFilelive(true);
+        vod8.entity().setFilelive(true);   // unknown length (no Content-Length): NOT a recording
+        DownloadRunnable liveR8 = live8.getRunnable(), vodR8 = vod8.getRunnable();
+        engine.sealTasksAsSystemStopped();
+        check("8h a live recording is sealed FINISHED by the timeout (a user Finish); a download of unknown length is still ERROR/SYSTEM_TIMEOUT",
+                live8.getFileStatus() == Download.FINISHED && vod8.getFileStatus() == Download.ERROR
+                        && liveR8.stopped && !liveR8.deleted,
+                "live=" + live8.getFileStatus() + " vod=" + vod8.getFileStatus());
+        engine.cancelAll();
+        boolean unwound8h = liveR8.awaitDone(WAIT_MS) & vodR8.awaitDone(WAIT_MS);
+        check("8i … and after the unwind its row is FINISHED (the partial kept), the other's ERROR",
+                unwound8h && repo.latest(live8.getFileId()).getFileStatus() == Download.FINISHED
+                        && repo.latest(vod8.getFileId()).getFileStatus() == Download.ERROR,
+                "live=" + repo.latest(live8.getFileId()) + " vod=" + repo.latest(vod8.getFileId()));
+
         // ── 9. cancelAll on UNSEALED tasks: the destroy-path behaviour, pinned as-is ─
         freshEngine();
         DownloadTask t9 = startAndWait("https://cdn.example/c/clip.mp4", "cclip.mp4", false);
