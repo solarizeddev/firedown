@@ -13,7 +13,12 @@
      were "Ads", "Analytics & telemetry", "Tracking pixels and beacons" and
      "Embedded frames", which claimed a purpose no counter knows. Both lists
      are today's, and the second counts every blocked host, the site's own
-     included, so it is "domains", not "trackers". -->
+     included, so it is "domains", not "trackers".
+
+     The request-type rows carry a grey glyph and a bar of their share of
+     today (ShareCountPreference); BlockedStatsFragment sorts them by count
+     when the screen opens, "Other requests" always last. The domain rows
+     carry no bar: ten bars over small counts read as a report. -->
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
@@ -26,21 +31,25 @@
         android:title="@string/trackers_info_section_types_today"
         app:iconSpaceReserved="false">
 
-        <com.solarized.firedown.settings.ui.CountPreference
+        <com.solarized.firedown.settings.ui.ShareCountPreference
             android:key="com.solarized.firedown.preferences.privacy.blocked.stats.type.scripts"
+            android:icon="@drawable/code_light_24"
             android:title="@string/trackers_info_type_scripts" />
 
-        <com.solarized.firedown.settings.ui.CountPreference
-            android:key="com.solarized.firedown.preferences.privacy.blocked.stats.type.other"
-            android:title="@string/trackers_info_type_other" />
-
-        <com.solarized.firedown.settings.ui.CountPreference
+        <com.solarized.firedown.settings.ui.ShareCountPreference
             android:key="com.solarized.firedown.preferences.privacy.blocked.stats.type.pixels"
+            android:icon="@drawable/image_light_24"
             android:title="@string/trackers_info_type_images" />
 
-        <com.solarized.firedown.settings.ui.CountPreference
+        <com.solarized.firedown.settings.ui.ShareCountPreference
             android:key="com.solarized.firedown.preferences.privacy.blocked.stats.type.frames"
+            android:icon="@drawable/web_asset_light_24"
             android:title="@string/trackers_info_type_frames" />
+
+        <com.solarized.firedown.settings.ui.ShareCountPreference
+            android:key="com.solarized.firedown.preferences.privacy.blocked.stats.type.other"
+            android:icon="@drawable/more_horiz_light_24"
+            android:title="@string/trackers_info_type_other" />
 
     </PreferenceCategory>
 

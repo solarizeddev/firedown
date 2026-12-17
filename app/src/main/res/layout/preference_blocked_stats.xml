@@ -10,8 +10,11 @@
   @color/blocked_stats_value (onSurface in light theme, where the brand coral
   is 2.3:1 on the tile; coral in dark, 6.1:1) so the three read as one unit,
   the label label-small in onSurfaceVariant so it sits back. "Data saved"
-  carries the "~" of an estimate. 8dp Spaces between the cards rather than margins so the gutter
-  does not accumulate at the edges.
+  carries the "~" of an estimate. Each card leads with a grey glyph (shield,
+  download, calendar), and the value is one line that shrinks to fit
+  (TrackersInfoStatValue) rather than wrapping "~580 MB" onto two. 8dp
+  Spaces between the cards rather than margins so the gutter does not
+  accumulate at the edges.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
@@ -51,6 +54,10 @@
 
             <LinearLayout style="@style/TrackersInfoStatBody">
 
+                <ImageView
+                    style="@style/TrackersInfoStatIcon"
+                    android:src="@drawable/ic_shield_24" />
+
                 <TextView
                     android:id="@+id/bs_count"
                     style="@style/TrackersInfoStatValue"
@@ -74,6 +81,10 @@
 
             <LinearLayout style="@style/TrackersInfoStatBody">
 
+                <ImageView
+                    style="@style/TrackersInfoStatIcon"
+                    android:src="@drawable/download_light_24" />
+
                 <TextView
                     android:id="@+id/bs_saved"
                     style="@style/TrackersInfoStatValue"
@@ -96,6 +107,10 @@
             android:layout_weight="1">
 
             <LinearLayout style="@style/TrackersInfoStatBody">
+
+                <ImageView
+                    style="@style/TrackersInfoStatIcon"
+                    android:src="@drawable/calendar_today_light_24" />
 
                 <TextView
                     android:id="@+id/bs_today"

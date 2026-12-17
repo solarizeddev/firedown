@@ -13,10 +13,12 @@ import com.solarized.firedown.R;
 import com.solarized.firedown.geckoview.GeckoUblockHelper;
 import com.solarized.firedown.geckoview.GeckoUblockHelper.Category;
 import com.solarized.firedown.geckoview.GeckoUblockHelper.HostCount;
-import com.solarized.firedown.settings.ui.CountPreference;
 import com.solarized.firedown.settings.ui.HostCountPreference;
+import com.solarized.firedown.settings.ui.ShareCountPreference;
 import com.solarized.firedown.ui.HostLabel;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -31,6 +33,10 @@ import dagger.hilt.android.AndroidEntryPoint;
  * today" group (every blocked host, the site's own included — there is no
  * third-party filter, so it doesn't say "trackers"; revealed once the list has
  * a few rows) and a footnote naming the midnight reset and the estimate.
+ * The request-type rows carry a grey glyph and a bar of their share of
+ * today ({@link ShareCountPreference}), sorted by count once when the screen
+ * opens, "Other requests" always last: re-sorting on every push would move
+ * rows under the reader's eye. The hero's cards carry glyphs too.
  * Everything is read live from {@link GeckoUblockHelper}, which adds up what
  * the capture extension counts (requests any blocker refused, whichever
  * add-on, and Gecko's own tracker blocking); nothing here is a control.
@@ -71,10 +77,12 @@ public class BlockedStatsFragment extends BasePreferenceFragment {
     GeckoUblockHelper mGeckoUblockHelper;
 
     private BlockedStatsPreference mHero;
-    private CountPreference mScripts;
-    private CountPreference mPixels;
-    private CountPreference mFrames;
-    private CountPreference mOther;
+    private ShareCountPreference mScripts;
+    private ShareCountPreference mPixels;
+    private ShareCountPreference mFrames;
+    private ShareCountPreference mOther;
+    /** The rows were sorted by count: once per screen, on the first counts. */
+    private boolean mTypesSorted;
     private PreferenceCategory mTop;
 
     private long mTotal;
@@ -124,10 +132,20 @@ public class BlockedStatsFragment extends BasePreferenceFragment {
             if (buckets == null) {
                 return;
             }
-            setCount(mScripts, buckets, Category.SCRIPTS);
-            setCount(mPixels, buckets, Category.PIXELS);
-            setCount(mFrames, buckets, Category.FRAMES);
-            setCount(mOther, buckets, Category.OTHER);
+            long whole = 0L;
+            for (Long value : buckets.values()) {
+                if (value != null) {
+                    whole += value;
+                }
+            }
+            setCount(mScripts, buckets, Category.SCRIPTS, whole);
+            setCount(mPixels, buckets, Category.PIXELS, whole);
+            setCount(mFrames, buckets, Category.FRAMES, whole);
+            setCount(mOther, buckets, Category.OTHER, whole);
+            if (!mTypesSorted) {
+                mTypesSorted = true;
+                sortTypes(buckets);
+            }
         });
         mGeckoUblockHelper.getTopTrackersLive().observe(getViewLifecycleOwner(), this::applyTopTrackers);
     }
@@ -138,13 +156,42 @@ public class BlockedStatsFragment extends BasePreferenceFragment {
         }
     }
 
-    private static void setCount(@Nullable CountPreference row,
-                                 @NonNull Map<Category, Long> buckets, @NonNull Category key) {
+    private static void setCount(@Nullable ShareCountPreference row,
+                                 @NonNull Map<Category, Long> buckets, @NonNull Category key,
+                                 long whole) {
         if (row == null) {
             return;
         }
+        long value = countOf(buckets, key);
+        row.setCount(value);
+        row.setShare(value, whole);
+    }
+
+    private static long countOf(@NonNull Map<Category, Long> buckets, @NonNull Category key) {
         Long value = buckets.get(key);
-        row.setCount(value == null ? 0L : value);
+        return value == null ? 0L : value;
+    }
+
+    /**
+     * Orders the three named types by today's count, largest first (ties keep
+     * the XML order), with "Other requests" last: it is the residual bucket,
+     * like Storage's "Other". Done once per screen, so a push never moves a
+     * row while it is being read.
+     */
+    private void sortTypes(@NonNull Map<Category, Long> buckets) {
+        if (mScripts == null || mPixels == null || mFrames == null || mOther == null) {
+            return;
+        }
+        List<ShareCountPreference> rows = Arrays.asList(mScripts, mPixels, mFrames);
+        List<Long> counts = Arrays.asList(countOf(buckets, Category.SCRIPTS),
+                countOf(buckets, Category.PIXELS), countOf(buckets, Category.FRAMES));
+        List<Integer> index = new ArrayList<>(Arrays.asList(0, 1, 2));
+        // List.sort is stable: equal counts keep the XML order.
+        index.sort((a, b) -> Long.compare(counts.get(b), counts.get(a)));
+        for (int i = 0; i < index.size(); i++) {
+            rows.get(index.get(i)).setOrder(i);
+        }
+        mOther.setOrder(index.size());
     }
 
     /**

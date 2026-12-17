@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  A "Today by request type" row of Settings → Trackers and ads blocked
+  (ShareCountPreference): the type's grey glyph, its title and count, and
+  under them a 4dp bar of its share of today's blocks. The four rows are
+  parts of one whole, so the bar says something the numbers alone do not;
+  the domain rows below carry none (ten bars over small counts read as a
+  report, which the maintainer turned down).
+
+  The bar is @color/progress_indicator on surfaceContainerHighest: 3.02:1 on
+  the light card, 4.58:1 in dark, the 3:1 a bar needs against its track. It
+  is hidden from screen readers; the count beside it says the same.
+
+  The icon frame keeps the stock row's ids, so CardPreferenceGroupAdapter
+  tightens it to 40dp like every other card row.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:minHeight="64dp"
+    android:orientation="horizontal"
+    android:paddingVertical="12dp">
+
+    <FrameLayout
+        android:id="@android:id/icon_frame"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_vertical">
+
+        <ImageView
+            android:id="@android:id/icon"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_gravity="start|center_vertical"
+            android:importantForAccessibility="no" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@android:id/title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:textAppearance="?android:attr/textAppearanceListItem"
+                tools:text="Scripts" />
+
+            <TextView
+                android:id="@+id/preference_count"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:fontFeatureSettings="tnum"
+                android:gravity="end"
+                android:textAppearance="?attr/textAppearanceBodyMedium"
+                android:textColor="?attr/colorOnSurfaceVariant"
+                tools:text="18" />
+        </LinearLayout>
+
+        <com.google.android.material.progressindicator.LinearProgressIndicator
+            android:id="@+id/preference_share"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:importantForAccessibility="no"
+            android:max="1000"
+            app:indicatorColor="@color/progress_indicator"
+            app:indicatorTrackGapSize="0dp"
+            app:trackColor="?attr/colorSurfaceContainerHighest"
+            app:trackCornerRadius="50%"
+            app:trackStopIndicatorSize="0dp"
+            app:trackThickness="4dp" />
+    </LinearLayout>
+
+</LinearLayout>

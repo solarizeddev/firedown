@@ -439,7 +439,7 @@
         <item name="android:layout_marginStart">8dp</item>
         <item name="android:contentDescription">@null</item>
         <item name="android:src">@drawable/ic_chevron_right_24</item>
-        <item name="tint">?attr/colorOnSurfaceVariant</item>
+        <item name="android:tint">?attr/colorOnSurfaceVariant</item>
     </style>
 
     <style name="Firedown.Widget.SheetPlaceIcon" parent="">
@@ -868,9 +868,27 @@
         <item name="android:paddingVertical">16dp</item>
     </style>
 
+    <!-- The stat card's glyph above its value: the shield marks the count
+         (as everywhere), then data saved and today, in the rows' grey. -->
+    <style name="TrackersInfoStatIcon" parent="">
+        <item name="android:layout_width">24dp</item>
+        <item name="android:layout_height">24dp</item>
+        <item name="android:layout_marginBottom">6dp</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:tint">?attr/colorOnSurfaceVariant</item>
+    </style>
+
+    <!-- One line that shrinks to fit (22sp down to 14sp): "~580 MB" in a
+         third of a 360dp screen is tight at 22sp, more so with a large font
+         or a longer unit, and it must neither wrap nor lose its unit to an
+         ellipsis. Autosize needs a fixed height: the title-large line. -->
     <style name="TrackersInfoStatValue" parent="">
-        <item name="android:layout_width">wrap_content</item>
-        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">28dp</item>
+        <item name="android:autoSizeMaxTextSize">22sp</item>
+        <item name="android:autoSizeMinTextSize">14sp</item>
+        <item name="android:autoSizeStepGranularity">1sp</item>
+        <item name="android:autoSizeTextType">uniform</item>
         <item name="android:ellipsize">end</item>
         <item name="android:fontFeatureSettings">"tnum"</item>
         <item name="android:gravity">center</item>

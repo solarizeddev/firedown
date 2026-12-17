@@ -7961,6 +7961,22 @@ unified"), each easy to undo:
   that clears it reads brown (the `brandInk` history). Dark keeps the
   coral (6.1:1). "Data saved" carries the "~" of an estimate
   (`capture_size_estimate`).
+- **Glyphs on the cards and the type rows, bars on the type rows only**
+  (2026-12, after sketches with Fable on the "Blocked stats screen
+  sketches" canvas; the maintainer found the screen bland). Each hero card
+  leads with a grey glyph (the shield, download, calendar), and its value
+  is ONE line that shrinks to fit (`TrackersInfoStatValue`, autosize 22 to
+  14sp): "~580 MB" wrapped onto two lines in a third of a 360dp screen.
+  The four request-type rows (`ShareCountPreference`,
+  `preference_share_count`) carry their Material Symbols glyph and a 4dp
+  bar of their share of today (`progress_indicator` on
+  surfaceContainerHighest, 3.02:1 light), sorted by count ONCE when the
+  screen opens, "Other requests" always last (they were in XML order,
+  "Other" second). No percentages, no rank numbers, no bars on the domain
+  rows: ten coral bars over counts of 9 to 2 is the "investment report"
+  look the maintainer turned down, along with a split bar, a week chart
+  and big-number heroes. A brand-coloured elephant mascot above the count
+  was sketched and dropped: a ⊘ on an animal reads as "no elephants".
 - **An ill_ illustration belongs to this screen's ZERO state, not its top.**
   With numbers on screen a picture pushes them and the lists below the
   fold, and no data screen in the app has one (Backup and Storage lead
