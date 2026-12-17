@@ -300,6 +300,45 @@ public class SabrHarness {
                     r == null ? "null" : r.videoSegments + " segs");
         });
 
+        // ── 10h. a connection dropped mid-response leaves no hole ─────────
+        sec("10h", () -> {
+            SabrDownloader d = newDownloader(tok("TOKEN"), null);
+            List<Integer> delivered = new ArrayList<>();
+            d.setMuxSink((isAudio, isInit, dur, data) -> { if (!isAudio) delivered.add(data.length > 0 ? (data[0] & 0xFF) : -1); });
+            final boolean[] broke = {false};
+            OkHttpClient.responder = (req, call) -> {
+                long p = LiveCases.playerTime(req);
+                int seq = (int) (p / SEG);
+                List<byte[]> parts = new ArrayList<>();
+                if (call == 0) parts.add(inits());
+                for (int i = 0; i < 2 && (seq + i) * SEG < DUR; i++) parts.add(segsAt(seq + i));
+                byte[] body = SabrTestServer.concat(parts.toArray(new byte[0][]));
+                if (seq == 2 && !broke[0]) {
+                    // The connection drops inside the SECOND segment pair: the
+                    // first (seq 2, video + audio) arrived whole.
+                    broke[0] = true;
+                    int cut = segsAt(2).length + 10;
+                    return Response.okThenBreak(body, cut);
+                }
+                return Response.ok(body);
+            };
+            SabrDownloader.Result r = d.download();
+            check("10h a connection dropped mid-response: its whole segments are asked for again, not skipped as held",
+                    broke[0] && r != null && r.videoSegments == (int) (DUR / SEG) && delivered.size() == (int) (DUR / SEG),
+                    (r == null ? "null" : r.videoSegments + "v") + " delivered=" + delivered.size() + " want " + (DUR / SEG));
+        });
+
+        // ── 10i. a Stop that lands before download() starts is kept ──────
+        sec("10i", () -> {
+            SabrDownloader d = newDownloader(tok("TOKEN"), null);
+            serve(null);
+            d.abort();                         // e.g. Finish while the session was being leased
+            SabrDownloader.Result r = d.download();
+            check("10i an abort before download() starts is not dropped: nothing is fetched",
+                    r != null && r.videoSegments == 0 && OkHttpClient.calls.get() == 0,
+                    "calls=" + OkHttpClient.calls.get() + " segs=" + (r == null ? -1 : r.videoSegments));
+        });
+
         // ── 10g. an IPv6 ip= is read decoded, not as IPv4 ──────────────────
         sec("10g", () -> {
             SabrDownloader d = newDownloader(tok("TOKEN"), null);

@@ -8,6 +8,9 @@ public class OkHttpClient {
     public interface Responder { Response respond(Request request, int callIndex) throws IOException; }
     public static volatile Responder responder = (r,i) -> Response.ok(new byte[0]);
     public static final AtomicInteger calls = new AtomicInteger();
+    /** cancel() counts down this latch (a test's held request waits on it). */
+    public static volatile java.util.concurrent.CountDownLatch cancelLatch;
+    public static final AtomicInteger cancels = new AtomicInteger();
     public static void reset(){ calls.set(0); responder = (r,i) -> Response.ok(new byte[0]); }
 
     public OkHttpClient(){}
@@ -17,7 +20,7 @@ public class OkHttpClient {
             public Response execute() throws IOException {
                 return responder.respond(request, calls.getAndIncrement());
             }
-            public void cancel(){}
+            public void cancel(){ cancels.incrementAndGet(); java.util.concurrent.CountDownLatch l = cancelLatch; if (l != null) l.countDown(); }
         };
     }
     public static class Builder {

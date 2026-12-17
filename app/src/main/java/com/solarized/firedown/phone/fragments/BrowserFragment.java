@@ -1083,6 +1083,12 @@ public class BrowserFragment extends BaseBrowserFragment
                     ? mContextElementEntity.getBaseUri()
                     : mContextElementEntity.getLinkUri();
             String srcUri = mContextElementEntity.getSrcUri();
+            if (TextUtils.isEmpty(srcUri) && (id == R.string.contextmenu_save_image
+                    || id == R.string.contextmenu_share_image || id == R.string.contextmenu_copy_image
+                    || id == R.string.contextmenu_copy_image_location
+                    || id == R.string.contextmenu_open_image_in_new_tab)) {
+                return; // no image source (the menu does not offer these then)
+            }
 
             if (id == R.string.contextmenu_copy_link) {
                 mContextActions.copyToClipboard(mActivity, Preferences.CLIPBOARD_LABEL, linkUri);

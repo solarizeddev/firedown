@@ -133,7 +133,8 @@ public class BrowserContentDialogFragment extends BaseDialogFragment
         int type = mContextElementEntity.getType();
         if (type == GeckoSession.ContentDelegate.ContextElement.TYPE_NONE) {
             title.setText(DataUris.stripPayload(mContextElementEntity.getLinkUri()));
-        } else if (type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE) {
+        } else if (type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE
+                && !TextUtils.isEmpty(mContextElementEntity.getSrcUri())) {
             // A data: URL is the image's bytes; its header is all a title can say.
             title.setText(DataUris.stripPayload(mContextElementEntity.getSrcUri()));
         } else {
@@ -218,8 +219,16 @@ public class BrowserContentDialogFragment extends BaseDialogFragment
         NavigationUtils.popBackStackSafe(mNavController, R.id.dialog_browser_content);
     }
 
+    static boolean offersImageActions(int type, String srcUri) {
+        return type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE && !TextUtils.isEmpty(srcUri);
+    }
+
     private List<OptionItem> buildOptionItems(int type) {
-        boolean isImage = type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE;
+        // An <img> with no source (a lazy-load placeholder whose URL is still
+        // in data-src) has no image to save, share or open: only the link
+        // rows. "Save image" on one sent a download with no name and no URL,
+        // which crashed the download engine in 1.2.14.
+        boolean isImage = offersImageActions(type, mContextElementEntity.getSrcUri());
 
         String[] labels = getResources().getStringArray(
                 isImage ? R.array.context_image : R.array.context_link);

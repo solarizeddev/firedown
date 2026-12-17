@@ -351,7 +351,28 @@ public class SabrDownloader {
      * produced the URL cannot be downloaded; a new capture of the page can.
      */
     public boolean isStreamUrlRefused() { return streamUrlRefused; }
-    public void abort() { this.aborted = true; }
+    /**
+     * Stops the download: the loop ends at its next check, and the request in
+     * flight is CANCELLED. A live stream's request at the head is held open by
+     * the server until the next segment exists (~5 s), and a blocking socket
+     * read ignores the thread interrupt, so without the cancel a Delete or
+     * Finish waited for it (seen on a Pixel: the "deleted" snackbar, then the
+     * row still there for a few seconds).
+     */
+    public void abort() {
+        this.aborted = true;
+        okhttp3.Call call = currentCall;
+        if (call != null) {
+            try {
+                call.cancel();
+            } catch (RuntimeException ignored) {
+                // the loop sees `aborted` either way
+            }
+        }
+    }
+
+    /** The request in flight, for {@link #abort()}. */
+    private volatile okhttp3.Call currentCall;
 
     // --- Download result ---
 
@@ -401,7 +422,9 @@ public class SabrDownloader {
         if (ustreamerConfig == null) throw new SabrException("Ustreamer config not set");
         if (videoFormat == null || audioFormat == null) throw new SabrException("Formats not set");
 
-        aborted = false;
+        // `aborted` is NOT reset here: one downloader runs one download, and a
+        // Stop/Finish that landed between the session lease and this call
+        // must still stop it (resetting it here dropped such a stop).
         requestNumber = 0;
         initializedFormats.clear();
         sabrContexts.clear();
@@ -823,6 +846,7 @@ public class SabrDownloader {
     }
 
     private static class CompletedSegment {
+        String formatKey;
         byte[] data;
         boolean isAudio;
         int segmentNumber;
@@ -854,6 +878,8 @@ public class SabrDownloader {
                 }
                 sleep(STREAM_REFUSAL_RETRY_MS);
             } catch (IOException e) {
+                // A cancelled call (abort): a stop, not a network error to retry.
+                if (aborted) return null;
                 String msg = e.getMessage() != null ? e.getMessage() : "";
                 boolean isDns = msg.contains("resolve host") || msg.contains("No address");
                 boolean isConnectionReset = msg.contains("connection abort")
@@ -938,7 +964,10 @@ public class SabrDownloader {
                 .addHeader("Sec-Fetch-Site", "cross-site")
                 .build();
 
-        try (Response response = client.newCall(request).execute()) {
+        okhttp3.Call call = client.newCall(request);
+        currentCall = call;
+        if (aborted) call.cancel();   // an abort that landed before the call was published
+        try (Response response = call.execute()) {
             if (!response.isSuccessful()) {
                 logHttpRefusal(response, url);
                 if (isStreamRefusal(response.code())) {
@@ -947,13 +976,84 @@ public class SabrDownloader {
                 throw new IOException("SABR request failed: " + response.code() + " " + response.message());
             }
             return processUmpResponse(response.body().byteStream());
+        } finally {
+            currentCall = null;
         }
     }
 
     // --- UMP response processing ---
 
+    /**
+     * Reads one response. Segments are marked as held while the response is
+     * read ({@link #handleMediaEnd}), but reach the sink only once it was read
+     * whole: if it fails part-way (a dropped connection, a protocol error),
+     * the marks it made are UNDONE, so the next request does not report them
+     * as buffered and the server sends them again. Without this a connection
+     * drop mid-response left a hole in the file that the download did not see
+     * (harness case 10h: 11 of 12 segments, finished as complete).
+     */
     private SegmentResult processUmpResponse(InputStream in) throws IOException, SabrException {
         SegmentResult result = new SegmentResult();
+        long[] liveSnap = live ? new long[]{liveFirstVideoStartMs, liveLastVideoStartMs, liveSegmentMs} : null;
+        // The objects too: a response that repeats a format's metadata
+        // replaces its FormatState (VOD), and a failure must put the old one back.
+        Map<String, FormatState> refSnap = new HashMap<>(initializedFormats);
+        Map<String, long[]> stateSnap = new HashMap<>();
+        for (Map.Entry<String, FormatState> e : initializedFormats.entrySet()) {
+            FormatState st = e.getValue();
+            stateSnap.put(e.getKey(), new long[]{st.lastSegmentNumber, st.downloadedDurationMs,
+                    st.liveFirstStartMs, st.liveLastStartMs, st.liveSegmentMs});
+        }
+        boolean ok = false;
+        try {
+            readUmp(in, result);
+            ok = true;
+            return result;
+        } finally {
+            if (!ok) {
+                for (Map.Entry<String, FormatState> e : refSnap.entrySet()) {
+                    if (initializedFormats.get(e.getKey()) != e.getValue()) {
+                        initializedFormats.put(e.getKey(), e.getValue());
+                    }
+                }
+                for (CompletedSegment seg : result.segments) {
+                    FormatState st = initializedFormats.get(seg.formatKey);
+                    if (st != null) st.downloadedSegments.remove(seg.segmentNumber);
+                }
+                for (Map.Entry<String, FormatState> e : initializedFormats.entrySet()) {
+                    if (stateSnap.containsKey(e.getKey())) continue;
+                    // A format first seen in the failed response: nothing of it is held.
+                    FormatState st = e.getValue();
+                    st.lastSegmentNumber = -1;
+                    st.downloadedDurationMs = 0;
+                    st.liveFirstStartMs = -1;
+                    st.liveLastStartMs = -1;
+                    st.liveSegmentMs = 0;
+                }
+                for (Map.Entry<String, long[]> e : stateSnap.entrySet()) {
+                    FormatState st = initializedFormats.get(e.getKey());
+                    if (st == null) continue;
+                    long[] v = e.getValue();
+                    st.lastSegmentNumber = (int) v[0];
+                    st.downloadedDurationMs = v[1];
+                    st.liveFirstStartMs = v[2];
+                    st.liveLastStartMs = v[3];
+                    st.liveSegmentMs = v[4];
+                }
+                if (liveSnap != null) {
+                    liveFirstVideoStartMs = liveSnap[0];
+                    liveLastVideoStartMs = liveSnap[1];
+                    liveSegmentMs = liveSnap[2];
+                }
+                if (!result.segments.isEmpty()) {
+                    Log.w(TAG, "Response failed part-way: " + result.segments.size()
+                            + " whole segment(s) un-marked, to be asked for again");
+                }
+            }
+        }
+    }
+
+    private void readUmp(InputStream in, SegmentResult result) throws IOException, SabrException {
 
         // Partial segment accumulation: headerId -> (formatKey, chunks, mediaHeader)
         Map<Integer, PartialSegment> partials = new HashMap<>();
@@ -1136,8 +1236,6 @@ public class SabrDownloader {
             fatalError = null;
             throw toThrow;
         }
-
-        return result;
     }
 
     // --- UMP part handlers ---
@@ -1303,6 +1401,7 @@ public class SabrDownloader {
         seg.data = segmentData;
         seg.isAudio = partial.formatKey.equals(audioFormatKey) || partial.header.isAudio();
         seg.segmentNumber = segNum;
+        seg.formatKey = partial.formatKey;
         seg.durationMs = segDurationMs;
         result.segments.add(seg);
 
@@ -1333,8 +1432,19 @@ public class SabrDownloader {
         return max;
     }
 
+    /** Sleeps in short slices, so a Stop/Finish/Delete (abort) ends it at once
+     *  even when nothing interrupts the thread. */
     private void sleep(long ms) {
-        try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        long end = System.currentTimeMillis() + ms;
+        try {
+            while (!aborted) {
+                long left = end - System.currentTimeMillis();
+                if (left <= 0) return;
+                Thread.sleep(Math.min(left, 100));
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**

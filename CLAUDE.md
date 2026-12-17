@@ -1948,6 +1948,37 @@ no rebase, an error or a network failure voiding the recording, no `trun`
 seed, the head ignored) each fail it.
 Not built: recording from the start of the DVR window.
 
+**A Stop, Finish or Delete stops a SABR download promptly, and a failed
+response that is retried loses nothing (2026-12).** `SabrDownloader.abort()`
+cancels the request in flight (`currentCall`), and its sleeps (retry
+backoff, the live poll, the server's backoff) run in 100 ms slices that end
+on `aborted`: a live stream's request at the head is
+held by the server until the next segment (~5 s), a blocking socket read
+ignores the engine's thread interrupt, and a Delete on a live recording
+showed the "deleted" snackbar while the row stayed for seconds (a Pixel).
+A cancelled call is a stop, not a network error to retry; on a VOD it
+discards the response that was mid-transfer, so a Stop/Finish partial ends
+a few seconds of media earlier than it used to (segments reach the muxer
+only once their response was read whole). `download()` no
+longer resets `aborted` (one downloader runs one download), so a Stop
+landing between the session lease and `download()` is kept. A response that
+fails part-way (a dropped connection, a protocol error) UN-marks the
+segments it had marked as held (`processUmpResponse` snapshots and restores
+the format state, the `FormatState` objects included: a response that
+repeats a format's metadata replaces its object on a VOD): they used to stay marked, were reported as buffered on
+the retry, and the file finished with a hole the download never saw (11 of
+12 segments, "complete"). Pinned by harness cases `10h`, `10i` and `L17`,
+each failing on the old code.
+
+**The long-press menu offers image actions only for an image with a
+source** (`BrowserContentDialogFragment.offersImageActions`, and the
+`BrowserFragment` handler ignores the five image ids with no `srcUri`). An
+`<img>` with no `src` (a lazy-load placeholder) offered "Save image", which
+sent a download with no name and no URL: `UrlParser.decodeUrl(null)`
+crashed the download engine's thread in 1.2.14 (`decodeUrl` now passes
+null/empty through, and `getFilePathForUrl` names the file from the URL or a
+UUID).
+
 **A refused stream URL fails fast and honestly.** A 401/403/404/410 gets one
 retry, then `SabrException` with `isStreamUrlRefused()`, and the row says
 `STREAM_REFUSED` ("Link expired. Open the page again"): a retry would send

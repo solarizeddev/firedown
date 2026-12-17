@@ -340,6 +340,36 @@ final class LiveCases {
                             + " in " + (System.currentTimeMillis() - t0) + "ms");
         });
 
+        // ── L17. Delete/Finish while the server holds the request at the head ──
+        sec("L17", () -> {
+            SabrDownloader d = liveDownloader(null);
+            Live s = new Live();
+            s.install();
+            OkHttpClient.Responder inner = OkHttpClient.responder;
+            java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            OkHttpClient.cancelLatch = latch;
+            OkHttpClient.responder = (req, call) -> {
+                if (call < 2) return inner.respond(req, call);
+                // At the head: held until the next segment (here: 10 s) unless cancelled.
+                try {
+                    if (latch.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new java.io.IOException("Canceled");
+                } catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
+                return inner.respond(req, call);
+            };
+            new Thread(() -> {
+                try { Thread.sleep(300); } catch (InterruptedException ignored) { }
+                d.abort();
+            }).start();
+            long t0 = System.currentTimeMillis();
+            SabrDownloader.Result r = null; Exception ex = null;
+            try { r = d.download(); } catch (Exception e) { ex = e; }
+            long dt = System.currentTimeMillis() - t0;
+            OkHttpClient.cancelLatch = null;
+            check("L17 an abort cancels the request the server is holding: the download returns at once with what it has",
+                    ex == null && r != null && r.videoSegments == 2 && dt < 2000,
+                    (ex != null ? ex.toString() : r.videoSegments + "v") + " in " + dt + "ms");
+        });
+
         // ── L9. end to end through the live muxer ───────────────────────
         sec("L9", () -> {
             File out = new File(Files.createTempDirectory("live").toFile(), "live.mp4");
