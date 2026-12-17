@@ -185,7 +185,7 @@ public class DeezerStrategy implements DownloadStrategy {
         File file = context.getOutputFile();
         if (!ext.equalsIgnoreCase(FilenameUtils.getExtension(file.getName()))) {
             file = new File(file.getParent(),
-                    FilenameUtils.getBaseName(file.getName()) + "." + ext);
+                    FileUriHelper.baseNameOf(file.getName()) + "." + ext);
         }
         String resolvedPath = callback.onFilePathResolved(file.getAbsolutePath());
         file = new File(resolvedPath);

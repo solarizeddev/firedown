@@ -169,7 +169,7 @@ public class HttpDownloadStrategy implements DownloadStrategy {
 
             // Content-Disposition name
             String location = httpResponse.header(BrowserHeaders.LOCATION);
-            if (!TextUtils.isEmpty(location)) {
+            if (!TextUtils.isEmpty(location) && !request.isFileNameForced()) {
                 callback.onNameResolved(WebUtils.getFileNameFromURL(location));
             }
 
@@ -195,13 +195,7 @@ public class HttpDownloadStrategy implements DownloadStrategy {
 
             // File extension
             if (!isResume) {
-                String ext = FileUriHelper.isMimeTypeForced(mimeType)
-                        ? FilenameUtils.getExtension(file.getName())
-                        : FileUriHelper.getFileExtensionFromMimeType(mimeType);
-                if (TextUtils.isEmpty(ext)) {
-                    ext = FileUriHelper.getFileExtensionFromMimeType(mimeType);
-                }
-                file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + "." + ext);
+                file = new File(file.getParent(), FileUriHelper.nameForMime(file.getName(), mimeType));
                 String resolvedPath = callback.onFilePathResolved(file.getAbsolutePath());
                 file = new File(resolvedPath);
             }
@@ -583,7 +577,7 @@ public class HttpDownloadStrategy implements DownloadStrategy {
         String extension = FileUriHelper.getFileExtensionFromData(dataUrl);
         if (!TextUtils.isEmpty(extension)
                 && !extension.equalsIgnoreCase(FilenameUtils.getExtension(file.getName()))) {
-            file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + "." + extension);
+            file = new File(file.getParent(), FileUriHelper.baseNameOf(file.getName()) + "." + extension);
         }
         String resolvedPath = callback.onFilePathResolved(file.getAbsolutePath());
         file = new File(resolvedPath);

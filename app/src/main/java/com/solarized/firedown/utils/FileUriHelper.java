@@ -29,6 +29,10 @@ public class FileUriHelper {
     private static final String TAG = FileUriHelper.class.getSimpleName();
 
     private static final int MAX_FILENAME_LENGTH = 150;
+    /** Bytes kept free for a collision counter, "(n)" (up to "(99999)"). */
+    private static final int NAME_COUNTER_RESERVE_BYTES = 7;
+    /** Bytes kept free for an extension added after sanitizing (".mp4", ".webm", ".m3u8": up to 10). */
+    private static final int NAME_EXTENSION_RESERVE_BYTES = 10;
 
     private static final Pattern URL_ENCODED = Pattern.compile("%[0-9A-Fa-f]{2}");
 
@@ -1112,14 +1116,28 @@ public class FileUriHelper {
         // "foo..bar") cannot survive sanitization as a single component.
         cleaned = cleaned.replaceAll("\\.{2,}", ".");
 
-        String name = FilenameUtils.getBaseName(cleaned);
+        // Only a tail that looks like an extension is one (the rule
+        // checkFileExtension uses). A title with a full stop in it ("…new
+        // interview. Andrew is a developer …") used to be split there: the
+        // second sentence became a 150-byte "extension", the TITLE was cut to
+        // fit 255 bytes around it, and checkFileExtension then appended ".mp4"
+        // — 259 bytes, which no Android filesystem accepts, so the path
+        // resolver gave up and named the download "download_<time>" (an X post
+        // on a device, 2026-12).
         String extension = FilenameUtils.getExtension(cleaned);
-        String suffix = extension.isEmpty() ? "" : "." + extension;
+        boolean realExtension = isFileExtension(extension);
+        String name = realExtension ? FilenameUtils.getBaseName(cleaned) : cleaned;
+        String suffix = realExtension ? "." + extension : "";
 
         name = truncateWholeChars(name, MAX_FILENAME_LENGTH);
 
+        // Leave room for what the later steps add, within the 255-byte limit of
+        // a file NAME: the "(n)" a name collision gets (UrlParser.parseFilePath),
+        // and the extension checkFileExtension appends from the mime type — to a
+        // name with none, or in place of a short one (a ".5" swapped for ".webm").
         int suffixBytes = suffix.getBytes(StandardCharsets.UTF_8).length;
-        int maxNameBytes = 255 - suffixBytes;
+        int reserve = NAME_COUNTER_RESERVE_BYTES + NAME_EXTENSION_RESERVE_BYTES;
+        int maxNameBytes = 255 - suffixBytes - reserve;
         while (name.getBytes(StandardCharsets.UTF_8).length > maxNameBytes && name.length() > 1) {
             name = truncateWholeChars(name, name.length() - 1);
         }
@@ -1156,6 +1174,47 @@ public class FileUriHelper {
             // (don't append a bogus ".bin").
             return fileName;
         }
+    }
+
+    /**
+     * Whether a name's tail after its last dot is a file extension, for
+     * splitting a name into base + extension: up to 10 letters/digits, no
+     * whitespace (".torrent", ".xhtml", ".woff2" are extensions; " Andrew is a
+     * developer…" after a sentence's full stop is not). Wider than
+     * {@link #isPlausibleExtension}, which decides whether checkFileExtension
+     * may REPLACE the tail with the mime type's extension.
+     */
+    static boolean isFileExtension(String ext){
+        return ext != null && ext.matches("[A-Za-z0-9]{1,10}");
+    }
+
+    /**
+     * A file name without its extension, where only a real one counts
+     * ({@link #isFileExtension}): "Title. More words" stays whole, which a
+     * plain FilenameUtils.getBaseName cut at the full stop.
+     */
+    public static String baseNameOf(String fileName){
+        if (fileName == null) return null;
+        return isFileExtension(FilenameUtils.getExtension(fileName))
+                ? FilenameUtils.getBaseName(fileName) : fileName;
+    }
+
+    /**
+     * The name a downloaded file gets once its mime type is known: the base
+     * ({@link #baseNameOf}) plus the mime's extension. For a mime that says
+     * nothing about the content ({@link #isMimeTypeForced}: octet-stream,
+     * force-download), a name that already has a dot keeps its own tail
+     * untouched — re-adding that tail to {@code baseNameOf}'s base doubled it
+     * ("Title. More words" + " More words") whenever the tail was not an
+     * extension. HttpDownloadStrategy.
+     */
+    public static String nameForMime(String fileName, String mimeType){
+        String own = FilenameUtils.getExtension(fileName);
+        if (mimeType != null && isMimeTypeForced(mimeType) && own != null && !own.isEmpty()) {
+            return fileName;
+        }
+        String ext = getFileExtensionFromMimeType(mimeType);
+        return baseNameOf(fileName) + "." + ext;
     }
 
     /**

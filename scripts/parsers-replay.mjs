@@ -31,6 +31,7 @@ function evt(path) {
 const nativeSent = [];
 const filters = new Map();
 
+const TAB_STATE = {};
 globalThis.browser = {
     runtime: {
         sendNativeMessage: async (app, msg) => { nativeSent.push({ app, msg }); return false; },
@@ -55,7 +56,13 @@ globalThis.browser = {
     webNavigation: { onHistoryStateUpdated: evt("webNavigation.onHistoryStateUpdated"), onCommitted: evt("webNavigation.onCommitted") },
     tabs: {
         onUpdated: evt("tabs.onUpdated"), onRemoved: evt("tabs.onRemoved"), onActivated: evt("tabs.onActivated"),
-        query: async () => [], get: async (id) => ({ id, incognito: false, url: "https://example.com/" }),
+        query: async () => [],
+        // A test may give a tab its URL / mode, or close it (tabs.get throws).
+        get: async (id) => {
+            const t = TAB_STATE[id];
+            if (t?.closed) throw new Error(`Invalid tab ID: ${id}`);
+            return { id, incognito: !!t?.incognito, url: t?.url || "https://example.com/" };
+        },
         sendMessage: async () => {},
     },
     cookies: { onChanged: evt("cookies.onChanged"), getAll: async () => [] },
@@ -135,7 +142,15 @@ const TIKTOK_PAGES = {};
 const tiktokPageFetches = [];
 const vimeoFetches = [];
 const placeholderFetches = [];
+// X's embed endpoint (cdn.syndication.twimg.com/tweet-result), by tweet id.
+const SYNDICATION_TWEETS = {};
+const syndicationFetches = [];
 globalThis.fetch = async (url, opts) => {
+    if (url.includes("cdn.syndication.twimg.com/tweet-result")) {
+        syndicationFetches.push({ url, credentials: opts?.credentials, cache: opts?.cache });
+        const tid = new URL(url).searchParams.get("id");
+        return jsonResp(SYNDICATION_TWEETS[tid] || {});
+    }
     if (url.includes("player.vimeo.com/video/")) {
         vimeoFetches.push({ url, credentials: opts?.credentials });
         if (url.includes("/video/404")) return notFound;
@@ -271,10 +286,10 @@ async function placeholderDispatch(tabId, urls, page = "https://example.com/") {
 // Dispatch a request through EVERY matching listener; if a body is given and a
 // listener created a response filter, feed it. Returns the listeners' sync
 // return values (for redirect checks) plus the capture emits that followed.
-async function drive(url, type, tabId, requestId, body, requestHeaders) {
+async function drive(url, type, tabId, requestId, body, requestHeaders, extra) {
     const matching = listenersMatching(url, type);
     const before = nativeSent.length;
-    const returns = matching.map(r => r.fn({ url, type, tabId, requestId, method: "GET", thirdParty: !!drive.thirdParty }));
+    const returns = matching.map(r => r.fn({ url, type, tabId, requestId, method: "GET", thirdParty: !!drive.thirdParty, ...(extra || {}) }));
     if (requestHeaders) {
         for (const r of registrations.filter(r => r.path === "webRequest.onSendHeaders"
                 && (!r.filter?.types || r.filter.types.includes(type))
@@ -2104,6 +2119,84 @@ const micro = async (n) => { for (let i = 0; i < n; i++) await null; };
     check("twitter-nested: a clip no response described keeps the generic title",
         unknown.emits.length === 1 && unknown.emits[0].msg.description === "x.com",
         JSON.stringify(unknown.emits.map(e => [e.msg.name, e.msg.description])));
+}
+
+// A status page that loaded before the extension listened (the app opened
+// straight onto the link): no response described its video, so the wire
+// fallback asks the page's tweet from the embed endpoint and titles it from
+// there, not from the page URL's handle (an X post on a device, 2026-12).
+{
+    const master = (id) => `https://video.twimg.com/amplify_video/${id}/pl/c${id}.m3u8?tag=29`;
+    SYNDICATION_TWEETS["8201"] = { id_str: "8201", text: "Cold start clip title https://t.co/zz",
+        user: { screen_name: "coldowner" },
+        mediaDetails: [{ type: "video", media_url_https: "https://pbs.twimg.com/amplify_video_thumb/520101/img/c.jpg",
+            video_info: { duration_millis: 42000, variants: [
+                { content_type: "application/x-mpegURL", url: master("520101") },
+                { content_type: "video/mp4", bitrate: 832000, url: "https://video.twimg.com/amplify_video/520101/vid/avc1/640x360/c.mp4" }] } }] };
+    const page = { documentUrl: "https://x.com/coldowner/status/8201" };
+    TAB_STATE[91] = { url: "https://x.com/coldowner/status/8201" };
+    TAB_STATE[92] = { url: "https://x.com/coldowner2/status/8299" };
+    const before = syndicationFetches.length;
+    const cold = await drive(master("520101"), "xmlhttprequest", 91, "twColdMaster", null, null, page);
+    await new Promise(r => setTimeout(r, 30));
+    const coldEmits = nativeSent.filter(isCapture).map(e => e.msg).filter(m => m.origin === master("520101").split("?")[0]);
+    check("twitter-lookup: a cold-start status page's video is titled by its tweet (embed-endpoint lookup)",
+        coldEmits.length === 1 && coldEmits[0].name === "Cold start clip title" && coldEmits[0].description === "@coldowner"
+            && coldEmits[0].duration === 42000,
+        JSON.stringify(coldEmits.map(m => [m.name, m.description, m.duration])));
+    const look = syndicationFetches.slice(before);
+    check("twitter-lookup: one anonymous lookup of the page's tweet, with the widget's token",
+        look.length === 1 && /[?&]id=8201&token=[0-9a-z]+&/.test(look[0].url) && look[0].credentials === "omit"
+            && look[0].cache === "no-store",
+        JSON.stringify(look));
+    await drive(master("520101"), "xmlhttprequest", 91, "twColdMaster2", null, null, page);
+    check("twitter-lookup: the same video again does not look the tweet up again",
+        syndicationFetches.length === before + 1, String(syndicationFetches.length - before));
+    // The lookup's own request is never captured as an embed.
+    const own = await drive(look[0].url, "xmlhttprequest", -1, "twOwnLookup", JSON.stringify(SYNDICATION_TWEETS["8201"]));
+    check("twitter-lookup: the lookup's own request is not captured by the embed listener",
+        own.emits.length === 0, JSON.stringify(own.emits.map(e => e.msg.name)));
+    // A tweet the endpoint does not know: the old fallback (the page's handle).
+    const unknownPage = { documentUrl: "https://x.com/coldowner2/status/8299" };
+    await drive(master("520199"), "xmlhttprequest", 92, "twColdUnknown", null, null, unknownPage);
+    await new Promise(r => setTimeout(r, 30));
+    const unk = nativeSent.filter(isCapture).map(e => e.msg).filter(m => m.origin === master("520199").split("?")[0]);
+    check("twitter-lookup: a tweet the endpoint does not know keeps the old fallback name",
+        unk.length === 1 && unk[0].name === "coldowner2", JSON.stringify(unk.map(m => [m.name, m.description])));
+
+    // The tab closed, or moved off the tweet, while the lookup ran (the tab is
+    // re-read after an await before emitting): nothing is sent under a dead tab or filed under the next page.
+    SYNDICATION_TWEETS["8202"] = { ...SYNDICATION_TWEETS["8201"], id_str: "8202",
+        mediaDetails: [{ ...SYNDICATION_TWEETS["8201"].mediaDetails[0], video_info: { duration_millis: 1000,
+            variants: [{ content_type: "application/x-mpegURL", url: master("520102") }] } }] };
+    SYNDICATION_TWEETS["8203"] = { ...SYNDICATION_TWEETS["8202"], id_str: "8203",
+        mediaDetails: [{ ...SYNDICATION_TWEETS["8201"].mediaDetails[0], video_info: { duration_millis: 1000,
+            variants: [{ content_type: "application/x-mpegURL", url: master("520103") }] } }] };
+    TAB_STATE[93] = { closed: true };
+    TAB_STATE[94] = { url: "https://x.com/someoneelse/status/9999" };
+    await drive(master("520102"), "xmlhttprequest", 93, "twClosedTab", null, null, { documentUrl: "https://x.com/coldowner/status/8202" });
+    await drive(master("520103"), "xmlhttprequest", 94, "twMovedTab", null, null, { documentUrl: "https://x.com/coldowner/status/8203" });
+    await new Promise(r => setTimeout(r, 30));
+    const late = nativeSent.filter(isCapture).map(e => e.msg)
+        .filter(m => m.origin === master("520102").split("?")[0] || m.origin === master("520103").split("?")[0]);
+    check("twitter-lookup: a tab closed or moved off the tweet during the lookup gets no capture",
+        late.length === 0, JSON.stringify(late.map(m => [m.origin, m.name])));
+
+    // Two videos of one tweet whose masters arrive together: one lookup.
+    SYNDICATION_TWEETS["8204"] = { id_str: "8204", text: "Two clips", user: { screen_name: "coldowner" },
+        mediaDetails: ["520104", "520105"].map(id => ({ type: "video", media_url_https: `https://pbs.twimg.com/amplify_video_thumb/${id}/img/c.jpg`,
+            video_info: { duration_millis: 1000, variants: [{ content_type: "application/x-mpegURL", url: master(id) }] } })) };
+    TAB_STATE[96] = { url: "https://x.com/coldowner/status/8204" };
+    const before2 = syndicationFetches.length;
+    const twoPage = { documentUrl: "https://x.com/coldowner/status/8204" };
+    await Promise.all([drive(master("520104"), "xmlhttprequest", 96, "twTwoA", null, null, twoPage),
+        drive(master("520105"), "xmlhttprequest", 96, "twTwoB", null, null, twoPage)]);
+    await new Promise(r => setTimeout(r, 30));
+    const two = nativeSent.filter(isCapture).map(e => e.msg)
+        .filter(m => m.origin === master("520104").split("?")[0] || m.origin === master("520105").split("?")[0]);
+    check("twitter-lookup: two videos of one tweet arriving together share one lookup, both titled",
+        syndicationFetches.length === before2 + 1 && two.length === 2 && two.every(m => m.name === "Two clips"),
+        JSON.stringify({ fetches: syndicationFetches.length - before2, two: two.map(m => m.name) }));
 }
 
 // The wire fallback's poster comes from the page's own poster fetch, kept

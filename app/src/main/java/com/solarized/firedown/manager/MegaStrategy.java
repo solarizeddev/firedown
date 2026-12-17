@@ -139,7 +139,7 @@ public class MegaStrategy implements DownloadStrategy {
             String ext = FileUriHelper.getFileExtensionFromMimeType(mimeType);
             if (TextUtils.isEmpty(ext)) ext = "mp4";
             file = new File(file.getParent(),
-                    FilenameUtils.getBaseName(file.getName()) + "." + ext);
+                    FileUriHelper.baseNameOf(file.getName()) + "." + ext);
         }
         String resolvedPath = callback.onFilePathResolved(file.getAbsolutePath());
         file = new File(resolvedPath);

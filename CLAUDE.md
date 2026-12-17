@@ -946,7 +946,28 @@ not captured before they play so they don't bury the tweet the user
 opened). Layer 3 used to know only the page URL's handle, which names the
 account the PAGE is about: a reply played on someone's status page was
 credited to the page owner, and off x.com every miss read "X video". A clip
-no response described keeps the old title. **And a tweet shown INSIDE
+no response described is first LOOKED UP (`lookupTweetMeta`): when the
+page is a status page (`/status/<id>` in the request's document URL), the
+page's tweet is asked once from the embed endpoint
+(`cdn.syndication.twimg.com/tweet-result?id=…&token=…`, anonymous, the
+widget's own token — the endpoint answers `{}` without one; any non-empty
+token works today; one lookup per tweet in flight, 3 s timeout, no cookies
+and `cache: "no-store"` (the background page is the REGULAR context, also
+for a private tab's tweet), marked as our own request so
+`listenerTwitterSyndication` skips it) and its videos — and the tweets it
+quotes or answers — go into `twitterMetaCache` like any response's. Why: a
+status page that loaded BEFORE the extension listened (the app opened
+straight onto an x.com link; logged out, the document is the only place the
+tweet is, and no GraphQL call follows) reached the sheet as
+"DocumentingBTC - x.com" with no length (2026-12, on a device); with the
+lookup it is titled by the tweet with its duration. The emit waits for the
+lookup, so after it the tab is re-read before emitting: closed, or no longer on
+that tweet → nothing is sent (a closed private tab's capture otherwise went
+out as non-private under a dead tab id). A clip the lookup does not
+describe keeps the old title. Pinned by `parsers-replay.mjs`
+(`twitter-lookup:`; mutants — no lookup, no own-request guard, no
+`markOwnRequest`, no tab re-check, no in-flight dedup — each fail it).
+**And a tweet shown INSIDE
 another is captured as its own tweet** (`shownTweets`): a quote shows the
 quoted tweet, a repost shows its original (own author, text and id, not
 the reposter's "RT @…" wrapper, which is only the fallback when the
@@ -11191,7 +11212,44 @@ where a request must claim a DIFFERENT client.
 `FileUriHelper.checkFileExtension` only treats the tail after the last dot as an
 extension when it actually looks like one (`isPlausibleExtension`: 1–4 chars,
 alphanumeric, no whitespace) — don't revert to a naive `FilenameUtils` split or
-such titles get truncated to their first segment (`156.mp3`).
+such titles get truncated to their first segment (`156.mp3`). **`sanitizeFileName`
+uses the same rule, and its 255-byte cap leaves room for what comes after it**:
+only a real extension (`isFileExtension`: 1–10 letters/digits, wider than
+`isPlausibleExtension` so `.torrent`/`.xhtml` survive a long name's cut) is
+split off, anything else is part of the name, and the budget always keeps
+`NAME_COUNTER_RESERVE_BYTES` (7, a `(n)` collision counter) plus
+`NAME_EXTENSION_RESERVE_BYTES` (10, the extension `checkFileExtension`
+appends or swaps in). **The strategies take a name's base with
+`FileUriHelper.baseNameOf`, never `FilenameUtils.getBaseName`**: they rebuild
+the engine's file as base + the mime's extension, and a plain `getBaseName`
+cuts "…interview. Andrew is…" at the full stop whenever the name has no
+extension yet (the mime was unknown when the engine named it). The HTTP
+strategy goes through `FileUriHelper.nameForMime`: for a contentless mime
+(octet-stream, force-download) a name with any dot stays as it is — taking
+`baseNameOf`'s base plus the raw tail doubled a non-extension tail ("Title.
+More words. More words"), caught in review before it shipped. Before, a long X post with a full stop in it
+("…new interview. Andrew is a developer…") was split there: the second
+sentence became a 150-byte "extension", the title was cut around it to 255
+bytes, `checkFileExtension` appended `.mp4` (259 bytes, which no Android
+filesystem takes), the path resolver ran out of retries and the download was
+named `download_<time>` (2026-12, on a device). Pinned by
+`FileUriHelperNameTest` (the real title, a period title, real extensions, a
+4-byte-character title; two of them fail on the old split).
+
+**A server never names a download the capture named.** What actually names
+the FILE is the engine's up-front path (`getFilePathForUrl`, from the
+capture's name): a strategy's `onNameResolved` (a `Content-Disposition` or a
+redirect `Location` name) only sets the row's name, and on a fresh download
+`onFilePathResolved` overwrites it with the file's name right after. So keep
+the X post's title by keeping `sanitizeFileName` from breaking it (above),
+not by guarding headers. The guards still matter in two places: an HTTP
+RESUME skips the path step, so a server name would rename the row away from
+its file — the resumed request is always `fileNameForced`
+(`DownloadTask`); and `DownloadRequest.keepsCapturedName` (a user-set name,
+or `namedByPage && !pageTitled`; `keepPageName` carries `pageTitled` along)
+makes a parser-named capture `fileNameForced`, which both strategies honour
+for `Content-Disposition` AND `Location`. Pinned by `CapturedNameTest` (the
+predicate only).
 
 **Filename cleaning is ONE definition, in `FileUriHelper` — and it never strips
 supplementary-plane characters.** Every path that names a file resolves here:

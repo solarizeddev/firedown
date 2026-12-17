@@ -64,7 +64,7 @@ public class FFmpegMergeStrategy implements DownloadStrategy, FFmpegListener {
         File file = context.getOutputFile();
         String ext = FileUriHelper.getFileExtensionFromMimeType(ffmpegMime);
         if (TextUtils.isEmpty(ext)) ext = "mp4";
-        file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + "." + ext);
+        file = new File(file.getParent(), FileUriHelper.baseNameOf(file.getName()) + "." + ext);
         String resolvedPath = callback.onFilePathResolved(file.getAbsolutePath());
         file = new File(resolvedPath);
 

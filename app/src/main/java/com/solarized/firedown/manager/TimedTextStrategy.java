@@ -97,7 +97,7 @@ public class TimedTextStrategy implements DownloadStrategy {
             // Resolve file extension
             String ext = FileUriHelper.getFileExtensionFromMimeType(mimeType);
             if (TextUtils.isEmpty(ext)) ext = "srt";
-            file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + "." + ext);
+            file = new File(file.getParent(), FileUriHelper.baseNameOf(file.getName()) + "." + ext);
             String resolvedPath = callback.onFilePathResolved(file.getAbsolutePath());
             file = new File(resolvedPath);
 

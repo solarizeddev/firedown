@@ -199,6 +199,10 @@ public class DownloadTask implements DownloadCallback {
                 .cookieHeader(cookieFrom(existing.getFileHeaders()))
                 .fileType(existing.getFileType())
                 .fileLength(existing.getFileSize())
+                // A resumed row already has its name and its file: a server's
+                // Content-Disposition or a redirect must not rename the row
+                // (the resume path keeps the file where it is).
+                .fileNameForced(true)
                 .build();
 
         context = buildContext(existing.getFilePath(), existing.getFileHeaders(), null);

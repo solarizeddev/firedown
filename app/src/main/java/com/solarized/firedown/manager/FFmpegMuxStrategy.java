@@ -116,8 +116,10 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
             }
 
             // Content-Disposition
+            // A redirect's URL names only a download with no better name: it
+            // used to rename every one, a parser's title included.
             String location = httpResponse.header(BrowserHeaders.LOCATION);
-            if (!TextUtils.isEmpty(location)) {
+            if (!TextUtils.isEmpty(location) && !request.isFileNameForced()) {
                 callback.onNameResolved(WebUtils.getFileNameFromURL(location));
             }
 
@@ -147,7 +149,7 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
             File file = context.getOutputFile();
             String ext = FileUriHelper.getFileExtensionFromMimeType(ffmpegMime);
             if (TextUtils.isEmpty(ext)) ext = "mp4";
-            file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + "." + ext);
+            file = new File(file.getParent(), FileUriHelper.baseNameOf(file.getName()) + "." + ext);
             String resolvedPath = callback.onFilePathResolved(file.getAbsolutePath());
             file = new File(resolvedPath);
 

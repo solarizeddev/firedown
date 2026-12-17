@@ -102,6 +102,17 @@ public class DownloadRequest implements Parcelable {
     // ========================================================================
 
     /**
+     * Whether the download keeps the name the capture brought: a name the user
+     * set (Save dialog, Mega's decrypted name), or one a parser or the page
+     * gave THIS clip (an X post's text, a video's own title) — not a generic
+     * page title. A server's Content-Disposition or a redirect's URL then never
+     * replaces it; they only name a download that has no better name.
+     */
+    static boolean keepsCapturedName(BrowserDownloadEntity entity) {
+        return entity.isFileNameForced() || (entity.isNamedByPage() && !entity.isPageTitled());
+    }
+
+    /**
      * Creates a DownloadRequest from a BrowserDownloadEntity.
      * Applies the selected stream variant (or first variant if none selected).
      */
@@ -119,7 +130,7 @@ public class DownloadRequest implements Parcelable {
                 .fileLength(entity.getFileLength())
                 .durationTime(entity.getDurationTime())
                 .durationFormatted(entity.getFileDuration())
-                .fileNameForced(entity.isFileNameForced())
+                .fileNameForced(keepsCapturedName(entity))
                 .sessionId(entity.getSessionId())
                 .saveToVault(entity.isIncognito())
                 .sabrUrl(entity.getSabrUrl())
@@ -173,7 +184,7 @@ public class DownloadRequest implements Parcelable {
                 .fileLength(entity.getFileLength())
                 .durationTime(entity.getDurationTime())
                 .durationFormatted(entity.getFileDuration())
-                .fileNameForced(entity.isFileNameForced())
+                .fileNameForced(keepsCapturedName(entity))
                 .saveToVault(entity.isIncognito())
                 .sessionId(entity.getSessionId())
                 .sabrUrl(entity.getSabrUrl())
