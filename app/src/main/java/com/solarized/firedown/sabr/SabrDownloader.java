@@ -249,6 +249,22 @@ public class SabrDownloader {
     public void setPoTokenRefresher(PoTokenRefresher r) { this.poTokenRefresher = r; }
 
     /**
+     * A new player session for the same video (an attestation demand mid-
+     * download): its stream URL, config and token replace the old ones, and
+     * everything the old session's server handed out (SABR contexts, the
+     * next-request policy with its playback cookie) is dropped. Called on the
+     * download thread, from the refresher.
+     */
+    public void renewSession(String url, String ustreamerConfigBase64, String poTokenBase64) {
+        setStreamingUrl(url);
+        setUstreamerConfig(ustreamerConfigBase64);
+        if (poTokenBase64 != null && !poTokenBase64.isEmpty()) setPoToken(poTokenBase64);
+        sabrContexts.clear();
+        activeSabrContextTypes.clear();
+        nextRequestPolicy = null;
+    }
+
+    /**
      * True when the download ended AT THE ATTESTATION WALL — the server was
      * demanding attestation when it died. That covers TWO terminal paths,
      * and the flag is deliberately true on both: the budget-exhausted path

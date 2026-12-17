@@ -234,6 +234,19 @@ public class IncognitoStateRepository {
         return -1;
     }
 
+    /**
+     * Runs when the last private tab is gone: the hidden player pages of
+     * private downloads close with it (HiddenPlayerPool.closePrivate), so no
+     * private browsing data outlives the private tabs. Set by the browser
+     * runtime; null in tests.
+     */
+    public static volatile Runnable sOnAllPrivateClosed;
+
+    private static void allPrivateClosed() {
+        Runnable r = sOnAllPrivateClosed;
+        if (r != null) r.run();
+    }
+
     public void closeGeckoState(GeckoState geckoState) {
         mGeckoMediaController.onTabClosed(geckoState.getEntityId());
         // Dismiss any prompt dialog still open for this tab (mirrors
@@ -246,6 +259,9 @@ public class IncognitoStateRepository {
 
             mGeckoStates.remove(geckoState);
 
+            if (mGeckoStates.isEmpty()) {
+                allPrivateClosed();
+            }
             if (!mGeckoStates.isEmpty()) {
                 // The current tab, whether or not it is active: focusing the
                 // address bar deactivates it, and a page that closes itself
@@ -315,6 +331,7 @@ public class IncognitoStateRepository {
 
         mGeckoStatesLiveData.postValue(Collections.emptyList());
         mCountLiveData.postValue(0);
+        allPrivateClosed();
     }
 
     /**

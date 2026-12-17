@@ -18,5 +18,12 @@
             android:name="com.solarized.firedown.updatetest.UpdateTestReceiver"
             android:exported="true"
             android:permission="android.permission.DUMP" />
+        <!-- The hidden-player leak check (HiddenPlayerSessions): `am broadcast -n
+             com.solarized.firedown/.leakcheck.HiddenPlayersLeakCheck` logs the pages
+             open and the pool's counts. Shell (DUMP) senders only. -->
+        <receiver
+            android:name="com.solarized.firedown.leakcheck.HiddenPlayersLeakCheck"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
     </application>
 </manifest>

@@ -659,6 +659,29 @@ public class GeckoRuntimeHelper {
                         jsonObject.optString("token", ""));
                 return null;
             }
+            // The hidden watch pages of the player pool (HiddenPlayerSessions).
+            if ("youtube".equals(nativeApp)) {
+                String kind = jsonObject.optString("kind", "");
+                HiddenPlayerSessions players = mPoTokenGenerator.players();
+                switch (kind) {
+                    case "pool-hello":
+                        // Answered for a pool page only: the page knows it is one.
+                        String hello = players.onHello(sender.session);
+                        return GeckoResult.fromValue(hello);
+                    case "hidden-tab":
+                        players.onHiddenTab(jsonObject.optString("leaseId", ""), jsonObject.optInt("tabId", -1));
+                        return null;
+                    case "player-session":
+                        players.onPlayerSession(jsonObject);
+                        return null;
+                    case "player-session-failed":
+                        players.onPlayerSessionFailed(jsonObject.optString("leaseId", ""),
+                                jsonObject.optString("reason", "no session"));
+                        return null;
+                    default:
+                        break;
+                }
+            }
             if ("youtube".equals(nativeApp)
                     && "player-n".equals(jsonObject.optString("kind", null))) {
                 com.solarized.firedown.sabr.PagePlayerN.remember(
@@ -929,6 +952,12 @@ public class GeckoRuntimeHelper {
 
             // 1. Parse the JSON to our Entity
             GeckoInspectEntity entity = JsonHelper.parse(json);
+
+            // A hidden page of the player pool is not the user's: nothing it
+            // shows reaches the Captured list.
+            if (entity != null && mPoTokenGenerator.players().isHiddenTab(entity.getTabId())) {
+                return;
+            }
 
             if (entity != null) {
                 String url = entity.getUrl();

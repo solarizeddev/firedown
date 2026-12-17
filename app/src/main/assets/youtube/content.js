@@ -391,6 +391,61 @@ if (location.pathname === '/robots.txt' && location.hash === '#fd-native') {
     }
 }
 
+// HIDDEN PLAYER PAGES (the download pool, HiddenPlayerSessions in Java). A
+// YouTube download takes its stream session from a hidden watch page's own
+// player. The page asks Java whether it is one (Java knows the session the
+// message comes from, which survives a redirect), and if so stays silent:
+// every media element is muted, including those the player makes later
+// (capture-phase media events reach the document before the element).
+let fdHidden = null;   // { leaseId, videoId } in a pool page
+if (window.self === window.top && location.pathname !== '/robots.txt') {
+    const silence = (e) => {
+        const el = e && e.target;
+        try {
+            if (el && typeof el.muted === 'boolean') { el.muted = true; el.volume = 0; }
+        } catch (err) {}
+    };
+    // YouTube saves the volume/mute state for the site; the muting here must
+    // not reach the user's own tabs, so the saved value is put back.
+    const VOLUME_KEYS = ['yt-player-volume'];
+    let savedVolume = null;
+    const keepVolume = () => {
+        if (!savedVolume) return;
+        try {
+            const ls = window.wrappedJSObject.localStorage;
+            for (const k of VOLUME_KEYS) {
+                if (savedVolume[k] === null) ls.removeItem(k); else ls.setItem(k, savedVolume[k]);
+            }
+        } catch (e) {}
+    };
+    const silencePage = () => {
+        if (!savedVolume) {
+            try {
+                const ls = window.wrappedJSObject.localStorage;
+                savedVolume = {};
+                for (const k of VOLUME_KEYS) savedVolume[k] = ls.getItem(k);
+            } catch (e) {}
+        }
+        for (const t of ['play', 'playing', 'volumechange', 'loadstart', 'canplay']) {
+            document.addEventListener(t, silence, true);
+        }
+        document.addEventListener('volumechange', () => { setTimeout(keepVolume, 0); setTimeout(keepVolume, 500); }, true);
+        try { for (const el of document.querySelectorAll('video, audio')) silence({ target: el }); } catch (e) {}
+    };
+    // The first load carries the mark: silence at once, before the answer.
+    if (/[?&]fdh=L\d+/.test(location.search)) silencePage();
+    let hello = null;
+    try { hello = browser.runtime.sendNativeMessage('youtube', { kind: 'pool-hello' }); } catch (e) {}
+    if (hello) hello.then((answer) => {
+        if (typeof answer !== 'string' || answer.indexOf('|') < 1) return;
+        const sep = answer.indexOf('|');
+        fdHidden = { leaseId: answer.slice(0, sep), videoId: answer.slice(sep + 1) };
+        silencePage();
+        browser.runtime.sendMessage({ type: 'fdPoolHello', leaseId: fdHidden.leaseId, videoId: fdHidden.videoId })
+            .catch(() => {});
+    }, () => {});
+}
+
 // PLAYER PRIMING (top frame of a YouTube page). A download must not need a
 // press of play: the page player's own PO token is the one the server
 // accepts, and the player sends it only once it streams. On fdPrimePlayer
@@ -474,11 +529,11 @@ if (window.self === window.top && location.pathname !== '/robots.txt') {
 
     // A capture can land before the page has built its player (a fresh
     // page load): wait for it to hold the video, up to PRIME_WAIT_MS.
-    const awaitPlayer = (videoId) => new Promise((resolve) => {
+    const awaitPlayer = (videoId, waitMs = PRIME_WAIT_MS) => new Promise((resolve) => {
         const t0 = Date.now();
         const tick = () => {
             const r = readPlayer(videoId);
-            if (typeof r === 'object' || r === 'no stream' || Date.now() - t0 > PRIME_WAIT_MS) { resolve(r); return; }
+            if (typeof r === 'object' || r === 'no stream' || Date.now() - t0 > waitMs) { resolve(r); return; }
             setTimeout(tick, 250);
         };
         tick();
@@ -542,12 +597,27 @@ if (window.self === window.top && location.pathname !== '/robots.txt') {
     window.addEventListener('pagehide', () => { if (primed) unprime(primed.videoId); }, true);
 
     browser.runtime.onMessage.addListener((msg) => {
+        // A pool page's player is started for its stream request; it is
+        // silent and closed by Java once the session is handed over.
+        if (msg?.type === 'fdPlayHidden' && fdHidden && msg.videoId === fdHidden.videoId) {
+            return awaitPlayer(msg.videoId, 45000).then((r) => {
+                if (typeof r !== 'object') return r;
+                // Not the player's mute(): YouTube saves that for the site, and
+                // the user's own tabs would start muted. The media elements are
+                // muted here instead (silencePage).
+                try { r.mp.playVideo(); return 'playing'; } catch (e) { return 'play failed'; }
+            });
+        }
         if (msg?.type === 'fdPlayerTokenSeen') { unprime(msg.videoId); return; }
         // The page player's own answer for the video, as text: a capture
         // built from it is the page's own stream session, so the n the
         // player itself sends for that stream applies to the download.
         if (msg?.type === 'fdGetPlayerResponse' && msg.videoId) {
-            return awaitPlayer(msg.videoId).then((r) => {
+            // A pool page (its hello answered, or the mark still in its URL
+            // while a redirected document waits for that answer).
+            const hidden = fdHidden || /[?&]fdh=L\d+/.test(location.search);
+            const wait = hidden && typeof msg.waitMs === 'number' ? Math.min(msg.waitMs, 60000) : PRIME_WAIT_MS;
+            return awaitPlayer(msg.videoId, wait).then((r) => {
                 if (typeof r !== 'object') return null;
                 try {
                     const pr = r.mp.getPlayerResponse();

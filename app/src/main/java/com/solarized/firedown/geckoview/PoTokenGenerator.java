@@ -102,6 +102,7 @@ public class PoTokenGenerator {
      *  too, churning our port whenever that tab loads or dies). */
     private static final String ROBOTS_URL = "https://www.youtube.com/robots.txt#fd-native";
 
+
     /** Matches the {@code cm}-cache TTL inside {@code content.js}; after this we recycle the session. */
     private static final long SESSION_TTL_MS = 5L * 60 * 60 * 1000;
 
@@ -184,6 +185,13 @@ public class PoTokenGenerator {
      *  {@code GeckoRuntimeHelper} (which owns the loaded extensions map) to
      *  avoid a circular dependency. */
     private final Consumer<GeckoSession> sessionRegistrar;
+    /** Hidden watch pages whose players hand downloads their stream sessions. */
+    private final HiddenPlayerSessions players;
+
+    @NonNull
+    public HiddenPlayerSessions players() {
+        return players;
+    }
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     /**
@@ -327,6 +335,7 @@ public class PoTokenGenerator {
                             @NonNull Consumer<GeckoSession> sessionRegistrar) {
         this.runtime = runtime;
         this.sessionRegistrar = sessionRegistrar;
+        this.players = new HiddenPlayerSessions(runtime, sessionRegistrar);
     }
 
     // ────────────────────────────────────────────────────────────────────────

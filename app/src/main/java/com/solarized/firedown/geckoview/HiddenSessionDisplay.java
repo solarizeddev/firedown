@@ -45,11 +45,11 @@ final class HiddenSessionDisplay {
         this.surface = surface;
     }
 
-    /** Never throws: a session left without a display works as before. */
+    /** Never throws; true when the session has a display (now or already). */
     @UiThread
-    static void attach(@NonNull GeckoSession session) {
+    static boolean attach(@NonNull GeckoSession session) {
         if (sAttached.containsKey(session)) {
-            return;
+            return true;
         }
         SurfaceTexture texture = null;
         Surface surface = null;
@@ -69,6 +69,7 @@ final class HiddenSessionDisplay {
             if (BuildConfig.DEBUG) {
                 Log.d(TAG, "attached " + width + "x" + height);
             }
+            return true;
         } catch (RuntimeException e) {
             if (BuildConfig.DEBUG) {
                 Log.w(TAG, "attach failed", e);
@@ -86,6 +87,7 @@ final class HiddenSessionDisplay {
             if (texture != null) {
                 texture.release();
             }
+            return false;
         }
     }
 

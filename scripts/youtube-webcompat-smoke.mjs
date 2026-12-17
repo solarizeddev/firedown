@@ -43,7 +43,7 @@ function makePage({ host = 'm.youtube.com', pathname = '/watch', top = true, now
     win.self = win;
     win.top = top ? win : {};
     win.location = { hostname: host, pathname, hash: '', href: `https://${host}${pathname}` };
-    win.browser = { runtime: { sendMessage() { return Promise.resolve(); },
+    win.browser = { runtime: { sendMessage() { return Promise.resolve(); }, sendNativeMessage() { return Promise.resolve(null); },
         onMessage: { addListener() {}, removeListener() {} } } };
     win.setInterval = (fn, ms) => { state.intervals.push({ fn, ms }); return state.intervals.length; };
     class KeyboardEvent { constructor(type, init) { this.type = type; Object.assign(this, init); } }

@@ -382,7 +382,30 @@ const failedSolveAt = new Map();   // build -> when its solve found no n (bounde
 const FAILED_SOLVE_MAX = 16;
 const FAILED_SOLVE_RETRY_MS = 10 * 60 * 1000;
 
+// Solved players by build, the last few (a page's videos can be served
+// different builds), and one solve in flight per build.
+const SOLVERS_BY_BUILD_MAX = 3;
+const solversByBuild = new Map();
+const solverRuns = new Map();
 async function getOrCreateSolvers(playerSource, playerVersion) {
+    const have = solversByBuild.get(playerVersion);
+    if (have && have.n) return have;
+    const running = solverRuns.get(playerVersion);
+    if (running) return running;
+    const p = solveBuild(playerSource, playerVersion).then((solvers) => {
+        if (solvers && solvers.n) {
+            solversByBuild.delete(playerVersion);
+            solversByBuild.set(playerVersion, solvers);
+            while (solversByBuild.size > SOLVERS_BY_BUILD_MAX) solversByBuild.delete(solversByBuild.keys().next().value);
+        }
+        return solvers;
+    });
+    solverRuns.set(playerVersion, p);
+    p.finally(() => solverRuns.delete(playerVersion));
+    return p;
+}
+
+async function solveBuild(playerSource, playerVersion) {
     const failedAt = failedSolveAt.get(playerVersion) || 0;
     if (Date.now() - failedAt < FAILED_SOLVE_RETRY_MS) {
         warn(`[Solver] ${playerVersion} found no n ${Math.round((Date.now() - failedAt) / 1000)}s ago, not retried yet`);
@@ -848,6 +871,45 @@ function playerBaseVersion(key) {
     return key.split("/")[0].replace(/-(?:tv|tv_es6|main)$/, "");
 }
 
+// A page's player script, fetched once per build: the captures of a page
+// with many videos all name the same script and arrive together, and
+// parallel downloads of a ~2 MB file got aborted. One fetch in flight per
+// build, a few attempts, the last few builds kept.
+const PLAYER_SOURCE_MAX = 3;
+const playerSources = new Map();     // key -> source
+const playerSourceFetches = new Map(); // key -> Promise<source|null>
+function fetchPlayerSource(key, url) {
+    const have = playerSources.get(key);
+    if (have) return Promise.resolve(have);
+    const pending = playerSourceFetches.get(key);
+    if (pending) return pending;
+    const p = (async () => {
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+                const resp = await fetch(url);
+                if (resp.ok) {
+                    const source = await resp.text();
+                    if (source.length > 10000) {
+                        log(`[Player] Fetched ${key} - ${Math.round(source.length / 1024)}KB`);
+                        playerSources.delete(key);
+                        playerSources.set(key, source);
+                        while (playerSources.size > PLAYER_SOURCE_MAX) playerSources.delete(playerSources.keys().next().value);
+                        return source;
+                    }
+                }
+                warn(`[Player] Page player ${key} answered ${resp.status} (attempt ${attempt})`);
+            } catch (e) {
+                warn(`[Player] Page player ${key} failed (attempt ${attempt}): ${e.message}`);
+            }
+            await new Promise((r) => setTimeout(r, 400 * attempt));
+        }
+        return null;
+    })();
+    playerSourceFetches.set(key, p);
+    p.finally(() => playerSourceFetches.delete(key));
+    return p;
+}
+
 async function fetchAndCachePlayer(html) {
     // The key carries the BUILD, not only the version: the solver's memory and
     // storage caches compare it whole, so two builds of one version never
@@ -856,18 +918,13 @@ async function fetchAndCachePlayer(html) {
     if (page) {
         const key = `${page.version}/${page.build}`;
         log(`[Player] Page player ${key}: ${page.url}`);
-        try {
-            const resp = await fetch(page.url);
-            if (resp.ok) {
-                const source = await resp.text();
-                if (source.length > 10000) {
-                    log(`[Player] Fetched ${key} - ${Math.round(source.length / 1024)}KB`);
-                    return { source, version: key };
-                }
-            }
-            warn(`[Player] Page player ${key} answered ${resp.status}`);
-        } catch (e) { warn(`[Player] Page player ${key} failed:`, e.message); }
-        warn(`[Player] Solving n with another build of ${page.version}: the n may be wrong (expect 403)`);
+        const source = await fetchPlayerSource(key, page.url);
+        if (source) return { source, version: key };
+        // Never another build in its place: its n transform differs, so the
+        // URL would be refused anyway (the page player's own n, or a later
+        // capture, can still deliver one).
+        warn(`[Player] Page player ${key} could not be fetched: n left unsolved`);
+        return null;
     }
 
     const playerUrlMatch = html.match(YT_PLAYER_URL_REGEX);
@@ -2076,6 +2133,9 @@ async function emitYouTubeCaptions(details, playerResponse, videoTitle, videoUrl
 }
 
 async function processVideo(details, videoId) {
+    // A pool page is not the user's: it hands a download its session
+    // (runHiddenSession) and is never captured.
+    if (hiddenTabs.has(details._resolvedTabId ?? details.tabId)) return "hidden-page";
     // Universal canary gate. Multiple paths trigger processVideo
     // (tabs.onUpdated, webRequest.onHeadersReceived, intercept, embed,
     // content-script messages). Only the tabs.onUpdated path was checking
@@ -2150,6 +2210,7 @@ async function processVideo(details, videoId) {
         // a second session from a fetch of our own.
         const pageTabId = details._resolvedTabId ?? details.tabId;
         let pageSession = null;
+        let captureVisitor = null;   // this capture's session's visitor (see sabrData)
         if (!playerResponse && pageTabId >= 0 && await tabShowsVideo(pageTabId, videoId, details)) {
             _stage = 'page-player';
             const fromPage = await readTabPlayerResponse(pageTabId, videoId);
@@ -2305,16 +2366,18 @@ async function processVideo(details, videoId) {
         // Extract visitor data from HTML (always useful for fallback auth)
         if (html) {
             const vdMatch = html.match(/["']VISITOR_DATA["']\s*:\s*["']([^"']+)["']/) || html.match(/"visitorData"\s*:\s*"([^"]+)"/);
-            if (vdMatch) { cachedVisitorData = vdMatch[1]; }
+            if (vdMatch) { cachedVisitorData = vdMatch[1]; captureVisitor = vdMatch[1]; }
         }
         // Also from playerResponse
         if (playerResponse?.responseContext?.visitorData) {
             cachedVisitorData = playerResponse.responseContext.visitorData;
+            captureVisitor = playerResponse.responseContext.visitorData;
         }
         // The page's own session names its visitor: it wins over the HTML
         // fetched for the solver, which is a session of our own.
         if (pageSession?.visitorData) {
             cachedVisitorData = pageSession.visitorData;
+            captureVisitor = pageSession.visitorData;
         }
 
         // What kind of session produced this streaming URL: the facts a
@@ -2478,7 +2541,11 @@ async function processVideo(details, videoId) {
                     videoPlaybackUstreamerConfig: sabrConfig,
                     formats: sabrFormats,
                     videoId: videoId,
-                    visitorData: cachedVisitorData || null,
+                    // This capture's own visitor: the shared cachedVisitorData is
+                    // rewritten by every capture running alongside (a page with
+                    // many embeds), and a token minted for another session's
+                    // visitor is never accepted for this stream.
+                    visitorData: captureVisitor || null,
                     clientVersion: null
                 };
                 // Extract client version for CDN cver= matching
@@ -2978,6 +3045,7 @@ function reportPagePlayerN(url) {
         // A wrong solve must not be reused: the next capture solves afresh.
         cachedSolvers = null;
         cachedPlayerVersion = null;
+        solversByBuild.clear();
         nParamCache.clear();
         browser.storage.local.remove(PLAYER_CACHE_KEY).catch(() => {});
     }
@@ -2988,14 +3056,122 @@ function reportPagePlayerN(url) {
 // A capture of a fresh page load starts on the page's first request, before
 // its content script exists: ask again until it answers (it then waits for
 // the player itself), within the same budget the player wait has.
+// =============================================================================
+// HIDDEN PLAYER PAGES — the download pool (HiddenPlayerSessions in Java)
+// =============================================================================
+// Every YouTube download takes its stream session from a hidden watch page's
+// own player: the page player's response (stream URL, ustreamer config,
+// formats), its own n for that stream, its own PO token, the page's client
+// version and visitor. Java opens the page with &fdh=<lease> and closes
+// it when the session arrives (or on failure, a deadline, a stop).
+const HIDDEN_TABS_MAX = 16;
+const HIDDEN_PLAY_WAIT_MS = 40000;
+const HIDDEN_PLAYER_WAIT_MS = 45000;
+const hiddenTabs = new Map();          // tabId -> { leaseId, videoId, started }
+const hiddenStreamWaiters = new Map(); // "<tabId>:<stream id>" -> { tabId, ei, resolve }
+const HIDDEN_MARK_RE = /[?&]fdh=(L\d+)(?:[&#]|$)/;
+
+function markHiddenTab(tabId, leaseId, videoId) {
+    if (!(tabId >= 0) || !leaseId || !videoId) return null;
+    let entry = hiddenTabs.get(tabId);
+    if (!entry || entry.leaseId !== leaseId) {
+        entry = { leaseId, videoId, started: false };
+        hiddenTabs.delete(tabId);
+        hiddenTabs.set(tabId, entry);
+        while (hiddenTabs.size > HIDDEN_TABS_MAX) hiddenTabs.delete(hiddenTabs.keys().next().value);
+        browser.runtime.sendNativeMessage("youtube", { kind: "hidden-tab", leaseId, tabId }).catch(() => {});
+    }
+    return entry;
+}
+
+// The first navigation carries the mark (fdh=): the tab is known before its
+// first request (a redirect may drop it; the content script's hello covers that).
+browser.webNavigation.onBeforeNavigate.addListener((d) => {
+    if (d.frameId !== 0) return;
+    const m = HIDDEN_MARK_RE.exec(d.url || "");
+    if (!m) return;
+    const videoId = extractVideoId(d.url);
+    if (videoId) markHiddenTab(d.tabId, m[1], videoId);
+});
+
+browser.tabs.onRemoved.addListener((tabId) => { hiddenTabs.delete(tabId); });
+
+function hiddenSessionFailed(leaseId, reason) {
+    log(`[Pool] ${leaseId}: no session (${reason})`);
+    browser.runtime.sendNativeMessage("youtube", { kind: "player-session-failed", leaseId, reason }).catch(() => {});
+}
+
+function withN(url, n) {
+    return url.replace(/([?&]n=)[^&]*/, `$1${encodeURIComponent(n)}`);
+}
+
+async function runHiddenSession(tabId, entry) {
+    if (entry.started) return;
+    entry.started = true;
+    const { leaseId, videoId } = entry;
+    // A pool page may take as long as its lease allows to hold the video (a
+    // slow connection): only a player holding it with no stream ends early.
+    const page = await readTabPlayerResponse(tabId, videoId, HIDDEN_PLAYER_WAIT_MS);
+    if (!page) {
+        hiddenSessionFailed(leaseId, "the page has no stream (sign-in, age or region restriction, or unavailable)");
+        return;
+    }
+    const pr = page.pr;
+    const status = pr.playabilityStatus?.status;
+    if (status && status !== "OK") {
+        hiddenSessionFailed(leaseId, `${status}${pr.playabilityStatus?.reason ? ": " + pr.playabilityStatus.reason : ""}`);
+        return;
+    }
+    const sd = pr.streamingData || {};
+    const url = sd.serverAbrStreamingUrl;
+    const config = sd.videoPlaybackUstreamerConfig
+        || pr.playerConfig?.mediaCommonConfig?.mediaUstreamerRequestConfig?.videoPlaybackUstreamerConfig;
+    if (!url || !config) {
+        hiddenSessionFailed(leaseId, "no SABR stream");
+        return;
+    }
+    const streamId = streamIdOf(url);
+    let ei = "";
+    try { ei = new URL(url).searchParams.get("ei") || ""; } catch (e) {}
+    rememberStreamId(url, videoId);
+    let timer = null;
+    const waitKey = `${tabId}:${streamId}`;
+    const first = new Promise((resolve) => {
+        hiddenStreamWaiters.set(waitKey, { tabId, ei, resolve });
+        timer = setTimeout(() => resolve(null), HIDDEN_PLAY_WAIT_MS);
+    });
+    try {
+        const played = await browser.tabs.sendMessage(tabId, { type: "fdPlayHidden", videoId }, { frameId: 0 })
+            .catch(() => "no content script");
+        log(`[Pool] ${leaseId}: ${videoId} ${played}`);
+        const req = await first;
+        if (!req) {
+            hiddenSessionFailed(leaseId, "the player did not start");
+            return;
+        }
+        const formats = (sd.adaptiveFormats || []).map((f) => ({
+            itag: f.itag, lastModified: f.lastModified || "0", xtags: f.xtags || "" }));
+        log(`[Pool] ${leaseId}: session for ${videoId} (n=${req.n}, ${formats.length} formats)`);
+        browser.runtime.sendNativeMessage("youtube", {
+            kind: "player-session", leaseId, videoId,
+            url: withN(url, req.n), ustreamerConfig: config, formats,
+            clientVersion: page.clientVersion || "", visitorData: page.visitorData || "",
+            token: req.token,
+        }).catch(() => {});
+    } finally {
+        clearTimeout(timer);
+        hiddenStreamWaiters.delete(waitKey);
+    }
+}
+
 const PAGE_PLAYER_ASK_MS = 11000;
-async function readTabPlayerResponse(tabId, videoId) {
-    const deadline = Date.now() + PAGE_PLAYER_ASK_MS;
+async function readTabPlayerResponse(tabId, videoId, waitMs = PAGE_PLAYER_ASK_MS) {
+    const deadline = Date.now() + waitMs;
     let text = null, answered = false;
     while (!answered && Date.now() < deadline) {
         try {
             text = await Promise.race([
-                browser.tabs.sendMessage(tabId, { type: "fdGetPlayerResponse", videoId }, { frameId: 0 }),
+                browser.tabs.sendMessage(tabId, { type: "fdGetPlayerResponse", videoId, waitMs }, { frameId: 0 }),
                 new Promise((r) => setTimeout(() => r(undefined), Math.max(0, deadline - Date.now()))),
             ]);
             answered = true;
@@ -3171,8 +3347,27 @@ browser.webRequest.onBeforeRequest.addListener(
         }
         const streamer = protoBytesField(body, 19);
         const token = streamer ? protoBytesField(streamer, 2) : null;
+        if (hiddenTabs.has(details.tabId)) {
+            // The first request carries a placeholder (10 bytes); the player's
+            // real token follows once its attestation is done.
+            log(`[Pool] tab ${details.tabId} stream request, token ${token ? token.length : 0} bytes`);
+        }
         if (!token || token.length < 16 || token.length > 4096) return;
         const encoded = base64Url(token);
+        // A pool page's player: its first request for the stream it was
+        // given hands over that stream's n and the player's own token.
+        // Only that page's own request for that very stream session (its tab,
+        // its ei): a visible tab playing the same video shares the stream id.
+        const waiter = hiddenStreamWaiters.get(`${details.tabId}:${streamIdOf(details.url)}`);
+        if (waiter && waiter.tabId === details.tabId) {
+            let n = "", ei = "";
+            try {
+                const q = new URL(details.url).searchParams;
+                n = q.get("n") || "";
+                ei = q.get("ei") || "";
+            } catch (e) {}
+            if (n && ei === waiter.ei) waiter.resolve({ n, token: encoded });
+        }
         lastPlayerTokenAt.set(videoId, Date.now());
         // The tab hears of every token, a repeat included: a primed player
         // that resends the token it sent before must still be paused again.
@@ -3356,6 +3551,11 @@ browser.webNavigation.onCompleted.addListener(
 // Content-script fallback: if content.js detects it's inside an embed iframe,
 // it can send { type: "embedVideo", url: location.href } to trigger processing.
 browser.runtime.onMessage.addListener((msg, sender) => {
+    if (msg?.type === "fdPoolHello" && sender.tab && sender.frameId === 0) {
+        const entry = markHiddenTab(sender.tab.id, String(msg.leaseId || ""), String(msg.videoId || ""));
+        if (entry) runHiddenSession(sender.tab.id, entry).catch((e) => hiddenSessionFailed(entry.leaseId, e.message));
+        return;
+    }
     if (msg?.type === "fdPageStream" && msg.url && sender.tab) {
         const videoId = extractVideoId(`https://www.youtube.com/watch?v=${msg.videoId}`);
         if (videoId) rememberStreamId(String(msg.url), videoId);

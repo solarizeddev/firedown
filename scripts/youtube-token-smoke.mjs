@@ -32,7 +32,7 @@ const browser = {
     connectNative() { return { onMessage: ev(), onDisconnect: ev(), postMessage() {}, disconnect() {} }; } },
   storage: { local: { get: async () => ({}), set: async () => {}, remove: async () => {} } },
   cookies: { getAll: async () => [] },
-  webNavigation: { onCommitted: ev(), onHistoryStateUpdated: ev(), onCompleted: ev() },
+  webNavigation: { onCommitted: ev(), onHistoryStateUpdated: ev(), onCompleted: ev(), onBeforeNavigate: ev() },
 };
 const ctx = { browser, console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
   fetch: async () => { throw new Error("offline"); },

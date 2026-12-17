@@ -2,6 +2,7 @@ package com.solarized.firedown.manager;
 
 import com.solarized.firedown.utils.BrowserHeaders;
 import android.os.Build;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -20,6 +21,7 @@ import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
 import com.solarized.firedown.ffmpegutils.FFmpegStreamInfo;
 import com.solarized.firedown.sabr.Fmp4Muxer;
 import com.solarized.firedown.sabr.PlayerTokenSource;
+import com.solarized.firedown.sabr.HiddenPlayerPool;
 import com.solarized.firedown.sabr.SabrDownloader;
 import com.solarized.firedown.sabr.SabrMessages;
 import com.solarized.firedown.sabr.StreamTokenBinding;
@@ -141,68 +143,56 @@ public class SabrStrategy implements DownloadStrategy {
         sabrDownloader.setStreamingUrl(request.getSabrUrl());
         sabrDownloader.setUstreamerConfig(request.getSabrConfig());
 
-        // PO token resolution — two paths in order of preference:
-        //
-        //   1. NATIVE — PoTokenGenerator owns a long-lived hidden GeckoSession
-        //      and mints a fresh per-video token over a native port. This
-        //      bypasses the WebExtension Tabs API fragility (the
-        //      `webProgress is undefined` / `WindowEventDispatcher win is
-        //      null` cascade that's been killing tabs mid-mint) and uses
-        //      Java CountDownLatch / CompletableFuture timeouts that don't
-        //      die alongside the JS macrotask scheduler.
-        //
-        //   2. JS-EMBEDDED — token attached to the DownloadRequest from the
-        //      youtube WebExtension's background.js path. Kept as a fallback
-        //      until the native path is proven across all repro cases.
-        //
-        // Per-video binding matters: each PO token is bound to a specific
-        // videoId (the BotGuard `contentBinding`), so we always want a fresh
-        // mint for the video being downloaded. The native path mints fresh;
-        // the JS path may return a cached token bound to a different video
-        // (a latent bug in the JS cache).
-        streamBinding = new StreamTokenBinding(
-                !TextUtils.isEmpty(request.getSabrVisitorData()));
-        playerTokens = new PlayerTokenSource();
-        String poToken = mintPoToken(request);
-        if (!TextUtils.isEmpty(poToken)) {
-            sabrDownloader.setPoToken(poToken);
-            Log.d(TAG, "PO token applied: " + poToken.length() + " chars");
-        } else {
-            Log.w(TAG, "No PO token available — SABR will hit the attestation wall");
+        // The stream session comes from a REAL player: a hidden watch page
+        // of the player pool (HiddenPlayerSessions) loads the video, and its
+        // player's first stream request hands over the stream URL with the
+        // player's own n, the ustreamer config, the client version, the
+        // visitor and the player's own PO token. Nothing is minted or solved
+        // here, and nothing falls back: a page that cannot deliver ends the
+        // download with its reason.
+        session = acquireSession(request, false);
+        if (session == null) {
+            return;
         }
+        applySession(session);
+        String poToken = session.poToken;
+        Log.d(TAG, "Player session: token " + (poToken == null ? 0 : poToken.length()) + " chars");
 
-        // Mid-stream attestation recovery: when the server answers
-        // STREAM_PROTECTION_STATUS 3 (seen in the wild ~60 s into a download
-        // whose start-time token it had accepted), the downloader re-mints
-        // through this callback and resumes from position instead of
-        // stopping. Set UNCONDITIONALLY — a download whose initial mint
-        // failed (branch above) gets its second chance here too. Runs on
-        // this same worker thread, the thread the initial mint used.
-        //
-        // Every recovery mint is FRESH (the plain mint is cache-first, and
-        // the cache holds the token the server just refused) and over the
-        // identifier StreamTokenBinding names: see mintAfterDemand.
-        sabrDownloader.setPoTokenRefresher(() -> mintAfterDemand(request, sabrDownloader));
+        // Mid-stream attestation (STREAM_PROTECTION_STATUS 3): a NEW player
+        // session, asked ahead of the queue, replaces the URL, config and
+        // token, and the download resumes from its position.
+        sabrDownloader.setPoTokenRefresher(() -> {
+            HiddenPlayerPool.PlayerSession renewed = acquireSession(request, true);
+            if (renewed == null) return null;
+            // The download continues only on the same encodes: another
+            // last-modified is another file, and its segments would not fit.
+            if (!sameEncode(session, renewed, request.getSabrVideoItag())
+                    || !sameEncode(session, renewed, request.getSabrAudioItag())) {
+                Log.w(TAG, "The renewed session serves other encodes: the download ends (a retry starts over)");
+                return null;
+            }
+            session = renewed;
+            sabrDownloader.renewSession(renewed.streamingUrl, renewed.ustreamerConfig, renewed.poToken);
+            if (!TextUtils.isEmpty(renewed.clientVersion)) {
+                sabrDownloader.setClientInfo(SabrMessages.CLIENT_MWEB, renewed.clientVersion);
+            }
+            return renewed.poToken;
+        });
 
         sabrDownloader.setDevice(Build.VERSION.RELEASE, BrowserHeaders.getMobileUserAgentString());
 
-        // Dynamic MWEB client version from HTML — CDN validates cver= matches
-        String clientVersion = request.getSabrClientVersion();
-        if (!TextUtils.isEmpty(clientVersion)) {
-            sabrDownloader.setClientInfo(SabrMessages.CLIENT_MWEB, clientVersion);
-            Log.d(TAG, "Client version: " + clientVersion);
+        // The tile's qualities, as this session serves them: the itag the
+        // user picked, with the session's own last-modified and xtags.
+        SabrMessages.FormatId videoFmt = formatIn(session, request.getSabrVideoItag(),
+                request.getSabrVideoLastModified(), request.getSabrVideoXtags());
+        SabrMessages.FormatId audioFmt = formatIn(session, request.getSabrAudioItag(),
+                request.getSabrAudioLastModified(), request.getSabrAudioXtags());
+        if (videoFmt == null || audioFmt == null) {
+            Log.e(TAG, "The player session no longer offers itag "
+                    + (videoFmt == null ? request.getSabrVideoItag() : request.getSabrAudioItag()));
+            callback.onError(MessageHelper.IOEXCEPTION);
+            return;
         }
-
-        SabrMessages.FormatId videoFmt = new SabrMessages.FormatId(
-                request.getSabrVideoItag(),
-                parseLongSafe(request.getSabrVideoLastModified()),
-                request.getSabrVideoXtags()
-        );
-        SabrMessages.FormatId audioFmt = new SabrMessages.FormatId(
-                request.getSabrAudioItag(),
-                parseLongSafe(request.getSabrAudioLastModified()),
-                request.getSabrAudioXtags()
-        );
 
         sabrDownloader.setVideoFormat(videoFmt);
         sabrDownloader.setAudioFormat(audioFmt);
@@ -264,9 +254,6 @@ public class SabrStrategy implements DownloadStrategy {
             // step — the user hitting retry — must not start from it, or the
             // retry burns another ~60 s of media reaching the same wall.
             // Drop it so the retry mints from scratch.
-            if (sabrDownloader.isAttestationRejected()) {
-                invalidatePoToken(request);
-            }
 
             if (isDeleted()) {
                 if (file.exists()) file.delete();
@@ -304,7 +291,6 @@ public class SabrStrategy implements DownloadStrategy {
             // However it ended (finished, refused, a dropped connection),
             // a binding the server accepted is where the next download
             // starts.
-            streamBinding.onEnded(sabrDownloader.isTokenAccepted());
         }
 
         // ====================================================================
@@ -692,6 +678,69 @@ public class SabrStrategy implements DownloadStrategy {
                 + " probed=" + duration);
         if (tmp.exists()) tmp.delete();
         return 0;
+    }
+
+    /** The current player session (renewed on an attestation demand). */
+    private volatile HiddenPlayerPool.PlayerSession session;
+    /** How long a download waits for a hidden page's player to hand over its session. */
+    private static final long SESSION_WAIT_MS = 75_000;
+
+    /**
+     * A player session for the request's video from the pool, or null after
+     * reporting the error (or a stop). {@code urgent} for a renewal mid-download.
+     */
+    @Nullable
+    private HiddenPlayerPool.PlayerSession acquireSession(@NonNull DownloadRequest request, boolean urgent) {
+        PoTokenGenerator gen = context.getPoTokenGenerator();
+        String videoId = request.getSabrVideoId();
+        if (gen == null || TextUtils.isEmpty(videoId)) {
+            Log.e(TAG, "No player pool or no video id");
+            if (!urgent) callback.onError(MessageHelper.IOEXCEPTION);
+            return null;
+        }
+        long t0 = SystemClock.elapsedRealtime();
+        try {
+            HiddenPlayerPool.PlayerSession s = gen.players().pool().acquire(videoId, request.isSaveToVault(),
+                    SESSION_WAIT_MS, () -> stopped || context.isStopped(), urgent);
+            Log.d(TAG, "Player session for " + videoId + " in " + (SystemClock.elapsedRealtime() - t0) + "ms");
+            return s;
+        } catch (HiddenPlayerPool.SessionFailure e) {
+            Log.w(TAG, "No player session for " + videoId + ": " + e.getMessage());
+            if (!urgent && !stopped && !context.isStopped()) callback.onError(MessageHelper.IOEXCEPTION);
+            return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+    }
+
+    private void applySession(@NonNull HiddenPlayerPool.PlayerSession s) {
+        sabrDownloader.setStreamingUrl(s.streamingUrl);
+        sabrDownloader.setUstreamerConfig(s.ustreamerConfig);
+        if (!TextUtils.isEmpty(s.poToken)) sabrDownloader.setPoToken(s.poToken);
+        if (!TextUtils.isEmpty(s.clientVersion)) {
+            sabrDownloader.setClientInfo(SabrMessages.CLIENT_MWEB, s.clientVersion);
+        }
+    }
+
+    private static boolean sameEncode(@NonNull HiddenPlayerPool.PlayerSession a,
+                                      @NonNull HiddenPlayerPool.PlayerSession b, int itag) {
+        if (a.formats.isEmpty() || b.formats.isEmpty()) return true;
+        String[] fa = a.formats.get(itag);
+        String[] fb = b.formats.get(itag);
+        return fa != null && fb != null && fa[0].equals(fb[0]);
+    }
+
+    /** The itag as the session serves it, or null when the session lacks it. */
+    @Nullable
+    private static SabrMessages.FormatId formatIn(@NonNull HiddenPlayerPool.PlayerSession s, int itag,
+                                                  String capturedLastModified, String capturedXtags) {
+        if (s.formats.isEmpty()) {
+            return new SabrMessages.FormatId(itag, parseLongSafe(capturedLastModified), capturedXtags);
+        }
+        String[] f = s.formats.get(itag);
+        if (f == null) return null;
+        return new SabrMessages.FormatId(itag, parseLongSafe(f[0]), f[1]);
     }
 
     private static long parseLongSafe(String value) {

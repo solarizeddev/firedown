@@ -32,7 +32,7 @@ const browser = {
     connectNative() { return { onMessage: ev(), onDisconnect: ev(), postMessage() {}, disconnect() {} }; } },
   storage: { local: { get: async () => ({}), set: async () => {}, remove: async () => {} } },
   cookies: { getAll: async () => [] },
-  webNavigation: { onCommitted: ev(), onHistoryStateUpdated: ev(), onCompleted: ev() },
+  webNavigation: { onCommitted: ev(), onHistoryStateUpdated: ev(), onCompleted: ev(), onBeforeNavigate: ev() },
 };
 const ctx = {
   browser,
@@ -177,11 +177,22 @@ if (typeof ctx.fetchAndCachePlayer === "function") {
   check("a script src alone names it", d.r && d.r.version === "abc12345/player_ias.vflset/de_DE", d.r && d.r.version);
   const e = await solve(`{"jsUrl":"\\/s\\/player\\/abc12345\\/player-plasma-es6-tcl-es_ES.vflset\\/base.js"}`);
   check("a JSON-escaped jsUrl is unescaped", e.fetched[0] === "https://www.youtube.com/s/player/abc12345/player-plasma-es6-tcl-es_ES.vflset/base.js", JSON.stringify(e.fetched));
-  refuse = (u) => u.includes("player-plasma");
-  const f = await solve(mweb);
-  check("an unreachable page build falls back to another build of the version",
-    f.fetched[0].includes("player-plasma") && f.fetched[1] === `https://www.youtube.com${P}/player_ias.vflset/en_US/base.js` && f.r && f.r.version === "fa0822aa-main",
-    JSON.stringify({ fetched: f.fetched, v: f.r && f.r.version }));
+  // An unreachable page build: tried again, never replaced by another build
+  // of the version (its n transform differs, the URL would be refused).
+  refuse = (u) => u.includes("/dead0001/");
+  const f = await solve(`<script>ytcfg.set({"PLAYER_JS_URL":"/s/player/dead0001/player-plasma-es6-tcl-es_ES.vflset/base.js"});</script>`);
+  check("an unreachable page build is retried, and no other build stands in for it",
+    f.r === null && f.fetched.length === 3 && f.fetched.every((u) => u.includes("/dead0001/player-plasma-es6-tcl-es_ES")),
+    JSON.stringify({ fetched: f.fetched, r: f.r }));
+  refuse = () => false;
+  // A page with many videos: their captures name one script and arrive
+  // together; it is fetched once.
+  fetched.length = 0;
+  const many = `<script>ytcfg.set({"PLAYER_JS_URL":"/s/player/beef0002/player-plasma-es6-en_US.vflset/base.js"});</script>`;
+  const all = await Promise.all([1, 2, 3, 4].map(() => ctx.fetchAndCachePlayer(many)));
+  check("four captures of one page fetch its player script once",
+    fetched.length === 1 && all.every((r) => r && r.version === "beef0002/player-plasma-es6-en_US.vflset"),
+    JSON.stringify({ fetched: fetched.length }));
   refuse = () => false;
   check("the cipher side reads the version out of every key shape",
     ["fa0822aa/player-plasma-es6-tcl-es_ES.vflset", "fa0822aa/player_ias.vflset/en_US", "fa0822aa-main", "fa0822aa-tv_es6", "fa0822aa"]
