@@ -295,6 +295,7 @@
     <string name="error_system_timeout">Остановлено системой. Повторите, чтобы продолжить.</string>
     <string name="error_stream_refused">Срок действия ссылки истёк. Откройте страницу снова, чтобы скачать.</string>
     <string name="error_youtube_unavailable">YouTube не воспроизводит это видео здесь. Возможно, оно ограничено или недоступно.</string>
+    <string name="error_private_tabs_closed">Приватные вкладки были закрыты. Повторите попытку, чтобы скачать.</string>
     <string name="error_no_space_left">На устройстве нет свободного места</string>
     <string name="error_opening_file">Ошибка открытия файла</string>
     <string name="error_protocol">Протокол %s не поддерживается</string>

@@ -622,6 +622,7 @@ public class SabrStrategy implements DownloadStrategy {
     static int sessionError(@Nullable String reason) {
         if (reason == null) return MessageHelper.IOEXCEPTION;
         if (reason.startsWith("LOGIN_REQUIRED")) return MessageHelper.NEEDS_LOGIN;
+        if (reason.startsWith("private tabs closed")) return MessageHelper.PRIVATE_TABS_CLOSED;
         if (reason.startsWith("UNPLAYABLE") || reason.startsWith("ERROR")
                 || reason.startsWith("LIVE_STREAM_OFFLINE") || reason.startsWith("AGE_")
                 || reason.startsWith("CONTENT_CHECK_REQUIRED") || reason.startsWith("no SABR stream")

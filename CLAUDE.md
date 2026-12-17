@@ -1828,6 +1828,7 @@ The page is closed as soon as the session is in hand. A player that will
 not play says why (`player-session-failed` with the playability status, or
 `NO_STREAM` for an `OK` status with no stream:
 `LOGIN_REQUIRED` → `NEEDS_LOGIN`, `UNPLAYABLE`/`ERROR`/`AGE_*`/
+`private tabs closed` → `PRIVATE_TABS_CLOSED` "Private tabs were closed. Retry to download.",
 `LIVE_STREAM_OFFLINE`/`NO_STREAM` → `YOUTUBE_UNAVAILABLE` "YouTube won't play this
 video here", anything else (no answer in time) → a connection error;
 `SabrStrategy.sessionError`, pinned by `SabrSessionErrorTest`). Autoplay
@@ -1841,7 +1842,12 @@ exactly once"):** at most `MAX_OPEN` (2) pages; the rest queue; after any page's
 dies, one page at a time for `SINGLE_AFTER_DEATH_MS` (2 min): on a phone
 short of memory Android's low-memory killer takes tab processes, and with
 ten downloads queued on an A42 a reopened page died again and its download
-failed. A re-queued lease's `openedAt` is reset to 0, so time spent waiting
+failed (`MAX_TOTAL_WAIT_MS`, a download's whole wait including the queue,
+is 10 min so ten queued one at a time still fit). Known residuals, not
+guarded: a media element played without being inserted, and Web Audio, would
+bypass the muting; YouTube's mobile player uses neither (the audio log
+stayed empty over bursts of ten), and blind guards there broke the player
+once already. A re-queued lease's `openedAt` is reset to 0, so time spent waiting
 behind another page is not counted against its download's wait. A lease
 lives at most `LEASE_DEADLINE_MS` (60 s); a page that never says hello
 (`pool-hello`, recognised by the GeckoSession that sent it, so a redirect

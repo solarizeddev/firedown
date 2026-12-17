@@ -285,6 +285,7 @@
     <string name="error_system_timeout">Järjestelmä pysäytti latauksen. Jatka yrittämällä uudelleen.</string>
     <string name="error_stream_refused">Linkki on vanhentunut. Avaa sivu uudelleen ladataksesi.</string>
     <string name="error_youtube_unavailable">YouTube ei toista tätä videota täällä. Se voi olla rajoitettu tai ei saatavilla.</string>
+    <string name="error_private_tabs_closed">Yksityiset välilehdet suljettiin. Yritä ladata uudelleen.</string>
     <string name="error_no_space_left">Laitteessa ei ole tilaa jäljellä</string>
     <string name="error_opening_file">Virhe avattaessa tiedostoa</string>
     <string name="error_protocol">Protokollaa %s ei tueta</string>

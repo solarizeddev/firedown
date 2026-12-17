@@ -292,6 +292,7 @@
     <string name="error_system_timeout">Зупинено системою. Повторіть, щоб продовжити.</string>
     <string name="error_stream_refused">Термін дії посилання минув. Відкрийте сторінку знову, щоб завантажити.</string>
     <string name="error_youtube_unavailable">YouTube не відтворює це відео тут. Можливо, воно обмежене або недоступне.</string>
+    <string name="error_private_tabs_closed">Приватні вкладки закрито. Спробуйте ще раз, щоб завантажити.</string>
     <string name="error_no_space_left">На пристрої не залишилося місця</string>
     <string name="error_opening_file">Помилка відкриття файлу</string>
     <string name="error_protocol">Протокол %s не підтримується</string>

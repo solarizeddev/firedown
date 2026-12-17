@@ -275,6 +275,7 @@
     <string name="error_system_timeout">Süsteem peatas allalaadimise. Jätkamiseks proovi uuesti.</string>
     <string name="error_stream_refused">Link on aegunud. Allalaadimiseks ava leht uuesti.</string>
     <string name="error_youtube_unavailable">YouTube ei esita seda videot siin. See võib olla piiratud või kättesaamatu.</string>
+    <string name="error_private_tabs_closed">Privaatsed vahelehed suleti. Allalaadimiseks proovi uuesti.</string>
     <string name="error_no_space_left">Seadmes pole ruumi</string>
     <string name="error_opening_file">Viga faili avamisel</string>
     <string name="error_protocol">Protokolli %s ei toetata</string>

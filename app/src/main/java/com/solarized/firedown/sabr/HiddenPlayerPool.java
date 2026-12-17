@@ -55,8 +55,10 @@ public final class HiddenPlayerPool {
      *  downloads queued), one page at a time for this long, so the queue
      *  drains slower instead of losing pages again. */
     public static final long SINGLE_AFTER_DEATH_MS = 2 * 60_000;
-    /** However long the queue, a download gives up after this. */
-    public static final long MAX_TOTAL_WAIT_MS = 5 * 60_000;
+    /** However long the queue, a download gives up after this. Ten queued
+     *  downloads one page at a time (after a death), each page up to its
+     *  60 s deadline, need up to ten minutes. */
+    public static final long MAX_TOTAL_WAIT_MS = 10 * 60_000;
 
     /** A stream session as a real player holds it. */
     public static final class PlayerSession {

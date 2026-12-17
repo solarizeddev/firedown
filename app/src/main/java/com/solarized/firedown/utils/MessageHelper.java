@@ -59,6 +59,13 @@ public class MessageHelper {
      */
     public static final int YOUTUBE_UNAVAILABLE = 17;
 
+    /**
+     * The user closed every private tab while a private download was still
+     * waiting for its YouTube session (the private hidden page closes with
+     * them). A retry opens a new one.
+     */
+    public static final int PRIVATE_TABS_CLOSED = 18;
+
     public static int getResourceIdFromCode(int error) {
         return switch (error) {
             case BAD_REQUEST, HttpURLConnection.HTTP_BAD_REQUEST -> R.string.error_http_400;
@@ -84,6 +91,7 @@ public class MessageHelper {
             case SYSTEM_TIMEOUT -> R.string.error_system_timeout;
             case STREAM_REFUSED -> R.string.error_stream_refused;
             case YOUTUBE_UNAVAILABLE -> R.string.error_youtube_unavailable;
+            case PRIVATE_TABS_CLOSED -> R.string.error_private_tabs_closed;
             default -> R.string.error_http_400;
         };
 

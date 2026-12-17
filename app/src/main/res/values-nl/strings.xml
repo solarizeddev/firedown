@@ -287,6 +287,7 @@
     <string name="error_system_timeout">Gestopt door het systeem. Probeer opnieuw om te hervatten.</string>
     <string name="error_stream_refused">Link verlopen. Open de pagina opnieuw om te downloaden.</string>
     <string name="error_youtube_unavailable">YouTube speelt deze video hier niet af. Mogelijk is hij beperkt of niet beschikbaar.</string>
+    <string name="error_private_tabs_closed">Privétabbladen zijn gesloten. Probeer opnieuw om te downloaden.</string>
     <string name="error_no_space_left">Geen ruimte meer op het apparaat</string>
     <string name="error_opening_file">Fout bij openen van bestand</string>
     <string name="error_protocol">Protocol %s wordt niet ondersteund</string>

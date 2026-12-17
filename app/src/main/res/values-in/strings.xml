@@ -594,6 +594,7 @@
     <string name="error_system_timeout">Dihentikan oleh sistem. Coba lagi untuk melanjutkan.</string>
     <string name="error_stream_refused">Tautan kedaluwarsa. Buka halaman lagi untuk mengunduh.</string>
     <string name="error_youtube_unavailable">YouTube tidak memutar video ini di sini. Video mungkin dibatasi atau tidak tersedia.</string>
+    <string name="error_private_tabs_closed">Tab pribadi ditutup. Coba lagi untuk mengunduh.</string>
     <string name="extensions_stopped">Pengambilan dan pemblokiran iklan berhenti berfungsi</string>
     <string name="extensions_stopped_restart">Mulai ulang</string>
     <string name="extract">Ekstrak</string>

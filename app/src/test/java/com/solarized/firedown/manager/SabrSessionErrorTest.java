@@ -24,6 +24,11 @@ public class SabrSessionErrorTest {
     }
 
     @Test
+    public void closingThePrivateTabsSaysSo() {
+        assertEquals(MessageHelper.PRIVATE_TABS_CLOSED, SabrStrategy.sessionError("private tabs closed"));
+    }
+
+    @Test
     public void aPageThatNeverAnsweredIsAConnectionError() {
         for (String r : new String[]{"no session in time", "the page player gave no answer",
                 "the player did not start", "pool unavailable", null}) {
