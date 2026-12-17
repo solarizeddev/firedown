@@ -60,7 +60,10 @@ public class UrlParser {
     /** {@code base(7)}: the base, the counter. */
     private static final Pattern NAME_COUNTER = Pattern.compile("^(.*?)\\((\\d{1,9})\\)$");
 
+    /** {@code url} percent-decoded; null or empty is returned as is (a request
+     *  with no name: the caller then names the file from its URL). */
     public static String decodeUrl(String url) {
+        if (url == null || url.isEmpty()) return url;
         try {
             if(BuildUtils.hasAndroidTiramisu()){
                 url = URLDecoder.decode(url, StandardCharsets.UTF_8);

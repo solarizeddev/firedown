@@ -69,4 +69,12 @@ public class UrlParserFilePathTest {
         }
         assertEquals("/x/clip(5).mp4", path);
     }
+
+    /** A request with no name (crash 1.2.14, Motorola edge 60 pro): decodeUrl
+     *  passed null to URLDecoder, which threw on the download engine's thread. */
+    @Test
+    public void decodeUrl_noName_isReturnedAsIs() {
+        assertEquals(null, UrlParser.decodeUrl(null));
+        assertEquals("", UrlParser.decodeUrl(""));
+    }
 }

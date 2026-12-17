@@ -10,6 +10,7 @@
 - A YouTube video that cannot be played here says so instead of showing a connection error
 - A download whose link has expired says so and leaves no broken file behind
 - Downloads cut short when the app closes can be retried, and no longer look stuck
+- A download with no file name no longer crashes the app
 - Updated parsers
 - DRM-protected videos are no longer offered as downloads that cannot play; the Captured sheet says why
 
