@@ -220,17 +220,10 @@ public class WebUtils {
         if (s.isEmpty()) return null;
 
         // 5. Length cap on word boundary.
-        if (s.length() > MAX_TITLE_FILENAME_LEN) {
-            // Cut on a whole character — a title written in supplementary-plane
-            // letters is all surrogate pairs, and a blind substring here can
-            // leave half of one behind.
-            String trunc = FileUriHelper.truncateWholeChars(s, MAX_TITLE_FILENAME_LEN);
-            int lastSpace = trunc.lastIndexOf(' ');
-            if (lastSpace > MAX_TITLE_FILENAME_LEN / 2) {
-                trunc = trunc.substring(0, lastSpace);
-            }
-            s = trunc.trim();
-        }
+        //    (FileUriHelper.shortenAtWord: one definition of "cut a title",
+        //    whole characters only — a title in supplementary-plane letters is
+        //    all surrogate pairs.)
+        s = FileUriHelper.shortenAtWord(s, MAX_TITLE_FILENAME_LEN).trim();
 
         // Title that survived but still looks slug-y — caller is better off
         // with the URL-derived resource name.

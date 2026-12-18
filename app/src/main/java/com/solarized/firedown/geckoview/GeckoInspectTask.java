@@ -493,8 +493,16 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     }
 
     private void appendLanguageTag(BrowserDownloadEntity entity) {
-        if (TextUtils.isEmpty(mLanguage)) return;
+        // A long page title is cut HERE, before the tag (and also when there
+        // is no tag): the engine does not shorten a subtitle's name
+        // (DownloadRequest.titleFromCapture), so the "[lang]" that tells the
+        // tracks apart is never what is cut.
         String existing = entity.getFileName();
+        if (!TextUtils.isEmpty(existing) && entity.isNamedByPage()) {
+            existing = FileUriHelper.shortenTitle(existing);
+            entity.setFileName(existing);
+        }
+        if (TextUtils.isEmpty(mLanguage)) return;
         if (!TextUtils.isEmpty(existing)) {
             entity.setFileName(existing + " [" + mLanguage + "]");
         }

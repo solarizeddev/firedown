@@ -7,5 +7,4 @@ public class UrlParser {
         if (dot > slash) return filePath.substring(0, dot) + "-1" + filePath.substring(dot);
         return filePath + "-1";
     }
-    public static String decodeUrl(String url) { return url; }
 }

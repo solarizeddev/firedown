@@ -11,6 +11,7 @@ public class DownloadRequest {
     public String getName() { return name; }
     public String getMimeType() { return mimeType; }
     public boolean isFileNameForced() { return false; }
+    public boolean isTitleFromCapture() { return false; }
     public boolean isSaveToVault() { return saveToVault; }
     public int getFileType() { return 0; }
     /** What the Parcel stub sizes: the strings a real parcel writes. */

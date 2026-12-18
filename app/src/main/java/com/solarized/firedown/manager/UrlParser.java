@@ -4,12 +4,8 @@ package com.solarized.firedown.manager;
 import android.text.TextUtils;
 import android.util.Log;
 
-import com.solarized.firedown.utils.BuildUtils;
 import com.solarized.firedown.utils.DataUris;
 
-import java.io.UnsupportedEncodingException;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.util.Random;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -59,23 +55,6 @@ public class UrlParser {
 
     /** {@code base(7)}: the base, the counter. */
     private static final Pattern NAME_COUNTER = Pattern.compile("^(.*?)\\((\\d{1,9})\\)$");
-
-    /** {@code url} percent-decoded; null or empty is returned as is (a request
-     *  with no name: the caller then names the file from its URL). */
-    public static String decodeUrl(String url) {
-        if (url == null || url.isEmpty()) return url;
-        try {
-            if(BuildUtils.hasAndroidTiramisu()){
-                url = URLDecoder.decode(url, StandardCharsets.UTF_8);
-            }else{
-                url = URLDecoder.decode(url, StandardCharsets.UTF_8.name());
-            }
-        } catch (UnsupportedEncodingException | IllegalArgumentException e) {
-            Log.e(TAG, "decodeUrl");
-        }
-        return url;
-    }
-
 
     public static UrlType getUrlGeckoType(String url, String type) {
 

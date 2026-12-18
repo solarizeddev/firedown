@@ -11236,6 +11236,41 @@ named `download_<time>` (2026-12, on a device). Pinned by
 `FileUriHelperNameTest` (the real title, a period title, real extensions, a
 4-byte-character title; two of them fail on the old split).
 
+**A capture's TITLE is cut where a reader would; a chosen name is not.**
+`FileUriHelper.shortenTitle` (100 chars, `MAX_TITLE_NAME_LENGTH`, a real
+extension kept) via `shortenAtWord`: after the last sentence in the last
+40% (`isSentenceEnd`: `!?…`, or a `.` before a capital or digit that is not
+after an initial or a known abbreviation — "Dr. Andrew", "feat. Another"
+are not sentence ends), else at the cut when a space or punctuation follows
+it, else at the last space past halfway, else on a whole character, then
+trailing `.,;:-` dropped. It is the one definition of "cut a title":
+`WebUtils.sanitizeTitleForFilename` (page titles, 80) uses it too. The
+engine applies it in `getFilePathForUrl` only when
+`DownloadRequest.isTitleFromCapture()` — `DownloadRequest.titleFromCapture(entity)`:
+`namedByPage`, not `fileNameForced`, not a SUBTITLE/TIMEDTEXT (a resume and
+every other builder leave it false) — and the request had a name. A name
+from a server or the URL is not a title and is never shortened. A
+subtitle's title is shortened in `GeckoInspectTask.appendLanguageTag`
+BEFORE its ` [lang]` goes on, so the tag that tells tracks apart is never
+the part cut. The Save dialog OFFERS the shortened title (same predicate),
+so what the person accepts is what is saved, and a typed name then counts
+as theirs; a cleared field leaves the capture's name and flags as they
+were. `sanitizeFileName`'s 150 stays the
+safety cap for names a person typed, a peer sent or a server gave — don't
+lower it to shorten titles. Why: parser titles (an X post's full text)
+bypassed every title cut and hit the 150 hard cut mid-word ("…a developer
+working on qua"). The full text is not kept anywhere yet (no title column).
+
+**A name is URL-decoded once, and `+` stays a plus.** `getFilePathForUrl`
+runs `FileUriHelper.decodeName` (only when the name has `%XX`, with `+`
+protected: `URLDecoder` is form decoding). The engine used to run an
+unconditional `UrlParser.decodeUrl` first (removed): every `+` became a
+space ("C++ tutorial" → "C   tutorial") and `%25` was decoded twice. A
+URL path that uses `+` for a space (`/My+Video.mp4`) now keeps the pluses —
+correct for a path segment (RFC 3986); `getFileNameFromURL` drops the query,
+the only place `+` means a space. The engine harness stubs `shortenTitle`
+and `isTitleFromCapture` (`scripts/engine-harness/stub`).
+
 **A server never names a download the capture named.** What actually names
 the FILE is the engine's up-front path (`getFilePathForUrl`, from the
 capture's name): a strategy's `onNameResolved` (a `Content-Disposition` or a

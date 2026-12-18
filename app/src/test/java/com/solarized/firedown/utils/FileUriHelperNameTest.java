@@ -3,6 +3,7 @@ package com.solarized.firedown.utils;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertNull;
 
 import org.junit.Test;
 
@@ -96,5 +97,76 @@ public class FileUriHelperNameTest {
         assertEquals("Title. More words", FileUriHelper.nameForMime("Title. More words", octet));
         assertEquals("app.mobileprovision", FileUriHelper.nameForMime("app.mobileprovision", octet));
         assertEquals("x.torrent", FileUriHelper.nameForMime("x.torrent", "application/force-download"));
+    }
+
+    @Test
+    public void decodeName_keepsAPlusAndDecodesOnlyEscapedNames() {
+        assertEquals("C++ tutorial", FileUriHelper.decodeName("C++ tutorial"));
+        assertEquals("C++ tutorial", FileUriHelper.decodeName("C++%20tutorial"));
+        assertEquals("50% off", FileUriHelper.decodeName("50%25 off"));
+        assertEquals("Rock & Roll #1 (100% Live!)", FileUriHelper.decodeName("Rock & Roll #1 (100% Live!)"));
+    }
+
+    @Test
+    public void shortenTitle_cutsALongPostAtAWord() {
+        String title = "You may not understand most of what he says, that’s okay, but bookmark and"
+                + " watch Andrew Poelstra’s new interview. Andrew is a developer working on"
+                + " quantum-proofing Bitcoin";
+        assertEquals("You may not understand most of what he says, that’s okay, but bookmark and"
+                + " watch Andrew Poelstra’s", FileUriHelper.shortenTitle(title));
+    }
+
+    @Test
+    public void shortenTitle_prefersASentenceEndInItsLast40Percent() {
+        String title = "A first sentence that runs on for quite a while, long enough to pass sixty."
+                + " Then a second sentence that would be cut in the middle of itself";
+        assertEquals("A first sentence that runs on for quite a while, long enough to pass sixty",
+                FileUriHelper.shortenTitle(title));
+    }
+
+    @Test
+    public void shortenTitle_keepsARealExtensionAndShortNames() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 40; i++) sb.append("word ");
+        String name = FileUriHelper.shortenTitle(sb.toString().trim() + ".mp4");
+        assertTrue(name, name.endsWith("word.mp4") && name.length() <= FileUriHelper.MAX_TITLE_NAME_LENGTH);
+        assertEquals("Short title. With a stop", FileUriHelper.shortenTitle("Short title. With a stop"));
+        assertNull(FileUriHelper.shortenTitle(null));
+    }
+
+    @Test
+    public void shortenTitle_aTitleWithNoSpacesIsCutOnAWholeCharacter() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 80; i++) sb.append("\uD83D\uDE00");   // 160 UTF-16 units
+        String name = FileUriHelper.shortenTitle(sb.toString());
+        assertTrue(name.length() <= FileUriHelper.MAX_TITLE_NAME_LENGTH);
+        assertFalse("no broken pair", Character.isHighSurrogate(name.charAt(name.length() - 1)));
+    }
+
+    @Test
+    public void shortenAtWord_anAbbreviationOrAnInitialIsNotASentenceEnd() {
+        String dr = "A long talk recorded last week in a long interview with Dr. Andrew Poelstra about Bitcoin and its future";
+        String cutDr = FileUriHelper.shortenAtWord(dr, 100);
+        assertTrue(cutDr, cutDr.contains("Dr. Andrew"));
+        String feat = "Somebody - A Song Title That Is Long Enough (Official Music Video) feat. Another Artist and a Third One";
+        String cutFeat = FileUriHelper.shortenAtWord(feat, 100);
+        assertTrue(cutFeat, cutFeat.contains("feat. Another"));
+    }
+
+    @Test
+    public void shortenAtWord_aWordEndingRightAtTheCutIsKept() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 59; i++) sb.append('x');
+        sb.append(' ');
+        for (int i = 0; i < 40; i++) sb.append('y');
+        String text = sb + ". More after it";
+        assertEquals(sb.toString(), FileUriHelper.shortenAtWord(text, 100));
+    }
+
+    @Test
+    public void shortenAtWord_aSentenceEndingInANumberEndsThere() {
+        String text = "A recap of everything that happened at the big conference in 2024. Then a long second part that runs on";
+        assertEquals("A recap of everything that happened at the big conference in 2024",
+                FileUriHelper.shortenAtWord(text, 100));
     }
 }

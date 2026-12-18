@@ -1031,6 +1031,86 @@ public class FileUriHelper {
      * length cap shares this one definition rather than growing a second copy
      * that can drift out of step with it.</p>
      */
+    /** Longest name a capture's TITLE (an X post's text, a page title) keeps
+     *  as a file name; the hard cap of {@link #sanitizeFileName} is for every
+     *  other name (typed, received, a server's). */
+    public static final int MAX_TITLE_NAME_LENGTH = 100;
+
+    /**
+     * A capture's title made a file name: cut to {@link #MAX_TITLE_NAME_LENGTH}
+     * at a sentence end or a word ({@link #shortenAtWord}), a real extension
+     * kept. Not for a name a person chose — only for one a page gave.
+     */
+    public static String shortenTitle(String name) {
+        if (name == null || name.length() <= MAX_TITLE_NAME_LENGTH) return name;
+        String base = baseNameOf(name);
+        String suffix = name.substring(base.length());   // "" or ".ext"
+        return shortenAtWord(base, MAX_TITLE_NAME_LENGTH - suffix.length()) + suffix;
+    }
+
+    /**
+     * {@code text} cut to at most {@code maxChars}, where a reader would cut
+     * it: after the last sentence in the last 40%, else at the last space in
+     * the second half, else on a whole character. Trailing punctuation and
+     * spaces the cut leaves behind ("okay," "interview.") are dropped. Why: a
+     * blind cut left "…a developer working on qua" (an X post, 2026-12).
+     */
+    public static String shortenAtWord(String text, int maxChars) {
+        if (text == null || text.length() <= maxChars) return text;
+        String cut = truncateWholeChars(text, maxChars);
+        int end = -1;
+        for (int i = cut.length() - 1; i >= maxChars * 6 / 10; i--) {
+            if (isSentenceEnd(text, i)) {
+                end = i + 1;
+                break;
+            }
+        }
+        if (end < 0) {
+            // The character right after the cut ends a word (a space, or
+            // punctuation): the cut is already on a word boundary.
+            char next = text.charAt(cut.length());
+            if (Character.isWhitespace(next) || ".,;:!?\u2026)".indexOf(next) >= 0) {
+                end = cut.length();
+            } else {
+                int space = cut.lastIndexOf(' ');
+                end = space > maxChars / 2 ? space : cut.length();
+            }
+        }
+        String out = cut.substring(0, end).replaceAll("[\\s.,;:\\-\u2013\u2014]+$", "");
+        return out.isEmpty() ? cut : out;
+    }
+
+    /** Abbreviations whose full stop does not end a sentence ("Dr. Andrew",
+     *  "feat. Another Artist"). Lower case, without the dot. */
+    private static final java.util.Set<String> NOT_SENTENCE_ENDS = new java.util.HashSet<>(
+            java.util.Arrays.asList("dr", "mr", "mrs", "ms", "prof", "st", "jr", "sr", "vs",
+                    "feat", "ft", "vol", "ep", "pt", "no", "nr", "etc", "approx", "inc", "ltd",
+                    "co", "sra", "dra", "av", "prod", "ver", "min", "fig", "jan", "feb", "mar",
+                    "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec"));
+
+    /** Whether {@code text}'s char at {@code i} ends a sentence: '!', '?' or
+     *  '…' followed by a space; or a '.' followed by a space and then an upper
+     *  case letter or a digit, after a word that is not a single letter (an
+     *  initial) or a known abbreviation. */
+    private static boolean isSentenceEnd(String text, int i) {
+        char c = text.charAt(i);
+        if (i + 1 >= text.length() || !Character.isWhitespace(text.charAt(i + 1))) return false;
+        if (c == '!' || c == '?' || c == '\u2026') return true;
+        if (c != '.') return false;
+        int j = i + 1;
+        while (j < text.length() && Character.isWhitespace(text.charAt(j))) j++;
+        if (j >= text.length()) return true;
+        int next = text.codePointAt(j);
+        if (!Character.isUpperCase(next) && !Character.isDigit(next)) return false;
+        int k = i;
+        while (k > 0 && Character.isLetter(text.charAt(k - 1))) k--;
+        String word = text.substring(k, i).toLowerCase(java.util.Locale.ROOT);
+        // No word before the dot: a sentence ending in a number or a bracket
+        // ("…in 2024. Then", "…(live). Next") still ends there.
+        if (word.isEmpty()) return i > 0 && (Character.isDigit(text.charAt(i - 1)) || ")]\"'\u201D".indexOf(text.charAt(i - 1)) >= 0);
+        return word.length() > 1 && !NOT_SENTENCE_ENDS.contains(word);
+    }
+
     static String truncateWholeChars(String text, int maxChars) {
         if (text.length() <= maxChars) {
             return text;
@@ -1233,7 +1313,9 @@ public class FileUriHelper {
             return name;
         }
         try {
-            return URLDecoder.decode(name, "UTF-8");
+            // URLDecoder is FORM decoding, where '+' means a space; in a file
+            // name or a URL path segment it is a literal plus ("C++%20tutorial").
+            return URLDecoder.decode(name.replace("+", "%2B"), "UTF-8");
         } catch (UnsupportedEncodingException | IllegalArgumentException e) {
             Log.e(TAG, "decodeName", e);
         }

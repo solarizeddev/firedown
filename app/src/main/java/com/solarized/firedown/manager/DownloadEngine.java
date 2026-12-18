@@ -423,13 +423,17 @@ public class DownloadEngine {
 		}
 	}
 
-	private String getFilePathForUrl(String mUrl, String mimeType, String mFileName, boolean saveToVault) {
+	private String getFilePathForUrl(String mUrl, String mimeType, String mFileName, boolean titleFromCapture,
+									 boolean saveToVault) {
 		// Every step is logged under NAME_TAG: this method is where a good
 		// request name can still turn into a bad file name, and which of the
 		// four transforms did it is not inferable from the final path alone.
 		// Continues the chain GeckoInspectTask starts at capture time.
 		DebugLog.d(NAME_TAG, "getFilePathForUrl: in=" + DebugLog.preview(mFileName)
 				+ " mime=" + mimeType);
+		// A capture's own title is cut where a reader would (shortenTitle);
+		// a name from the URL, or one a person chose, is not.
+		boolean shorten = titleFromCapture && !TextUtils.isEmpty(mFileName);
 		if(TextUtils.isEmpty(mFileName)){
 			mFileName = WebUtils.getFileNameFromURL(mUrl);
 		}
@@ -437,6 +441,10 @@ public class DownloadEngine {
 		DebugLog.d(NAME_TAG, "  fromUrlFallback=" + DebugLog.preview(fileName));
 		fileName = FileUriHelper.decodeName(fileName);
 		DebugLog.d(NAME_TAG, "  decodeName=" + DebugLog.preview(fileName));
+		if (shorten) {
+			fileName = FileUriHelper.shortenTitle(fileName);
+			DebugLog.d(NAME_TAG, "  shortenTitle=" + DebugLog.preview(fileName));
+		}
 		fileName = FileUriHelper.sanitizeFileName(fileName);
 		DebugLog.d(NAME_TAG, "  sanitizeFileName=" + DebugLog.preview(fileName));
 		fileName = FileUriHelper.checkFileExtension(fileName, mimeType);
@@ -733,11 +741,14 @@ public class DownloadEngine {
 		String mUrl = request.getUrl();
 		String mimeType = request.getMimeType();
 		String requestName = request.getName();
-		String mFileName = UrlParser.decodeUrl(requestName);
+		// The name goes in as the capture gave it: getFilePathForUrl decodes it
+		// (FileUriHelper.decodeName, only when it carries %XX escapes). A second,
+		// unconditional URLDecoder pass here turned every '+' into a space
+		// ("C++ tutorial" saved as "C   tutorial") and decoded "%25" twice.
 		DebugLog.d(NAME_TAG, "request: name=" + DebugLog.preview(requestName)
-				+ " decodeUrl=" + DebugLog.preview(mFileName)
 				+ " forced=" + request.isFileNameForced());
-		String filePath = getFilePathForUrl(mUrl, mimeType, mFileName, request.isSaveToVault());
+		String filePath = getFilePathForUrl(mUrl, mimeType, requestName, request.isTitleFromCapture(),
+				request.isSaveToVault());
 
 		Log.d(TAG, "addDownloadRequestToExecutor url: " + mUrl + " filePath: " + filePath);
 

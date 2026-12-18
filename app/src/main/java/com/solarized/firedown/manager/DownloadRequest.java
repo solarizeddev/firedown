@@ -40,6 +40,9 @@ public class DownloadRequest implements Parcelable {
     private final long durationTime;
     @Nullable private final String durationFormatted;
     private final boolean fileNameForced;
+    /** The name is a capture's title (a page or a parser gave it), not one a
+     *  person chose: the engine may shorten it (FileUriHelper.shortenTitle). */
+    private final boolean titleFromCapture;
     private final int sessionId;
 
     // SABR fields — shared (URL + config + PO token from BrowserDownloadEntity)
@@ -79,6 +82,7 @@ public class DownloadRequest implements Parcelable {
         this.durationTime = builder.durationTime;
         this.durationFormatted = builder.durationFormatted;
         this.fileNameForced = builder.fileNameForced;
+        this.titleFromCapture = builder.titleFromCapture;
         this.sessionId = builder.sessionId;
         this.sabrUrl = builder.sabrUrl;
         this.sabrConfig = builder.sabrConfig;
@@ -108,6 +112,20 @@ public class DownloadRequest implements Parcelable {
      * page title. A server's Content-Disposition or a redirect's URL then never
      * replaces it; they only name a download that has no better name.
      */
+    /**
+     * Whether the entity's name is a TITLE a page or a parser gave (an X post's
+     * text), which the engine may shorten (FileUriHelper.shortenTitle) — not a
+     * name a person chose (fileNameForced), nor one from a server's
+     * Content-Disposition or the URL (not namedByPage), nor a subtitle's
+     * "title [lang]" (its title was shortened before the tag went on, and a cut
+     * here would drop the tag that tells the tracks apart).
+     */
+    public static boolean titleFromCapture(BrowserDownloadEntity entity) {
+        int type = entity.getType();
+        return entity.isNamedByPage() && !entity.isFileNameForced()
+                && type != UrlType.SUBTITLE.getValue() && type != UrlType.TIMEDTEXT.getValue();
+    }
+
     static boolean keepsCapturedName(BrowserDownloadEntity entity) {
         return entity.isFileNameForced() || (entity.isNamedByPage() && !entity.isPageTitled());
     }
@@ -131,6 +149,7 @@ public class DownloadRequest implements Parcelable {
                 .durationTime(entity.getDurationTime())
                 .durationFormatted(entity.getFileDuration())
                 .fileNameForced(keepsCapturedName(entity))
+                .titleFromCapture(titleFromCapture(entity))
                 .sessionId(entity.getSessionId())
                 .saveToVault(entity.isIncognito())
                 .sabrUrl(entity.getSabrUrl())
@@ -185,6 +204,7 @@ public class DownloadRequest implements Parcelable {
                 .durationTime(entity.getDurationTime())
                 .durationFormatted(entity.getFileDuration())
                 .fileNameForced(keepsCapturedName(entity))
+                .titleFromCapture(titleFromCapture(entity))
                 .saveToVault(entity.isIncognito())
                 .sessionId(entity.getSessionId())
                 .sabrUrl(entity.getSabrUrl())
@@ -292,6 +312,7 @@ public class DownloadRequest implements Parcelable {
                 .durationTime(durationTime)
                 .durationFormatted(durationFormatted)
                 .fileNameForced(fileNameForced)
+                .titleFromCapture(titleFromCapture)
                 .sessionId(sessionId)
                 .sabrUrl(sabrUrl)
                 .sabrConfig(sabrConfig)
@@ -330,7 +351,8 @@ public class DownloadRequest implements Parcelable {
     public long getFileLength()             { return fileLength; }
     public long getDurationTime()           { return durationTime; }
     @Nullable public String getDurationFormatted() { return durationFormatted; }
-    public boolean isFileNameForced()       { return fileNameForced; }    public int getSessionId()               { return sessionId; }
+    public boolean isFileNameForced()       { return fileNameForced; }
+    public boolean isTitleFromCapture()     { return titleFromCapture; }    public int getSessionId()               { return sessionId; }
     public boolean isSaveToVault() { return saveToVault; }
 
     // SABR getters
@@ -385,6 +407,7 @@ public class DownloadRequest implements Parcelable {
         private long durationTime;
         private String durationFormatted;
         private boolean fileNameForced;
+        private boolean titleFromCapture;
         private int sessionId;
         private String sabrUrl;
         private String sabrConfig;
@@ -423,6 +446,7 @@ public class DownloadRequest implements Parcelable {
         public Builder durationTime(long durationTime)      { this.durationTime = durationTime; return this; }
         public Builder durationFormatted(String formatted)  { this.durationFormatted = formatted; return this; }
         public Builder fileNameForced(boolean forced)       { this.fileNameForced = forced; return this; }
+        public Builder titleFromCapture(boolean fromCapture) { this.titleFromCapture = fromCapture; return this; }
         public Builder sessionId(int sessionId)             { this.sessionId = sessionId; return this; }
         public Builder sabrUrl(String url)                  { this.sabrUrl = url; return this; }
         public Builder sabrConfig(String config)            { this.sabrConfig = config; return this; }
@@ -468,6 +492,7 @@ public class DownloadRequest implements Parcelable {
         durationTime = in.readLong();
         durationFormatted = in.readString();
         fileNameForced = in.readByte() != 0;
+        titleFromCapture = in.readByte() != 0;
         sessionId = in.readInt();
         sabrUrl = in.readString();
         sabrConfig = in.readString();
@@ -505,6 +530,7 @@ public class DownloadRequest implements Parcelable {
         dest.writeLong(durationTime);
         dest.writeString(durationFormatted);
         dest.writeByte((byte) (fileNameForced ? 1 : 0));
+        dest.writeByte((byte) (titleFromCapture ? 1 : 0));
         dest.writeInt(sessionId);
         dest.writeString(sabrUrl);
         dest.writeString(sabrConfig);

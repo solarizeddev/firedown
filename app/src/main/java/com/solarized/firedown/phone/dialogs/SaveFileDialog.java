@@ -29,7 +29,6 @@ import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.FragmentArgs;
 
 import java.util.Locale;
-import org.apache.commons.io.FilenameUtils;
 
 
 public class SaveFileDialog extends BaseDialogFragment {
@@ -104,7 +103,12 @@ public class SaveFileDialog extends BaseDialogFragment {
         String name = entity.getFileName();
         String ext = outputExtension(entity.getMimeType());
         if (TextUtils.isEmpty(name)) return "download." + ext;
-        if (!TextUtils.isEmpty(FilenameUtils.getExtension(name))) return name;
+        // A page's title is offered as the download will name it (cut where a
+        // reader would); what the person then keeps is theirs, uncut.
+        if (DownloadRequest.titleFromCapture(entity)) name = FileUriHelper.shortenTitle(name);
+        // Only a REAL extension counts: "…interview. Andrew is a developer…"
+        // has none, and used to be offered without its ".mp4".
+        if (!name.equals(FileUriHelper.baseNameOf(name))) return name;
         String base = name.replaceAll("[.\\s]+$", "");
         if (base.isEmpty()) return "download." + ext;
         return base + "." + ext;
@@ -187,10 +191,15 @@ public class SaveFileDialog extends BaseDialogFragment {
                         // so stream selection survives. Primary-item flow had no
                         // request; build a fresh one from the (now-mutated)
                         // entity.
+                        // A typed name is the person's (forced, never shortened);
+                        // a cleared field leaves the capture's own name, which
+                        // the engine names exactly as it would without the dialog.
+                        boolean typed = !TextUtils.isEmpty(text);
                         DownloadRequest outgoing = mIncomingRequest != null
                                 ? mIncomingRequest.toBuilder()
                                         .name(mBrowserDownloadEntity.getFileName())
-                                        .fileNameForced(true)
+                                        .fileNameForced(typed || mIncomingRequest.isFileNameForced())
+                                        .titleFromCapture(!typed && mIncomingRequest.isTitleFromCapture())
                                         .build()
                                 : DownloadRequest.from(mBrowserDownloadEntity);
                         optionEntity.setDownloadRequest(outgoing);
