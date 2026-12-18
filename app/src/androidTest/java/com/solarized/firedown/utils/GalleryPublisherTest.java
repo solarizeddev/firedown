@@ -87,6 +87,11 @@ public class GalleryPublisherTest {
         assertEquals("image/png", GalleryPublisher.mediaTypeFor("/x/a.bin", "image/png"));
         assertEquals("video/mp4", GalleryPublisher.mediaTypeFor("/x/a", "video/mp4"));
         assertEquals("audio/mpeg", GalleryPublisher.mediaTypeFor("/x/a.txt", "audio/mpeg"));
+        // A server's (or the app's own) "image/jpg" reaches MediaStore registered.
+        assertEquals("image/jpeg", GalleryPublisher.mediaTypeFor("/x/a.jpg", "image/jpg"));
+        assertEquals("image/jpeg", GalleryPublisher.mediaTypeFor("/x/a.jpg", "image/jpg; charset=binary"));
+        // ...and the app's own name for a .jpg, from the file name.
+        assertEquals("image/jpeg", GalleryPublisher.mediaTypeFor("/x/a.jpg", "application/octet-stream"));
     }
 
     @Test

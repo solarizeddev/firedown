@@ -871,7 +871,12 @@ async function processVideo(details, videoId) {
         }
 
         let videoTitle = playerResponse?.videoDetails?.title || "Unknown";
-        let videoDescription = playerResponse?.videoDetails?.shortDescription || "";
+        // The channel, not the video's own description: the capture's
+        // description is the clip's author everywhere (an X post's "@handle"),
+        // and shortDescription — often paragraphs of links — made the Info
+        // sheet unreadable (2026-12).
+        let videoDescription = playerResponse?.videoDetails?.author
+            || playerResponse?.microformat?.playerMicroformatRenderer?.ownerChannelName || "";
         const thumbnails = playerResponse?.videoDetails?.thumbnail?.thumbnails;
         const thumbnailUrl = thumbnails?.length ? thumbnails[thumbnails.length - 1].url : "";
 

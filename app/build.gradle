@@ -327,6 +327,19 @@ dependencies {
     // MigrationTestHelper (DownloadDatabaseMigrationTest).
     androidTestImplementation "androidx.room:room-testing:$room_version"
 
+    // room-testing reads the exported schemas with kotlinx-serialization-json
+    // 1.8.x (room-migration), but the app resolved -core 1.7.3 (through
+    // navigation, savedstate, lifecycle) and AGP pins the test APK to the
+    // app's versions: every MigrationTestHelper.createDatabase threw
+    // AbstractMethodError (GeneratedSerializer.typeParametersSerializers).
+    // The app takes core 1.8.1 so json and core match in the test APK.
+    // Remove once the AndroidX libraries themselves request >= 1.8.
+    constraints {
+        implementation('org.jetbrains.kotlinx:kotlinx-serialization-core:1.8.1') {
+            because 'room-testing 2.8.4 (room-migration) needs serialization 1.8.x'
+        }
+    }
+
 }
 // ── Upload the R8 mapping with every release build ──────────────────────────
 // Release builds are obfuscated, so a crash report is undecodable without the

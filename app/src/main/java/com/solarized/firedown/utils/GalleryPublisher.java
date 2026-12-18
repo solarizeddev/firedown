@@ -128,10 +128,18 @@ public final class GalleryPublisher {
     @Nullable
     static String mediaTypeFor(@NonNull String filePath, @Nullable String mimeType) {
         if (isMedia(mimeType)) {
-            return mimeType;
+            return registered(mimeType);
         }
         String fromName = FileUriHelper.getMimeTypeFromFile(filePath);
-        return isMedia(fromName) ? fromName : null;
+        return isMedia(fromName) ? registered(fromName) : null;
+    }
+
+    /** The registered spelling MediaStore knows: "image/jpg" (the app's own
+     *  name for a .jpg, FileUriHelper.MIMETYPE_JPG, and what some servers
+     *  send) is image/jpeg. */
+    private static String registered(@NonNull String mimeType) {
+        String bare = mimeType.split(";", 2)[0].trim();
+        return bare.equalsIgnoreCase(FileUriHelper.MIMETYPE_JPG) ? FileUriHelper.MIMETYPE_JPEG : mimeType;
     }
 
     private static boolean isMedia(@Nullable String mimeType) {

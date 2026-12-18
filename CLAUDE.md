@@ -11268,8 +11268,12 @@ editing the offered (shortened) name keeps the full title; `CompressTask`
 clears it on the archive row; a resume keeps it
 (`parseDownload` copies it), Downloads search matches `file_name OR
 file_title` (`DownloadDao.search`), and the Info sheet's Description row
-leads with it, then the description (`InfoBottomSheetDialogFragment.describe`:
-"<full title>\n@author"), only when the title says more than the file name
+shows "<description> - <full title>" when the description is an author
+(one line of ≤ 80 chars), else the title first and the description under
+it, so the cap never hides the title (`InfoBottomSheetDialogFragment.describe`:
+"@DocumentingBTC - You may not understand…", a YouTube channel - its title),
+capped at `InfoAdapter.DESCRIPTION_MAX_LINES` (4) with an ellipsis, a tap
+copying all of it; the title only when it says more than the file name
 (`hasFullTitle`: the title spelled as a file name — `sanitizeFileName` —
 against the file's base without a `(n)` counter, so a title that was only
 re-spelled does not show; a description starting with the title is not
@@ -11278,12 +11282,22 @@ name's opening words (the owner's call, 2026-12-18).
 The backup mirror copies it (`SELECT *`) and an older mirror without it
 restores (unknown columns are skipped). Checked on a device: a real v14
 database (55 rows) migrated to v15 at launch; "quantum" (past the name's
-cut) finds the X post; Info shows Name, then the full text and the author. `DownloadDatabaseMigrationTest`
-has the 14→15 case, but the device-test build cannot run ANY of its tests
-at write time: room-testing 2.8.4 reads the schema JSON with
-kotlinx-serialization 1.8, and the app's runtime classpath pins 1.7.3
-strictly (`AbstractMethodError … typeParametersSerializers` in
-`createDatabase`) — a dependency fix, not a test fix.
+cut) finds the X post; Info shows Name, then the author and the full text.
+**A YouTube capture's description is its channel** (`videoDetails.author`
+in `assets/youtube/background.js`), not `shortDescription`: the description
+is the clip's author everywhere, and a video's paragraphs of links made the
+Info sheet unreadable (`microformat…ownerChannelName` when `author` is
+missing). `GalleryPublisher` hands MediaStore `image/jpeg` for the app's
+own `image/jpg` (`MIMETYPE_JPG`, `.jpg` by name) and a server's. `DownloadDatabaseMigrationTest`
+has the 14→15 case. **The device-test build needs kotlinx-serialization
+1.8**: room-testing 2.8.4 reads the exported schemas with
+serialization-json 1.8.1, AndroidX (lifecycle-viewmodel-savedstate via
+navigation, fragment, hilt) requests core 1.7.3, and AGP pins the test APK
+to the app's versions — every `createDatabase` threw `AbstractMethodError
+… typeParametersSerializers` until `app/build.gradle`'s `constraints`
+raised core to 1.8.1 (shipped; no serialization-json on the app runtime,
+R8 needs no rule). Remove the constraint once AndroidX requests ≥ 1.8.
+On the A53 the class then ran 4/4.
 
 **A name is URL-decoded once, and `+` stays a plus.** `getFilePathForUrl`
 runs `FileUriHelper.decodeName` (only when the name has `%XX`, with `+`

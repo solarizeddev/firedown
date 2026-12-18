@@ -191,18 +191,32 @@ public class InfoBottomSheetDialogFragment extends BaseBottomSheetDialogFragment
     }
 
 
+    /** One line of at most {@link #AUTHOR_MAX_CHARS}: an author, not a text. */
+    static boolean isShortLine(String s) {
+        String t = s.trim();
+        return t.length() <= AUTHOR_MAX_CHARS && t.indexOf('\n') < 0;
+    }
+
+    static final int AUTHOR_MAX_CHARS = 80;
+
     /**
-     * The Description row: the capture's full title when it says more than the
-     * file name (file_title: a long one was cut to make the name), then the
-     * description (an X post's "@author"). One row — a separate Title row
-     * repeated the Name row's opening words.
+     * The Description row: "author - full title" — the description (an X
+     * post's "@handle", a YouTube channel), then the capture's full title when
+     * it says more than the file name (file_title: a long one was cut to make
+     * the name). One row — a separate Title row repeated the Name row's
+     * opening words. The row is capped to a few lines (InfoAdapter); a tap
+     * copies all of it.
      */
     public static String describe(DownloadEntity entity, String description) {
         boolean title = hasFullTitle(entity);
         boolean desc = description != null && !description.trim().isEmpty();
         // A description that already starts with the title says it all.
-        if (title && desc && description.trim().startsWith(entity.getFileTitle().trim())) return description;
-        if (title && desc) return entity.getFileTitle().trim() + "\n" + description;
+        if (title && desc && description.trim().startsWith(entity.getFileTitle().trim())) return description.trim();
+        // "author - title" when the description is an author (a handle, a
+        // channel); a long one (a page's meta text, an old YouTube row's video
+        // description) goes after the title, or the 4-line cap hides the title.
+        if (title && desc && isShortLine(description)) return description.trim() + " - " + entity.getFileTitle().trim();
+        if (title && desc) return entity.getFileTitle().trim() + "\n" + description.trim();
         if (title) return entity.getFileTitle().trim();
         return description;
     }

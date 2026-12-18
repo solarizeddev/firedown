@@ -33,9 +33,9 @@ public class InfoTitleRowTest {
     }
 
     @Test
-    public void theDescriptionRow_isTheFullTitleThenTheAuthor() {
+    public void theDescriptionRow_isTheAuthorThenTheFullTitle() {
         DownloadEntity cut = row("You may not understand.mp4", "You may not understand most of it");
-        assertEquals("You may not understand most of it\n@DocumentingBTC",
+        assertEquals("@DocumentingBTC - You may not understand most of it",
                 InfoBottomSheetDialogFragment.describe(cut, "@DocumentingBTC"));
         assertEquals("You may not understand most of it", InfoBottomSheetDialogFragment.describe(cut, null));
         assertEquals("@DocumentingBTC",
@@ -58,5 +58,14 @@ public class InfoTitleRowTest {
         DownloadEntity cut = row("Long title.mp4", "Long title with more words");
         assertEquals("Long title with more words, and the rest of the description",
                 InfoBottomSheetDialogFragment.describe(cut, "Long title with more words, and the rest of the description"));
+    }
+
+    @Test
+    public void aLongDescription_goesAfterTheTitle() {
+        DownloadEntity cut = row("Long title.mp4", "Long title with more words");
+        String text = "A page description that runs on well past an author's name, sentence after sentence of it.";
+        assertEquals("Long title with more words\n" + text, InfoBottomSheetDialogFragment.describe(cut, text));
+        assertEquals("Long title with more words\nline one\nline two",
+                InfoBottomSheetDialogFragment.describe(cut, "line one\nline two"));
     }
 }
