@@ -170,6 +170,7 @@
     <string name="browser_desktop">桌面版网站</string>
     <string name="browser_enter_url">搜索或输入网址</string>
     <string name="browser_error_image_title">火已经灭了</string>
+    <string name="errorpages_blocked_headline">Firedown 已阻止此页面</string>
     <string name="browser_find_in_page">在页面中查找</string>
     <string name="browser_menu_back">后退</string>
     <string name="browser_menu_bookmark_this_page_2">为页面添加书签</string>

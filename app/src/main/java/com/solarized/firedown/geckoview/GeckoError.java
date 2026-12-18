@@ -80,8 +80,9 @@ public class GeckoError {
         ERROR_PORT_BLOCKED(
                 R.string.errorpages_port_blocked_title,
                 R.string.errorpages_port_blocked_message,
-                R.string.error_image_res,
-                R.string.error_image_footer_res
+                R.string.error_image_blocked_res,
+                null,
+                R.string.errorpages_blocked_headline
                 ),
         ERROR_NET_RESET(
                 R.string.errorpages_net_reset_title,
@@ -92,8 +93,9 @@ public class GeckoError {
         ERROR_UNSAFE_CONTENT_TYPE(
                 R.string.errorpages_unsafe_content_type_title,
                 R.string.errorpages_unsafe_content_type_message,
-                R.string.error_image_res,
-                R.string.error_image_footer_res
+                R.string.error_image_blocked_res,
+                null,
+                R.string.errorpages_blocked_headline
                 ),
         ERROR_CORRUPTED_CONTENT(
                 R.string.errorpages_corrupted_content_title,
@@ -180,8 +182,9 @@ public class GeckoError {
         ERROR_HTTPS_ONLY(
                 R.string.errorpages_httpsonly_title,
                 R.string.errorpages_httpsonly_message,
-                R.string.error_image_res,
-                R.string.error_image_footer_res
+                R.string.error_image_blocked_res,
+                null,
+                R.string.errorpages_blocked_headline
                 ),
         ERROR_BAD_HSTS_CERT(
                 R.string.errorpages_security_bad_hsts_cert_title,
@@ -190,6 +193,7 @@ public class GeckoError {
                 R.string.error_image_footer_res
                 );
 
+        private final int headlineRes;
         private final int titleRes;
         private final int messageRes;
         private final int refreshButtonRes;
@@ -198,6 +202,10 @@ public class GeckoError {
 
         @Nullable
         private final Integer imageFooterNameRes;
+
+        public final int getHeadlineRes() {
+            return this.headlineRes;
+        }
 
         public final int getTitleRes() {
             return this.titleRes;
@@ -222,6 +230,17 @@ public class GeckoError {
         }
 
         private ErrorType(@StringRes int titleRes, @StringRes int messageRes, @Nullable @StringRes Integer imageNameRes, @Nullable @StringRes Integer imageFooterNameRes) {
+            this(titleRes, messageRes, imageNameRes, imageFooterNameRes, R.string.browser_error_image_title);
+        }
+
+        /**
+         * A page Firedown refused on purpose (HTTPS-only, a blocked port, an
+         * unsafe file type) shows the elephant and its own headline: the
+         * matchbox and "The Fire is Gone" say something broke, which is not
+         * what happened.
+         */
+        private ErrorType(@StringRes int titleRes, @StringRes int messageRes, @Nullable @StringRes Integer imageNameRes, @Nullable @StringRes Integer imageFooterNameRes, @StringRes int headlineRes) {
+            this.headlineRes = headlineRes;
             this.titleRes = titleRes;
             this.messageRes = messageRes;
             this.refreshButtonRes = R.string.errorpages_page_refresh;
@@ -230,6 +249,7 @@ public class GeckoError {
         }
 
         private ErrorType(@StringRes int titleRes, @StringRes int messageRes) {
+            this.headlineRes = R.string.browser_error_image_title;
             this.titleRes = titleRes;
             this.messageRes = messageRes;
             this.refreshButtonRes = R.string.errorpages_page_refresh;
@@ -250,7 +270,7 @@ public class GeckoError {
     }
 
     public static String createUrlEncodedErrorPage(Context context, ErrorType errorType, String uri){
-        String title = context.getString(R.string.browser_error_image_title);
+        String title = context.getString(errorType.getHeadlineRes());
         String subtitle = context.getString(errorType.getTitleRes());
         String button = context.getString(errorType.getRefreshButtonRes());
         String description = context.getString(errorType.messageRes, uri);

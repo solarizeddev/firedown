@@ -172,6 +172,7 @@
     <string name="browser_desktop">Töölaua sait</string>
     <string name="browser_enter_url">Otsige või sisestage URL</string>
     <string name="browser_error_image_title">Tuli on kadunud</string>
+    <string name="errorpages_blocked_headline">Firedown peatas selle lehe</string>
     <string name="browser_find_in_page">Otsi lehelt</string>
     <string name="browser_menu_back">Tagasi</string>
     <string name="browser_menu_desktop_site">Töölaua versioon</string>

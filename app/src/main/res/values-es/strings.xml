@@ -178,6 +178,7 @@
     <string name="browser_desktop">Sitio de escritorio</string>
     <string name="browser_enter_url">Buscar o escribir URL</string>
     <string name="browser_error_image_title">El fuego se ha ido</string>
+    <string name="errorpages_blocked_headline">Firedown ha detenido esta página</string>
     <string name="browser_find_in_page">Buscar en la página</string>
     <string name="browser_menu_back">Atrás</string>
     <string name="browser_menu_bookmark_this_page_2">Marcar página</string>

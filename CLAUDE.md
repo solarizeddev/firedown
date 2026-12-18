@@ -10951,6 +10951,21 @@ URL displaying a social post's title.
     in the tab list. Clear it on `onPageStart`, never on `onPageStop`: the error
     page's own `onTitleChange` fires between `onLoadError` and the next start,
     so a stop-time clear reopens the exact window the flag closes.
+  - **The error page's picture says the cause** (`GeckoError.ErrorType`,
+    the picture is the `image` parameter of `error_page_js.html`, a file in
+    `assets/error/`). Something broke (offline, timeout, unknown host…):
+    the matchbox + matchstick under "The Fire is Gone". Firedown refused the
+    page on purpose (HTTPS-only, a blocked port, an unsafe file type): the
+    ⊘ elephant (`ill_elephant_blocked.svg`), no footer, headline
+    `errorpages_blocked_headline` ("Firedown stopped this page"). Safe
+    Browsing pages stay without a picture: a friendly character on a phishing
+    warning makes the danger look smaller. Every picture is drawn in the
+    SAME box, the matchbox's 57.2 × 36.4 mm (216 × 138 px; the iframe is
+    250 × 150), with its viewBox cropped to the drawing: the elephant's
+    file had ~15% empty space above it and drew visibly smaller than the
+    matchbox. A new picture gets that box and a tight viewBox, never its own
+    size. uBlock's own blocked page is uBlock's and is not replaced (its Go
+    back / Proceed talk to uBlock).
 
 - **Bookmark title — placeholder-only backfill** (Firefox does NOT auto-update
   bookmark titles; a bookmark title is captured once and is user-editable). A

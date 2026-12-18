@@ -162,6 +162,7 @@
     <string name="browser_desktop">Trang web dành cho máy tính để bàn</string>
     <string name="browser_enter_url">Tìm kiếm hoặc Nhập URL</string>
     <string name="browser_error_image_title">Ngọn lửa đã tắt</string>
+    <string name="errorpages_blocked_headline">Firedown đã chặn trang này</string>
     <string name="browser_find_in_page">Tìm trong trang</string>
     <string name="browser_menu_back">Quay lại</string>
     <string name="browser_menu_bookmark_this_page_2">Đánh dấu trang</string>

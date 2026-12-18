@@ -172,6 +172,7 @@
     <string name="browser_desktop">डेस्कटॉप साइट</string>
     <string name="browser_enter_url">URL खोजें या टाइप करें</string>
     <string name="browser_error_image_title">आग ख़त्म हो गई है</string>
+    <string name="errorpages_blocked_headline">Firedown ने यह पेज रोक दिया</string>
     <string name="browser_find_in_page">पेज में ढूंढें</string>
     <string name="browser_tabs_empty">आपके खुले हुए टैब यहां दिखाए जाएंगे.</string>
     <string name="browser_tabs_empty_archive">हाल ही में बंद किए गए कोई टैब नहीं.</string>

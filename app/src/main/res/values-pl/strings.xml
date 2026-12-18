@@ -182,6 +182,7 @@
     <string name="browser_desktop">Witryna na komputery stacjonarne</string>
     <string name="browser_enter_url">Wyszukaj lub wpisz adres URL</string>
     <string name="browser_error_image_title">Ogień zniknął</string>
+    <string name="errorpages_blocked_headline">Firedown zatrzymał tę stronę</string>
     <string name="browser_find_in_page">Znajdź na stronie</string>
     <string name="browser_menu_back">Wstecz</string>
     <string name="browser_menu_bookmark_this_page_2">Dodaj zakładkę do strony</string>

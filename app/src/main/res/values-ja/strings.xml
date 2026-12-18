@@ -170,6 +170,7 @@
     <string name="browser_desktop">デスクトップサイト</string>
     <string name="browser_enter_url">URL を検索または入力</string>
     <string name="browser_error_image_title">火は消えた</string>
+    <string name="errorpages_blocked_headline">Firedown がこのページをブロックしました</string>
     <string name="browser_find_in_page">ページ内検索</string>
     <string name="browser_menu_back">戻る</string>
     <string name="browser_menu_bookmark_this_page_2">ページをブックマークに追加</string>

@@ -174,6 +174,7 @@
     <string name="browser_desktop">Desktop-Site</string>
     <string name="browser_enter_url">Suchen oder geben Sie die URL ein</string>
     <string name="browser_error_image_title">Das Feuer ist weg</string>
+    <string name="errorpages_blocked_headline">Firedown hat diese Seite gestoppt</string>
     <string name="browser_find_in_page">Seite durchsuchen</string>
     <string name="browser_menu_back">Zurück</string>
     <string name="browser_menu_bookmark_this_page_2">Lesezeichen für diese Seite hinzufügen</string>

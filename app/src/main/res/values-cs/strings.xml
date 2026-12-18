@@ -180,6 +180,7 @@
     <string name="browser_desktop">Desktopový web</string>
     <string name="browser_enter_url">Vyhledejte nebo zadejte adresu URL</string>
     <string name="browser_error_image_title">Oheň je pryč</string>
+    <string name="errorpages_blocked_headline">Firedown tuto stránku zastavil</string>
     <string name="browser_find_in_page">Najít na stránce</string>
     <string name="browser_menu_back">Zpět</string>
     <string name="browser_menu_bookmark_this_page_2">Přidat stránku do záložek</string>

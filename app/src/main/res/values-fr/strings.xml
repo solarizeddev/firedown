@@ -178,6 +178,7 @@
     <string name="browser_desktop">Site de bureau</string>
     <string name="browser_enter_url">Recherchez ou saisissez une URL</string>
     <string name="browser_error_image_title">Le feu est parti</string>
+    <string name="errorpages_blocked_headline">Firedown a bloqué cette page</string>
     <string name="browser_find_in_page">Rechercher dans la page</string>
     <string name="browser_menu_back">Page précédente</string>
     <string name="browser_menu_bookmark_this_page_2">Marquer cette page</string>

@@ -25,6 +25,8 @@
     <string name="browser_desktop">Desktop site</string>
     <string name="browser_enter_url">Search or Type URL</string>
     <string name="browser_error_image_title">The Fire is Gone</string>
+    <!-- Headline of the error pages where Firedown refused the page on purpose (HTTPS-only, a blocked port, an unsafe file type), shown over the elephant picture instead of "The Fire is Gone". -->
+    <string name="errorpages_blocked_headline">Firedown stopped this page</string>
     <string name="browser_find_in_page">Find in page</string>
     <string name="browser_menu_back">Back</string>
     <string name="browser_menu_bookmark_this_page_2">Bookmark page</string>

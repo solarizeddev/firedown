@@ -173,6 +173,7 @@
     <string name="browser_desktop">Site para computador</string>
     <string name="browser_enter_url">Pesquise ou digite a URL</string>
     <string name="browser_error_image_title">O fogo se foi</string>
+    <string name="errorpages_blocked_headline">O Firedown bloqueou esta página</string>
     <string name="browser_find_in_page">Encontrar na página</string>
     <string name="browser_tabs_empty">Sem separadores abertos</string>
     <string name="browser_tabs_empty_archive">Nenhuma guia fechada recentemente.</string>
