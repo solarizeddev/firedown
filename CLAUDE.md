@@ -10956,15 +10956,17 @@ URL displaying a social post's title.
     `assets/error/`). Something broke (offline, timeout, unknown host…):
     the matchbox + matchstick under "The Fire is Gone". Firedown refused the
     page on purpose (HTTPS-only, a blocked port, an unsafe file type): the
-    ⊘ elephant (`ill_elephant_blocked.svg`), no footer, headline
+    ⊘ elephant (`ill_elephant_blocked.svg`, the drawing's own slate colours,
+    the matchbox's palette: don't recolour it), no footer, headline
     `errorpages_blocked_headline` ("Firedown stopped this page"). Safe
     Browsing pages stay without a picture: a friendly character on a phishing
     warning makes the danger look smaller. Every picture is drawn in the
     SAME box, the matchbox's 57.2 × 36.4 mm (216 × 138 px; the iframe is
-    250 × 150), with its viewBox cropped to the drawing: the elephant's
-    file had ~15% empty space above it and drew visibly smaller than the
-    matchbox. A new picture gets that box and a tight viewBox, never its own
-    size. uBlock's own blocked page is uBlock's and is not replaced (its Go
+    250 × 150), with a viewBox that ends where the drawing does (the
+    elephant's does: its white cloud reaches the edges): the elephant file
+    came at a third of the matchbox's size, and the page draws an SVG at
+    its own size. A new picture gets that box and a tight viewBox, never
+    its own size. uBlock's own blocked page is uBlock's and is not replaced (its Go
     back / Proceed talk to uBlock).
 
 - **Bookmark title — placeholder-only backfill** (Firefox does NOT auto-update
