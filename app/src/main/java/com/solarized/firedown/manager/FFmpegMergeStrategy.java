@@ -4,6 +4,7 @@ import android.text.TextUtils;
 import android.util.Log;
 
 import com.solarized.firedown.data.Download;
+import com.solarized.firedown.utils.MediaTags;
 import com.solarized.firedown.data.di.NetworkModule;
 import com.solarized.firedown.ffmpegutils.FFmpegDownloader;
 import com.solarized.firedown.ffmpegutils.FFmpegErrors;
@@ -73,26 +74,39 @@ public class FFmpegMergeStrategy implements DownloadStrategy, FFmpegListener {
         if (stopped || context.isInterrupted()) {
             return;   // stopped before FFmpeg was started
         }
-        downloader = new FFmpegDownloader();
-        downloader.addListener(this);
-        // A stop that landed between the check above and the assignment.
-        if (stopped) {
-            if (context.isDeleted()) downloader.discard(); else downloader.stop();
-        }
-
         Map<String, String> headersMap = context.getHeaders();
+        // The capture's title and author as the file's tags (MediaTags). A
+        // tag never costs the download: if the output's header fails with
+        // tags set, FFmpeg runs again, fresh, without them.
+        Map<String, String> tags = MediaTags.of(request.getTitle(), request.getDescription(),
+                file.getAbsolutePath());
+        int error;
+        while (true) {
+            downloader = new FFmpegDownloader();
+            downloader.addListener(this);
+            // A stop that landed between the check above and the assignment.
+            if (stopped) {
+                if (context.isDeleted()) downloader.discard(); else downloader.stop();
+            }
 
-        int error = downloader.start(
-                new String[]{videoUrl, audioUrl},
-                headersMap,
-                null, // no output metadata
-                file.getAbsolutePath(),
-                -1);  // unknown total length — FFmpeg reports progress via duration
+            error = downloader.start(
+                    new String[]{videoUrl, audioUrl},
+                    headersMap,
+                    tags,
+                    file.getAbsolutePath(),
+                    -1);  // unknown total length — FFmpeg reports progress via duration
 
-        // Free after start() returns (C threads have exited at this point)
-        synchronized (ffmpegLock) {
-            downloader.free();
-            downloader = null;
+            // Free after start() returns (C threads have exited at this point)
+            synchronized (ffmpegLock) {
+                downloader.free();
+                downloader = null;
+            }
+            if (error == FFmpegErrors.HEADER_ERROR && tags != null && !stopped && !context.isInterrupted()) {
+                Log.w(TAG, "Output header failed with tags; again without them");
+                tags = null;
+                continue;
+            }
+            break;
         }
 
         // User cancel: ffmpeg unwound via the NATIVE interrupt flag (stop()

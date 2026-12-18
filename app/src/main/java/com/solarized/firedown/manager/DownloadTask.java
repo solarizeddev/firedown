@@ -102,8 +102,8 @@ public class DownloadTask implements DownloadCallback {
      *  known. Written by the download thread, read by the engine's. */
     private volatile int barProgress;
 
-    /** Longest capture title kept in the row's file_title. */
-    static final int MAX_TITLE_CHARS = 2000;
+    /** Longest capture title kept in the row's file_title (the tags' cap). */
+    static final int MAX_TITLE_CHARS = com.solarized.firedown.utils.MediaTags.MAX_TITLE_CHARS;
 
     public DownloadTask(DownloadEngine engine,
                         DownloadDataRepository repository,

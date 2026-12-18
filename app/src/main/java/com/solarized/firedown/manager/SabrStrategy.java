@@ -1,6 +1,7 @@
 package com.solarized.firedown.manager;
 
 import com.solarized.firedown.BuildConfig;
+import com.solarized.firedown.utils.MediaTags;
 
 import com.solarized.firedown.utils.BrowserHeaders;
 import android.os.Build;
@@ -251,6 +252,9 @@ public class SabrStrategy implements DownloadStrategy {
         // the end of the download probe-validates `file`; see step 5.
         muxer = live ? new Fmp4Muxer(file, SabrDownloader.LIVE_MAX_MS, true)
                 : new Fmp4Muxer(file, durationMs);
+        // The capture's title and author in the file (MediaTags); a tag that
+        // cannot be built is left out, never failing the download.
+        muxer.setTags(MediaTags.of(request.getTitle(), request.getDescription(), file.getAbsolutePath()));
         sabrDownloader.setMuxSink(muxer);
 
         Log.d(TAG, "Starting SABR download: video=" + request.getSabrVideoItag()

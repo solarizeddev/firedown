@@ -11283,6 +11283,40 @@ The backup mirror copies it (`SELECT *`) and an older mirror without it
 restores (unknown columns are skipped). Checked on a device: a real v14
 database (55 rows) migrated to v15 at launch; "quantum" (past the name's
 cut) finds the X post; Info shows Name, then the author and the full text.
+**A download's file carries the capture's title and author as tags**
+(`utils/MediaTags`: `title` = the full title — `request.getTitle()`, set
+only for a page/parser title that is not just the page's generic title,
+capped at 2000 — and `artist` = the description when it reads as an author,
+one line ≤ 80 chars; never the page URL; nothing for `.ts`). Written by
+FFmpeg (`FFmpegMuxStrategy`, `FFmpegMergeStrategy`: the output's metadata
+dictionary) and by the SABR muxer itself (`Fmp4Muxer.tagsBox`: `udta → meta
+→ hdlr 'mdir' + ilst → ©nam/©ART → data`, built into the moov BEFORE
+`locateDurationFields`, so nothing patched later moves). Plain HTTP copies,
+the SABR FFmpeg-remux fallback and the `.aac` extraction (ADTS ignores tags
+without `write_id3v2`) carry none. **A tag never costs a download** (the
+owner's rule): the tag dictionary is read as standard UTF-8
+(`utils_read_metadata_dictionary`; JNI's GetStringUTFChars gives MODIFIED
+UTF-8, where an emoji is two surrogate halves — header/option dictionaries
+stay on it, they round-trip through libavformat's okhttp protocol);
+`utils_sanitize_output_metadata` drops a tag that is not valid UTF-8 and all
+tags for mpegts (its title becomes a ≤ 255-byte service name, longer fails
+the muxer's init); a header that still fails sets `header_failed`,
+`jni_downloader_start` returns `-ERROR_COULD_NOT_WRITE_HEADER`
+(`FFmpegErrors.HEADER_ERROR`, -11; not `MUX_HEADER_ERROR`, which is -25 =
+COULD_NOT_OPEN_STREAM) and the strategy runs a FRESH downloader without
+tags (a second `avformat_write_header` on a failed context is not safe to
+assume); `Fmp4Muxer.tagsBox` returns nothing on any error. An early EOF
+after a muxer failure no longer ends as a clean finish
+(`downloader_push_end_of_stream`'s MUX_ERROR is an error). Checked:
+`SabrInlineMuxDeviceTest` (FFmpeg remux and the SABR muxer: the title's
+UTF-8 bytes in the file, title/artist read back, `.ts` with a 300-byte
+title and a lone surrogate still finish, the tagged SABR file plays and
+seeks); on the A53 a YouTube download's file reads `title=Me at the zoo`,
+`artist=jawed` in ffprobe. Note: this A53's MediaMetadataRetriever returns
+'?' for every non-ASCII byte of a tag although the file's UTF-8 is right
+(ffprobe reads it) — compare tag text by its bytes, not through the
+retriever.
+
 **A YouTube capture's description is its channel** (`videoDetails.author`
 in `assets/youtube/background.js`), not `shortDescription`: the description
 is the clip's author everywhere, and a video's paragraphs of links made the

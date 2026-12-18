@@ -180,6 +180,7 @@ public class SaveFileDialog extends BaseDialogFragment {
                     // replaces the entity's: it is the row's file_title
                     // whatever the file is called.
                     String captureTitle = DownloadRequest.titleFromCapture(mBrowserDownloadEntity)
+                            && !mBrowserDownloadEntity.isPageTitled()
                             ? mBrowserDownloadEntity.getFileName() : null;
                     if (!TextUtils.isEmpty(text)) {
                         mBrowserDownloadEntity.setFileName(text);

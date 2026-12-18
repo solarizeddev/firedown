@@ -1,9 +1,11 @@
 package com.solarized.firedown.manager;
 
 import android.text.TextUtils;
+import java.util.Map;
 import android.util.Log;
 
 import com.solarized.firedown.data.Download;
+import com.solarized.firedown.utils.MediaTags;
 import com.solarized.firedown.data.di.NetworkModule;
 import com.solarized.firedown.ffmpegutils.FFmpegDownloader;
 import com.solarized.firedown.ffmpegutils.FFmpegErrors;
@@ -170,8 +172,6 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
             httpResponse = null;
 
             // FFmpeg download
-            downloader = new FFmpegDownloader();
-            downloader.addListener(this);
 
             // FFmpegDownloader.start() runs the headers through
             // buildFFmpegOptions itself — passing a pre-wrapped dict
@@ -190,13 +190,34 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
             int videoStream = selection.getVideoNumber() >= 0 ? selection.getVideoNumber() : -1;
             int audioStream = selection.getAudioNumber() >= 0 ? selection.getAudioNumber() : -1;
 
-            int error = downloader.start(context.getHeaders(), null, contentAddress,
-                    file.getAbsolutePath(), videoStream, audioStream, totalLength);
+            // The capture's title and author as the file's tags (MediaTags).
+            // A tag never costs the download: if the output's header fails
+            // with tags set, FFmpeg runs again, fresh, without them (the new
+            // output open truncates the partial file).
+            Map<String, String> tags = MediaTags.of(request.getTitle(), request.getDescription(),
+                    file.getAbsolutePath());
+            int error;
+            while (true) {
+                downloader = new FFmpegDownloader();
+                downloader.addListener(this);
+                // A stop that landed before this downloader existed.
+                if (stopped) {
+                    if (context.isDeleted()) downloader.discard(); else downloader.stop();
+                }
+                error = downloader.start(context.getHeaders(), tags,
+                        contentAddress, file.getAbsolutePath(), videoStream, audioStream, totalLength);
 
-            // Free after start() returns (C threads have exited)
-            synchronized (ffmpegLock) {
-                downloader.free();
-                downloader = null;
+                // Free after start() returns (C threads have exited)
+                synchronized (ffmpegLock) {
+                    downloader.free();
+                    downloader = null;
+                }
+                if (error == FFmpegErrors.HEADER_ERROR && tags != null && !stopped && !context.isInterrupted()) {
+                    Log.w(TAG, "Output header failed with tags; again without them");
+                    tags = null;
+                    continue;
+                }
+                break;
             }
 
             if (error < 0) {

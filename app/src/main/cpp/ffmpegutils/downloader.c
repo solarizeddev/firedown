@@ -145,6 +145,10 @@ struct Downloader {
     int input_eof[MAX_DOWNLOAD_INPUTS];
     int eof;
     int mux_error;
+    /* The output's header failed (avformat_write_header): reported to Java
+     * apart from a read error, which then runs again without tags. Its own
+     * flag — mux_error also holds raw AVERRORs, and AVERROR(EAGAIN) is -11. */
+    int header_failed;
 
     int64_t last_updated_time;
     int64_t current_size;
@@ -420,8 +424,10 @@ int downloader_create_context(struct Downloader *downloader,
         av_dict_free(&metadata);
         return -ERROR_COULD_NOT_CREATE_AVCONTEXT;
     }
-    /* Ownership of `metadata` transfers to the format context. */
+    /* Ownership of `metadata` transfers to the format context. Tags that
+     * could fail the header are dropped here (utils_sanitize_output_metadata). */
     downloader->output_format_ctx->metadata = metadata;
+    utils_sanitize_output_metadata(downloader->output_format_ctx);
     return ERROR_NO_ERROR;
 }
 
@@ -915,6 +921,7 @@ void downloader_stop_without_lock(struct State *state) {
      * all), so a plain assignment is safe. */
     downloader->eof = FALSE;
     downloader->mux_error = 0;
+    downloader->header_failed = FALSE;
     downloader->current_size = 0;
     downloader->last_updated_time = 0;
     downloader->start_time = INT64_MAX;
@@ -1326,7 +1333,10 @@ void *downloader_mux(void *data) {
     if (ret < 0) {
         LOGE(2, "downloader_mux write_header error");
         err = -ERROR_COULD_NOT_WRITE_HEADER;
+        pthread_mutex_lock(&downloader->mutex_queue);
+        downloader->header_failed = TRUE;
         downloader->mux_error = err;
+        pthread_mutex_unlock(&downloader->mutex_queue);
         goto detach_current_thread;
     }
 
@@ -1983,7 +1993,12 @@ int downloader_read(struct Downloader *downloader) {
                 if (!downloader->input_eof[j]) { all_eof = FALSE; break; }
             }
             if (all_eof && !downloader->eof) {
-                downloader_push_end_of_stream(downloader);
+                /* A muxer that failed before this push (its header) must
+                 * not end as a clean EOF: Java would mark a header-less file
+                 * finished. */
+                if (downloader_push_end_of_stream(downloader) == READ_FROM_STREAM_CHECK_MSG_MUX_ERROR) {
+                    err = -ERROR_COULD_NOT_READ;
+                }
                 pthread_mutex_lock(&downloader->mutex_queue);
                 goto exit_loop;
             }
@@ -2015,6 +2030,12 @@ int downloader_read(struct Downloader *downloader) {
 
         downloader_request_stop_locked(downloader);
         downloader_wait_for_muxer_exit_locked(downloader);
+        /* The muxer is gone: if its header failed (even after the EOS was
+         * queued, before it saw any packet), this is an error, never a clean
+         * finish — jni_downloader_start then reports it as a header failure. */
+        if (err == 0 && downloader->header_failed) {
+            err = -ERROR_COULD_NOT_READ;
+        }
 
         for (stream_no = 0; stream_no < downloader->capture_streams_no; ++stream_no) {
             if (downloader->input_codec_ctxs[stream_no]->codec != NULL)
@@ -2232,7 +2253,7 @@ int jni_downloader_start(JNIEnv *env, jobject thiz, jobjectArray jurls, jobjectA
         }
     }
 
-    if (metadata != NULL) met = utils_read_dictionary(env, metadata);
+    if (metadata != NULL) met = utils_read_metadata_dictionary(env, metadata);
 
     pthread_mutex_lock(&downloader->mutex_operation);
 
@@ -2312,7 +2333,14 @@ int jni_downloader_start(JNIEnv *env, jobject thiz, jobjectArray jurls, jobjectA
      * is already set on entry it goes straight to its exit path. */
     if (downloader_read(downloader) < 0) {
         LOGE(2, "jni_downloader_start read error");
-        ret = -ERROR_COULD_NOT_READ;
+        /* The muxer's header failing is told apart from other read errors:
+         * with tags set, Java then runs a fresh downloader without them — a
+         * tag never costs the download. mux_error was stored by the muxing
+         * thread before the read loop saw it. */
+        pthread_mutex_lock(&downloader->mutex_queue);
+        int header_failed = downloader->header_failed;
+        pthread_mutex_unlock(&downloader->mutex_queue);
+        ret = header_failed ? -ERROR_COULD_NOT_WRITE_HEADER : -ERROR_COULD_NOT_READ;
         goto end;
     }
 

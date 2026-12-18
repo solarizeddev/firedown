@@ -17,6 +17,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.Preferences;
+import com.solarized.firedown.utils.MediaTags;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.entity.InfoEntity;
@@ -191,14 +192,6 @@ public class InfoBottomSheetDialogFragment extends BaseBottomSheetDialogFragment
     }
 
 
-    /** One line of at most {@link #AUTHOR_MAX_CHARS}: an author, not a text. */
-    static boolean isShortLine(String s) {
-        String t = s.trim();
-        return t.length() <= AUTHOR_MAX_CHARS && t.indexOf('\n') < 0;
-    }
-
-    static final int AUTHOR_MAX_CHARS = 80;
-
     /**
      * The Description row: "author - full title" — the description (an X
      * post's "@handle", a YouTube channel), then the capture's full title when
@@ -215,7 +208,7 @@ public class InfoBottomSheetDialogFragment extends BaseBottomSheetDialogFragment
         // "author - title" when the description is an author (a handle, a
         // channel); a long one (a page's meta text, an old YouTube row's video
         // description) goes after the title, or the 4-line cap hides the title.
-        if (title && desc && isShortLine(description)) return description.trim() + " - " + entity.getFileTitle().trim();
+        if (title && desc && MediaTags.isAuthor(description)) return description.trim() + " - " + entity.getFileTitle().trim();
         if (title && desc) return entity.getFileTitle().trim() + "\n" + description.trim();
         if (title) return entity.getFileTitle().trim();
         return description;
