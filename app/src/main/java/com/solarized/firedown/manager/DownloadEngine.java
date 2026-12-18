@@ -163,6 +163,10 @@ public class DownloadEngine {
 
 	public final Set<String> mQueuedFileTasks = new LinkedHashSet<>();
 
+	/** Rows whose delete is queued on the disk lane and may not have landed:
+	 *  added on the engine thread, removed by the delete's completion. */
+	private final Set<Integer> mDeletingIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
 	private final Handler mHandler;
 
 	/** The bottom bar's progress line, per browsing mode (engine thread only). */
@@ -568,11 +572,17 @@ public class DownloadEngine {
 		//    Prefer the grant prompt over the "deleted" toast when any are
 		//    pending — the SingleLiveEvent would coalesce two posts to the
 		//    last one anyway, and the prompt is the actionable signal.
+		for (DownloadEntity orphan : orphans) {
+			mDeletingIds.add(orphan.getId());
+		}
 		mDownloadRepository.deleteDownloads(orphans, needGrant -> {
 			synchronized (mQueuedFileTasks) {
 				for (DownloadEntity orphan : orphans) {
 					mQueuedFileTasks.remove(orphan.getFilePath());
 				}
+			}
+			for (DownloadEntity orphan : orphans) {
+				mDeletingIds.remove(orphan.getId());
 			}
 			if (!needGrant.isEmpty()) {
 				mTaskRepository.sendEvent(new TaskEvent.NeedsDeleteGrant(needGrant));
@@ -684,6 +694,15 @@ public class DownloadEngine {
 
 		if (checkTaskExists(id)) {
 			Log.w(TAG, "resumeDownloadTaskToExecutor Task Already Exists: " + id);
+			return;
+		}
+
+		// The entity is the caller's copy; the row may be gone (deleted since
+		// the copy was read). task.resume() upserts it, which would bring a
+		// deleted row back and download it again. mDeletingIds covers a delete
+		// this engine has queued on the disk lane that has not landed yet.
+		if (mDeletingIds.contains(id) || mDownloadRepository.findByIdSync(id) == null) {
+			Log.w(TAG, "resumeDownloadTaskToExecutor: row deleted, ignored: " + id);
 			return;
 		}
 
@@ -992,12 +1011,20 @@ public class DownloadEngine {
 		// match flag, not isTaskInLists(): a just-recycled queued task is
 		// already out of the lists, and re-adding the intent's parcel copy
 		// here would overwrite the task entity's fresher fields.
+		//
+		// The intent's entity is a COPY read some time ago (the list row, a
+		// notification): by now the engine may have deleted that row (a
+		// delete's task recycled a moment ago) or the download may have
+		// finished by itself. Upserting the copy brought a deleted row back
+		// as FINISHED with no file (DownloadEngineStressTest: "deleted row
+		// still present … status=1") and wrote older fields over a finished
+		// row. So: an UPDATE of the status only, only while the row is still
+		// PROGRESS/QUEUED, on the disk lane behind any queued delete — it
+		// can neither insert nor re-seal. No path to release either: an
+		// orphan holds none, and a deleted task's path is released by its
+		// delete's completion, not here.
 		if (!matched) {
-			entity.setFileStatus(Download.FINISHED);
-			mDownloadRepository.add(entity);
-			synchronized (mQueuedFileTasks) {
-				mQueuedFileTasks.remove(entity.getFilePath());
-			}
+			mDownloadRepository.finishIfUnfinished(id);
 		}
 	}
 
@@ -1136,10 +1163,13 @@ public class DownloadEngine {
 		}
 		final String path = runnableTask.getFilePath();
 		if (deleted) {
+			final int deletedId = runnableTask.getFileId();
+			mDeletingIds.add(deletedId);
 			runnableTask.deleteRepository(() -> {
 				synchronized (mQueuedFileTasks) {
 					mQueuedFileTasks.remove(path);
 				}
+				mDeletingIds.remove(deletedId);
 			});
 		} else {
 			synchronized (mQueuedFileTasks) {

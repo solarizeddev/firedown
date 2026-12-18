@@ -145,6 +145,13 @@ public interface DownloadDao {
             "ORDER BY file_date DESC LIMIT 64")
     List<DownloadEntity> findPlayerCompanions(boolean safe, int videoId, String origin);
 
+    /** A user Finish for a row with no task (DownloadEngine.finishOneDownload):
+     *  the STATUS only, only while the row is still PROGRESS (0) / QUEUED (2).
+     *  An UPDATE never inserts, so a stale Finish cannot bring a deleted row
+     *  back, re-seal an ERROR, or write an old copy over a finished row. */
+    @Query("UPDATE download SET file_status = 1 WHERE uid = :id AND file_status IN (0, 2)")
+    int finishIfUnfinishedSync(int id);
+
     /** Links a subtitle to the video it was added from (see findPlayerCompanions). */
     @Query("UPDATE download SET file_parent_id = :videoId WHERE uid = :id")
     void setParentId(int id, int videoId);

@@ -11283,6 +11283,27 @@ The backup mirror copies it (`SELECT *`) and an older mirror without it
 restores (unknown columns are skipped). Checked on a device: a real v14
 database (55 rows) migrated to v15 at launch; "quantum" (past the name's
 cut) finds the X post; Info shows Name, then the author and the full text.
+**A Finish or Restart intent carries a STALE row copy — it never upserts it.**
+The UI (the Downloads row's Finish / Retry options) sends the entity it read
+some time ago; by the time the engine handles it, that row may have been deleted
+(a Delete's task recycled a moment before) or finished by itself.
+`DownloadEngine.finishOneDownload`'s no-task branch used to
+`repository.add(entity)` the copy as FINISHED — an insert-or-replace that
+brought a just-deleted row back as FINISHED with no file
+(`DownloadEngineStressTest` failed ~2 in 5 on the A53: "deleted row still
+present … status=1"; a user could do it with Delete, then the row's own
+Finish while the row was still on screen — the notification's Finish only
+opens Downloads, it never reaches the engine) and wrote older fields over a finished row. Now it is
+`DownloadDataRepository.finishIfUnfinished(id)`: an UPDATE of the status
+only, only while the row is PROGRESS/QUEUED, on the disk lane behind any
+queued delete — it cannot insert, re-seal an ERROR, or overwrite. A Restart
+(`resumeDownloadTaskToExecutor`, whose `task.resume()` upserts) is ignored
+when the row is gone or its delete is still queued (`mDeletingIds`: filled
+on the engine thread when a delete is queued — recycle of a deleted task,
+the orphan batch — cleared in the delete's completion). Pinned by the engine
+harness's `StaleIntentRepro` (17b–d fail on the old engine); the device
+stress test then passed 10/10.
+
 **A download's file carries the capture's title and author as tags**
 (`utils/MediaTags`: `title` = the full title — `request.getTitle()`, set
 only for a page/parser title that is not just the page's generic title,

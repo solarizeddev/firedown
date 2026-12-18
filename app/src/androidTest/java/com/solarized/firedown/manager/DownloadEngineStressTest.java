@@ -219,7 +219,9 @@ public class DownloadEngineStressTest {
             String path = e.getFilePath();
             if (!paths.add(path)) problems.add("two rows share a path: " + path);
             if (mDeleted.contains(e.getId())) {
-                problems.add("deleted row still present: " + e.getId() + " status=" + e.getFileStatus());
+                problems.add("deleted row still present: " + e.getId() + " status=" + e.getFileStatus()
+                        + " userFinished=" + mUserFinished.contains(e.getId())
+                        + " fileExists=" + (path != null && new java.io.File(path).exists()));
                 continue;
             }
             File f = path == null ? null : new File(path);

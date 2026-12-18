@@ -14,7 +14,7 @@
 # final leak sweep (every started download thread unwound, no handler
 # exception swallowed).
 #
-#   sh scripts/engine-harness/run.sh                  # the 64-assertion suite
+#   sh scripts/engine-harness/run.sh                  # the suite (EngineHarness, then StaleIntentRepro)
 #   sh scripts/engine-harness/run.sh stress [sec] [seed]   # randomized concurrency storm
 #
 # The stress mode (EngineStress) hammers the same real engine from several
@@ -62,4 +62,8 @@ if [ "$MODE" = "stress" ]; then
   java -cp "$OUT/classes" com.solarized.firedown.harness.EngineStress "$@"
 else
   java -cp "$OUT/classes" com.solarized.firedown.harness.EngineHarness
+  # Section 17: a STALE intent (Finish / Restart from a row copy read before
+  # a delete or a finish) must not bring a deleted row back or rewrite a
+  # finished one (DownloadEngineStressTest "deleted row still present").
+  java -cp "$OUT/classes" com.solarized.firedown.harness.StaleIntentRepro
 fi

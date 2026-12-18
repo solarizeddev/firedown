@@ -220,6 +220,16 @@ public class DownloadDataRepository {
         return mDatabase.downloadDao().findByIdSync(id);
     }
 
+    /** Finishes a row with no task, on the disk lane behind any queued
+     *  delete (DownloadDao.finishIfUnfinishedSync). */
+    public void finishIfUnfinished(int id) {
+        mDiskExecutor.execute(() -> {
+            if (mDatabase.downloadDao().finishIfUnfinishedSync(id) > 0) {
+                invalidateActivePagingSources();
+            }
+        });
+    }
+
     /**
      * The player's subtitle lookup: finished downloads from the video's page,
      * or linked to it. Off-main-thread only (same contract as

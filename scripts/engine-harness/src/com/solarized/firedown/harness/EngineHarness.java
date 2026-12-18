@@ -289,6 +289,7 @@ public class EngineHarness {
         errored.setFilePath(dir.getAbsolutePath() + "/rclip.mp4");
         errored.setFileStatus(Download.ERROR);
         errored.setFileErrorType(MessageHelper.SYSTEM_TIMEOUT);
+        repo.add(errored);   // a restart is of a row that EXISTS
         int rb6 = DownloadRunnable.ALL.size();
         engine.dispatch(withEntity(IntentActions.DOWNLOAD_RESTART, errored), 1);
         waitUntil(() -> DownloadRunnable.ALL.size() > rb6);

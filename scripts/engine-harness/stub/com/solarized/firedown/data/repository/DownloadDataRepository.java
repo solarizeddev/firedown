@@ -43,6 +43,18 @@ public class DownloadDataRepository {
         }
         return null;
     }
+    /** Like Room: the row, or null once deleted / never written. */
+    public DownloadEntity findByIdSync(int id) { return isDeleted(id) ? null : latest(id); }
+    /** Like the real one: UPDATE … SET status = FINISHED WHERE id AND status IN (PROGRESS, QUEUED) — never inserts. */
+    public void finishIfUnfinished(int id) {
+        DownloadEntity row = findByIdSync(id);
+        if (row == null) return;
+        int s = row.getFileStatus();
+        if (s != com.solarized.firedown.data.Download.PROGRESS && s != com.solarized.firedown.data.Download.QUEUED) return;
+        DownloadEntity snap = new DownloadEntity(row);
+        snap.setFileStatus(com.solarized.firedown.data.Download.FINISHED);
+        add(snap);
+    }
     public boolean isDeleted(int id) {
         synchronized (deleted) { for (DownloadEntity d : deleted) if (d.getId() == id) return true; }
         synchronized (batchDeletes) { for (List<DownloadEntity> b : batchDeletes) for (DownloadEntity d : b) if (d.getId() == id) return true; }
