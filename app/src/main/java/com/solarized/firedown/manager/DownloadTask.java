@@ -102,6 +102,9 @@ public class DownloadTask implements DownloadCallback {
      *  known. Written by the download thread, read by the engine's. */
     private volatile int barProgress;
 
+    /** Longest capture title kept in the row's file_title. */
+    static final int MAX_TITLE_CHARS = 2000;
+
     public DownloadTask(DownloadEngine engine,
                         DownloadDataRepository repository,
                         OkHttpClient okHttpClient,
@@ -155,6 +158,13 @@ public class DownloadTask implements DownloadCallback {
             entity.setFileDurationFormatted(request.getDurationFormatted());
             entity.setFileLanguage(request.getLanguage());
             entity.setFileResolution(request.getResolution());
+            // The full title a page or parser gave (the file name was cut to
+            // fit, or the person typed another): none for a server or URL
+            // name. Capped: an X long post runs to ~25k chars, and the row
+            // rides in every list query and every parcelled entity.
+            String title = request.getTitle();
+            entity.setFileTitle(TextUtils.isEmpty(title) ? null
+                    : FileUriHelper.shortenAtWord(title.trim(), MAX_TITLE_CHARS));
 
             // The engine chose the directory — the safe folder for a vault
             // download — and claimed this path there; the context hands the

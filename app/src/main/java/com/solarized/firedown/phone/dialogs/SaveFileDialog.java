@@ -176,6 +176,11 @@ public class SaveFileDialog extends BaseDialogFragment {
                 .setView(v)
                 .setPositiveButton(getString(R.string.download), (dialog, which) -> {
                     String text = mEditText.getText().toString();
+                    // The capture's full title, read BEFORE the typed name
+                    // replaces the entity's: it is the row's file_title
+                    // whatever the file is called.
+                    String captureTitle = DownloadRequest.titleFromCapture(mBrowserDownloadEntity)
+                            ? mBrowserDownloadEntity.getFileName() : null;
                     if (!TextUtils.isEmpty(text)) {
                         mBrowserDownloadEntity.setFileName(text);
                         mBrowserDownloadEntity.setFileNameForced(true);
@@ -200,8 +205,12 @@ public class SaveFileDialog extends BaseDialogFragment {
                                         .name(mBrowserDownloadEntity.getFileName())
                                         .fileNameForced(typed || mIncomingRequest.isFileNameForced())
                                         .titleFromCapture(!typed && mIncomingRequest.isTitleFromCapture())
+                                        .title(mIncomingRequest.getTitle() != null
+                                                ? mIncomingRequest.getTitle() : captureTitle)
                                         .build()
-                                : DownloadRequest.from(mBrowserDownloadEntity);
+                                : DownloadRequest.from(mBrowserDownloadEntity).toBuilder()
+                                        .title(captureTitle)
+                                        .build();
                         optionEntity.setDownloadRequest(outgoing);
                         navBackStackEntry.getSavedStateHandle().set(IntentActions.DOWNLOAD, optionEntity);
                     }

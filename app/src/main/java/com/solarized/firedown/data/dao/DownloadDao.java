@@ -61,7 +61,8 @@ public interface DownloadDao {
      * Optimized Search Query.
      * Order: 0 = Date, 1 = Size, 2 = Name, 3 = Domain.
      */
-    @Query("SELECT * FROM download WHERE file_safe = :safe AND file_name LIKE :search " +
+    // The full title too: the file name of a long one is cut (file_title).
+    @Query("SELECT * FROM download WHERE file_safe = :safe AND (file_name LIKE :search OR file_title LIKE :search) " +
             "ORDER BY " +
             "CASE WHEN :order = 0 THEN file_date END DESC, " +
             "CASE WHEN :order = 1 THEN file_size END DESC, " +

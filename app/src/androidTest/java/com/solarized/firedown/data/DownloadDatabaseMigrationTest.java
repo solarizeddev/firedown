@@ -141,6 +141,32 @@ public class DownloadDatabaseMigrationTest {
         }
     }
 
+    /** 14 -> 15 adds file_title: an old row keeps everything and has no title;
+     *  the whole chain from 13 validates against the exported schema. */
+    @Test
+    public void fileTitleIsAddedEmptyAndTheChainValidates() throws Exception {
+        SupportSQLiteDatabase v13 = helper.createDatabase(DB, 13);
+        insertRow(v13, 1, "https://example.test/clip.mp4", "https://example.test/page",
+                "https://example.test/poster.jpg", "/storage/emulated/0/Download/Firedown/clip.mp4");
+        v13.close();
+
+        SupportSQLiteDatabase v15 = helper.runMigrationsAndValidate(DB, 15, true,
+                DownloadDatabase.MIGRATION_13_14, DownloadDatabase.MIGRATION_14_15);
+        try {
+            assertEquals("https://example.test/clip.mp4", row(v15, 1)[0]);
+            try (Cursor c = v15.query("SELECT file_title FROM download WHERE uid = 1")) {
+                assertTrue(c.moveToFirst());
+                assertTrue("an old row has no title", c.isNull(0));
+            }
+            v15.execSQL("UPDATE download SET file_title = 'A full title. With more words' WHERE uid = 1");
+            try (Cursor c = v15.query("SELECT uid FROM download WHERE file_title LIKE '%more words%'")) {
+                assertTrue("the title is searchable", c.moveToFirst());
+            }
+        } finally {
+            v15.close();
+        }
+    }
+
     // ---------------------------------------------------------------------
 
     private static void insertRow(SupportSQLiteDatabase db, int uid, String url, String origin,

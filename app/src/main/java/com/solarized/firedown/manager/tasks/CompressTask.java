@@ -153,6 +153,7 @@ public class CompressTask extends TaskRunnable {
             mDownloadEntity.setFileDurationFormatted(null);
             mDownloadEntity.setFileThumbnailDuration(0);
             mDownloadEntity.setFileThumbnailUnavailable(true);
+            mDownloadEntity.setFileTitle(null);   // the first file's, not the archive's
             mDownloadEntity.setFileStatus(Download.FINISHED);
 
             mDownloadRepository.addSync(mDownloadEntity);

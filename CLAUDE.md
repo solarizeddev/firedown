@@ -11259,7 +11259,31 @@ were. `sanitizeFileName`'s 150 stays the
 safety cap for names a person typed, a peer sent or a server gave — don't
 lower it to shorten titles. Why: parser titles (an X post's full text)
 bypassed every title cut and hit the 150 hard cut mid-word ("…a developer
-working on qua"). The full text is not kept anywhere yet (no title column).
+working on qua"). **The full text is kept in `file_title`** (DB v15,
+`MIGRATION_14_15`, a nullable TEXT column): `DownloadTask.initialize` stores
+`request.getTitle()` (capped at 2000 chars), set by `DownloadRequest.from`
+when `titleFromCapture(entity)` and carried APART from the name — the Save
+dialog reads it before a typed name replaces the entity's, so accepting or
+editing the offered (shortened) name keeps the full title; `CompressTask`
+clears it on the archive row; a resume keeps it
+(`parseDownload` copies it), Downloads search matches `file_name OR
+file_title` (`DownloadDao.search`), and the Info sheet's Description row
+leads with it, then the description (`InfoBottomSheetDialogFragment.describe`:
+"<full title>\n@author"), only when the title says more than the file name
+(`hasFullTitle`: the title spelled as a file name — `sanitizeFileName` —
+against the file's base without a `(n)` counter, so a title that was only
+re-spelled does not show; a description starting with the title is not
+repeated). Not a row of its own: a Title row under Name repeated the
+name's opening words (the owner's call, 2026-12-18).
+The backup mirror copies it (`SELECT *`) and an older mirror without it
+restores (unknown columns are skipped). Checked on a device: a real v14
+database (55 rows) migrated to v15 at launch; "quantum" (past the name's
+cut) finds the X post; Info shows Name, then the full text and the author. `DownloadDatabaseMigrationTest`
+has the 14→15 case, but the device-test build cannot run ANY of its tests
+at write time: room-testing 2.8.4 reads the schema JSON with
+kotlinx-serialization 1.8, and the app's runtime classpath pins 1.7.3
+strictly (`AbstractMethodError … typeParametersSerializers` in
+`createDatabase`) — a dependency fix, not a test fix.
 
 **A name is URL-decoded once, and `+` stays a plus.** `getFilePathForUrl`
 runs `FileUriHelper.decodeName` (only when the name has `%XX`, with `+`

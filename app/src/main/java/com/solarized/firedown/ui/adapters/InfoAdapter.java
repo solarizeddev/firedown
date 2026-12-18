@@ -13,6 +13,7 @@ import androidx.recyclerview.widget.ListAdapter;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.card.MaterialCardView;
+import com.solarized.firedown.phone.dialogs.InfoBottomSheetDialogFragment;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.entity.InfoEntity;
@@ -142,7 +143,9 @@ public class InfoAdapter extends ListAdapter<InfoEntity, RecyclerView.ViewHolder
             if(id == R.id.info_details_name) {
                 holder.textView.setText(mDownloadEntity.getFileName());
             } else if(id == R.id.info_details_description) {
-                holder.textView.setText(decodeHtml(mDownloadEntity.getFileDescription()));
+                CharSequence description = decodeHtml(mDownloadEntity.getFileDescription());
+                holder.textView.setText(InfoBottomSheetDialogFragment.describe(mDownloadEntity,
+                        description != null ? description.toString() : null));
             } else if(id == R.id.info_details_size) {
                 holder.textView.setText(Utils.getFileSize(mDownloadEntity.getFileSize()));
             } else if(id == R.id.info_details_modified) {

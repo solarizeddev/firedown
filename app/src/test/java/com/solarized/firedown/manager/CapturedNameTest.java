@@ -1,5 +1,7 @@
 package com.solarized.firedown.manager;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -65,5 +67,23 @@ public class CapturedNameTest {
         subtitle.setFileName("A long title [English]");
         subtitle.setType(UrlType.SUBTITLE.getValue());
         assertFalse(DownloadRequest.from(subtitle).isTitleFromCapture());
+    }
+
+    /** The full title rides apart from the name: a typed name or a copy of
+     *  the request keeps it (file_title). */
+    @Test
+    public void theCapturesTitle_ridesApartFromTheName() {
+        BrowserDownloadEntity page = entity(false, true, false);
+        page.setFileUrl("https://video.example/a.m3u8");
+        page.setFileName("A long post title. With more words");
+        DownloadRequest request = DownloadRequest.from(page);
+        assertEquals("A long post title. With more words", request.getTitle());
+        DownloadRequest typed = request.toBuilder().name("My name").fileNameForced(true)
+                .titleFromCapture(false).build();
+        assertEquals("A long post title. With more words", typed.getTitle());
+        BrowserDownloadEntity fromUrl = entity(false, false, false);
+        fromUrl.setFileUrl("https://files.example/a1b2c3.mp4");
+        fromUrl.setFileName("a1b2c3.mp4");
+        assertNull(DownloadRequest.from(fromUrl).getTitle());
     }
 }
