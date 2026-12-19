@@ -1,0 +1,242 @@
+package com.solarized.firedown.data.repository;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.paging.ListenableFuturePagingSource;
+import androidx.paging.PagingState;
+import androidx.room.InvalidationTracker;
+
+import com.google.common.util.concurrent.ListenableFuture;
+import com.google.common.util.concurrent.ListeningExecutorService;
+import com.google.common.util.concurrent.MoreExecutors;
+import com.solarized.firedown.Sorting;
+import com.solarized.firedown.data.DownloadDatabase;
+import com.solarized.firedown.data.dao.DownloadDao;
+import com.solarized.firedown.data.entity.DownloadEntity;
+import com.solarized.firedown.data.entity.DownloadIndexRow;
+import com.solarized.firedown.utils.DownloadSortOrganizer;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.function.Predicate;
+
+/**
+ * The Downloads (and vault) list, section headers included, with ABSOLUTE
+ * positions.
+ *
+ * <p>Why: the list used to be Room's LIMIT/OFFSET source + a client-side
+ * chip filter + {@code insertSeparators}. Paging inserts a separator only
+ * between LOADED rows, so a refresh (every write to the download table: a
+ * regenerated thumbnail, a progress tick) reloaded a window around the user
+ * and dropped the headers of everything else — the count and every
+ * position below them moved (222 → 219 on a Galaxy A42), and in the
+ * two-column grid an odd shift reflowed every tile: the row a "Regenerate
+ * thumbnail" was tapped on left the screen ("nothing happened").
+ *
+ * <p>How: each generation reads the list's INDEX once — every row's id and
+ * the few columns its order, header and chip read (DownloadDao.index*,
+ * {@link DownloadIndexRow}) — applies the chip filter and the headers in
+ * memory exactly as the old pipeline did ({@link DownloadSortOrganizer}:
+ * a header before the first row and wherever the category changes), and so
+ * knows the final list: header or row id at every position. A page is a
+ * slice of it, its rows fetched by id. Keys are positions in that final
+ * list, {@code itemsBefore}/{@code itemsAfter} count headers too, so the
+ * count and positions are the same in every generation that has the same
+ * rows, and a jump lands exactly where the fling did.
+ *
+ * <p>Invalidated by Room's tracker on any write to {@code download} (and by
+ * the repository's direct-invalidation belt, which registers every source).
+ * A row deleted between the index and its page → {@link LoadResult.Invalid}
+ * (the next generation has the new index).
+ */
+public class DownloadListPagingSource extends ListenableFuturePagingSource<Integer, Object> {
+
+    private final DownloadDao mDao;
+    private final ListeningExecutorService mExecutor;
+    private final int mSortType;
+    private final boolean mSafe;
+    private final Predicate<DownloadEntity> mFilter;
+    private final InvalidationTracker mTracker;
+    private final InvalidationTracker.Observer mObserver;
+
+    /** The final list of this generation: an Integer row id, or a header. */
+    private List<Object> mLayout;
+    /** Registered on the executor at the first load, never on the thread
+     *  that built the source: adding the first observer of a table syncs
+     *  Room's triggers (database I/O). A source never loaded never registers. */
+    private boolean mObserving;
+
+    public DownloadListPagingSource(@NonNull DownloadDatabase database, @NonNull Executor executor,
+                                    int sortType, boolean safe, @NonNull Predicate<DownloadEntity> filter) {
+        this(database.downloadDao(), database.getInvalidationTracker(), executor, sortType, safe, filter);
+    }
+
+    /** {@code tracker} null: no self-invalidation (the JVM test's DAO fake). */
+    DownloadListPagingSource(@NonNull DownloadDao dao, @Nullable InvalidationTracker tracker,
+                             @NonNull Executor executor, int sortType, boolean safe,
+                             @NonNull Predicate<DownloadEntity> filter) {
+        mDao = dao;
+        mExecutor = MoreExecutors.listeningDecorator(executor instanceof java.util.concurrent.ExecutorService es
+                ? es : new java.util.concurrent.AbstractExecutorService() {
+                    // Room's query executor is a plain Executor: adapt it.
+                    private volatile boolean shut;
+                    @Override public void shutdown() { shut = true; }
+                    @NonNull @Override public List<Runnable> shutdownNow() { shut = true; return Collections.emptyList(); }
+                    @Override public boolean isShutdown() { return shut; }
+                    @Override public boolean isTerminated() { return shut; }
+                    @Override public boolean awaitTermination(long t, @NonNull java.util.concurrent.TimeUnit u) { return true; }
+                    @Override public void execute(@NonNull Runnable r) { executor.execute(r); }
+                });
+        mSortType = sortType;
+        mSafe = safe;
+        mFilter = filter;
+        mTracker = tracker;
+        mObserver = new InvalidationTracker.Observer("download") {
+            @Override
+            public void onInvalidated(@NonNull Set<String> tables) {
+                invalidate();
+            }
+        };
+        registerInvalidatedCallback(() -> {
+            // Called on whatever thread invalidates (often main): the removal
+            // (database I/O when it is the table's last observer) goes to the
+            // executor.
+            mExecutor.execute(this::stopObserving);
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    @Override
+    public boolean getJumpingSupported() {
+        return true;
+    }
+
+    @NonNull
+    @Override
+    public ListenableFuture<LoadResult<Integer, Object>> loadFuture(@NonNull LoadParams<Integer> params) {
+        return mExecutor.submit(() -> load(params));
+    }
+
+    private synchronized void stopObserving() {
+        if (mObserving && mTracker != null) {
+            mTracker.removeObserver(mObserver);
+            mObserving = false;
+        }
+    }
+
+    private LoadResult<Integer, Object> load(LoadParams<Integer> params) {
+        // A throw here would reach the Paging collector and crash the app
+        // (ListenableFuturePagingSource does not catch): report it instead,
+        // as Room's own source does.
+        try {
+            return loadOrThrow(params);
+        } catch (RuntimeException e) {
+            return new LoadResult.Error<>(e);
+        }
+    }
+
+    private LoadResult<Integer, Object> loadOrThrow(LoadParams<Integer> params) {
+        List<Object> layout = layout();
+        int total = layout.size();
+        int[] bounds = bounds(params instanceof LoadParams.Prepend, params instanceof LoadParams.Refresh,
+                params.getKey(), params.getLoadSize(), total);
+        int start = bounds[0];
+        int end = bounds[1];
+
+        List<Integer> ids = new ArrayList<>(end - start);
+        for (int i = start; i < end; i++) {
+            if (layout.get(i) instanceof Integer id) ids.add(id);
+        }
+        Map<Integer, DownloadEntity> rows = new HashMap<>(ids.size() * 2);
+        if (!ids.isEmpty()) {
+            for (DownloadEntity e : mDao.findByIds(ids)) rows.put(e.getId(), e);
+        }
+        List<Object> data = new ArrayList<>(end - start);
+        for (int i = start; i < end; i++) {
+            Object slot = layout.get(i);
+            if (slot instanceof Integer id) {
+                DownloadEntity e = rows.get(id);
+                if (e == null) return new LoadResult.Invalid<>();   // deleted since the index
+                data.add(e);
+            } else {
+                data.add(slot);
+            }
+        }
+        return new LoadResult.Page<>(data,
+                start > 0 ? start : null,
+                end < total ? end : null,
+                start, total - end);
+    }
+
+    /** [start, end) of a page: a prepend ends at its key; an append starts
+     *  at its key; a refresh starts at its key, pulled back so a refresh
+     *  near the end still loads a full page. Clamped to [0, total]. */
+    static int[] bounds(boolean prepend, boolean refresh, @Nullable Integer key, int size, int total) {
+        int start;
+        int end;
+        if (prepend) {
+            end = Math.max(0, Math.min(key == null ? 0 : key, total));
+            start = Math.max(0, end - size);
+        } else {
+            start = key == null ? 0 : Math.max(0, Math.min(key, total));
+            if (refresh && start + size > total) start = Math.max(0, total - size);
+            end = Math.min(total, start + size);
+        }
+        return new int[]{start, end};
+    }
+
+    /** The final list of this generation, read once (synchronized: Paging
+     *  may load a prepend and an append concurrently). */
+    private synchronized List<Object> layout() {
+        if (mLayout != null) return mLayout;
+        // Observe BEFORE reading the index, so no write after the read is missed.
+        if (!mObserving && mTracker != null) {
+            mTracker.addObserver(mObserver);
+            mObserving = true;
+            if (getInvalid()) stopObserving();   // invalidated meanwhile
+        }
+        List<DownloadIndexRow> index = switch (mSortType) {
+            case Sorting.SORT_SIZE -> mDao.indexBySize(mSafe);
+            case Sorting.SORT_ALPHABET -> mDao.indexByName(mSafe);
+            case Sorting.SORT_DOMAIN -> mDao.indexByDomain(mSafe);
+            default -> mDao.indexByDate(mSafe);
+        };
+        mLayout = buildLayout(index, new DownloadSortOrganizer(mSortType), mFilter);
+        return mLayout;
+    }
+
+    /** The index, filtered, with a header before the first row and wherever
+     *  the category changes: an Integer row id or a header per position. */
+    static List<Object> buildLayout(@NonNull List<DownloadIndexRow> index,
+                                    @NonNull DownloadSortOrganizer organizer,
+                                    @NonNull Predicate<DownloadEntity> filter) {
+        List<Object> layout = new ArrayList<>(index.size() + 16);
+        Integer previous = null;
+        for (DownloadIndexRow row : index) {
+            DownloadEntity e = row.toEntity();
+            if (!filter.test(e)) continue;
+            int category = organizer.getCategory(e);
+            // A header before the first row and wherever the category changes
+            // — what insertSeparators did between loaded neighbours.
+            if (previous == null || previous != category) {
+                layout.add(organizer.createSeparator(category));
+                previous = category;
+            }
+            layout.add(row.uid);
+        }
+        return layout;
+    }
+
+    @Nullable
+    @Override
+    public Integer getRefreshKey(@NonNull PagingState<Integer, Object> state) {
+        Integer anchor = state.getAnchorPosition();
+        if (anchor == null) return null;
+        return Math.max(0, anchor - state.getConfig().initialLoadSize / 2);
+    }
+}

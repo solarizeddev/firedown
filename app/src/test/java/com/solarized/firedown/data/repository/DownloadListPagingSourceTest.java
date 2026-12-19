@@ -1,0 +1,198 @@
+package com.solarized.firedown.data.repository;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import com.solarized.firedown.Sorting;
+import com.solarized.firedown.data.Download;
+import com.solarized.firedown.data.entity.DownloadIndexRow;
+import com.solarized.firedown.data.entity.DownloadSeparatorEntity;
+import com.solarized.firedown.utils.DownloadSortOrganizer;
+
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+/** The Downloads list's final layout (headers at absolute positions) and
+ *  its page bounds — DownloadListPagingSource. */
+public class DownloadListPagingSourceTest {
+
+    private static DownloadIndexRow row(int id, int status, long size, String mime) {
+        DownloadIndexRow r = new DownloadIndexRow();
+        r.uid = id;
+        r.fileStatus = status;
+        r.fileSize = size;
+        r.fileName = "f" + id;
+        r.fileMimeType = mime;
+        return r;
+    }
+
+    private static final long MB = 1 << 20;
+
+    private static String shape(List<Object> layout) {
+        StringBuilder sb = new StringBuilder();
+        for (Object o : layout) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(o instanceof DownloadSeparatorEntity ? "H" : String.valueOf(o));
+        }
+        return sb.toString();
+    }
+
+    private static List<Object> layout(List<DownloadIndexRow> rows) {
+        return DownloadListPagingSource.buildLayout(rows, new DownloadSortOrganizer(Sorting.SORT_SIZE), e -> true);
+    }
+
+    @Test
+    public void emptyIndex_emptyList() {
+        assertTrue(layout(new ArrayList<>()).isEmpty());
+    }
+
+    @Test
+    public void aHeaderBeforeTheFirstRow_andAtEveryCategoryChange() {
+        // Size buckets: 2 GB, 1.5 GB (> 1 GB) | 200 MB (> 100 MB) | 5 KB (< 1 MB)
+        List<Object> l = layout(Arrays.asList(
+                row(1, Download.FINISHED, 2048 * MB, "video/mp4"),
+                row(2, Download.FINISHED, 1536 * MB, "video/mp4"),
+                row(3, Download.FINISHED, 200 * MB, "video/mp4"),
+                row(4, Download.FINISHED, 5 * 1024, "image/png")));
+        assertEquals("H 1 2 H 3 H 4", shape(l));
+    }
+
+    @Test
+    public void runningAndQueuedDownloads_shareTheActiveHeader() {
+        List<Object> l = layout(Arrays.asList(
+                row(1, Download.PROGRESS, 0, "video/mp4"),
+                row(2, Download.QUEUED, 0, "video/mp4"),
+                row(3, Download.FINISHED, 200 * MB, "video/mp4")));
+        assertEquals("H 1 2 H 3", shape(l));
+        assertEquals(DownloadSortOrganizer.ACTIVE_CATEGORY, ((DownloadSeparatorEntity) l.get(0)).getCategory());
+    }
+
+    @Test
+    public void theFilter_dropsRowsAndTheHeadersLeftEmpty() {
+        List<DownloadIndexRow> rows = Arrays.asList(
+                row(1, Download.FINISHED, 2048 * MB, "video/mp4"),
+                row(2, Download.FINISHED, 200 * MB, "image/png"),
+                row(3, Download.FINISHED, 150 * MB, "video/mp4"));
+        List<Object> videos = DownloadListPagingSource.buildLayout(rows,
+                new DownloadSortOrganizer(Sorting.SORT_SIZE), e -> e.getFileMimeType().startsWith("video/"));
+        assertEquals("H 1 H 3", shape(videos));
+        List<Object> none = DownloadListPagingSource.buildLayout(rows,
+                new DownloadSortOrganizer(Sorting.SORT_SIZE), e -> false);
+        assertTrue(none.isEmpty());
+    }
+
+    @Test
+    public void bounds_appendPrependRefresh_clampedToTheList() {
+        // append from the start / from a key / at the end
+        assertArrayEquals(new int[]{0, 25}, DownloadListPagingSource.bounds(false, false, null, 25, 100));
+        assertArrayEquals(new int[]{90, 100}, DownloadListPagingSource.bounds(false, false, 90, 25, 100));
+        assertArrayEquals(new int[]{100, 100}, DownloadListPagingSource.bounds(false, false, 120, 25, 100));
+        // prepend ends at its key, never below 0
+        assertArrayEquals(new int[]{25, 50}, DownloadListPagingSource.bounds(true, false, 50, 25, 100));
+        assertArrayEquals(new int[]{0, 10}, DownloadListPagingSource.bounds(true, false, 10, 25, 100));
+        assertArrayEquals(new int[]{0, 0}, DownloadListPagingSource.bounds(true, false, 0, 25, 100));
+        // a refresh near the end still loads a full page, ending at the end
+        assertArrayEquals(new int[]{25, 100}, DownloadListPagingSource.bounds(false, true, 80, 75, 100));
+        // a refresh of a list shorter than a page loads all of it
+        assertArrayEquals(new int[]{0, 10}, DownloadListPagingSource.bounds(false, true, 5, 75, 10));
+        // an empty list
+        assertArrayEquals(new int[]{0, 0}, DownloadListPagingSource.bounds(false, true, null, 75, 0));
+    }
+
+    // ---------------------------------------------------------------- load()
+
+    /** A DownloadDao fake: indexBySize returns {@code index}, findByIds the
+     *  rows of {@code existing} (a row missing there = deleted since the
+     *  index), any other call {@code fail}s. */
+    private static com.solarized.firedown.data.dao.DownloadDao dao(List<DownloadIndexRow> index,
+                                                                java.util.Set<Integer> existing,
+                                                                boolean fail) {
+        return (com.solarized.firedown.data.dao.DownloadDao) java.lang.reflect.Proxy.newProxyInstance(
+                DownloadListPagingSourceTest.class.getClassLoader(),
+                new Class<?>[]{com.solarized.firedown.data.dao.DownloadDao.class},
+                (proxy, method, args) -> {
+                    if (fail) throw new IllegalStateException("Couldn't read row 0 from CursorWindow");
+                    if (method.getName().equals("indexBySize")) return index;
+                    if (method.getName().equals("findByIds")) {
+                        List<com.solarized.firedown.data.entity.DownloadEntity> out = new ArrayList<>();
+                        for (Object id : (List<?>) args[0]) {
+                            if (!existing.contains((Integer) id)) continue;
+                            com.solarized.firedown.data.entity.DownloadEntity e = new com.solarized.firedown.data.entity.DownloadEntity();
+                            e.setId((Integer) id);
+                            out.add(e);
+                        }
+                        return out;
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
+    }
+
+    private static androidx.paging.PagingSource.LoadResult<Integer, Object> refresh(
+            com.solarized.firedown.data.dao.DownloadDao dao, Integer key, int size) throws Exception {
+        DownloadListPagingSource source = new DownloadListPagingSource(dao, null, Runnable::run,
+                Sorting.SORT_SIZE, false, e -> true);
+        return source.loadFuture(new androidx.paging.PagingSource.LoadParams.Refresh<>(key, size, true)).get();
+    }
+
+    private static List<DownloadIndexRow> sizes(long... bytes) {
+        List<DownloadIndexRow> rows = new ArrayList<>();
+        for (int i = 0; i < bytes.length; i++) rows.add(row(i + 1, Download.FINISHED, bytes[i], "video/mp4"));
+        return rows;
+    }
+
+    @Test
+    public void load_aPageOfHeadersAndRows_withAbsoluteKeysAndCounts() throws Exception {
+        // H 1 2 H 3 H 4  (7 items)
+        List<DownloadIndexRow> index = sizes(2048 * MB, 1536 * MB, 200 * MB, 5 * 1024);
+        androidx.paging.PagingSource.LoadResult<Integer, Object> r =
+                refresh(dao(index, new java.util.HashSet<>(Arrays.asList(1, 2, 3, 4)), false), 2, 3);
+        androidx.paging.PagingSource.LoadResult.Page<Integer, Object> page =
+                (androidx.paging.PagingSource.LoadResult.Page<Integer, Object>) r;
+        assertEquals(3, page.getData().size());          // positions 2..4: "2 H 3"
+        assertEquals(Integer.valueOf(2), page.getPrevKey());
+        assertEquals(Integer.valueOf(5), page.getNextKey());
+        assertEquals(2, page.getItemsBefore());
+        assertEquals(2, page.getItemsAfter());
+        assertTrue(page.getData().get(1) instanceof DownloadSeparatorEntity);
+    }
+
+    @Test
+    public void load_aRefreshPastTheEnd_loadsTheLastPage() throws Exception {
+        List<DownloadIndexRow> index = sizes(2048 * MB, 1536 * MB, 200 * MB, 5 * 1024);
+        androidx.paging.PagingSource.LoadResult.Page<Integer, Object> page =
+                (androidx.paging.PagingSource.LoadResult.Page<Integer, Object>)
+                        refresh(dao(index, new java.util.HashSet<>(Arrays.asList(1, 2, 3, 4)), false), 40, 3);
+        assertEquals(3, page.getData().size());
+        assertEquals(null, page.getNextKey());
+        assertEquals(4, page.getItemsBefore());
+        assertEquals(0, page.getItemsAfter());
+    }
+
+    @Test
+    public void load_aRowDeletedSinceTheIndex_isInvalid() throws Exception {
+        List<DownloadIndexRow> index = sizes(2048 * MB, 1536 * MB);
+        assertTrue(refresh(dao(index, new java.util.HashSet<>(Arrays.asList(1)), false), null, 10)
+                instanceof androidx.paging.PagingSource.LoadResult.Invalid);
+    }
+
+    @Test
+    public void load_aFailingQuery_isAnError_notACrash() throws Exception {
+        assertTrue(refresh(dao(sizes(MB), java.util.Collections.emptySet(), true), null, 10)
+                instanceof androidx.paging.PagingSource.LoadResult.Error);
+    }
+
+    @Test
+    public void aCategoryInTwoRuns_getsTwoHeaders() {
+        // > 1 GB, < 1 MB, > 1 GB again (an order the size sort never makes,
+        // but name/domain orders can): each run gets its header.
+        List<Object> l = layout(Arrays.asList(
+                row(1, Download.FINISHED, 2048 * MB, "video/mp4"),
+                row(2, Download.FINISHED, 5 * 1024, "video/mp4"),
+                row(3, Download.FINISHED, 2048 * MB, "video/mp4")));
+        assertEquals("H 1 H 2 H 3", shape(l));
+    }
+}

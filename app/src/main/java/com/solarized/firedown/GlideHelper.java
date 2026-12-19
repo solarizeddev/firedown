@@ -88,6 +88,24 @@ public class GlideHelper {
 
     private GlideHelper() {}
 
+    /** The loading thumbnail's ground: a ColorDrawable equal to another of
+     *  the same colour (see {@link #load(DownloadEntity, RequestOptions, AppCompatImageView)}). */
+    private static final class GroundDrawable extends android.graphics.drawable.ColorDrawable {
+        GroundDrawable(int color) {
+            super(color);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof GroundDrawable g && g.getColor() == getColor();
+        }
+
+        @Override
+        public int hashCode() {
+            return getColor();
+        }
+    }
+
     /**
      * Effective frame position for a download thumbnail: the user-chosen
      * position when set, otherwise {@link #DEFAULT_THUMBNAIL_FRAME_US} for video
@@ -669,6 +687,13 @@ public class GlideHelper {
                 .override(THUMB_WIDTH, THUMB_HEIGHT)
                 .set(GlideRequestOptions.FRAME, interval);
         options = withFileOptions(options, mimeType, entity.getFilePath());
+        // While it decodes, the slot shows the thumbnail ground (the mime
+        // placeholder's colour), not nothing: an empty slot read as a
+        // missing or black thumbnail, worst in list mode (no card behind).
+        // (A drawable EQUAL by colour: Glide compares placeholders when it
+        // decides whether a rebind is the same request — a plain ColorDrawable
+        // is equal only to itself, so every rebind restarted the load.)
+        options = options.placeholder(new GroundDrawable(MimeTypeThumbnail.groundColor(image.getContext())));
 
         if (FileUriHelper.isGIF(mimeType) || FileUriHelper.isWEP(mimeType) || FileUriHelper.isSVG(mimeType)) {
             Glide.with(image).load(RestoredFileAccess.openableUri(App.getAppContext(), entity.getFilePath()))

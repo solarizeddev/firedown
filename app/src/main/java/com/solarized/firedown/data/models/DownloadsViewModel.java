@@ -122,6 +122,25 @@ public class DownloadsViewModel extends ViewModel {
         // --- Downloads Stream ---
         mDownloadData = Transformations.switchMap(mStateTrigger, state -> {
 
+            // The list without a search: headers and chip filter come from
+            // the source itself, at absolute positions (DownloadListPagingSource:
+            // a refresh can no longer drop headers and shift the rows).
+            if (TextUtils.isEmpty(state.query)) {
+                Pager<Integer, Object> listPager = new Pager<>(config, () -> {
+                    PagingSource<Integer, Object> source = mRepository.getDownloadList(state.sortType, false,
+                            entity -> mSorting.getPredicateDownloads(entity, state.chipId));
+                    mRepository.registerActivePagingSource(source);
+                    return source;
+                });
+                return Transformations.map(PagingLiveData.getLiveData(listPager), pagingData -> {
+                    if (BuildConfig.DEBUG) {
+                        Log.d(TAG, "downloads: new paging generation");
+                    }
+                    return pagingData;
+                });
+            }
+
+            // A search: Room's source + the chip filter (no headers).
             // 1. Create the Base Pager (Database Query)
             Pager<Integer, DownloadEntity> pager = new Pager<>(config, () ->
                     createPagingSource(state.query, state.sortType, false)
@@ -154,6 +173,16 @@ public class DownloadsViewModel extends ViewModel {
 
         // --- Safe/Vault Stream ---
         mSafeData = Transformations.switchMap(mStateTrigger, state -> {
+
+            if (TextUtils.isEmpty(state.query)) {
+                Pager<Integer, Object> listPager = new Pager<>(config, () -> {
+                    PagingSource<Integer, Object> source = mRepository.getDownloadList(state.sortType, true,
+                            mSorting::getPredicateVault);
+                    mRepository.registerActivePagingSource(source);
+                    return source;
+                });
+                return PagingLiveData.getLiveData(listPager);
+            }
 
             Pager<Integer, DownloadEntity> pager = new Pager<>(config, () ->
                     createPagingSource(state.query, state.sortType, true)
@@ -396,6 +425,22 @@ public class DownloadsViewModel extends ViewModel {
 
     public void addDownload(DownloadEntity download) {
         mRepository.add(download);
+    }
+
+    /** Every row of the list as it stands (sort and chip; the vault has no
+     *  chip), read off the main thread, handed back on it — for "Select all",
+     *  which must reach rows the list has unloaded. */
+    public void listRows(boolean safe, java.util.function.Consumer<List<DownloadEntity>> onMain) {
+        DownloadsState state = mStateTrigger.getValue();
+        if (state == null) return;
+        int sortType = state.sortType;
+        int chipId = safe ? R.id.chip_all : state.chipId;
+        android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        mExecutor.execute(() -> {
+            List<DownloadEntity> rows = mRepository.getDownloadListRowsSync(sortType, safe,
+                    entity -> mSorting.getPredicateDownloads(entity, chipId));
+            main.post(() -> onMain.accept(rows));
+        });
     }
 
     public void updateDownloadThumb(DownloadEntity download) {

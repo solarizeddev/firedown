@@ -844,8 +844,21 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
             }
             stopActionMode();
         } else if (id == R.id.action_select_all) {
+            // The loaded rows at once, then every row of the list: the list
+            // jumps, so rows above or below may not be loaded (a search keeps
+            // the loaded rows only — its results come from another source).
             mAdapter.selectAll();
             setActionModeTitle(mAdapter.getSelectedSize());
+            if (!isSearchActive()) {
+                int generation = mAdapter.getSelectionGeneration();
+                mDownloadsViewModel.listRows(mCurrentDestinationId == R.id.vault, rows -> {
+                    // Dropped when the selection changed after the tap (a row
+                    // unticked, deselect all, action mode closed).
+                    if (mAdapter == null || mAdapter.getSelectionGeneration() != generation) return;
+                    mAdapter.selectAll(rows);
+                    setActionModeTitle(mAdapter.getSelectedSize());
+                });
+            }
         } else if (id == R.id.action_deselect_all) {
             mAdapter.deselectAll();
             setActionModeTitle(mAdapter.getSelectedSize());
@@ -1226,7 +1239,12 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
                 new ListPreloader.PreloadModelProvider<DownloadEntity>() {
                     @NonNull
                     @Override
-                    public List<DownloadEntity> getPreloadItems(int position) {
+                    public List<DownloadEntity> getPreloadItems(int listPosition) {
+                        // The RecyclerView's adapter is a ConcatAdapter whose
+                        // banners come first: its positions are not the
+                        // downloads adapter's (the window was shifted by the
+                        // banner count).
+                        int position = listPosition - getLeadingHeaderCount();
                         if (position < 0 || position >= adapter.getItemCount()) {
                             return Collections.emptyList();
                         }
@@ -1248,7 +1266,16 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
                     @Nullable
                     @Override
                     public RequestBuilder<?> getPreloadRequestBuilder(@NonNull DownloadEntity entity) {
-                        return GlideHelper.preloadDownload(glide, entity, baseOptions);
+                        RequestBuilder<?> request = GlideHelper.preloadDownload(glide, entity, baseOptions);
+                        // The SAME key as the bind: into(ImageView) adds
+                        // optionalCenterCrop for the thumbnail's centerCrop,
+                        // and the transformation is part of the memory and
+                        // disk keys — without it every preload decoded a
+                        // frame the bind never used and the bind decoded its
+                        // own. LOW: the rows on screen go first. (Not inside
+                        // preloadDownload: the backup preview uses it uncropped.)
+                        return request == null ? null
+                                : request.optionalCenterCrop().priority(com.bumptech.glide.Priority.LOW);
                     }
                 },
                 new FixedPreloadSizeProvider<>(

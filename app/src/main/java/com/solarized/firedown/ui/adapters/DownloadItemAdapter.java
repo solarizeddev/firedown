@@ -93,6 +93,19 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
     private final Context mContext;
     private final OnItemClickListener mOnItemClickListener;
     private final HashSet<Integer> mSelected;
+    /** Each selected row as it was when selected. The list jumps (Paging
+     *  REFRESHES where a fling lands and drops what was loaded), so a
+     *  selected row can be unloaded by the time Delete / Share / Move asks
+     *  for the selection: a scan of the loaded rows alone left it out while
+     *  the count still showed it. The loaded copy wins when there is one. */
+    private final java.util.HashMap<Integer, DownloadEntity> mSelectedRows = new java.util.HashMap<>();
+    /** Bumped by every selection change the user makes (a toggle, deselect
+     *  all, clear), so a "Select all" whose rows arrive late is dropped when
+     *  the selection changed after the tap (it would re-select what was
+     *  unticked or deselected meanwhile). */
+    private int mSelectionGeneration;
+
+    public int getSelectionGeneration() { return mSelectionGeneration; }
     private final int mColorNormal;
     private final int mColorSelected;
     private final Drawable mChecked;
@@ -316,10 +329,14 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         Object item = peek(position);
         if (!(item instanceof DownloadEntity entity)) return;
         int id = entity.getId();
-        if (mSelected.contains(id))
+        mSelectionGeneration++;
+        if (mSelected.contains(id)) {
             mSelected.remove(id);
-        else
+            mSelectedRows.remove(id);
+        } else {
             mSelected.add(id);
+            mSelectedRows.put(id, entity);
+        }
         notifyItemChanged(position, PAYLOAD_SELECTION);
     }
 
@@ -333,24 +350,38 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
     @Deprecated
     public HashSet<Integer> getSelected() { return mSelected; }
     public boolean isSelectedEmpty() { return mSelected.isEmpty(); }
-    public void clearSelected() { mSelected.clear(); }
+    public void clearSelected() { mSelected.clear(); mSelectedRows.clear(); mSelectionGeneration++; }
 
     public void setEnabled(boolean enabled) {
         mEnabled = enabled;
         notifyItemRangeChanged(0, getItemCount(), PAYLOAD_SELECTION);
     }
 
+    /** Selects the LOADED rows at once; {@link #selectAll(List)} then adds
+     *  every row of the list (read from the database: rows a jump unloaded
+     *  are not in the adapter). */
     public void selectAll() {
         for (int i = 0; i < getItemCount(); i++) {
             if (peek(i) instanceof DownloadEntity entity) {
                 mSelected.add(entity.getId());
+                mSelectedRows.put(entity.getId(), entity);
             }
+        }
+        notifyItemRangeChanged(0, getItemCount(), PAYLOAD_SELECTION);
+    }
+
+    public void selectAll(@NonNull java.util.List<DownloadEntity> rows) {
+        for (DownloadEntity entity : rows) {
+            mSelected.add(entity.getId());
+            if (!mSelectedRows.containsKey(entity.getId())) mSelectedRows.put(entity.getId(), entity);
         }
         notifyItemRangeChanged(0, getItemCount(), PAYLOAD_SELECTION);
     }
 
     public void deselectAll() {
         mSelected.clear();
+        mSelectedRows.clear();
+        mSelectionGeneration++;
         notifyItemRangeChanged(0, getItemCount(), PAYLOAD_SELECTION);
     }
 
@@ -359,12 +390,21 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
      * This is the safe way to collect entities — never resolve by position.
      */
     public ArrayList<DownloadEntity> getSelectedEntities() {
+        // The loaded copy of a selected row (the freshest), in list order;
+        // then the selected rows no longer loaded, as they were selected.
         ArrayList<DownloadEntity> result = new ArrayList<>(mSelected.size());
+        HashSet<Integer> found = new HashSet<>();
         for (int i = 0; i < getItemCount(); i++) {
             Object item = peek(i);
             if (item instanceof DownloadEntity entity && mSelected.contains(entity.getId())) {
                 result.add(entity);
+                found.add(entity.getId());
             }
+        }
+        for (Integer id : mSelected) {
+            if (found.contains(id)) continue;
+            DownloadEntity kept = mSelectedRows.get(id);
+            if (kept != null) result.add(kept);
         }
         return result;
     }
@@ -374,13 +414,8 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
      */
     public ArrayList<DownloadEntity> getSelectedFinishedEntities() {
         ArrayList<DownloadEntity> result = new ArrayList<>(mSelected.size());
-        for (int i = 0; i < getItemCount(); i++) {
-            Object item = peek(i);
-            if (item instanceof DownloadEntity entity
-                    && mSelected.contains(entity.getId())
-                    && entity.getFileStatus() == Download.FINISHED) {
-                result.add(entity);
-            }
+        for (DownloadEntity entity : getSelectedEntities()) {
+            if (entity.getFileStatus() == Download.FINISHED) result.add(entity);
         }
         return result;
     }

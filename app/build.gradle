@@ -206,6 +206,9 @@ dependencies {
     androidTestImplementation "androidx.work:work-testing:$work_version"
 
     implementation "androidx.paging:paging-runtime:$paging_version"
+    // ListenableFuturePagingSource (DownloadListPagingSource, Java): Guava
+    // itself already ships with the app (media3).
+    implementation "androidx.paging:paging-guava:$paging_version"
 
     implementation 'com.github.bumptech.glide:glide:5.0.10'
     implementation 'com.github.bumptech.glide:recyclerview-integration:5.0.10'

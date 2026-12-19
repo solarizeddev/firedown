@@ -26,7 +26,39 @@ public interface DownloadDao {
     // in-flight downloads without scrolling. The secondary clause then
     // orders both blocks (active + finished) by the user's chosen field.
 
-    @Query("SELECT * FROM download WHERE file_safe = 0 ORDER BY (file_status IN (0, 2)) DESC, file_date DESC")
+// --- The Downloads list's index (DownloadListPagingSource) ---
+    //
+    // The same order as the paging queries below, light columns only (the
+    // URLs — possibly long signed ones — only for the domain sort, the one
+    // whose header reads them). The
+    // list's section headers and chip filter are applied to it in memory,
+    // so every row's POSITION (headers included) is known up front and
+    // never moves on a refresh. @Transaction: unbounded list reads (the
+    // 1.1.93 CursorWindow class, see the note below).
+
+    @Transaction
+    @Query("SELECT uid, file_status, file_size, file_name, '' AS file_origin_url, '' AS file_url, file_date, file_mime_type FROM download WHERE file_safe = :safe ORDER BY (file_status IN (0, 2)) DESC, file_date DESC")
+    List<com.solarized.firedown.data.entity.DownloadIndexRow> indexByDate(boolean safe);
+
+    @Transaction
+    @Query("SELECT uid, file_status, file_size, file_name, '' AS file_origin_url, '' AS file_url, file_date, file_mime_type FROM download WHERE file_safe = :safe ORDER BY (file_status IN (0, 2)) DESC, file_size DESC")
+    List<com.solarized.firedown.data.entity.DownloadIndexRow> indexBySize(boolean safe);
+
+    @Transaction
+    @Query("SELECT uid, file_status, file_size, file_name, '' AS file_origin_url, '' AS file_url, file_date, file_mime_type FROM download WHERE file_safe = :safe ORDER BY (file_status IN (0, 2)) DESC, file_name ASC")
+    List<com.solarized.firedown.data.entity.DownloadIndexRow> indexByName(boolean safe);
+
+    @Transaction
+    @Query("SELECT uid, file_status, file_size, file_name, file_origin_url, file_url, file_date, file_mime_type FROM download WHERE file_safe = :safe ORDER BY (file_status IN (0, 2)) DESC, file_origin_url ASC, file_date DESC")
+    List<com.solarized.firedown.data.entity.DownloadIndexRow> indexByDomain(boolean safe);
+
+    /** The rows of one page of the index, any order (the caller orders them).
+     *  @Transaction: up to a page of full rows (the 1.1.93 CursorWindow note). */
+    @Transaction
+    @Query("SELECT * FROM download WHERE uid IN (:ids)")
+    List<DownloadEntity> findByIds(List<Integer> ids);
+
+        @Query("SELECT * FROM download WHERE file_safe = 0 ORDER BY (file_status IN (0, 2)) DESC, file_date DESC")
     PagingSource<Integer, DownloadEntity> getDownloads();
 
     @Query("SELECT * FROM download WHERE file_safe = 0 ORDER BY (file_status IN (0, 2)) DESC, file_size DESC")

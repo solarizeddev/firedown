@@ -15144,6 +15144,83 @@ app's own controller layout leaves that menu out. Rules:
 - The labels are `NumberFormat` of the locale plus "×" (`0,75×` in
   German); the speed list and the labels are pinned by the harness above.
 
+## The Downloads list's paging — absolute positions, row-sized placeholders
+
+The Downloads (and vault) list without a search comes from
+**`DownloadListPagingSource`** (`data/repository`, a Java
+`ListenableFuturePagingSource` — `paging-guava`; Guava ships with media3
+anyway): each generation reads the list's INDEX once
+(`DownloadDao.indexByDate/Size/Name/Domain`: every row's id + the columns
+the order, the header and the chip read — `DownloadIndexRow`), applies the
+chip filter and the section headers in memory (`buildLayout`: a header
+before the first row and wherever `DownloadSortOrganizer`'s category
+changes — what `insertSeparators` did), and so knows the FINAL list. A page
+is a slice of it, its rows fetched by id (`findByIds`, `@Transaction`; a
+row deleted since the index → `LoadResult.Invalid`; any throw →
+`LoadResult.Error`, never out of `load` — `ListenableFuturePagingSource`
+does not catch, and a throw crashes the app). Keys are positions in that final list and
+`itemsBefore`/`itemsAfter` count headers too, so positions and the count are
+the same in every generation with the same rows; jumping is supported. It
+invalidates itself through Room's tracker and the repository's belt; its
+tracker observer is added at the first load ON THE EXECUTOR (before the
+index read, so no write is missed) and removed on the executor: adding or
+removing a table's first/last observer syncs Room's triggers, database I/O
+that must not run on the main thread where Pagers are built and refreshed.
+Only the domain index reads the URL columns (the others select `''`). A
+SEARCH keeps the old path (Room's source + the chip filter; it has no
+headers). **Why:** with Room's LIMIT/OFFSET source + client-side filter +
+`insertSeparators`, a refresh (every write to the download table: a
+regenerated thumbnail, a progress tick) reloaded a window and dropped the
+headers of everything else, so positions shifted (222 → 219 on a Galaxy
+A42) and, in the two-column grid, an odd shift reflowed every tile — the row
+"Regenerate thumbnail" was tapped on left the screen ("nothing happened"; a
+new picture now shows ~0.3 s after the tap).
+
+**A Paging placeholder is the size of a real row** (`DownloadItemAdapter`
+`PLACEHOLDER_LIST/GRID/GRID_DENSE`: the real row layout of the mode, the
+card's content INVISIBLE, not clickable/focusable). It used to be
+`Download.EMPTY`, a 0dp card: a fling to the bottom laid out EVERY unloaded
+row on screen at zero height — the lower part of the screen stayed empty and
+dark for seconds ("black thumbnails at the bottom that appear after a
+while"), and every one of them bound, so Paging got hints across the whole
+list and walked it page by page (or jump-thrashed). `PagingConfig(25,
+prefetch 25, placeholders, initial 75, maxSize unbounded, jumpThreshold
+75)` (`DownloadsViewModel`); prefetch stays below initial/2 so a refresh
+doesn't also prepend and append. Turning placeholders OFF was tried and is
+worse: a refresh collapses the list to its window and loses the position.
+
+**The thumbnail preloader uses the bind's exact key**
+(`BaseDownloadFragment`: `preloadDownload(...).optionalCenterCrop()` —
+`into(ImageView)` adds it for the centerCrop thumbnail, and the
+transformation is part of the memory/disk keys — at `Priority.LOW`), and
+maps positions through the ConcatAdapter's leading banners
+(`getLeadingHeaderCount`). Before, every preload decoded a frame the bind
+never used. A loading thumbnail shows the ground colour
+(`MimeTypeThumbnail.groundColor`, `GlideHelper.load`'s placeholder), not an
+empty slot — through `GlideHelper.GroundDrawable`, a `ColorDrawable` EQUAL
+by colour: Glide compares placeholders when deciding whether a rebind is the
+same request, and a plain `ColorDrawable` (equal only to itself) restarted
+every load on every rebind.
+
+**The selection never depends on what is loaded.** With jumping, a fling
+drops the pages it left, so a scan of the loaded rows (`peek`) left
+selected-then-scrolled-away rows out of Delete / Share / Move while the
+count still showed them. `DownloadItemAdapter` keeps each selected row as
+it was selected (`mSelectedRows`; the loaded copy wins when there is one),
+and "Select all" selects the loaded rows at once, then every row of the
+list read from the database (`DownloadsViewModel.listRows`: the index, the
+chip, `findByIds` in chunks of 500), dropped if the selection changed after
+the tap (`getSelectionGeneration`, bumped by a toggle, deselect all and
+closing the action mode). A search keeps the loaded-rows-only select all.
+
+Checked by `DownloadsThumbnailStressTest` (androidTest, a generated corpus
+in `/data/local/tmp/thumbcorpus`; placeholders on screen are a state of
+their own) and `DownloadListPagingSourceTest` (JVM: the layout, the page
+bounds, and `load` itself through a fake DAO — keys and counts, a refresh
+past the end, `Invalid` on a deleted row, `Error` on a throwing query). On the A42: page-by-page cold ≤ ~1.4 s a screen (mostly ~0.2 s),
+fling to the bottom ~0.3 s, warm/disk ~1 ms, the Video/Audio/Images chips
+clean, Regenerate 0.27 s idle / 0.38 s after a fling.
+
 ## Thumbnails (native `thumbnailer.c`)
 
 `FFmpegThumbnailer.getBitmap(streamPos)` reads one frame; `streamPos` is a

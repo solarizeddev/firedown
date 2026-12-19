@@ -113,6 +113,35 @@ public class DownloadDataRepository {
 
     // --- Paging Queries ---
 
+    /** The Downloads (or vault) list with its section headers at absolute
+     *  positions — see {@link DownloadListPagingSource}. */
+    public PagingSource<Integer, Object> getDownloadList(int sortType, boolean safe,
+                                                        java.util.function.Predicate<DownloadEntity> filter) {
+        return new DownloadListPagingSource(mDatabase, mDatabase.getQueryExecutor(), sortType, safe, filter);
+    }
+
+    /** Every row of the Downloads (or vault) list in its order, chip applied
+     *  (the list's "Select all": rows the list unloaded included). Blocking:
+     *  call off the main thread. */
+    public List<DownloadEntity> getDownloadListRowsSync(int sortType, boolean safe,
+                                                        java.util.function.Predicate<DownloadEntity> filter) {
+        List<com.solarized.firedown.data.entity.DownloadIndexRow> index = switch (sortType) {
+            case com.solarized.firedown.Sorting.SORT_SIZE -> mDatabase.downloadDao().indexBySize(safe);
+            case com.solarized.firedown.Sorting.SORT_ALPHABET -> mDatabase.downloadDao().indexByName(safe);
+            case com.solarized.firedown.Sorting.SORT_DOMAIN -> mDatabase.downloadDao().indexByDomain(safe);
+            default -> mDatabase.downloadDao().indexByDate(safe);
+        };
+        List<Integer> ids = new ArrayList<>();
+        for (com.solarized.firedown.data.entity.DownloadIndexRow row : index) {
+            if (filter.test(row.toEntity())) ids.add(row.uid);
+        }
+        List<DownloadEntity> rows = new ArrayList<>(ids.size());
+        for (int i = 0; i < ids.size(); i += 500) {   // SQLite's variable limit
+            rows.addAll(mDatabase.downloadDao().findByIds(ids.subList(i, Math.min(ids.size(), i + 500))));
+        }
+        return rows;
+    }
+
     public PagingSource<Integer, DownloadEntity> getDownloads() {
         return mDatabase.downloadDao().getDownloads();
     }
