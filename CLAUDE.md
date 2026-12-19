@@ -15244,10 +15244,34 @@ as it sees it; rows carry the mode they were inflated for
 `AppCompatImageButton` (`Theme.FireDown.More.ImageButton`), not a
 MaterialButton (2.8 → 1.15 ms per inflate) — the Captured sheet
 (`BrowserOptionAdapter`) inflates the same grid layout, so its holder types
-the ⋮ as an `ImageView` too. Still open: the FIRST scroll after the app starts
-inflates every tile for the first time (~17 ms each with class/resource
-loading) while thumbnails decode — pre-inflating a screenful on idle would
-hide it.
+the ⋮ as an `ImageView` too. **Measure scroll smoothness on a RELEASE build, never a debug one.** A
+debuggable build runs with ART's optimisations off and no R8: on the A42 the
+first fling after an app restart was 3.4–4.0 % janky / p99 65–77 ms / ~30
+slow-UI-thread frames on debug, and 0.5–2.8 % / p99 21–30 ms / 2–3 on release
+with the baseline profile compiled (1.0–1.5 % / 30–36 ms / 9–12 with it
+compiled out, `-m verify`) — so pre-inflating tiles on idle, considered for
+the debug numbers, is not needed. How, without publishing anything or
+touching a phone's data: `./gradlew :app:assembleRelease
+-Pfiredown.mappingUpload=false -Pfiredown.releaseStatus=false`, sign
+`app-release-unsigned.apk` with THIS machine's debug keystore (`apksigner
+sign --ks ~/.android/debug.keystore …`), `adb install -r` over a debug install
+made on this machine (same key, data kept). Over any install signed with
+another key — a Play/F-Droid release, a debug build from another machine —
+`install -r` is REFUSED and nothing is lost; never uninstall to get round the
+refusal, that wipes the data. Then force the profile and compile it, as a
+store install would: `adb shell am broadcast -a
+androidx.profileinstaller.action.INSTALL_PROFILE
+com.solarized.firedown/androidx.profileinstaller.ProfileInstallReceiver`,
+`adb shell cmd package compile -m speed-profile -f com.solarized.firedown`
+(the `dumpsys package dexopt` status line can still say run-from-apk on
+Samsung; dex2oat's log says whether it compiled), then `dumpsys gfxinfo
+com.solarized.firedown reset` + flings. A release build has no `run-as`, so
+"cold" there means force-stop (Glide's disk cache kept). This APK is a real
+release variant under the shipped versionName whose R8 mapping was never
+uploaded: a crash it reports cannot be decoded. Reinstall the debug build
+when done, and never pass the APK on. (With and without the profile the
+janky-% ranges overlap over three runs; the profile's gain shows in the
+slow-UI-thread frames.)
 
 **The selection never depends on what is loaded.** With jumping, a fling
 drops the pages it left, so a scan of the loaded rows (`peek`) left
