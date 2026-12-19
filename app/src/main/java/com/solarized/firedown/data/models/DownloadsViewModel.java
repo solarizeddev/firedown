@@ -99,7 +99,25 @@ public class DownloadsViewModel extends ViewModel {
         // Initial State: No query, Default Sort, "All" Chip
         mStateTrigger.setValue(new DownloadsState(null, mSorting.getCurrentSortLocal(), R.id.chip_all));
 
-        PagingConfig config = new PagingConfig(Preferences.LIST_LIMIT);
+        // Jump, don't walk. With the default config (no jumpThreshold) a fling
+        // across the list loaded it page after page — 25 rows, each through
+        // Room, the filter/separator transforms and the differ, ~0.2-0.7 s a
+        // page on a mid-range phone — so the rows a fling landed on stayed
+        // placeholders (an empty, dark slot) for seconds: "black or slow
+        // thumbnails at the bottom", and a Regenerate there waiting until
+        // the walk reached it (DownloadsThumbnailStressTest, Galaxy A42).
+        // jumpThreshold makes Paging REFRESH at the landing position instead
+        // (Room's paging source supports it), one load. Prefetch two pages
+        // ahead (one page); keep every loaded page (maxSize unbounded: the rows are
+        // small, and a dropped page is another placeholder on the way back).
+        PagingConfig config = new PagingConfig(
+                Preferences.LIST_LIMIT,             // pageSize
+                Preferences.LIST_LIMIT,             // prefetchDistance (< initialLoadSize/2: a refresh's
+                                                    // ±37-row window doesn't trigger a prepend + append)
+                true,                               // enablePlaceholders (sized: DownloadItemAdapter PLACEHOLDER_*)
+                Preferences.LIST_LIMIT * 3,         // initialLoadSize
+                PagingConfig.MAX_SIZE_UNBOUNDED,    // maxSize
+                Preferences.LIST_LIMIT * 3);        // jumpThreshold
 
         // --- Downloads Stream ---
         mDownloadData = Transformations.switchMap(mStateTrigger, state -> {

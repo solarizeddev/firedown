@@ -606,9 +606,33 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
 
     // ── View types ──────────────────────────────────────────────────────
 
+    /**
+     * A Paging PLACEHOLDER (a row whose data is not loaded yet) is the size
+     * of a real row in the current mode, never 0x0. It used to be
+     * {@link Download#EMPTY}, a 0dp card: a fling to the bottom laid out
+     * EVERY unloaded row on screen at zero height (an empty, dark space
+     * under the loaded rows — the "black thumbnails that appear after a
+     * while"), each of them bound, so Paging got hints across the whole
+     * list at once and, with jumping on, jumped back and forth without
+     * settling (DownloadsThumbnailStressTest on a Galaxy A42: 173 "visible"
+     * rows, placeholders unloaded after 30 s). Now only the rows that
+     * really fit on screen are placeholders there, and they ask for the
+     * page they are in.
+     */
+    private static final int PLACEHOLDER_LIST = -1001;
+    private static final int PLACEHOLDER_GRID = -1002;
+    private static final int PLACEHOLDER_GRID_DENSE = -1003;
+
+    private static boolean isPlaceholderType(int viewType) {
+        return viewType == PLACEHOLDER_LIST || viewType == PLACEHOLDER_GRID || viewType == PLACEHOLDER_GRID_DENSE;
+    }
+
     @Override
     public int getItemViewType(int position) {
         Object item = peek(position);
+        if (item == null) {
+            return mEnableGrid ? (mDenseImages ? PLACEHOLDER_GRID_DENSE : PLACEHOLDER_GRID) : PLACEHOLDER_LIST;
+        }
         if (item instanceof DownloadSeparatorEntity) return Download.HEADER;
         if (item instanceof DownloadEntity entity) {
             int status = entity.getFileStatus();
@@ -681,6 +705,32 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
                     return new HeaderViewHolder(
                             inflater.inflate(R.layout.fragment_item_header, parent, false));
                 } finally { Tracing.end(); }
+            }
+
+            if (isPlaceholderType(viewType)) {
+                // The real row layout of the mode, its content hidden: the
+                // card keeps its size and ground, a skeleton until the row
+                // loads (its view type then changes, so RecyclerView makes a
+                // real holder for it).
+                View row = inflater.inflate(viewType == PLACEHOLDER_GRID_DENSE
+                        ? R.layout.fragment_download_item_grid_dense
+                        : viewType == PLACEHOLDER_GRID
+                                ? R.layout.fragment_download_item_grid
+                                : R.layout.fragment_download_item, parent, false);
+                View card = row.findViewById(R.id.item);
+                if (card instanceof ViewGroup group) {
+                    for (int i = 0; i < group.getChildCount(); i++) {
+                        group.getChildAt(i).setVisibility(View.INVISIBLE);
+                    }
+                }
+                if (card != null) {   // no ripple, no long-press, no D-pad stop
+                    card.setClickable(false);
+                    card.setLongClickable(false);
+                    card.setFocusable(false);
+                }
+                row.setClickable(false);
+                row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                return new EmptyViewHolder(row);
             }
 
             if (viewType == Download.EMPTY) {
