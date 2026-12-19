@@ -89,4 +89,7 @@
     <!-- The frame a Downloads thumbnail view last asked for (GlideHelper.ThumbFrame):
          a Regenerate keeps the old frame on screen until the new one decodes. -->
     <item name="glide_thumb_frame" type="id" />
+    <!-- The mode (list / grid / dense) a Downloads row view was inflated for:
+         DownloadItemAdapter.RowPool sizes and keeps rows by it. -->
+    <item name="download_pool_mode" type="id" />
 </resources>

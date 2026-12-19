@@ -15228,6 +15228,27 @@ synchronously, else disk; never a decode) (with the view's
 scale-type transformation, which `into(ImageView)` adds to the main request
 only and which is part of the key). Before: old → grey → new.
 
+**The list's recycled-view pool holds a screenful of each row type**
+(`DownloadItemAdapter.RowPool`, set by `BaseDownloadFragment.configureRecyclerView`):
+30 per row type (real rows AND placeholders, which are `EmptyViewHolder`s),
+8 per header type, RecyclerView's 5 otherwise. With the default 5, a fling
+over a grid of finished + error rows overflowed each type's pool, and the next
+screen inflated new tiles — 11.8 ms each on a Galaxy A42, 33 in a ten-second
+warm fling, most of the frames that missed their deadline (atrace with the
+app's `Tracing` sections; `dumpsys gfxinfo` 8.4 % janky / p99 57 ms → ~1.5–4.9 % /
+24–40 ms, Google Files' Videos grid on the same phone 4.0 % / 34 ms). The
+list is a ConcatAdapter that renumbers view types, so the pool sizes each type
+as it sees it; rows carry the mode they were inflated for
+(`R.id.download_pool_mode`) and the pool keeps only the current mode's
+(`setMode`; a grid/list/dense switch empties it). The tile's ⋮ is an
+`AppCompatImageButton` (`Theme.FireDown.More.ImageButton`), not a
+MaterialButton (2.8 → 1.15 ms per inflate) — the Captured sheet
+(`BrowserOptionAdapter`) inflates the same grid layout, so its holder types
+the ⋮ as an `ImageView` too. Still open: the FIRST scroll after the app starts
+inflates every tile for the first time (~17 ms each with class/resource
+loading) while thumbnails decode — pre-inflating a screenful on idle would
+hide it.
+
 **The selection never depends on what is loaded.** With jumping, a fling
 drops the pages it left, so a scan of the loaded rows (`peek`) left
 selected-then-scrolled-away rows out of Delete / Share / Move while the

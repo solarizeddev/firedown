@@ -29,7 +29,6 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.bumptech.glide.load.resource.bitmap.CenterCrop;
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
 import com.bumptech.glide.request.RequestOptions;
-import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
@@ -376,7 +375,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         final int boundUid = entity.getUid();
         holder.boundUid = boundUid;
         holder.hasVariants = entity.getHasVariants();
-        holder.more.setIconResource(R.drawable.ic_baseline_more_vert_24);
+        holder.more.setImageResource(R.drawable.ic_baseline_more_vert_24);
         holder.more.setContentDescription(context.getString(R.string.capture_show_variants));
 
         holder.setTextOrHide(holder.fileName, tileTitle(context, entity));
@@ -600,7 +599,8 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         holder.meta.setShadowLayer(radius, 0f, 1f, shadow);
         holder.meta.setTextColor(photo ? holder.photoMetaInk : inks.meta);
         holder.statusText.setTextColor(inks.status);
-        holder.more.setIconTint(photo ? ColorStateList.valueOf(Color.WHITE) : inks.action);
+        androidx.core.widget.ImageViewCompat.setImageTintList(holder.more,
+                photo ? ColorStateList.valueOf(Color.WHITE) : inks.action);
         if (holder.progress.getVisibility() == View.VISIBLE) {
             holder.progress.setTrackColor(photo ? PHOTO_TRACK : mProgressTrack);
         }
@@ -1204,7 +1204,9 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         final TextView mimeText;
         final TextView meta;
         final TextView statusText;
-        final MaterialButton more;
+        // An image button since the Downloads tile dropped its MaterialButton
+        // (this sheet inflates the same fragment_download_item_grid).
+        final android.widget.ImageView more;
         /** The layout's own photo inks, restored on a holder that last showed
          *  a placeholder: read once here, never written down twice. */
         final int photoTitleInk;

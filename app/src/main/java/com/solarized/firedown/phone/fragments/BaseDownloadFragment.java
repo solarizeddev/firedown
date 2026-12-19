@@ -1136,6 +1136,12 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
         // headroom — past that the recycled-view pool takes over and
         // re-bind is cheap.
         mRecyclerView.setItemViewCacheSize(12);
+        // A pool with room for a screenful of each row type (5 by default):
+        // see DownloadItemAdapter.newRecycledViewPool. Set once — a mode
+        // switch keeps the same pool.
+        if (!(mRecyclerView.getRecycledViewPool() instanceof DownloadItemAdapter.RowPool)) {
+            mRecyclerView.setRecycledViewPool(DownloadItemAdapter.newRecycledViewPool());
+        }
 
         installThumbnailPreloader(adapter);
 
@@ -1149,6 +1155,10 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
         // Field-only setter; the enableGrid(isGrid) below notifies and
         // re-resolves every view type, so the dense flag must be set first.
         adapter.setDenseImages(dense);
+        if (mRecyclerView.getRecycledViewPool() instanceof DownloadItemAdapter.RowPool pool) {
+            pool.setMode(dense ? DownloadItemAdapter.RowPool.MODE_DENSE
+                    : isGrid ? DownloadItemAdapter.RowPool.MODE_GRID : DownloadItemAdapter.RowPool.MODE_LIST);
+        }
         int spans = getResources().getInteger(dense
                 ? R.integer.image_grid_dense_number
                 : isGrid ? R.integer.image_grid_number : R.integer.image_list_number);

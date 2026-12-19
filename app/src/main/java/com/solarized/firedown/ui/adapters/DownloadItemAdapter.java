@@ -10,6 +10,7 @@ import android.text.TextUtils;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.widget.ImageView;
 import android.view.ViewGroup;
 import android.widget.TextView;
 
@@ -20,10 +21,10 @@ import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
 import androidx.paging.PagingDataAdapter;
 import androidx.recyclerview.widget.DiffUtil;
+import androidx.core.widget.ImageViewCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.request.RequestOptions;
-import com.google.android.material.button.MaterialButton;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.color.MaterialColors;
@@ -765,6 +766,8 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
                 }
                 row.setClickable(false);
                 row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                row.setTag(R.id.download_pool_mode, viewType == PLACEHOLDER_GRID_DENSE ? RowPool.MODE_DENSE
+                        : viewType == PLACEHOLDER_GRID ? RowPool.MODE_GRID : RowPool.MODE_LIST);
                 return new EmptyViewHolder(row);
             }
 
@@ -785,7 +788,10 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
 
             Tracing.begin(isDense ? "inflate:row(dense)" : isGrid ? "inflate:row(grid)" : "inflate:row(list)");
             try {
-                return new DownloadViewHolder(inflater.inflate(layoutRes, parent, false), mOnItemClickListener, isDense);
+                View row = inflater.inflate(layoutRes, parent, false);
+                row.setTag(R.id.download_pool_mode,
+                        isDense ? RowPool.MODE_DENSE : isGrid ? RowPool.MODE_GRID : RowPool.MODE_LIST);
+                return new DownloadViewHolder(row, mOnItemClickListener, isDense);
             } finally { Tracing.end(); }
         } finally { Tracing.end(); }
     }
@@ -1165,8 +1171,8 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         // The status line's ink is set by the per-status branch (all of them
         // paint the placeholder, so they already use mFallbackInks.status); a
         // FINISHED photo tile shows none. The ⋮ follows the same split.
-        if (holder.actionButton instanceof MaterialButton btn) {
-            btn.setIconTint(photo ? mActionIconTintGridCsl : mFallbackInks.action);
+        if (holder.actionButton instanceof ImageView btn) {
+            ImageViewCompat.setImageTintList(btn, photo ? mActionIconTintGridCsl : mFallbackInks.action);
         }
     }
 
@@ -1643,10 +1649,10 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
     }
 
     private void setActionIcon(DownloadViewHolder holder, boolean isGrid, int iconRes) {
-        // Works for both AppCompatImageButton (list) and MaterialButton (grid)
-
-        if (holder.actionButton instanceof MaterialButton btn) {
-            btn.setIconResource(iconRes);
+        // The ⋮ is an AppCompatImageButton in both list and grid (it was a
+        // MaterialButton: see Theme.FireDown.More.ImageButton).
+        if (holder.actionButton instanceof ImageView btn) {
+            btn.setImageResource(iconRes);
             // Cached tint CSL — see mActionIconTintListCsl. Was a
             // MaterialColors.getColor + ColorStateList.valueOf on every
             // bind; both are tiny on their own, but the bind path runs
@@ -1655,13 +1661,78 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
             // The grid ⋮ follows the tile's ground (holder.photoTile — see
             // applyGridTileGround); this runs from the selection-payload rebind
             // too, where the ground pass does not, so it must not assume white.
-            btn.setIconTint(isGrid
+            ImageViewCompat.setImageTintList(btn, isGrid
                     ? (holder.photoTile ? mActionIconTintGridCsl : mFallbackInks.action)
                     : mActionIconTintListCsl);
         }
     }
 
     // ── ViewHolders ─────────────────────────────────────────────────────
+
+    /**
+     * The Downloads list's recycled-view pool: room for a screenful and more
+     * of each row type, instead of RecyclerView's 5.
+     *
+     * <p>Why: a grid screen shows ~14 tiles, split across several view types
+     * (finished, error, placeholder, …), each with its own pool of 5. A fling
+     * returns a screenful of tiles and asks for another, so the pool overflowed,
+     * spares were dropped, and the next screen INFLATED new tiles — 11.8 ms
+     * each on a Galaxy A42 (33 inflations in a warm ten-second fling trace,
+     * ~70% of the frames that missed their deadline), against ~4 ms to rebind
+     * a pooled one.
+     *
+     * <p>Sized as each type is seen, because the list is a ConcatAdapter that
+     * isolates (renumbers) view types: the numbers are only known at runtime.
+     * A row (real or placeholder) carries the mode it was inflated for
+     * ({@code R.id.download_pool_mode}); the pool keeps only the current
+     * mode's rows ({@link RowPool#setMode}: a grid/list/dense switch empties
+     * it, and the old mode's rows recycled after it are dropped, as a full
+     * pool drops — nothing asks for them again). A pooled tile holds no bitmap
+     * (onViewRecycled clears its Glide request), so the cost is views only.
+     * Headers get 8, banner holders the default.
+     */
+    public static RecyclerView.RecycledViewPool newRecycledViewPool() {
+        return new RowPool();
+    }
+
+    public static final class RowPool extends RecyclerView.RecycledViewPool {
+        public static final int MODE_LIST = 0;
+        public static final int MODE_GRID = 1;
+        public static final int MODE_DENSE = 2;
+        static final int ROWS = 30;
+        static final int HEADERS = 8;
+        static final int DEFAULT = 5;   // RecyclerView's own
+        /** The maximum set for each (runtime) type: re-applied whenever what a
+         *  type needs differs, so a renumbering can never leave a row type at
+         *  the header cap or the reverse. */
+        private final android.util.SparseIntArray mMax = new android.util.SparseIntArray();
+        private int mMode = -1;   // unknown: keep every mode
+
+        /** The list's current mode; a change empties the pool. */
+        public void setMode(int mode) {
+            if (mode != mMode) {
+                mMode = mode;
+                clear();
+            }
+        }
+
+        @Override
+        public void putRecycledView(RecyclerView.ViewHolder scrap) {
+            int want;
+            if (scrap.itemView.getTag(R.id.download_pool_mode) instanceof Integer mode) {
+                if (mMode >= 0 && mode != mMode) return;   // another mode's row: dropped
+                want = ROWS;
+            } else {
+                want = scrap instanceof HeaderViewHolder ? HEADERS : DEFAULT;
+            }
+            int type = scrap.getItemViewType();
+            if (mMax.get(type, -1) != want) {
+                mMax.put(type, want);
+                setMaxRecycledViews(type, want);
+            }
+            super.putRecycledView(scrap);
+        }
+    }
 
     static class DownloadViewHolder extends RecyclerView.ViewHolder
             implements View.OnClickListener, View.OnLongClickListener {

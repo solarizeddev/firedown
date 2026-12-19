@@ -818,6 +818,23 @@
         <item name="srcCompat">@drawable/ic_baseline_more_vert_24</item> <!-- whatever color -->
     </style>
 
+    <!-- The Downloads rows' ⋮: a plain image button. It was a MaterialButton
+         (Theme.FireDown.More.Button) — ~2.8 ms of an ~11.8 ms grid-tile inflate
+         on a Galaxy A42, a quarter of the cost of every new tile while
+         scrolling. Same 24dp box, margins, white icon (re-tinted per bind)
+         and a circular ripple (the borderless one). -->
+    <style name="Theme.FireDown.More.ImageButton" parent="Widget.AppCompat.ImageButton">
+        <item name="android:layout_width">24dp</item>
+        <item name="android:layout_height">24dp</item>
+        <item name="android:layout_gravity">center</item>
+        <item name="android:padding">0dp</item>
+        <item name="android:scaleType">center</item>
+        <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+        <item name="tint">@color/white</item>
+        <item name="android:layout_marginTop">@dimen/list_item_margin</item>
+        <item name="android:layout_marginEnd">@dimen/list_item_margin</item>
+    </style>
+
     <style name="Theme.FireDown.More.Button" parent="Widget.Material3.Button.IconOnly">
         <item name="android:layout_width">24dp</item>
         <item name="android:layout_height">24dp</item>

@@ -166,10 +166,10 @@
             </LinearLayout>
 
             <!-- Action button -->
-            <com.google.android.material.button.MaterialButton
+            <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/item_download_action"
-                style="@style/Theme.FireDown.More.Button"
-                app:icon="@drawable/ic_baseline_more_vert_24"
+                style="@style/Theme.FireDown.More.ImageButton"
+                app:srcCompat="@drawable/ic_baseline_more_vert_24"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintTop_toTopOf="@id/image" />
 
