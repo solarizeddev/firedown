@@ -15195,9 +15195,13 @@ worse: a refresh collapses the list to its window and loses the position.
 transformation is part of the memory/disk keys — at `Priority.LOW`), and
 maps positions through the ConcatAdapter's leading banners
 (`getLeadingHeaderCount`). Before, every preload decoded a frame the bind
-never used. A loading thumbnail shows the ground colour
-(`MimeTypeThumbnail.groundColor`, `GlideHelper.load`'s placeholder), not an
-empty slot — through `GlideHelper.GroundDrawable`, a `ColorDrawable` EQUAL
+never used. A loading thumbnail shows the card's own grey
+(`colorSurfaceContainerHigh`, the skeleton rows' colour; `GlideHelper.load`'s
+placeholder), not an empty slot, and NOT the coral wash of
+`MimeTypeThumbnail.groundColor`: that is the ground of a tile with no picture
+(audio, an unreadable frame), so a tile still loading read as "no thumbnail"
+and changed colour twice (sketches: canvas "Loading thumbnail tile",
+2026-12) — through `GlideHelper.GroundDrawable`, a `ColorDrawable` EQUAL
 by colour: Glide compares placeholders when deciding whether a rebind is the
 same request, and a plain `ColorDrawable` (equal only to itself) restarted
 every load on every rebind.

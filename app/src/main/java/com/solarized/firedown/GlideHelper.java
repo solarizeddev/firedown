@@ -687,13 +687,22 @@ public class GlideHelper {
                 .override(THUMB_WIDTH, THUMB_HEIGHT)
                 .set(GlideRequestOptions.FRAME, interval);
         options = withFileOptions(options, mimeType, entity.getFilePath());
-        // While it decodes, the slot shows the thumbnail ground (the mime
-        // placeholder's colour), not nothing: an empty slot read as a
-        // missing or black thumbnail, worst in list mode (no card behind).
+        // While it decodes, the slot shows the card's own grey
+        // (colorSurfaceContainerHigh, the skeleton rows' colour), not nothing:
+        // an empty slot read as a missing or black thumbnail, worst in list
+        // mode (no card behind). NOT the coral wash of
+        // MimeTypeThumbnail.groundColor: that is the ground of a tile with NO
+        // picture (audio, an unreadable frame), so a tile still loading read
+        // as "no thumbnail" and changed colour twice (skeleton grey → coral →
+        // picture); now it goes grey → picture.
         // (A drawable EQUAL by colour: Glide compares placeholders when it
         // decides whether a rebind is the same request — a plain ColorDrawable
         // is equal only to itself, so every rebind restarted the load.)
-        options = options.placeholder(new GroundDrawable(MimeTypeThumbnail.groundColor(image.getContext())));
+        // (The three-argument form cannot throw: an unresolved attribute
+        // gives the old empty slot, never a crash in bind.)
+        options = options.placeholder(new GroundDrawable(com.google.android.material.color.MaterialColors.getColor(
+                image.getContext(), com.google.android.material.R.attr.colorSurfaceContainerHigh,
+                android.graphics.Color.TRANSPARENT)));
 
         if (FileUriHelper.isGIF(mimeType) || FileUriHelper.isWEP(mimeType) || FileUriHelper.isSVG(mimeType)) {
             Glide.with(image).load(RestoredFileAccess.openableUri(App.getAppContext(), entity.getFilePath()))
