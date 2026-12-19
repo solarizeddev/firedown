@@ -63,18 +63,14 @@ public class FFmpegUriDecoder implements ResourceDecoder<Uri, Bitmap> {
 
         String filePath = options.get(GlideRequestOptions.FILEPATH);
         String headers = options.get(GlideRequestOptions.HEADERS);
-        Long length = options.get(GlideRequestOptions.LENGTH);
 
         Log.d(TAG, "FFmpegGlide filePath: " + filePath + " source: " + source);
 
         Map<String, String> mapHeaders = Utils.stringToMap(headers);
 
-        // No explicit position requested: pass -1 so the native thumbnailer
-        // auto-seeks a few seconds in (skipping the usual black opening frame)
-        // and falls back to the head if that fails. A provided LENGTH is
-        // honoured as before.
-        if (length == null)
-            length = -1L;
+        // FRAME, else LENGTH, else auto (a few seconds in, past the black
+        // opening frame) — see GlideRequestOptions.streamPosition.
+        long length = GlideRequestOptions.streamPosition(options);
 
         if (downSampleStrategy == null)
             downSampleStrategy = DownsampleStrategy.NONE;

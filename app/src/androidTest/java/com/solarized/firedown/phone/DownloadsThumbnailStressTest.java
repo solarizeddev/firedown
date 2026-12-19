@@ -82,6 +82,8 @@ public class DownloadsThumbnailStressTest {
 
     private Context mApp;
     private DownloadDataRepository mRepo;
+    /** The phone's own downloads seen on screen: id → "real <mime>". */
+    private final Map<Integer, String> mRealKind = new HashMap<>();
     /** Regenerate runs that were judged (a picture on the row at the tap). */
     private int mRegenerateJudged;
     private ActivityScenario<DownloadsActivity> mScenario;
@@ -230,7 +232,11 @@ public class DownloadsThumbnailStressTest {
         // and nothing may stay a placeholder.
         for (int chip : new int[]{R.id.chip_video, R.id.chip_audio, R.id.chip_image}) {
             String name = mApp.getResources().getResourceEntryName(chip);
-            Log.i(TAG, "=== chip " + name + " ===");
+            Log.i(TAG, "=== chip " + name + " (cold) ===");
+            // Cold: with warm caches every tile is a cache hit and the pass
+            // measures nothing about loading.
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> Glide.get(mApp).clearMemory());
+            Glide.get(mApp).clearDiskCache();
             clickChip(chip);
             SystemClock.sleep(1500);
             flingToBottom();
@@ -348,19 +354,32 @@ public class DownloadsThumbnailStressTest {
         }
         List<String> problems = new ArrayList<>();
         for (Map.Entry<Integer, String> s : state.entrySet()) {
-            String kind = s.getKey() < 0 ? "row " + (-1 - s.getKey()) : mKind.get(s.getKey());
+            boolean real = s.getKey() >= 0 && !mKind.containsKey(s.getKey());
+            String kind = s.getKey() < 0 ? "row " + (-1 - s.getKey())
+                    : real ? mRealKind.get(s.getKey()) : mKind.get(s.getKey());
             Long at = resolvedAt.get(s.getKey());
             Log.i(TAG, String.format(Locale.US, "%s %-22s %-9s %s", pass, kind, s.getValue(),
                     at == null ? "never" : at + " ms"));
             if (s.getValue().equals("placeholder")) problems.add(pass + ": " + kind + " still a paging placeholder after " + SETTLE_MS + " ms");
             if (s.getValue().equals("empty")) problems.add(pass + ": " + kind + " still empty after " + SETTLE_MS + " ms");
-            if (s.getValue().equals("black") && !kind.startsWith("black_open")) problems.add(pass + ": " + kind + " black");
+            // A real video may open on black: only the test clips are judged.
+            if (!real && s.getValue().equals("black") && !kind.startsWith("black_open")) problems.add(pass + ": " + kind + " black");
         }
         long worst = 0;
-        for (Long v : resolvedAt.values()) worst = Math.max(worst, v);
+        long worstReal = 0;
+        int real = 0;
+        for (Map.Entry<Integer, Long> v : resolvedAt.entrySet()) {
+            if (v.getKey() >= 0 && !mKind.containsKey(v.getKey())) {
+                worstReal = Math.max(worstReal, v.getValue());
+                real++;
+            } else {
+                worst = Math.max(worst, v.getValue());
+            }
+        }
         if (!state.isEmpty() || worstPlaceholder > 0) {
-            Log.i(TAG, pass + ": visible=" + state.size() + " slowest=" + worst + " ms"
-                    + (worstPlaceholder > 0 ? " placeholders loaded within " + worstPlaceholder + " ms" : ""));
+            Log.i(TAG, pass + ": visible=" + (state.size() - real) + " slowest=" + worst + " ms"
+                    + (real > 0 ? " | real=" + real + " slowest=" + worstReal + " ms" : "")
+                    + (worstPlaceholder > 0 ? " | placeholders loaded within " + worstPlaceholder + " ms" : ""));
         }
         return problems;
     }
@@ -379,7 +398,11 @@ public class DownloadsThumbnailStressTest {
                     out.put(-1 - rv.getChildViewHolder(child).getBindingAdapterPosition(), "placeholder");
                     continue;
                 }
-                if (!(item instanceof DownloadEntity e) || !mKind.containsKey(e.getId())) continue;
+                if (!(item instanceof DownloadEntity e)) continue;
+                // The phone's own downloads are measured too (reported apart:
+                // the test clips are small, alike and freshly written, so they
+                // are easier than real files).
+                if (!mKind.containsKey(e.getId())) mRealKind.put(e.getId(), "real " + e.getFileMimeType());
                 ImageView img = child.findViewById(R.id.image);
                 if (img == null) continue;
                 out.put(e.getId(), classify(img.getDrawable()));
@@ -431,17 +454,27 @@ public class DownloadsThumbnailStressTest {
         }
         AtomicReference<DownloadEntity> pick = new AtomicReference<>();
         AtomicReference<Object> before = new AtomicReference<>();
-        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
-            for (int i = 0; i < rv.getChildCount() && pick.get() == null; i++) {
-                View child = rv.getChildAt(i);
-                Object item = itemOf(rv, child);
-                if (item instanceof DownloadEntity e && mKind.containsKey(e.getId())
-                        && e.getFileMimeType().startsWith("video/")) {
-                    pick.set(e);
-                    before.set(bitmapOf(((ImageView) child.findViewById(R.id.image)).getDrawable()));
-                }
+        // The bottom screen can hold only images / audio of ours: walk up a
+        // screen at a time until a video of ours is on screen (it used to
+        // give up, and the run judged nothing).
+        for (int step = 0; step < 40 && pick.get() == null; step++) {
+            if (step > 0) {
+                InstrumentationRegistry.getInstrumentation().runOnMainSync(
+                        () -> rv.scrollBy(0, -(int) (rv.getHeight() * 0.9f)));
+                SystemClock.sleep(600);
             }
-        });
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                for (int i = 0; i < rv.getChildCount() && pick.get() == null; i++) {
+                    View child = rv.getChildAt(i);
+                    Object item = itemOf(rv, child);
+                    if (item instanceof DownloadEntity e && mKind.containsKey(e.getId())
+                            && e.getFileMimeType().startsWith("video/")) {
+                        pick.set(e);
+                        before.set(bitmapOf(((ImageView) child.findViewById(R.id.image)).getDrawable()));
+                    }
+                }
+            });
+        }
         if (pick.get() == null) {
             Log.w(TAG, "regenerate " + label + ": no video of ours on screen");
             return java.util.Collections.emptyList();

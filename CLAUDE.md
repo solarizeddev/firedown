@@ -15271,14 +15271,27 @@ keyframe — the frame the keyframe seek now reaches directly). Verified by
 mirroring `jni_extract_bitmap` byte-for-byte in a host harness over
 H264/AV1(dav1d)/VP9 × mp4/webm/mkv at mid-GOP, past-last-keyframe, past-EOF,
 truncated-faststart and auto positions.
-`GlideRequestOptions.LENGTH` is declared `Option.memory("long", 0L)`, so a
-request that never sets it reads **`0`, never null**: the `length == null →
--1` (auto) branches in `FFmpegUriDecoder` / `FFmpegGlideUrlDecoder` never run,
-and such a request decodes at position 0 (the head frame); an explicit
-`LENGTH` (Media/Image viewers pass the file size) is passed through. (This
-sentence used to say a missing LENGTH defaults to `-1`; it does not. The
-list's own FFmpeg fallback, `FFmpegPfdDecoder`, reads `FRAME` instead for that
-reason.) **Don't extend the auto offset to `0`** — that breaks the head-frame
+`GlideRequestOptions.LENGTH` and `FRAME` are declared with a default of `0`,
+so `options.get` is **never null**. `FFmpegUriDecoder` / `FFmpegGlideUrlDecoder`
+used to test `length == null → -1` (auto), which never ran (since
+`3367b897`): every request without LENGTH — the Captured sheet's frame grabs
+of poster-less media, the Downloads list's Uri fallback — decoded position 0,
+the head frame, often black. Both now take
+`GlideRequestOptions.streamPosition(options)`: `FRAME` when > 0 (the list's
+frame, so a Regenerate position reaches the Uri fallback too), else `LENGTH`
+when > 0 (the Media/Image viewers pass the file size), else `-1` (auto).
+(The viewers set BOTH: `FRAME` = the row's thumbnail position and `LENGTH` =
+the file size read as µs; a regenerated row's viewer fallback now takes the
+regenerate position, an untouched row's falls to LENGTH as before. The Captured
+sheet sets neither, so its frame grabs take the auto position. Remote cost of
+auto: an indexed MP4 or HLS VOD is one extra seek; a live stream refuses the
+seek and decodes the head; an index-less remote TS/FLV binary-searches by
+timestamp, several range requests — gate auto to indexed containers if that
+shows up.) `FFmpegPfdDecoder` reads `FRAME` the same way. Pinned by
+`GlideRequestOptionsTest` (JVM) and `FFmpegDecoderPositionTest` (a device:
+both decoders on a clip that is black for 1 s, with a position-0 control;
+needs `/data/local/tmp/poscorpus/black_1s.mp4` — black 1 s + `testsrc2`,
+a keyframe every second; the old behaviour fails both decoder cases). **Don't extend the auto offset to `0`** — that breaks the head-frame
 callers. For finished downloads the frame comes from Glide's built-in
 MediaMetadataRetriever (the `DownloadEntity→ParcelFileDescriptor` path wins over
 `FFmpegUriDecoder`); `GlideHelper` requests a small ~2s offset
