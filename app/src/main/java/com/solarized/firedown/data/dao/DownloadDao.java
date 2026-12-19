@@ -45,7 +45,7 @@ public interface DownloadDao {
     List<com.solarized.firedown.data.entity.DownloadIndexRow> indexBySize(boolean safe);
 
     @Transaction
-    @Query("SELECT uid, file_status, file_size, file_name, '' AS file_origin_url, '' AS file_url, file_date, file_mime_type FROM download WHERE file_safe = :safe ORDER BY (file_status IN (0, 2)) DESC, file_name ASC")
+    @Query("SELECT uid, file_status, file_size, file_name, '' AS file_origin_url, '' AS file_url, file_date, file_mime_type FROM download WHERE file_safe = :safe ORDER BY (file_status IN (0, 2)) DESC, file_name COLLATE NOCASE ASC")
     List<com.solarized.firedown.data.entity.DownloadIndexRow> indexByName(boolean safe);
 
     @Transaction
@@ -64,7 +64,7 @@ public interface DownloadDao {
     @Query("SELECT * FROM download WHERE file_safe = 0 ORDER BY (file_status IN (0, 2)) DESC, file_size DESC")
     PagingSource<Integer, DownloadEntity> getDownloadsSize();
 
-    @Query("SELECT * FROM download WHERE file_safe = 0 ORDER BY (file_status IN (0, 2)) DESC, file_name ASC")
+    @Query("SELECT * FROM download WHERE file_safe = 0 ORDER BY (file_status IN (0, 2)) DESC, file_name COLLATE NOCASE ASC")
     PagingSource<Integer, DownloadEntity> getDownloadsName();
 
     @Query("SELECT * FROM download WHERE file_safe = 0 ORDER BY (file_status IN (0, 2)) DESC, file_origin_url ASC, file_date DESC")
@@ -83,7 +83,7 @@ public interface DownloadDao {
     @Query("SELECT * FROM download WHERE file_safe = 1 ORDER BY (file_status IN (0, 2)) DESC, file_size DESC")
     PagingSource<Integer, DownloadEntity> getSafeSize();
 
-    @Query("SELECT * FROM download WHERE file_safe = 1 ORDER BY (file_status IN (0, 2)) DESC, file_name ASC")
+    @Query("SELECT * FROM download WHERE file_safe = 1 ORDER BY (file_status IN (0, 2)) DESC, file_name COLLATE NOCASE ASC")
     PagingSource<Integer, DownloadEntity> getSafeName();
 
     @Query("SELECT * FROM download WHERE file_safe = 1 ORDER BY (file_status IN (0, 2)) DESC, file_origin_url ASC, file_date DESC")
@@ -98,7 +98,7 @@ public interface DownloadDao {
             "ORDER BY " +
             "CASE WHEN :order = 0 THEN file_date END DESC, " +
             "CASE WHEN :order = 1 THEN file_size END DESC, " +
-            "CASE WHEN :order = 2 THEN file_name END ASC, " +
+            "CASE WHEN :order = 2 THEN file_name END COLLATE NOCASE ASC, " +
             "CASE WHEN :order = 3 THEN file_origin_url END ASC")
     PagingSource<Integer, DownloadEntity> search(int order, boolean safe, String search);
 

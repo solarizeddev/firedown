@@ -10,6 +10,27 @@ import java.util.Objects;
 
 public class DownloadDiffCallback extends DiffUtil.ItemCallback<Object> {
 
+    /**
+     * The same file at a new thumbnail frame (Regenerate thumbnail). A
+     * payload makes RecyclerView rebind the row's OWN view (the default item
+     * animator crossfades a payload-less change into a second, freshly bound
+     * view): the adapter treats it as a full bind, and GlideHelper.load, seeing
+     * the view held this file at another frame, keeps that frame on screen
+     * until the new one decodes. Without it the tile went old → grey → new.
+     */
+    public static final Object PAYLOAD_NEW_FRAME = new Object();
+
+    @Override
+    public Object getChangePayload(@NonNull Object oldItem, @NonNull Object newItem) {
+        if (oldItem instanceof DownloadEntity oldEntity && newItem instanceof DownloadEntity newEntity
+                && oldEntity.getThumbnailDuration() != newEntity.getThumbnailDuration()
+                && oldEntity.getFileStatus() == newEntity.getFileStatus()
+                && Objects.equals(oldEntity.getFilePath(), newEntity.getFilePath())) {
+            return PAYLOAD_NEW_FRAME;
+        }
+        return null;
+    }
+
     @Override
     public boolean areItemsTheSame(@NonNull Object oldItem, @NonNull Object newItem) {
         // Compare two Download items by primary key

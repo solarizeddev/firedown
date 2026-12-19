@@ -186,13 +186,74 @@ public class DownloadListPagingSourceTest {
     }
 
     @Test
-    public void aCategoryInTwoRuns_getsTwoHeaders() {
-        // > 1 GB, < 1 MB, > 1 GB again (an order the size sort never makes,
-        // but name/domain orders can): each run gets its header.
+    public void aCategoryInTwoRuns_isOneBlockUnderOneHeader() {
+        // > 1 GB, < 1 MB, > 1 GB again: the category's rows are gathered
+        // under its first header, in index order.
         List<Object> l = layout(Arrays.asList(
                 row(1, Download.FINISHED, 2048 * MB, "video/mp4"),
                 row(2, Download.FINISHED, 5 * 1024, "video/mp4"),
                 row(3, Download.FINISHED, 2048 * MB, "video/mp4")));
-        assertEquals("H 1 H 2 H 3", shape(l));
+        assertEquals("H 1 3 H 2", shape(l));
+    }
+
+    private static DownloadIndexRow named(int id, String name) {
+        DownloadIndexRow r = row(id, Download.FINISHED, MB, "video/mp4");
+        r.fileName = name;
+        return r;
+    }
+
+    private static List<String> headers(List<Object> layout) {
+        List<String> out = new ArrayList<>();
+        for (Object o : layout) {
+            if (o instanceof DownloadSeparatorEntity sep) out.add(sep.getTitleText());
+        }
+        return out;
+    }
+
+    @Test
+    public void nameSort_oneHeaderPerLetter_whateverTheCaseOrSymbolOrder() {
+        // The order SQLite gives with NOCASE: "1y", "_x" (# — "_" sorts
+        // before letters), Apple/apricot/Avocado, Zebra, "~z" (# again, after z).
+        List<Object> l = DownloadListPagingSource.buildLayout(Arrays.asList(
+                named(1, "1y"), named(2, "_x"), named(3, "Apple"), named(4, "apricot"),
+                named(5, "Avocado"), named(6, "Zebra"), named(7, "~z")),
+                new DownloadSortOrganizer(Sorting.SORT_ALPHABET), e -> true);
+        assertEquals("H 1 2 7 H 3 4 5 H 6", shape(l));
+        assertEquals(Arrays.asList("#", "A", "Z"), headers(l));
+    }
+
+    @Test
+    public void nameSort_binaryOrder_stillOneHeaderPerLetter() {
+        // What the old BINARY order gave: Apple, Zebra, apple.
+        List<Object> l = DownloadListPagingSource.buildLayout(Arrays.asList(
+                named(1, "Apple"), named(2, "Zebra"), named(3, "apple")),
+                new DownloadSortOrganizer(Sorting.SORT_ALPHABET), e -> true);
+        assertEquals("H 1 3 H 2", shape(l));
+    }
+
+    @Test
+    public void domainSort_oneBlockPerDomain_newestFirstInside() {
+        // Ordered by origin URL, a domain can come in two runs; inside its
+        // block the rows go newest first. (In a JVM test URLUtil is a stub,
+        // so the "domain" is the origin string itself.)
+        DownloadIndexRow a1 = row(1, Download.FINISHED, MB, "video/mp4");
+        a1.fileOriginUrl = "a.com"; a1.fileDate = 100;
+        DownloadIndexRow b = row(2, Download.FINISHED, MB, "video/mp4");
+        b.fileOriginUrl = "b.com"; b.fileDate = 500;
+        DownloadIndexRow a2 = row(3, Download.FINISHED, MB, "video/mp4");
+        a2.fileOriginUrl = "a.com"; a2.fileDate = 300;
+        List<Object> l = DownloadListPagingSource.buildLayout(Arrays.asList(a1, b, a2),
+                new DownloadSortOrganizer(Sorting.SORT_DOMAIN), e -> true,
+                DownloadListPagingSource.NEWEST_FIRST);
+        assertEquals("H 3 1 H 2", shape(l));
+    }
+
+    @Test
+    public void activeDownloads_stayFirst_inEverySort() {
+        List<Object> l = DownloadListPagingSource.buildLayout(Arrays.asList(
+                row(9, Download.PROGRESS, 0, "video/mp4"), named(1, "Apple"), named(2, "apple")),
+                new DownloadSortOrganizer(Sorting.SORT_ALPHABET), e -> true);
+        assertEquals("H 9 H 1 2", shape(l));
+        assertEquals(DownloadSortOrganizer.ACTIVE_CATEGORY, ((DownloadSeparatorEntity) l.get(0)).getCategory());
     }
 }

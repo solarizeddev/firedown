@@ -82,6 +82,8 @@ public class DownloadsThumbnailStressTest {
 
     private Context mApp;
     private DownloadDataRepository mRepo;
+    /** Regenerate runs that were judged (a picture on the row at the tap). */
+    private int mRegenerateJudged;
     private ActivityScenario<DownloadsActivity> mScenario;
     private final List<DownloadEntity> mRows = new ArrayList<>();
     private final Map<Integer, String> mKind = new HashMap<>();
@@ -240,8 +242,12 @@ public class DownloadsThumbnailStressTest {
         }
 
         Log.i(TAG, "=== regenerate ===");
-        regenerate("idle", false);
-        regenerate("after a fling", true);
+        problems.addAll(regenerate("idle", false));
+        problems.addAll(regenerate("after a fling", true));
+        // Each run judges only a row that showed a picture at the tap; a run
+        // with no such row says nothing — both silent is a test that measured
+        // nothing, not a pass.
+        if (mRegenerateJudged == 0) problems.add("regenerate: neither run had a picture to judge");
 
         Log.i(TAG, "problems: " + problems);
         assertTrue("thumbnail problems:\n" + String.join("\n", problems), problems.isEmpty());
@@ -415,7 +421,7 @@ public class DownloadsThumbnailStressTest {
 
     /** The Downloads option "Regenerate thumbnail" on a visible row of ours,
      *  timed until its picture changes. */
-    private void regenerate(String label, boolean afterFling) {
+    private List<String> regenerate(String label, boolean afterFling) {
         RecyclerView rv = recycler();
         if (!afterFling) flingToBottom();   // the corpus is at the bottom
         if (afterFling) {
@@ -438,11 +444,96 @@ public class DownloadsThumbnailStressTest {
         });
         if (pick.get() == null) {
             Log.w(TAG, "regenerate " + label + ": no video of ours on screen");
-            return;
+            return java.util.Collections.emptyList();
         }
-        long t0 = SystemClock.uptimeMillis();
-        mRepo.updateDownloadThumb(pick.get());
         int id = pick.get().getId();
+        // Tap only once the row SHOWS its picture: the question is whether
+        // the picture it has survives until the new one (no grey between).
+        long waitFrom = SystemClock.uptimeMillis();
+        while (before.get() == null && SystemClock.uptimeMillis() - waitFrom < SETTLE_MS) {
+            SystemClock.sleep(50);
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                for (int i = 0; i < rv.getChildCount(); i++) {
+                    View child = rv.getChildAt(i);
+                    if (itemOf(rv, child) instanceof DownloadEntity e && e.getId() == id) {
+                        before.set(bitmapOf(((ImageView) child.findViewById(R.id.image)).getDrawable()));
+                    }
+                }
+            });
+        }
+        // Every drawn frame until the new picture: was the row ever grey /
+        // empty (the Regenerate flash), and how many views showed it (a
+        // crossfade into a second holder)?
+        java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger greyFrames = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.Set<Integer> views = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+        // Run-length sequence of what the row showed: O = the picture it had
+        // at the tap, G = grey/empty, N = another picture (the new frame),
+        // X = a drawable that is no picture.
+        StringBuilder seq = new StringBuilder();
+        Object beforeBitmap = before.get();
+        android.view.ViewTreeObserver.OnPreDrawListener frameWatch = () -> {
+            frames.incrementAndGet();
+            boolean grey = false;
+            char state = 0;
+            for (int i = 0; i < rv.getChildCount(); i++) {
+                View c = rv.getChildAt(i);
+                if (itemOf(rv, c) instanceof DownloadEntity e && e.getId() == id) {
+                    ImageView iv = c.findViewById(R.id.image);
+                    views.add(System.identityHashCode(iv));
+                    android.graphics.drawable.Drawable d = iv.getDrawable();
+                    if (d == null || d instanceof android.graphics.drawable.ColorDrawable) grey = true;
+                    else {
+                        // X = a drawable that is no picture at all (never a
+                        // valid end of a Regenerate).
+                        Object bm = bitmapOf(d);
+                        state = bm == null ? 'X' : bm == beforeBitmap ? 'O' : 'N';
+                    }
+                }
+            }
+            if (grey) { greyFrames.incrementAndGet(); state = 'G'; }
+            if (state != 0 && (seq.length() == 0 || seq.charAt(seq.length() - 1) != state)) seq.append(state);
+            return true;
+        };
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(
+                () -> rv.getViewTreeObserver().addOnPreDrawListener(frameWatch));
+        try {
+            regenerateWatched(label, rv, pick.get(), before);
+        } finally {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(
+                    () -> rv.getViewTreeObserver().removeOnPreDrawListener(frameWatch));
+            Log.i(TAG, "regenerate " + label + ": grey frames=" + greyFrames.get() + " of " + frames.get()
+                    + " drawn, views showing the row=" + views.size() + ", sequence " + seq
+                    + (beforeBitmap == null ? " (the row had NO picture at the tap)" : ""));
+        }
+        // The picture on screen must stay until the new one (O then N, never
+        // grey between: the Regenerate flash). Only judged when the row had a
+        // picture at the tap.
+        List<String> out = new ArrayList<>();
+        if (beforeBitmap != null) mRegenerateJudged++;
+        if (beforeBitmap != null && seq.indexOf("X") >= 0) {
+            out.add("regenerate " + label + ": the row showed a non-picture drawable (" + seq + ")");
+        }
+        // The mime glyph is a generated BITMAP, so the sequence cannot tell it
+        // from a frame: the row's negative-cache flag says the decode failed.
+        DownloadEntity after = mRepo.findByIdSync(id);
+        if (beforeBitmap != null && after != null && after.isFileThumbnailUnavailable()) {
+            out.add("regenerate " + label + ": ended on the mime glyph (the new frame did not decode)");
+        }
+        if (beforeBitmap != null && seq.indexOf("G") >= 0) {
+            out.add("regenerate " + label + ": the row went grey between pictures (" + seq + ")");
+        }
+        if (beforeBitmap != null && seq.indexOf("N") < 0) {
+            out.add("regenerate " + label + ": no new picture (" + seq + ")");
+        }
+        return out;
+    }
+
+    private void regenerateWatched(String label, RecyclerView rv, DownloadEntity picked,
+                                   AtomicReference<Object> before) {
+        long t0 = SystemClock.uptimeMillis();
+        mRepo.updateDownloadThumb(picked);
+        int id = picked.getId();
         while (SystemClock.uptimeMillis() - t0 < SETTLE_MS) {
             AtomicReference<Object> now = new AtomicReference<>();
             InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {

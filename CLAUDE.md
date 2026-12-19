@@ -15206,6 +15206,28 @@ by colour: Glide compares placeholders when deciding whether a rebind is the
 same request, and a plain `ColorDrawable` (equal only to itself) restarted
 every load on every rebind.
 
+**One header per category, whatever the SQL order** (`buildLayout`): each
+category's rows are gathered into ONE block, the blocks in the order their
+first row comes in the index, the rows in index order (domain sort: newest
+first, `NEWEST_FIRST`). The SQL order and the header's category are different
+keys — name sort groups by upper-case first letter but SQL orders names (now
+`COLLATE NOCASE`; still "_x" before letters and "~x"/emoji after "z", all
+"#"), domain sort groups by domain but SQL orders by the whole origin URL
+(www./http/https) — and a header at each change gave a letter or a domain two
+headers, each with the whole category's count. Size and date are already
+contiguous.
+
+**A Regenerate keeps the old frame on screen until the new one decodes.**
+`DownloadDiffCallback.getChangePayload` returns `PAYLOAD_NEW_FRAME` for the
+same file at a new `thumbnailDuration`, so RecyclerView rebinds the row's own
+view (a payload-less change is crossfaded into a second, freshly bound view);
+the adapter binds it fully, and `GlideHelper.load`, seeing on the view's
+`R.id.glide_thumb_frame` tag that it held this file at another frame, adds a
+CACHE-ONLY thumbnail request for that frame (`onlyRetrieveFromCache`: memory,
+synchronously, else disk; never a decode) (with the view's
+scale-type transformation, which `into(ImageView)` adds to the main request
+only and which is part of the key). Before: old → grey → new.
+
 **The selection never depends on what is loaded.** With jumping, a fling
 drops the pages it left, so a scan of the loaded rows (`peek`) left
 selected-then-scrolled-away rows out of Delete / Share / Move while the
@@ -15249,9 +15271,14 @@ keyframe — the frame the keyframe seek now reaches directly). Verified by
 mirroring `jni_extract_bitmap` byte-for-byte in a host harness over
 H264/AV1(dav1d)/VP9 × mp4/webm/mkv at mid-GOP, past-last-keyframe, past-EOF,
 truncated-faststart and auto positions.
-The Glide decoders default a missing `GlideRequestOptions.LENGTH` to `-1`
-(auto); an explicit `LENGTH` (Media/Image viewers pass the file size) is passed
-through. **Don't extend the auto offset to `0`** — that breaks the head-frame
+`GlideRequestOptions.LENGTH` is declared `Option.memory("long", 0L)`, so a
+request that never sets it reads **`0`, never null**: the `length == null →
+-1` (auto) branches in `FFmpegUriDecoder` / `FFmpegGlideUrlDecoder` never run,
+and such a request decodes at position 0 (the head frame); an explicit
+`LENGTH` (Media/Image viewers pass the file size) is passed through. (This
+sentence used to say a missing LENGTH defaults to `-1`; it does not. The
+list's own FFmpeg fallback, `FFmpegPfdDecoder`, reads `FRAME` instead for that
+reason.) **Don't extend the auto offset to `0`** — that breaks the head-frame
 callers. For finished downloads the frame comes from Glide's built-in
 MediaMetadataRetriever (the `DownloadEntity→ParcelFileDescriptor` path wins over
 `FFmpegUriDecoder`); `GlideHelper` requests a small ~2s offset

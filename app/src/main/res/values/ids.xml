@@ -86,4 +86,7 @@
     <item name="addon_dot_label_padding" type="id" />
     <!-- An installed add-on row's "Review update" action for screen readers (ReviewPreference). -->
     <item name="addon_review_action" type="id" />
+    <!-- The frame a Downloads thumbnail view last asked for (GlideHelper.ThumbFrame):
+         a Regenerate keeps the old frame on screen until the new one decodes. -->
+    <item name="glide_thumb_frame" type="id" />
 </resources>

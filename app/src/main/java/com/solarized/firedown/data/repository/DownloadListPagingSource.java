@@ -206,28 +206,53 @@ public class DownloadListPagingSource extends ListenableFuturePagingSource<Integ
             case Sorting.SORT_DOMAIN -> mDao.indexByDomain(mSafe);
             default -> mDao.indexByDate(mSafe);
         };
-        mLayout = buildLayout(index, new DownloadSortOrganizer(mSortType), mFilter);
+        mLayout = buildLayout(index, new DownloadSortOrganizer(mSortType), mFilter,
+                mSortType == Sorting.SORT_DOMAIN ? NEWEST_FIRST : null);
         return mLayout;
     }
 
-    /** The index, filtered, with a header before the first row and wherever
-     *  the category changes: an Integer row id or a header per position. */
+    /** The domain sort's order inside one domain (the index orders by the
+     *  full origin URL, so one domain's rows can come in several runs). */
+    static final java.util.Comparator<DownloadIndexRow> NEWEST_FIRST =
+            (a, b) -> Long.compare(b.fileDate, a.fileDate);
+
     static List<Object> buildLayout(@NonNull List<DownloadIndexRow> index,
                                     @NonNull DownloadSortOrganizer organizer,
                                     @NonNull Predicate<DownloadEntity> filter) {
-        List<Object> layout = new ArrayList<>(index.size() + 16);
-        Integer previous = null;
+        return buildLayout(index, organizer, filter, null);
+    }
+
+    /** The index, filtered, each category as ONE block under one header, the
+     *  blocks in the order their first row comes in the index, the rows of a
+     *  block in index order (or {@code withinCategory}'s, when given).
+     *
+     *  <p>Why one block per category rather than a header at each change:
+     *  the SQL order and the header's category are not the same key. Name
+     *  sort groups by the upper-case first letter, but SQL orders the names
+     *  (also with NOCASE: "_x" sits between "Z…" and "a…", "~x" and emoji
+     *  after "z…", all of them "#"); domain sort groups by the domain while
+     *  SQL orders by the whole origin URL (www.x.com and x.com, http and
+     *  https). A header at each change gave a letter or a domain two
+     *  headers, each with the whole category's count. Size and date sort
+     *  are already contiguous, so this keeps them as they were. */
+    static List<Object> buildLayout(@NonNull List<DownloadIndexRow> index,
+                                    @NonNull DownloadSortOrganizer organizer,
+                                    @NonNull Predicate<DownloadEntity> filter,
+                                    @Nullable java.util.Comparator<DownloadIndexRow> withinCategory) {
+        java.util.LinkedHashMap<Integer, List<DownloadIndexRow>> blocks = new java.util.LinkedHashMap<>();
+        int rows = 0;
         for (DownloadIndexRow row : index) {
             DownloadEntity e = row.toEntity();
             if (!filter.test(e)) continue;
-            int category = organizer.getCategory(e);
-            // A header before the first row and wherever the category changes
-            // — what insertSeparators did between loaded neighbours.
-            if (previous == null || previous != category) {
-                layout.add(organizer.createSeparator(category));
-                previous = category;
-            }
-            layout.add(row.uid);
+            blocks.computeIfAbsent(organizer.getCategory(e), k -> new ArrayList<>()).add(row);
+            rows++;
+        }
+        List<Object> layout = new ArrayList<>(rows + blocks.size());
+        for (Map.Entry<Integer, List<DownloadIndexRow>> block : blocks.entrySet()) {
+            List<DownloadIndexRow> members = block.getValue();
+            if (withinCategory != null) members.sort(withinCategory);   // stable
+            layout.add(organizer.createSeparator(block.getKey()));
+            for (DownloadIndexRow row : members) layout.add(row.uid);
         }
         return layout;
     }

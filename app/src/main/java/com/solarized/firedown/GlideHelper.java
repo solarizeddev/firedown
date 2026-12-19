@@ -88,6 +88,55 @@ public class GlideHelper {
 
     private GlideHelper() {}
 
+    /** The frame a thumbnail view last asked for, per file (view tag
+     *  {@code R.id.glide_thumb_frame}). */
+    private record ThumbFrame(int id, int urlHash, long interval) {
+        boolean isOtherFrameOf(int otherId, int otherUrlHash, long otherInterval) {
+            return id == otherId && urlHash == otherUrlHash && interval != otherInterval;
+        }
+    }
+
+    /** The transformation {@code into(ImageView)} adds for the view's scale
+     *  type — to the MAIN request only, never to a thumbnail request, and it
+     *  is part of the cache key: a thumbnail reading the bind's memory-cache
+     *  entry must add it itself (Glide's RequestBuilder.into, same table). */
+    private static RequestOptions withViewScale(RequestOptions options, ImageView view) {
+        if (options.isTransformationSet() || !options.isTransformationAllowed()
+                || view.getScaleType() == null) {
+            return options;
+        }
+        return switch (view.getScaleType()) {
+            case CENTER_CROP -> options.optionalCenterCrop();
+            case CENTER_INSIDE, FIT_XY -> options.optionalCenterInside();
+            case FIT_CENTER, FIT_START, FIT_END -> options.optionalFitCenter();
+            default -> options;
+        };
+    }
+
+    /** The decode options of one frame of a Downloads thumbnail, shared by
+     *  the bind, the preloader and the Regenerate hold (the previous frame):
+     *  their cache keys must be identical. */
+    private static RequestOptions frameOptions(RequestOptions requestOptions, long interval,
+                                               String mimeType, String filePath) {
+        // clone() so we don't mutate the caller's shared RequestOptions —
+        // .frame()/.override()/.set() return `this` (in-place mutation),
+        // and the adapter / preloader both reuse a single options instance
+        // across every call, so without the clone the most-recent item's
+        // mime/filepath/frame leak into every prior in-flight request.
+        RequestOptions options = requestOptions.clone()
+                .frame(interval)
+                // Take the first keyframe AT OR AFTER `interval` (NEXT_SYNC).
+                // The default OPTION_CLOSEST_SYNC can snap back to the black t=0
+                // keyframe on a sparse GOP; OPTION_CLOSEST would decode the exact
+                // frame but walks the whole GOP (too heavy for a scrolling list).
+                // NEXT_SYNC is a single-keyframe decode that's always past the
+                // (small) offset — so past the black intro and never t=0.
+                .set(VideoDecoder.FRAME_OPTION, MediaMetadataRetriever.OPTION_NEXT_SYNC)
+                .override(THUMB_WIDTH, THUMB_HEIGHT)
+                .set(GlideRequestOptions.FRAME, interval);
+        return withFileOptions(options, mimeType, filePath);
+    }
+
     /** The loading thumbnail's ground: a ColorDrawable equal to another of
      *  the same colour (see {@link #load(DownloadEntity, RequestOptions, AppCompatImageView)}). */
     private static final class GroundDrawable extends android.graphics.drawable.ColorDrawable {
@@ -659,6 +708,7 @@ public class GlideHelper {
     public static void loadFallback(DownloadEntity entity,
                                     AppCompatImageView image) {
         clearSafe(image);
+        image.setTag(R.id.glide_thumb_frame, null);
         image.setImageDrawable(generateThumbnail(entity.getFileMimeType(), image));
     }
 
@@ -669,24 +719,12 @@ public class GlideHelper {
 
         String mimeType = entity.getFileMimeType();
         long interval = effectiveThumbnailFrame(entity);
+        // The frame this view held (set again below only by the video/audio
+        // frame branch): any other branch leaves it cleared.
+        ThumbFrame previous = image.getTag(R.id.glide_thumb_frame) instanceof ThumbFrame f ? f : null;
+        image.setTag(R.id.glide_thumb_frame, null);
 
-        // clone() so we don't mutate the caller's shared RequestOptions —
-        // .frame()/.override()/.set() return `this` (in-place mutation),
-        // and the adapter / preloader both reuse a single options instance
-        // across every call, so without the clone the most-recent item's
-        // mime/filepath/frame leak into every prior in-flight request.
-        RequestOptions options = requestOptions.clone()
-                .frame(interval)
-                // Take the first keyframe AT OR AFTER `interval` (NEXT_SYNC).
-                // The default OPTION_CLOSEST_SYNC can snap back to the black t=0
-                // keyframe on a sparse GOP; OPTION_CLOSEST would decode the exact
-                // frame but walks the whole GOP (too heavy for a scrolling list).
-                // NEXT_SYNC is a single-keyframe decode that's always past the
-                // (small) offset — so past the black intro and never t=0.
-                .set(VideoDecoder.FRAME_OPTION, MediaMetadataRetriever.OPTION_NEXT_SYNC)
-                .override(THUMB_WIDTH, THUMB_HEIGHT)
-                .set(GlideRequestOptions.FRAME, interval);
-        options = withFileOptions(options, mimeType, entity.getFilePath());
+        RequestOptions options = frameOptions(requestOptions, interval, mimeType, entity.getFilePath());
         // While it decodes, the slot shows the card's own grey
         // (colorSurfaceContainerHigh, the skeleton rows' colour), not nothing:
         // an empty slot read as a missing or black thumbnail, worst in list
@@ -747,11 +785,26 @@ public class GlideHelper {
                 image.setImageDrawable(generateThumbnail(mimeType, image));
                 return;
             }
-            Glide.with(image).load(entity)
-                    .signature(new ObjectKey(interval + urlSignatureHash(entity)))
+            int urlHash = urlSignatureHash(entity);
+            image.setTag(R.id.glide_thumb_frame, new ThumbFrame(entity.getId(), urlHash, interval));
+            RequestBuilder<Drawable> request = Glide.with(image).load(entity)
+                    .signature(new ObjectKey(interval + urlHash))
                     .listener(negativeCachingFallbackListener(entity, mimeType, image))
-                    .apply(options)
-                    .into(image);
+                    .apply(options);
+            if (previous != null && previous.isOtherFrameOf(entity.getId(), urlHash, interval)) {
+                // The same file at another frame (Regenerate): the frame on
+                // screen stays until the new one decodes — read from the
+                // caches only (memory, synchronously, the usual case; else
+                // the disk cache), never decoded again; a thumbnail request,
+                // so Glide owns its bitmap. A miss costs nothing and the slot
+                // shows the grey. Without it the tile flashed old → grey → new.
+                request = request.thumbnail(Glide.with(image).load(entity)
+                        .signature(new ObjectKey(previous.interval() + urlHash))
+                        .apply(withViewScale(frameOptions(requestOptions, previous.interval(), mimeType,
+                                entity.getFilePath()), image))
+                        .onlyRetrieveFromCache(true));
+            }
+            request.into(image);
 
         } else if (FileUriHelper.isApk(mimeType)) {
             Glide.with(image).load(RestoredFileAccess.openableUri(App.getAppContext(), entity.getFilePath()))
@@ -845,23 +898,7 @@ public class GlideHelper {
         String mimeType = entity.getFileMimeType();
         long interval = effectiveThumbnailFrame(entity);
 
-        // clone() so we don't mutate the caller's shared RequestOptions —
-        // .frame()/.override()/.set() return `this` (in-place mutation),
-        // and the adapter / preloader both reuse a single options instance
-        // across every call, so without the clone the most-recent item's
-        // mime/filepath/frame leak into every prior in-flight request.
-        RequestOptions options = requestOptions.clone()
-                .frame(interval)
-                // Take the first keyframe AT OR AFTER `interval` (NEXT_SYNC).
-                // The default OPTION_CLOSEST_SYNC can snap back to the black t=0
-                // keyframe on a sparse GOP; OPTION_CLOSEST would decode the exact
-                // frame but walks the whole GOP (too heavy for a scrolling list).
-                // NEXT_SYNC is a single-keyframe decode that's always past the
-                // (small) offset — so past the black intro and never t=0.
-                .set(VideoDecoder.FRAME_OPTION, MediaMetadataRetriever.OPTION_NEXT_SYNC)
-                .override(THUMB_WIDTH, THUMB_HEIGHT)
-                .set(GlideRequestOptions.FRAME, interval);
-        options = withFileOptions(options, mimeType, entity.getFilePath());
+        RequestOptions options = frameOptions(requestOptions, interval, mimeType, entity.getFilePath());
 
         if (FileUriHelper.isGIF(mimeType) || FileUriHelper.isWEP(mimeType) || FileUriHelper.isSVG(mimeType)) {
             return glide.load(RestoredFileAccess.openableUri(App.getAppContext(), entity.getFilePath())).apply(options);
