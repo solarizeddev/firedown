@@ -1,6 +1,7 @@
 package com.solarized.firedown.manager;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -40,6 +41,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
@@ -168,12 +172,216 @@ public class LiveProgressDeviceTest {
         assertEquals("a frame showed a LOWER percentage than the one before", 0, watch.backward);
     }
 
+    // ------------------------------------------------------------------ edge cases
+
+    /** No Content-Length: the first report has no total, so the gate marks the
+     *  row live at once — a COLUMN update (DownloadDao.markLiveSync) while it is
+     *  still PROGRESS — and the download still finishes whole. The only device
+     *  run of that path (the stress server always sends a length). */
+    @Test
+    public void anUnknownLengthDownloadIsMarkedLiveAndFinishes() throws Exception {
+        String url = mServer.base() + "/live_nolen.bin?size=" + SIZE + "&delay=7&nolen=1&name=live_nolen.bin";
+        mUrls.add(url);
+        DownloadIntents.start(mApp, request(url));
+        DownloadEntity row = awaitRow(url);
+        AtomicBoolean liveWhileRunning = new AtomicBoolean(), liveInStore = new AtomicBoolean();
+        assertTrue("never finished", waitUntil(() -> {
+            DownloadEntity now = rowFor(url);
+            if (now == null) return false;
+            if (now.getFileStatus() == Download.PROGRESS && now.getFileIsLive()) liveWhileRunning.set(true);
+            LiveProgressStore.Live l = mRepo.liveProgress().get(now.getId());
+            if (l != null && l.live) liveInStore.set(true);
+            return now.getFileStatus() != Download.PROGRESS && now.getFileStatus() != Download.QUEUED;
+        }, 90_000, 100));
+        DownloadEntity done = rowFor(url);
+        long len = done.getFilePath() != null ? new File(done.getFilePath()).length() : -1;
+        Log.i(TAG, "unknown length: status " + done.getFileStatus() + " error " + done.getFileErrorType()
+                + " live row " + liveWhileRunning.get() + " live store " + liveInStore.get() + " file " + len);
+        assertTrue("the running row was never marked live (markLive)", liveWhileRunning.get());
+        assertTrue("the live entry never said live", liveInStore.get());
+        assertEquals(Download.FINISHED, done.getFileStatus());
+        assertEquals(SIZE, len);
+        assertTrue("the live entry was never removed",
+                waitUntil(() -> mRepo.liveProgress().get(done.getId()) == null, 6_000, 100));
+    }
+
+    /** Delete while running: the row goes, stays gone (no late write brings it
+     *  back), the live entry goes, the file goes. */
+    @Test
+    public void aDeleteMidDownloadLeavesNothingBehind() throws Exception {
+        String url = url("live_del.bin", 15);
+        DownloadIntents.start(mApp, request(url));
+        DownloadEntity row = awaitRow(url);
+        assertTrue("never reached 10 %", waitUntil(() -> {
+            LiveProgressStore.Live l = mRepo.liveProgress().get(row.getId());
+            return l != null && l.percent >= 10;
+        }, 60_000, 100));
+        DownloadEntity running = rowFor(url);
+        String path = running.getFilePath();
+        Intent delete = new Intent(mApp, RunnableManager.class);
+        delete.setAction(IntentActions.DOWNLOAD_DELETE);
+        ArrayList<DownloadEntity> one = new ArrayList<>();
+        one.add(running);
+        ItemLists.put(delete, one);
+        mApp.startService(delete);
+        assertTrue("the row was not deleted", waitUntil(() -> rowFor(url) == null, 20_000, 100));
+        Thread.sleep(4_000);   // past removeLater and any write still queued
+        Log.i(TAG, "delete mid-download: row " + rowFor(url) + " entry " + mRepo.liveProgress().get(row.getId())
+                + " file exists " + (path != null && new File(path).exists()));
+        assertNull("a deleted row came back", rowFor(url));
+        assertNull("the live entry outlived the delete", mRepo.liveProgress().get(row.getId()));
+        assertFalse("the file outlived the delete", path != null && new File(path).exists());
+    }
+
+    /** A file that finishes inside one pacing interval (the first report and
+     *  the first 100 % both pass at once): FINISHED, whole, stored 100 %, the
+     *  entry removed. */
+    @Test
+    public void aFileFinishingInsideOneIntervalEndsClean() throws Exception {
+        long small = 64 * 1024;
+        String url = url("live_tiny.bin", 0, small);
+        DownloadIntents.start(mApp, request(url));
+        assertTrue("never finished", waitUntil(() -> {
+            DownloadEntity now = rowFor(url);
+            return now != null && now.getFileStatus() == Download.FINISHED;
+        }, 30_000, 50));
+        DownloadEntity done = rowFor(url);
+        Log.i(TAG, "tiny: progress " + done.getFileProgress() + " size " + done.getFileSize());
+        assertEquals(small, new File(done.getFilePath()).length());
+        assertEquals(100, done.getFileProgress());
+        assertTrue("the live entry was never removed",
+                waitUntil(() -> mRepo.liveProgress().get(done.getId()) == null, 6_000, 100));
+    }
+
+    /** Retry within 2 s of a failure: the failed run's delayed removal
+     *  (LiveProgressStore.removeLater) must not take the retry's entry, and the
+     *  retry's first report publishes at once (the gate is reset). */
+    @Test
+    public void aRetryRightAfterAFailureKeepsItsLiveProgress() throws Exception {
+        String url = url("live_retry.bin", 15) .replace("?size", "?cut=1&size");
+        mUrls.set(mUrls.size() - 1, url);
+        DownloadIntents.start(mApp, request(url));
+        DownloadEntity row = awaitRow(url);
+        assertTrue("never reached 10 %", waitUntil(() -> {
+            LiveProgressStore.Live l = mRepo.liveProgress().get(row.getId());
+            return l != null && l.percent >= 10;
+        }, 60_000, 100));
+        mServer.refused.add("live_retry.bin");          // the cut at 40 % cannot resume
+        assertTrue("never failed", waitUntil(() -> {
+            DownloadEntity now = rowFor(url);
+            return now != null && now.getFileStatus() == Download.ERROR;
+        }, 90_000, 50));
+        long failedAt = System.currentTimeMillis();
+        mServer.refused.remove("live_retry.bin");
+        Intent retry = new Intent(mApp, RunnableManager.class);
+        retry.setAction(IntentActions.DOWNLOAD_RESTART);
+        ArrayList<DownloadEntity> one = new ArrayList<>();
+        one.add(rowFor(url));
+        ItemLists.put(retry, one);
+        mApp.startService(retry);
+        long sentAfter = System.currentTimeMillis() - failedAt;
+        // Sample: once the retry has an entry, it must not lose it while running.
+        AtomicBoolean seen = new AtomicBoolean();
+        AtomicInteger gaps = new AtomicInteger();
+        AtomicLong firstEntryAfter = new AtomicLong(-1);
+        assertTrue("the retry never finished", waitUntil(() -> {
+            DownloadEntity now = rowFor(url);
+            if (now == null) return false;
+            LiveProgressStore.Live l = mRepo.liveProgress().get(now.getId());
+            if (now.getFileStatus() == Download.PROGRESS) {
+                if (l != null && !seen.get()) {
+                    seen.set(true);
+                    firstEntryAfter.set(System.currentTimeMillis() - failedAt);
+                } else if (l == null && seen.get()) {
+                    gaps.incrementAndGet();
+                }
+            }
+            return now.getFileStatus() == Download.FINISHED;
+        }, 120_000, 50));
+        DownloadEntity done = rowFor(url);
+        Log.i(TAG, "retry: sent " + sentAfter + " ms after the failure, entry " + firstEntryAfter.get()
+                + " ms after, gaps " + gaps.get() + ", file " + new File(done.getFilePath()).length());
+        assertTrue("the retry was not sent inside the 2 s window (" + sentAfter + " ms)",
+                sentAfter < 2_000);   // LiveProgressStore.REMOVE_AFTER_MS
+        assertTrue("the retry never had a live entry", seen.get());
+        assertEquals("the retry's live entry vanished while it ran", 0, gaps.get());
+        assertEquals(SIZE, new File(done.getFilePath()).length());
+    }
+
+    /** Two downloads at once, one finishing: the other's entry stays and its
+     *  progress keeps rising. */
+    @Test
+    public void oneDownloadFinishingLeavesTheOtherAlone() throws Exception {
+        String slow = url("live_two_slow.bin", 15);
+        String fast = url("live_two_fast.bin", 2, 2L * 1024 * 1024);
+        DownloadIntents.start(mApp, request(slow));
+        DownloadEntity slowRow = awaitRow(slow);
+        assertTrue(waitUntil(() -> mRepo.liveProgress().get(slowRow.getId()) != null, 30_000, 50));
+        DownloadIntents.start(mApp, request(fast));
+        AtomicInteger slowGaps = new AtomicInteger(), slowBack = new AtomicInteger();
+        AtomicInteger last = new AtomicInteger(-1);
+        assertTrue("the fast one never finished", waitUntil(() -> {
+            LiveProgressStore.Live l = mRepo.liveProgress().get(slowRow.getId());
+            if (l == null) slowGaps.incrementAndGet();
+            else {
+                if (l.percent < last.get()) slowBack.incrementAndGet();
+                last.set(l.percent);
+            }
+            DownloadEntity f = rowFor(fast);
+            return f != null && f.getFileStatus() == Download.FINISHED;
+        }, 60_000, 50));
+        DownloadEntity f = rowFor(fast);
+        assertTrue("the fast one's entry was never removed",
+                waitUntil(() -> mRepo.liveProgress().get(f.getId()) == null, 6_000, 100));
+        LiveProgressStore.Live after = mRepo.liveProgress().get(slowRow.getId());
+        DownloadEntity s = rowFor(slow);
+        Log.i(TAG, "two: slow gaps " + slowGaps.get() + " back " + slowBack.get() + " slow now "
+                + (after != null ? after.percent : -1) + "% status " + s.getFileStatus());
+        assertEquals(Download.PROGRESS, s.getFileStatus());
+        assertNotNull("the other download lost its entry", after);
+        assertEquals(0, slowGaps.get());
+        assertEquals(0, slowBack.get());
+        assertEquals(2L * 1024 * 1024, new File(f.getFilePath()).length());
+    }
+
+    /** An unknown-length download finished by the user: FINISHED with the
+     *  partial file, still marked live, the entry removed. */
+    @Test
+    public void anUnknownLengthDownloadFinishedByTheUser() throws Exception {
+        String url = mServer.base() + "/live_nolen_fin.bin?size=" + SIZE + "&delay=15&nolen=1&name=live_nolen_fin.bin";
+        mUrls.add(url);
+        DownloadIntents.start(mApp, request(url));
+        DownloadEntity row = awaitRow(url);
+        assertTrue("never marked live with a few MB", waitUntil(() -> {
+            DownloadEntity now = rowFor(url);
+            return now != null && now.getFileIsLive() && now.getFilePath() != null
+                    && new File(now.getFilePath()).length() > 3L * 1024 * 1024;
+        }, 60_000, 100));
+        Intent finish = new Intent(mApp, RunnableManager.class);
+        finish.setAction(IntentActions.DOWNLOAD_FINISH);
+        ArrayList<DownloadEntity> one = new ArrayList<>();
+        one.add(rowFor(url));
+        ItemLists.put(finish, one);
+        mApp.startService(finish);
+        assertTrue("never finished", waitUntil(() -> {
+            DownloadEntity now = rowFor(url);
+            return now != null && now.getFileStatus() == Download.FINISHED;
+        }, 60_000, 100));
+        DownloadEntity done = rowFor(url);
+        long len = new File(done.getFilePath()).length();
+        Log.i(TAG, "unknown length, user finish: live " + done.getFileIsLive() + " file " + len);
+        assertTrue("a partial file", len > 0 && len < SIZE);
+        assertTrue("the live flag was lost", done.getFileIsLive());
+        assertTrue("the live entry was never removed",
+                waitUntil(() -> mRepo.liveProgress().get(done.getId()) == null, 6_000, 100));
+    }
+
     // ------------------------------------------------------------------ checkpoint
 
     /** The 30 s checkpoint is a two-column UPDATE of a row still downloading:
      *  it updates a running row, never brings back a deleted one, never
-     *  touches a sealed / failed one (a whole-row replace from onProgress,
-     *  not synchronised with delete, could re-insert a deleted row). */
+     *  touches a sealed / failed one (defence in depth: onProgress is not
+     *  synchronised with a seal). */
     @Test
     public void theCheckpointOnlyTouchesARowStillDownloading() throws Exception {
         String base = mServer.base() + "/checkpoint_";
@@ -287,7 +495,11 @@ public class LiveProgressDeviceTest {
     // ------------------------------------------------------------------ helpers
 
     private String url(String name, int delayMs) {
-        String u = mServer.base() + "/" + name + "?size=" + SIZE + "&delay=" + delayMs + "&name=" + name;
+        return url(name, delayMs, SIZE);
+    }
+
+    private String url(String name, int delayMs, long size) {
+        String u = mServer.base() + "/" + name + "?size=" + size + "&delay=" + delayMs + "&name=" + name;
         mUrls.add(u);
         return u;
     }

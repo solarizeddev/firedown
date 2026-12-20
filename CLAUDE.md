@@ -11813,10 +11813,23 @@ a `dataSync` foreground service that forwards intents (`engine.dispatch`) and
 implements `DownloadEngine.Host` — three callbacks, all delivered on the
 engine thread: `onForegroundNeeded(safe, regular)` (→ `startForeground` with
 the vault/Downloads tap-target split), `onDownloadFinished(task)` (→ the
-finished notification), `onIdle()` (→ `stopForeground` +
-`stopSelfResult(lastStartId)` — the newest start outranks an idle decided
-before it arrived, which a bare `stopSelf()` would take down with the
-service). The
+finished notification), `onIdle(lastProcessedStartId)` (→ `stopForeground`
++ `stopSelfResult(id)`). **The id is the newest command the ENGINE HAS
+HANDLED, not the newest the service received** (the `IntentService`
+pattern): the service used to stop with the id `onStartCommand` had just
+recorded, so a start queued behind an idle check already posted made that
+check's stop succeed and the service was torn down (`cancelAll`, shutdown)
+with the user's start still in the engine's queue. With the handled id the
+system refuses the stop while a later start waits, and **every command ends
+with its own idle check** (`postIdleCheck`, a no-op while a task is listed)
+— a Restart of a row deleted meanwhile or a Finish of an ended download
+used to post none, and the service stayed up with no work
+(`DownloadEngineStressTest` "foreground leak", seed 7285022485415038, A42,
+2026-12). A command with no action (a sticky restart's null intent) is a
+no-op through the engine too, never a bare `stopSelf()`; `onIdle` skips a
+negative id (−1 means stop unconditionally). Pinned by engine harness
+13o–13t (13q queues a start behind a posted idle check with the `Looper`
+stub's `pauseAfter`; a mutant recording the RECEIVED id fails it). The
 split exists so the host MECHANISM can change without rewriting the queue:
 the sanctioned escape from the 6 h cap below is a user-initiated data
 transfer job (`JobInfo.setUserInitiated(true)`, API 34+, uncapped, the
@@ -11987,7 +12000,18 @@ deleted rows gone, and `RunnableManager.isRunning()` false once idle (the
 foreground leak the phantom-task bug caused). Needs `androidx.test:core`
 (`ActivityScenario` foregrounds the app so the service may go foreground on
 Android 12+). Files land in the real download folder and are deleted through
-the service at the end.
+the service at the end. **Every run leaves its verdict**: one logcat line
+(tag `EngineStress`, `STRESS VERDICT PASS|FAIL|INCONCLUSIVE seed=…`) and an
+appended line, with the stack on a FAIL, in `files/stress/engine-stress.log`
+(`adb shell run-as com.solarized.firedown cat files/stress/engine-stress.log`);
+replay a failure with `-e seed <seed>` (timing-dependent, may not repeat).
+One run failed once (2026-12) with its message lost, which is why. The two
+COVERAGE checks — the storm finished nothing, or resumed nothing to FINISHED
+— are assumptions (INCONCLUSIVE, reported as skipped with the seed), not
+failures: a bug that stops downloads finishing fails the hard checks
+(rows stuck, ERROR rows). Count INCONCLUSIVE separately in a loop
+(`INSTRUMENTATION_STATUS_CODE: -4`); a high share means the parameters, not
+the code, need a look.
 
 **Device tests you can debug from Android Studio.** Every class under
 `app/src/androidTest` runs on the debug variant from the IDE (right-click
@@ -15300,12 +15324,18 @@ now, a tick reaching the screen in ~21 ms instead of ~80). The rules:
   Strategies report RAW (no pacing code, no special cases): native
   `downloader.c` calls Java at most every 50 ms on `av_gettime_relative`
   (transport; its stall exclusion counts those ticks — leave it), the Java
-  loops per read buffer. `onProgress` records the percentage on the entity
-  (so a state write carries it), detects the live flip, then passes the
-  gate — a `manager/ProgressThrottle` (1.5 s, MONOTONIC, the first report and
-  the first 100 % always; reset in `initialize` / `resume` for a reused
-  task) — and only then reads the file length, puts the store, moves the
-  bar and checks the checkpoint. Each of the eight strategies used to
+  loops per read buffer. `onProgress` clamps the percentage (0..100; an
+  overshoot is 99 — FFmpeg reports media time over the DECLARED duration, so
+  a longer stream reported 101+, and 101 is the "Finishing…" sentinel a
+  checkpoint then froze the row on), records it on the entity (so a state
+  write carries it), and asks `manager/ProgressGate` — the whole cadence
+  policy as ONE pure decision, unit-tested rule by rule on a fake clock
+  (`ProgressGateTest`): DROP, PUBLISH, PUBLISH_AND_CHECKPOINT or
+  PUBLISH_AND_MARK_LIVE (a `ProgressThrottle`, 1.5 s, MONOTONIC; the first
+  report, the first 100 % and the live flip pass at once; the checkpoint
+  counts from the task's last row write, `noteWrite`; `reset` in
+  `initialize` / `resume` for a reused task). Only a publish reads the file
+  length, puts the store, moves the bar, and writes what the decision says. Each of the eight strategies used to
   throttle itself on `System.currentTimeMillis()`, with its own special
   cases; a wall-clock jump backwards froze every report for as long as the
   jump. The media tasks (`TaskRunnable`, a separate service) keep their own
@@ -15319,9 +15349,17 @@ now, a tick reaching the screen in ~21 ms instead of ~80). The rules:
   `CaptureSections.marksByUrl(rows, store)`, merged in `BrowserDownloadViewModel`).
   A new reader of a running download's progress or size reads the store.
 - The entry is removed `REMOVE_AFTER_MS` (2 s) AFTER the terminal row
-  write lands, and only if unchanged (`removeLater`): at the write, a reader
-  can still hold the PROGRESS row, which with no entry would show its older
-  stored percentage. Recycled-before-run / deleted tasks remove at once.
+  write lands, and only if it is still the very object the task left —
+  compared by IDENTITY (`removeLater`): a Retry resuming from the file can
+  report exactly what the failed run last reported, an EQUAL value, and the
+  equals-based `remove(key, value)` took the retry's entry. At the write, a
+  reader can still hold the PROGRESS row, which with no entry would show its
+  older stored percentage. Recycled-before-run / deleted tasks remove at
+  once. On a device `LiveProgressDeviceTest` (11 cases, a local byte server)
+  covers the overlay, Finish, the checkpoint guard, an unknown length
+  (`nolen=1`: marked live, finished whole / by the user), Delete
+  mid-download, a file finishing inside one interval, a Retry 11 ms after a
+  failure (`refused` names: 404 on purpose) and two downloads, one finishing.
 - A process death leaves the last checkpoint in the row; startup takes the
   size from the file before sealing it ERROR/SYSTEM_TIMEOUT (`App`), and
   Retry resumes from the file, as before.

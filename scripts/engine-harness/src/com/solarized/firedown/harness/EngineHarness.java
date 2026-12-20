@@ -56,7 +56,7 @@ public class EngineHarness {
         private void emit(String s) { callbackThread = Thread.currentThread(); all.add(s); events.add(s); }
         @Override public void onForegroundNeeded(int safe, int regular) { emit("fg:" + safe + "/" + regular); }
         @Override public void onDownloadFinished(DownloadTask task) { emit("finished:" + task.getFileId() + ":" + task.getFileStatus()); }
-        @Override public void onIdle() { emit("idle"); }
+        @Override public void onIdle(int lastProcessedStartId) { emit("idle " + lastProcessedStartId); }
 
         /** Next event whose text starts with {@code prefix}, discarding others; null on timeout. */
         String await(String prefix) throws InterruptedException {
@@ -493,6 +493,51 @@ public class EngineHarness {
         engine.dispatch(tokened, 1);
         check("13f a token read once is gone: nothing starts and the engine reports idle",
                 host.await("idle") != null && DownloadRunnable.ALL.size() == rb13f, "");
+
+        // A Restart / Finish that changes nothing must still end with an idle
+        // check: one arriving just as the queue empties outranks the stop
+        // already decided (stopSelfResult), and with no MSG_STOP after it the
+        // service stayed up with no work (DownloadEngineStressTest "foreground
+        // leak" on a device).
+        host.settle();
+        DownloadEntity gone = new DownloadEntity();
+        gone.setId(9131);
+        gone.setFileUrl("https://cdn.example/gone.mp4");
+        gone.setFileName("gone.mp4");
+        gone.setFilePath(dir.getAbsolutePath() + "/gone.mp4");
+        gone.setFileStatus(Download.ERROR);   // a Retry of a row deleted meanwhile: never added to the repo
+        engine.dispatch(withEntity(IntentActions.DOWNLOAD_RESTART, gone), 7);
+        check("13o a Restart that starts nothing (row deleted) still reports idle",
+                host.await("idle") != null && engine.getTasks().isEmpty(), "");
+        DownloadEntity done = new DownloadEntity(gone);
+        done.setFileStatus(Download.FINISHED);
+        engine.dispatch(withEntity(IntentActions.DOWNLOAD_FINISH, done), 8);
+        check("13p a Finish of a download that already ended still reports idle",
+                host.await("idle") != null && engine.getTasks().isEmpty(), "");
+
+        // The idle stop carries the id of the newest command HANDLED: a start
+        // queued BEHIND an idle check already posted must not be outranked by
+        // it (the service used to stop with the newest id RECEIVED, so the
+        // system tore it down with the user's start still in the queue).
+        host.settle();
+        Looper.pauseAfter(1);   // handle the Finish (it posts its idle check), then hold
+        engine.dispatch(withEntity(IntentActions.DOWNLOAD_FINISH, done), 40);
+        waitUntil(() -> Looper.held);
+        int rb13q = DownloadRunnable.ALL.size();
+        engine.dispatch(start("https://cdn.example/behind.mp4", "behind.mp4", false), 41);   // queued behind the idle check
+        Looper.resumeLoop();
+        String idle13q = host.await("idle");
+        check("13q an idle decided before a queued start stops with the HANDLED id (40), not the received one (41)",
+                "idle 40".equals(idle13q), String.valueOf(idle13q));
+        waitUntil(() -> DownloadRunnable.ALL.size() > rb13q);
+        DownloadRunnable r13q = DownloadRunnable.ALL.size() > rb13q ? lastRunnable() : null;
+        check("13r … and the queued start runs", r13q != null && waitUntil(() -> r13q.started), "");
+        if (r13q != null) r13q.finishNaturally();
+        check("13s … and ends with its own idle stop, now with id 41", "idle 41".equals(host.await("idle")), "");
+        host.settle();
+        engine.dispatch(new Intent(), 50);   // a sticky restart's null intent / no action
+        check("13t a command with no action is handled as a no-op and stops with ITS id",
+                "idle 50".equals(host.await("idle")), "");
 
         // A start the system refuses rethrows and leaves nothing parked behind it.
         Context.STARTED.clear();

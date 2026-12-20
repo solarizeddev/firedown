@@ -84,8 +84,11 @@ public final class LiveProgressStore {
 
     /**
      * Removes the entry {@link #REMOVE_AFTER_MS} from now, and only if it is
-     * still the value the task left (a retry that already put a new one keeps
-     * it). Not at once: when the terminal row lands, a reader can still hold
+     * still the very object the task left — compared by IDENTITY: a retry
+     * whose first report equals the failed run's last one (same percent,
+     * bytes, flag) puts an EQUAL value, and {@code remove(key, value)} (which
+     * uses equals) removed the retry's entry.  A retry that already put a new
+     * one keeps it. Not at once: when the terminal row lands, a reader can still hold
      * the previous PROGRESS row (Room delivers it a moment later; the list
      * may also defer a generation), and with no entry that row would show its
      * older stored percentage — the Captured sheet's ring dropped to it.
@@ -96,7 +99,13 @@ public final class LiveProgressStore {
         Live left = mLive.get(uid);
         if (left == null) return;
         LATER.schedule(() -> {
-            if (mLive.remove(uid, left)) mChanges.postValue(mVersion.incrementAndGet());
+            boolean[] removed = {false};
+            mLive.computeIfPresent(uid, (k, v) -> {
+                if (v != left) return v;
+                removed[0] = true;
+                return null;
+            });
+            if (removed[0]) mChanges.postValue(mVersion.incrementAndGet());
         }, REMOVE_AFTER_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 

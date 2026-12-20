@@ -154,4 +154,16 @@ public class LiveProgressStoreTest {
         Thread.sleep(LiveProgressStore.REMOVE_AFTER_MS + 300);
         assertEquals(2, s.get(3).percent);
     }
+
+    @Test
+    public void removeLater_keepsARetrysEqualValue() throws Exception {
+        // A retry resuming from the file can report exactly what the failed run
+        // last reported: an EQUAL value, a different object — still the retry's.
+        LiveProgressStore s = new LiveProgressStore();
+        s.put(3, new LiveProgressStore.Live(40, 4000, false));
+        s.removeLater(3);
+        s.put(3, new LiveProgressStore.Live(40, 4000, false));
+        Thread.sleep(LiveProgressStore.REMOVE_AFTER_MS + 300);
+        assertEquals(40, s.get(3).percent);
+    }
 }

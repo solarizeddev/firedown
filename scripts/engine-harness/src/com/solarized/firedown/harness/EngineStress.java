@@ -78,7 +78,7 @@ public class EngineStress {
         }
         @Override public void onForegroundNeeded(int safe, int regular) { fg.incrementAndGet(); sample(); }
         @Override public void onDownloadFinished(DownloadTask task) { finished.incrementAndGet(); sample(); }
-        @Override public void onIdle() { idle.incrementAndGet(); }
+        @Override public void onIdle(int lastProcessedStartId) { idle.incrementAndGet(); }
     }
 
     static Host host;

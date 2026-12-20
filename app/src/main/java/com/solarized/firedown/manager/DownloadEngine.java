@@ -101,6 +101,9 @@ public class DownloadEngine {
 	public static final int MSG_DELETE_DOWNLOAD = 8;
 	/** A running download's share of the bottom bar's line changed. */
 	public static final int MSG_PROGRESS = 9;
+	/** A service command with an action the engine does not know: handled as
+	 *  a no-op (counted as processed, then an idle check). */
+	public static final int MSG_UNKNOWN_COMMAND = 10;
 
 	// Sets the amount of time an idle thread will wait for a task before
 	// terminating
@@ -134,7 +137,14 @@ public class DownloadEngine {
 		void onDownloadFinished(DownloadTask task);
 
 		/** No active and no queued tasks remain: the host may stop. */
-		void onIdle();
+		/**
+		 * Nothing listed: the host may stop. {@code lastProcessedStartId} is
+		 * the start id of the newest command the engine has HANDLED — not the
+		 * newest the service received — so {@code stopSelfResult} refuses
+		 * while a later start is still queued behind this decision (that
+		 * start then ends with its own idle check).
+		 */
+		void onIdle(int lastProcessedStartId);
 	}
 
 	private final Context mContext;
@@ -235,6 +245,21 @@ public class DownloadEngine {
 		return mContext;
 	}
 
+	/**
+	 * The start id of the newest command HANDLED (engine thread only). The
+	 * service used to stop with the newest id it had RECEIVED, written in
+	 * onStartCommand before the command reached this queue: a start arriving
+	 * while an idle check was already queued ahead of it made that check's
+	 * {@code stopSelfResult(newest)} succeed, and the service was torn down
+	 * (cancelAll, shutdown) with the user's new download still in the queue.
+	 * The IntentService pattern: stop with the id of what was processed.
+	 */
+	private int mProcessedStartId = -1;
+
+	private void processed(Message msg) {
+		if (msg.arg1 > mProcessedStartId) mProcessedStartId = msg.arg1;
+	}
+
 	private final class EngineHandler extends Handler {
 		public EngineHandler(Looper looper) {
 			super(looper);
@@ -253,7 +278,7 @@ public class DownloadEngine {
 				 * to report activeCount > 0 even though all logical tasks are done.
 				 * This left the foreground notification stuck. */
 				if (mActiveTasks.isEmpty() && mQueueTasks.isEmpty()) {
-					mHost.onIdle();
+					mHost.onIdle(mProcessedStartId);
 				}
 			}else if(action == MSG_STARTED) {
 				DownloadTask downloadTask = (DownloadTask) msg.obj;
@@ -274,17 +299,28 @@ public class DownloadEngine {
 				mHost.onDownloadFinished(downloadTask);
 				recycleTask(downloadTask);
 			}else if(action == MSG_START_DOWNLOAD){
+				processed(msg);
 				Intent intent = (Intent) msg.obj;
 				addDownloadToExecutor(intent);
+				postIdleCheck();
 			}else if(action == MSG_RESTART_DOWNLOAD){
+				processed(msg);
 				Intent intent = (Intent) msg.obj;
 				restartDownloadToExecutor(intent);
+				postIdleCheck();
 			}else if(action == MSG_FINISH_DOWNLOAD){
+				processed(msg);
 				Intent intent = (Intent) msg.obj;
 				finishDownloadToExecutor(intent);
+				postIdleCheck();
 			}else if(action == MSG_DELETE_DOWNLOAD){
+				processed(msg);
 				Intent intent = (Intent) msg.obj;
 				addDeleteTaskToExecutor(intent);
+				postIdleCheck();
+			}else if(action == MSG_UNKNOWN_COMMAND){
+				processed(msg);
+				postIdleCheck();
 			}else if(action == MSG_PROGRESS){
 				mProgressPending.set(false);
 				publishProgress();
@@ -293,9 +329,27 @@ public class DownloadEngine {
 	}
 
 	/**
-	 * Routes a service intent onto the engine thread. Unknown actions post a
-	 * message with no matching branch and are ignored there — the same
-	 * behaviour the service's {@code onStartCommand} always had.
+	 * EVERY command ends with an idle check (MSG_STOP, a no-op while any task
+	 * is listed; a second one is free) — one rule, not one per command path.
+	 * A Restart or Finish that changes nothing — a Retry of a row
+	 * deleted meanwhile, a Finish of a download that already ended — used to
+	 * post none: when one arrived just as the queue emptied, its start id
+	 * outranked the idle stop already decided ({@code stopSelfResult}), and
+	 * nothing asked again, so the service stayed up with no work
+	 * (DownloadEngineStressTest, "foreground leak", seed 7285022485415038 on
+	 * the A42). Delete, a Start that added nothing, and every recycle already
+	 * posted one.
+	 */
+	private void postIdleCheck() {
+		Message message = mHandler.obtainMessage();
+		message.arg2 = MSG_STOP;
+		mHandler.sendMessage(message);
+	}
+
+	/**
+	 * Routes a service intent onto the engine thread, carrying its start id
+	 * (see {@link Host#onIdle}). An unknown action is a no-op there that still
+	 * counts as processed and ends with an idle check.
 	 */
 	public void dispatch(@NonNull Intent intent, int startId) {
 		Message msg = mHandler.obtainMessage();
@@ -304,10 +358,7 @@ public class DownloadEngine {
 
 		Log.d(TAG, "Action: "  + intent.getAction());
 		String mAction = intent.getAction();
-		if (mAction == null) {
-			return;
-		}
-		switch (mAction) {
+		switch (mAction != null ? mAction : "") {
 			case IntentActions.DOWNLOAD_START:
 				msg.arg2 = MSG_START_DOWNLOAD;
 				break;
@@ -321,6 +372,10 @@ public class DownloadEngine {
 				msg.arg2 = MSG_DELETE_DOWNLOAD;
 				break;
 			default:
+				// Still a start the service counted: it must be processed (and
+				// end with an idle check), or stopSelfResult would refuse
+				// every later idle stop.
+				msg.arg2 = MSG_UNKNOWN_COMMAND;
 				break;
 		}
 
