@@ -113,6 +113,22 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
                 // live EVENT stream downloaded through its master at a quality
                 // other than the first (see PlaylistLiveness).
                 callback.onLiveStream(true);
+                // A stitched preroll at the live edge (Twitch serves one to
+                // every anonymous viewer) is waited out, so the recording
+                // starts on the stream, not on 30 s of ad in the ad's own
+                // resolution. Only for a MEDIA playlist: its URL is the
+                // session FFmpeg opens next (a master would start a new one,
+                // with a new preroll). Fails open (PrerollWait).
+                String media = livePlaylistText(body);
+                if (media != null) {
+                    Request again = httpResponse.request();
+                    PrerollWait.Result waited = PrerollWait.await(media,
+                            () -> fetchPlaylist(client, again),
+                            WALL, () -> stopped || context.isInterrupted());
+                    if (waited.outcome != PrerollWait.Outcome.NO_AD) {
+                        Log.i(TAG, "preroll: " + waited);
+                    }
+                }
             }
 
             // Content-Disposition
@@ -362,6 +378,60 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
 
     @Override
     public void onFinished() {}
+
+    /** The real clock for {@link PrerollWait} (monotonic). */
+    private static final PrerollWait.Clock WALL = new PrerollWait.Clock() {
+        @Override
+        public long now() {
+            return android.os.SystemClock.elapsedRealtime();
+        }
+
+        @Override
+        public void sleep(long ms) throws InterruptedException {
+            Thread.sleep(ms);
+        }
+    };
+
+    /**
+     * The probed body's text when it is a LIVE HLS media playlist (not a
+     * master, not DASH), read through a peek up to
+     * {@link #PLAYLIST_MAX_BYTES}; else null.
+     */
+    private static String livePlaylistText(ResponseBody body) {
+        if (body == null) {
+            return null;
+        }
+        try {
+            BufferedSource peek = body.source().peek();
+            peek.request(PLAYLIST_MAX_BYTES);
+            long size = Math.min(PLAYLIST_MAX_BYTES, peek.getBuffer().size());
+            String text = peek.readUtf8(size);
+            return PlaylistLiveness.of(text) == PlaylistLiveness.LIVE
+                    && !PlaylistLiveness.looksLikeDash(text.trim()) ? text : null;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** The same media playlist again (the probe's final URL and headers),
+     *  bounded like the variant read in time and like the first read in
+     *  size: a body past {@link #PLAYLIST_MAX_BYTES} is a failure (the
+     *  recording then starts as served). */
+    private static String fetchPlaylist(OkHttpClient client, Request probe) throws IOException {
+        Call call = client.newCall(probe.newBuilder().build());
+        call.timeout().timeout(VARIANT_FETCH_TIMEOUT_S, TimeUnit.SECONDS);
+        try (Response response = call.execute()) {
+            ResponseBody body = response.body();
+            if (!response.isSuccessful() || body == null) {
+                throw new IOException("HTTP " + response.code());
+            }
+            BufferedSource source = body.source();
+            if (source.request(PLAYLIST_MAX_BYTES + 1)) {
+                throw new IOException("playlist over " + PLAYLIST_MAX_BYTES + " bytes");
+            }
+            return source.readUtf8();
+        }
+    }
 
     /**
      * Whether the probed response is a live HLS or DASH playlist. Reads the

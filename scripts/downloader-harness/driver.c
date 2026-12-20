@@ -4,6 +4,8 @@
  * FFmpeg version the app pins.
  *
  * usage: driver <out.mp4> <url> [<url2>]
+ *   STOP_AFTER_MS=n  stop() after n ms, as a user's Finish does (a live
+ *                    playlist never ends by itself)
  *
  * Prints one key=value line per fact: the start() return, the progress
  * callbacks (how many, the highest value against its total, how many sat at
@@ -17,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "helpers.h"
 #include "downloader.h"
@@ -152,6 +155,15 @@ static void JNICALL fake_release_int_array_elements(JNIEnv *env, jintArray a, ji
 static struct JNINativeInterface_ g_fns;
 static JNIEnv g_env_value;
 
+static long g_stop_after_ms = -1;
+
+static void *stopper(void *arg) {
+    (void) arg;
+    usleep((useconds_t) g_stop_after_ms * 1000);
+    jni_downloader_stop(g_env, (jobject) &g_obj);
+    return NULL;
+}
+
 int main(int argc, char **argv) {
     const char *urls[3];
     jint streams[3] = {-1, -1, -1};
@@ -197,6 +209,12 @@ int main(int argc, char **argv) {
     if (ret != 0) {
         printf("init=%d\n", ret);
         return 1;
+    }
+    if (getenv("STOP_AFTER_MS") != NULL) {
+        pthread_t t;
+        g_stop_after_ms = atol(getenv("STOP_AFTER_MS"));
+        pthread_create(&t, NULL, stopper, NULL);
+        pthread_detach(t);
     }
     ret = jni_downloader_start(g_env, (jobject) &g_obj, (jobjectArray) &jurls, NULL, NULL,
                                (jstring) argv[1], (jintArray) &jvideo, (jintArray) &jaudio, 0);

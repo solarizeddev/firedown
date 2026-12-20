@@ -12761,6 +12761,48 @@ where the probe started, not at the first packet written (8.0 s on both
 builds in the Twitch comparison) — `downloader_init_offset` takes the
 probed `start_time`; the fix is the minimum first queued dts across slots.
 
+**A live recording waits a stitched preroll out** (`PrerollWait`,
+`StitchedAds`, called from `FFmpegMuxStrategy` right after the live check,
+2026-12, reviewed with Fable). Twitch serves every anonymous viewer a
+stitched preroll (30 s on every channel checked): the session's media
+playlist STARTS on it — `#EXT-X-DATERANGE:...CLASS="twitch-stitched-ad",
+START-DATE,DURATION=30.235`, segments titled `Amazon|<id>` — then an
+`#EXT-X-DISCONTINUITY` into the stream (`live` titles), and the playlist
+grows from there. A recording that started on it began with 30 s of ad in
+the ad's own resolution (256x144 beside a 284x160 rendition), the output
+track taking the ad's codec parameters, and the stream decoded with errors
+after the switch. Now, before FFmpeg opens a LIVE MEDIA playlist, the
+segments it would start on (FFmpeg's `live_start_index` -3: the last 3)
+are checked; while any is an ad, the same URL is re-read every target
+duration until they are the stream. A segment is an ad by its
+`PROGRAM-DATE-TIME` (carried forward) inside a `twitch-stitched-ad` or
+`SCTE35-OUT` DATERANGE window, between `#EXT-X-CUE-OUT` and `CUE-IN`, or
+(Twitch window present, no dates) by a title other than `live`. It is the
+same session FFmpeg opens next, its preroll already played; a MASTER is
+never waited on (its renditions would open a new session with a new
+preroll — the app downloads Twitch through a rendition URL,
+`GeckoInspectTask.processHlsMaster`). Fails OPEN: no marker, a failed
+re-read, a Stop, or the bound (the ad's stated remainder + 3 target
+durations + 10 s, at most 90 s) — the recording starts at once, as served.
+The row shows its usual starting state meanwhile. Known fail-open costs
+(each delays the start by the 90 s cap, then records as served — recognise
+"a recording takes 90 s to start on site X" as one of them): a stream that
+emits `#EXT-X-CUE-OUT` and never `CUE-IN`; a Twitch-style ad DATERANGE with
+no `PROGRAM-DATE-TIME` and stream titles other than `live`. A 24/7 channel
+with real SCTE-35 breaks now starts after the break it was tapped in. A Finish during the wait
+ends it within 100 ms; nothing was written, so the row is the retryable
+`FILE_NOT_FOUND` of any Finish before the first byte. Mid-rolls and VOD ad
+breaks (Pluto TV films: 13 splices in 95 min) are kept as served; dropping
+them would need a playlist-rewriting interceptor renumbering segments on
+every reload (not built). Pinned by `StitchedAdsTest` / `PrerollWaitTest`
+(real Twitch playlists in `src/test/resources/stitched-ads/`, identifiers
+removed; SCTE-35 cues and DATERANGE, offset dates, title fallback; a fake
+clock for clear / bound / cap / Stop / failed re-read; mutants with a
+1-segment edge or no window match fail them). On devices: a live Twitch
+recording waited 31 s (A42) / 36 s (A53), then 0 decode errors and only the
+stream's frames; a Kick live stream (no marker), a Twitch VOD, a Pluto film
+with stitched ads and a Kick VOD start at once, clean.
+
 **A live HLS/DASH input is NONE, never TIME — its duration is not what
 will be downloaded** (`utils_input_is_live`, shared with the capture probe's
 `metadata_get_max_duration`). The pinned FFmpeg (9.0.2) gives an unfinished
