@@ -12748,7 +12748,7 @@ real segments on a device: 120.02 s, every frame, clean. **Verify with
 `driver.c` with a stub JNIEnv/JavaVM, on a host FFmpeg of the pinned
 version built with the HLS/MPEG-TS/MP4 pieces (cached, a few minutes once);
 cases continuous, stitched, preroll, overlap, pidswap, gap, short,
-separate; checks duration, frame count, dts never backwards, A/V starting
+separate, live, late; checks duration, frame count, dts never backwards, A/V starting
 and ending together, the audio decoding to its whole length, progress never
 over its total and at 100 % only at the close (the harness copy reports
 progress on every packet); mutants with no continuation and the cap at 100 %
@@ -12756,10 +12756,34 @@ each fail it. On a device, `LiveProgressDeviceTest#anHlsDownloadNeverReportsOver
 with `-e hlsUrl` (a host playlist through `adb reverse`, or a live usher URL
 with `-e finishAfterSeconds N`). Not covered by real-site evidence: an
 MPEG-TS (not CMAF) ad-stitched VOD — the TS reset path rests on the
-harness. **Known, not fixed here**: a LIVE recording's timeline starts
-where the probe started, not at the first packet written (8.0 s on both
-builds in the Twitch comparison) — `downloader_init_offset` takes the
-probed `start_time`; the fix is the minimum first queued dts across slots.
+harness.
+
+**The output starts where its first written packet does, not where the
+probe started** (`downloader_hold_for_start`, 2026-12, reviewed with Fable).
+`start_time` used to be only the PROBED start (`downloader_init_offset`),
+and a live HLS input is probed from the playlist's FIRST segment while the
+download starts at the live edge (`live_start_index` -3): every live
+recording began that far into its own timeline, written as an empty edit (a
+blank or frozen start) — 8.0 s on Twitch on both the old and the fixed
+builds, 34 s on a 20-segment host playlist. Now the reader holds packets
+(after the timeline continuation) until every capture slot has delivered
+one, or `START_HOLD_MAX` (512) are held, and sets `start_time` to the
+EARLIEST first PTS among them (PTS like the probe's `start_time`, so a VOD
+starts exactly as before — the harness's VOD cases kept their start times;
+the minimum across slots, so neither stream goes below zero). A slot the
+hold ended without counts by its probed start when that is within a second
+(an ordinary file), and is ignored further away (a live probe seconds off,
+or a stream that really starts later and keeps its place). The held packets
+then go to the muxer in order (`downloader_flush_held`); the EOF path
+flushes first, a stop drops them, a clone that fails flushes what is held
+before the packet. The queueing itself is one helper,
+`downloader_queue_packet`, with `downloader_read`'s lock contract (STOP /
+MUX_ERROR return with `mutex_queue` held). Pinned by the harness's `live`
+case (a playlist with no ENDLIST at a 1000 s clock, stopped after 3 s like a
+Finish: starts at 0) and `late` (an MP4 whose audio starts at 21 s, past the
+hold: video at 0, audio keeps its place); the `probed-start` mutant fails
+them. On a device: a Twitch live recording starts at 0.000 s (was 8.0 s),
+audio 7 ms after video; the Kick and Pluto VOD slices are unchanged.
 
 **A live recording waits a stitched preroll out** (`PrerollWait`,
 `StitchedAds`, called from `FFmpegMuxStrategy` right after the live check,

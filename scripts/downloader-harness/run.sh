@@ -24,6 +24,11 @@
 #   separate    a video-only and an audio-only rendition as two inputs,
 #               6 x 10 s each with its clock restarting (the end-of-segment
 #               A/V difference each splice absorbs is printed)
+#   live        a playlist with no ENDLIST at a 1000 s clock, stopped after
+#               3 s like a Finish: the recording starts at 0 (it started
+#               34 s in when the start came from the probe)
+#   late        audio starting 21 s in, past the 512-packet start hold:
+#               video at 0, the audio keeps its place
 #   short       one encode whose playlist UNDERSTATES every segment (2 s
 #               declared, 10 s real): the probe's total is reached early;
 #               the bar must not sit at 100% before the end
@@ -33,7 +38,11 @@
 # and ending together, the run's progress never over its total, and at
 # 100% only on the closing callback.
 # Then MUTANTS that must each fail a check: no timeline continuation; the
-# progress cap at 100% instead of 99%.
+# start taken from the probe (not the first written packet); the progress cap
+# at 100% instead of 99%.
+# NOT covered here (reviewed by reading only): the start hold's +-1 s probed
+# fallback for a slot it ended without (needs a file read out of time
+# order) and its clone-failure path (needs a hook inside downloader.c).
 #
 #   sh scripts/downloader-harness/run.sh
 #   MUTANTS=0 sh scripts/downloader-harness/run.sh
@@ -173,6 +182,33 @@ make_media() {
   touch "$MEDIA/.ready"
 }
 make_media
+# live: 20 x 2 s from one encode at a 1000 s clock, the playlist with no
+# ENDLIST (FFmpeg reads it as live: it starts 3 segments from the end and
+# reloads); the driver stops it after 3 s, like a Finish.
+# late: an MP4 whose audio starts 21 s in. MP4 declares its tracks up front
+# (an MPEG-TS stream first seen 21 s in is never probed, by the ffmpeg tool
+# either), so the audio slot exists while its first packet comes after 525
+# video packets, past the reader's 512-packet start hold: the hold ends
+# without it, video at 0, the audio keeps its place.
+LATE="$CACHE/late-v3"
+if [ ! -f "$LATE/.ready" ]; then
+  mkdir -p "$LATE"
+  ffmpeg -hide_banner -loglevel error -y -t 30 -f lavfi -i "testsrc=size=320x180:rate=25" \
+    -itsoffset 21 -t 9 -f lavfi -i "sine=frequency=440:sample_rate=44100" \
+    -map 0:v -map 1:a -c:v libx264 -preset ultrafast -g 25 -pix_fmt yuv420p -c:a aac -b:a 64k \
+    -f mp4 "$LATE/a.mp4"
+  touch "$LATE/.ready"
+fi
+LIVE="$CACHE/live-v1"
+if [ ! -f "$LIVE/.ready" ]; then
+  mkdir -p "$LIVE"
+  ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc=size=320x180:rate=25" \
+    -f lavfi -i "sine=frequency=440:sample_rate=44100" -t 40 \
+    -c:v libx264 -preset ultrafast -g 25 -pix_fmt yuv420p -c:a aac -b:a 64k -output_ts_offset 1000 \
+    -f hls -hls_time 2 -hls_list_size 0 -hls_segment_filename "$LIVE/s%d.ts" "$LIVE/full.m3u8"
+  grep -v -e ENDLIST -e PLAYLIST-TYPE "$LIVE/full.m3u8" > "$LIVE/index.m3u8"
+  touch "$LIVE/.ready"
+fi
 
 # --- build ------------------------------------------------------------------
 JDK=${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}
@@ -236,6 +272,37 @@ case_run() {
   check "$P$N: progress at 100% only at the end" "$(ok [ "$(val "$T" at_total)" -le 1 ])" "at_total=$(val "$T" at_total)"
 }
 
+# The live case: the output starts at 0 (it started 34 s in when the start
+# came from the probe, which reads the playlist's FIRST segment while the
+# download starts 3 from the end), audio and video together.
+live_case() { # binary prefix
+  B=$1; P=$2; OUT="$BUILD/out/${P}live.mp4"
+  rm -f "$OUT"
+  STOP_AFTER_MS=3000 "$B" "$OUT" "$LIVE/index.m3u8" > "$BUILD/out/${P}live.txt" 2> "$BUILD/out/${P}live.err" || true
+  [ -s "$OUT" ] || { fail "${P}live: no output"; return; }
+  fst=$(ffprobe -v error -show_entries format=start_time -of csv=p=0 "$OUT")
+  vs=$(ffprobe -v error -select_streams v -show_entries stream=start_time -of csv=p=0 "$OUT")
+  as=$(ffprobe -v error -select_streams a -show_entries stream=start_time -of csv=p=0 "$OUT")
+  dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$OUT")
+  check "${P}live: the recording starts at 0" "$(ok near "$fst" 0 0.1)" "start=$fst"
+  check "${P}live: audio and video start together" "$(ok near "$vs" "$as" 0.15)" "v=$vs a=$as"
+  check "${P}live: the 3 live-edge segments (6 s)" "$(ok near "$dur" 6 0.5)" "duration=$dur"
+  check "${P}live: dts never backwards" "$(ok [ "$(ffmpeg -hide_banner -v warning -i "$OUT" -c copy -f null - 2>&1 | grep -c 'non monotonically')" = 0 ])" ""
+}
+
+late_case() { # binary prefix
+  B=$1; P=$2; OUT="$BUILD/out/${P}late.mp4"
+  rm -f "$OUT"
+  "$B" "$OUT" "$LATE/a.mp4" > "$BUILD/out/${P}late.txt" 2> "$BUILD/out/${P}late.err" || true
+  [ -s "$OUT" ] || { fail "${P}late: no output"; return; }
+  vs=$(ffprobe -v error -select_streams v -show_entries stream=start_time -of csv=p=0 "$OUT")
+  as=$(ffprobe -v error -select_streams a -show_entries stream=start_time -of csv=p=0 "$OUT")
+  fr=$(ffprobe -v error -select_streams v -count_packets -show_entries stream=nb_read_packets -of csv=p=0 "$OUT")
+  check "${P}late: video starts at 0" "$(ok near "$vs" 0 0.1)" "v=$vs"
+  check "${P}late: audio keeps its place (21 s)" "$(ok near "$as" 21 0.3)" "a=$as"
+  check "${P}late: every frame (750)" "$(ok [ "$fr" = 750 ])" "frames=$fr"
+}
+
 suite() { # binary prefix
   case_run "$1" "$2" continuous 40 1000
   case_run "$1" "$2" stitched 40 1000
@@ -248,6 +315,8 @@ suite() { # binary prefix
   case_run "$1" "$2" gap 20 500
   case_run "$1" "$2" short 40 1000
   case_run "$1" "$2" separate 60 1500
+  live_case "$1" "$2"
+  late_case "$1" "$2"
 }
 
 echo "== real =="
@@ -278,6 +347,7 @@ if [ "${MUTANTS:-1}" = 1 ]; then
   echo
   echo "== mutants (each must fail a check) =="
   mutant no-continuation 's/&& (downloader->input_format_ctx\[i\]->iformat->flags & AVFMT_TS_DISCONT);/\&\& 0;/'
+  mutant probed-start 's/        downloader->start_time = downloader->start_first_us;/        (void) 0;/'
   mutant cap-at-100 's/progress_value > progress_total - progress_total \/ 100/progress_value > progress_total/; s/progress_value = progress_total - progress_total \/ 100;/progress_value = progress_total;/'
 fi
 exit $STATUS
