@@ -15325,9 +15325,15 @@ now, a tick reaching the screen in ~21 ms instead of ~80). The rules:
   `downloader.c` calls Java at most every 50 ms on `av_gettime_relative`
   (transport; its stall exclusion counts those ticks — leave it), the Java
   loops per read buffer. `onProgress` clamps the percentage (0..100; an
-  overshoot is 99 — FFmpeg reports media time over the DECLARED duration, so
-  a longer stream reported 101+, and 101 is the "Finishing…" sentinel a
-  checkpoint then froze the row on), records it on the entity (so a state
+  overshoot is 99) as a BACKSTOP — 101 is the "Finishing…" sentinel a
+  checkpoint would freeze the row on. No strategy is known to exceed 100:
+  native `downloader.c` has clamped TIME progress to the total since
+  `b2e1e0de` (an ad-stitched VOD probes short; it showed 165 % before), and
+  `LiveProgressDeviceTest#anHlsDownloadNeverReportsOver100` (`-e hlsUrl`,
+  a playlist served through `adb reverse`) measured both shapes on the A42:
+  never over 100. The cost of that clamp: a playlist whose EXTINF
+  understates its segments sat at 100 % from 3 s of a 14 s download. It
+  records the percentage on the entity (so a state
   write carries it), and asks `manager/ProgressGate` — the whole cadence
   policy as ONE pure decision, unit-tested rule by rule on a fake clock
   (`ProgressGateTest`): DROP, PUBLISH, PUBLISH_AND_CHECKPOINT or

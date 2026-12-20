@@ -376,6 +376,66 @@ public class LiveProgressDeviceTest {
                 waitUntil(() -> mRepo.liveProgress().get(done.getId()) == null, 6_000, 100));
     }
 
+    /**
+     * An HLS download (FFmpegMuxStrategy, native downloader.c TIME progress)
+     * never reports over 100 %, never shows "Finishing…" early, and records
+     * how long it sat at 100 % while still downloading. Needs a reachable
+     * playlist: {@code -e hlsUrl http://127.0.0.1:8765/a/short.m3u8} (served
+     * from the host through {@code adb reverse}); skipped without one. The
+     * shapes worth running: a playlist whose EXTINF understates its segments
+     * (duration probed short — the native upper clamp, b2e1e0de) and a
+     * discontinuity-stitched one (PTS reset per segment).
+     */
+    @Test
+    public void anHlsDownloadNeverReportsOver100() throws Exception {
+        String hls = InstrumentationRegistry.getArguments().getString("hlsUrl");
+        org.junit.Assume.assumeTrue("no -e hlsUrl", hls != null);
+        String url = hls + (hls.contains("?") ? "&" : "?") + "t=" + System.nanoTime();
+        mUrls.add(url);
+        DownloadIntents.start(mApp, new DownloadRequest.Builder(url).name("hls_progress.mp4")
+                .mimeType("video/mp4").fileType(UrlType.MEDIA.getValue()).build());
+        DownloadEntity row = awaitRow(url);
+        Set<Integer> live = new TreeSet<>(), stored = new TreeSet<>();
+        AtomicInteger max = new AtomicInteger(-1);
+        AtomicLong firstAt100 = new AtomicLong(-1), finishingAt = new AtomicLong(-1);
+        long t0 = System.currentTimeMillis();
+        assertTrue("never ended", waitUntil(() -> {
+            DownloadEntity now = rowFor(url);
+            if (now == null) return false;
+            long t = System.currentTimeMillis() - t0;
+            if (now.getFileStatus() == Download.PROGRESS) {
+                stored.add(now.getFileProgress());
+                if (now.getFileProgress() == Download.PROCESSING_PROGRESS && finishingAt.get() < 0) finishingAt.set(t);
+            }
+            LiveProgressStore.Live l = mRepo.liveProgress().get(now.getId());
+            if (l != null && now.getFileStatus() == Download.PROGRESS) {
+                live.add(l.percent);
+                if (l.percent > max.get()) max.set(l.percent);
+                if (l.percent >= 100 && firstAt100.get() < 0) firstAt100.set(t);
+            }
+            return now.getFileStatus() != Download.PROGRESS && now.getFileStatus() != Download.QUEUED;
+        }, 180_000, 50));
+        long total = System.currentTimeMillis() - t0;
+        long durationAtFinish = rowFor(url).getDuration();
+        Thread.sleep(3_000);   // the post-download probe may land after the terminal write
+        DownloadEntity done = rowFor(url);
+        Log.i(TAG, "hls duration at FINISHED " + durationAtFinish + ", 3 s later " + done.getDuration()
+                + ", path " + done.getFilePath());
+        String keep = InstrumentationRegistry.getArguments().getString("keepSeconds");
+        if (keep != null) Thread.sleep(Long.parseLong(keep) * 1000);   // time to adb pull the file
+        Log.i(TAG, "hls " + hls + ": status " + done.getFileStatus() + " error " + done.getFileErrorType()
+                + " live " + done.getFileIsLive() + " live% " + live + " stored% " + stored + " max " + max.get()
+                + " first 100% at " + firstAt100.get() + " ms, Finishing… at " + finishingAt.get()
+                + " ms, ended at " + total + " ms, file " + new File(done.getFilePath()).length()
+                + " duration " + done.getDuration());
+        assertEquals(Download.FINISHED, done.getFileStatus());
+        assertTrue("a live percentage over 100: " + live, max.get() <= 100);
+        for (int p : stored) {
+            assertTrue("a stored percentage over 100 that is not the sentinel: " + stored,
+                    p <= 100 || p == Download.PROCESSING_PROGRESS);
+        }
+    }
+
     // ------------------------------------------------------------------ checkpoint
 
     /** The 30 s checkpoint is a two-column UPDATE of a row still downloading:

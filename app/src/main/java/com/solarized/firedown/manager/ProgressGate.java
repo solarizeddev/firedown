@@ -40,12 +40,15 @@ final class ProgressGate {
 
     /**
      * A report's percentage as the row and the store may hold it: 0..100.
-     * The FFmpeg strategies report media time over the DECLARED duration, so
-     * a stream longer than declared reports 101 %+ — and 101 is
-     * {@code Download.PROCESSING_PROGRESS}, the "Finishing…" sentinel: in the
-     * store it showed the row as finishing, and a checkpoint writing it froze
-     * the row there (the checkpoint and the live overlay both stand down on
-     * 101). Clamped once, here, for every strategy — an overshoot to 99, not
+     * A BACKSTOP: 101 is {@code Download.PROCESSING_PROGRESS}, the
+     * "Finishing…" sentinel, and a checkpoint writing it would freeze the row
+     * there (the checkpoint and the live overlay both stand down on 101). No
+     * strategy is known to report over 100 today: native downloader.c clamps
+     * its TIME progress to the total since b2e1e0de (ad-stitched VODs probe
+     * short and reached 165 % before it — measured on a device again in
+     * LiveProgressDeviceTest#anHlsDownloadNeverReportsOver100), and the byte
+     * strategies divide by a server-stated length a misreporting server
+     * could exceed. Clamped once, here, for every strategy — an overshoot to 99, not
      * 100: the download is still running, "100 %" would read as finished and
      * stuck, and would spend the forced first-100 % pass early. A real 100
      * (Mega, Deezer report it at the end) stays 100.
