@@ -384,7 +384,8 @@ public class LiveProgressDeviceTest {
      * from the host through {@code adb reverse}); skipped without one. The
      * shapes worth running: a playlist whose EXTINF understates its segments
      * (duration probed short — the native upper clamp, b2e1e0de) and a
-     * discontinuity-stitched one (PTS reset per segment).
+     * discontinuity-stitched one (PTS reset per segment). A live stream:
+     * add {@code -e finishAfterSeconds N}.
      */
     @Test
     public void anHlsDownloadNeverReportsOver100() throws Exception {
@@ -395,6 +396,25 @@ public class LiveProgressDeviceTest {
         DownloadIntents.start(mApp, new DownloadRequest.Builder(url).name("hls_progress.mp4")
                 .mimeType("video/mp4").fileType(UrlType.MEDIA.getValue()).build());
         DownloadEntity row = awaitRow(url);
+        // A live stream never ends by itself: -e finishAfterSeconds N sends
+        // the user's Finish after N s (a live Twitch recording, preroll ad
+        // and all).
+        String finishAfter = InstrumentationRegistry.getArguments().getString("finishAfterSeconds");
+        if (finishAfter != null) {
+            long at = System.currentTimeMillis() + Long.parseLong(finishAfter) * 1000;
+            new Thread(() -> {
+                try {
+                    while (System.currentTimeMillis() < at) Thread.sleep(200);
+                    Intent finish = new Intent(mApp, RunnableManager.class);
+                    finish.setAction(IntentActions.DOWNLOAD_FINISH);
+                    ArrayList<DownloadEntity> one = new ArrayList<>();
+                    one.add(rowFor(url));
+                    ItemLists.put(finish, one);
+                    mApp.startService(finish);
+                } catch (InterruptedException ignored) {
+                }
+            }).start();
+        }
         Set<Integer> live = new TreeSet<>(), stored = new TreeSet<>();
         AtomicInteger max = new AtomicInteger(-1);
         AtomicLong firstAt100 = new AtomicLong(-1), finishingAt = new AtomicLong(-1);

@@ -12705,7 +12705,61 @@ better measure of muxed output, but it's capped at the total so the bar
 saturates at 100 % (matching the `recording_time, recording_time` completion
 callback) rather than showing a nonsensical >100 %. Don't "fix" it by switching
 these to SIZE (playlist bytes) or NONE (indeterminate) — both are worse UX than
-a saturated TIME bar.
+a saturated TIME bar. **The cap is 99 % of the total, not 100 %, until the
+closing callback** (2026-12): a probe that underestimates reaches its total
+long before the file ends — a playlist understating its EXTINF sat at "100 %"
+from 3 s of a 14 s download on a device — and "100 %" while still downloading
+reads as done and stuck. The closing callback reports the whole total.
+
+**One continuous timeline across a discontinuity** (`downloader_continue_timeline`,
+in the READER thread before a packet is queued, 2026-12). The muxer used to
+subtract one probed start time and CLAMP every backward dts to the last + 1,
+so a splice wrote each new segment over the first, and a FORWARD clock jump
+was kept as a hole. Measured on real Twitch live content (every channel
+serves an anonymous viewer a 30 s CMAF stitched preroll ad, then
+`EXT-X-DISCONTINUITY` + a new `EXT-X-MAP`; the ad's clock ~60 s, the
+stream's ~4082 s): a 60 s recording came out as a **1,914 s** file (A53,
+the old code) and **60.24 s** with the fix (A42, the same channel at the
+same time); a 56 s snapshot replayed: 4,048 s and 908 decodable frames
+before, 56.19 s and 1,686 frames after — identical to `ffmpeg -c copy`. A
+host stitched playlist (clock restarting per segment): 10.06 s with dts
+running backwards before, 40.03 s after. The rule is the ffmpeg tool's
+(`ts_discontinuity_detect`: inputs with `AVFMT_TS_DISCONT` — hls, mpegts;
+a jump is > 10 s from where the slot's next packet was expected, or > 0.1 s
+behind its last), one offset per INPUT that its streams share, judged per
+capture slot — plus **epochs**, because MPEG-TS releases a stream's last PES
+only when its next one starts: the old segment's final audio frame arrives
+AFTER the new segment's first video packet has moved a single shared offset,
+was shifted by the splice, and the real new audio then read as a second
+splice (the offset doubled, a 2 s hole; harness "pidswap", the Kick preroll
+shape — whose audio also decoded to 0 s before the fix). A packet keeps its
+slot's epoch while continuous under it (a straggler), joins the input's
+newer epoch when within 1 s of its expectation under it (the other stream
+of the same splice, so the new segment's A/V lead is kept), else opens a
+new epoch that lands it where its slot expected. Limits, both shared with
+the ffmpeg tool: an A/V lead over 1 s at a splice is not kept; separate
+renditions are separate inputs, each absorbing its own end-of-segment
+difference at every splice (harness "separate": +31 ms per splice with
+separately encoded audio segments, the worst case). Kick VODs as the parser
+captures them (`stream.kick.com` IVS masters) carry no discontinuity; 12
+real segments on a device: 120.02 s, every frame, clean. **Verify with
+`sh scripts/downloader-harness/run.sh`**: the REAL `downloader.c` (with
+`queue.c`, `utils.c`, `helpers.c`) driven through its JNI entry points by
+`driver.c` with a stub JNIEnv/JavaVM, on a host FFmpeg of the pinned
+version built with the HLS/MPEG-TS/MP4 pieces (cached, a few minutes once);
+cases continuous, stitched, preroll, overlap, pidswap, gap, short,
+separate; checks duration, frame count, dts never backwards, A/V starting
+and ending together, the audio decoding to its whole length, progress never
+over its total and at 100 % only at the close (the harness copy reports
+progress on every packet); mutants with no continuation and the cap at 100 %
+each fail it. On a device, `LiveProgressDeviceTest#anHlsDownloadNeverReportsOver100`
+with `-e hlsUrl` (a host playlist through `adb reverse`, or a live usher URL
+with `-e finishAfterSeconds N`). Not covered by real-site evidence: an
+MPEG-TS (not CMAF) ad-stitched VOD — the TS reset path rests on the
+harness. **Known, not fixed here**: a LIVE recording's timeline starts
+where the probe started, not at the first packet written (8.0 s on both
+builds in the Twitch comparison) — `downloader_init_offset` takes the
+probed `start_time`; the fix is the minimum first queued dts across slots.
 
 **A live HLS/DASH input is NONE, never TIME — its duration is not what
 will be downloaded** (`utils_input_is_live`, shared with the capture probe's

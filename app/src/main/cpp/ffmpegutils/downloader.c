@@ -92,6 +92,21 @@
  * 50 ms tick) while still reacting promptly to a genuine freeze. */
 #define PROGRESS_STALL_TICKS 5
 
+/* Timeline continuity across a timestamp discontinuity (see
+ * downloader_continue_timeline), the ffmpeg tool's own thresholds
+ * (fftools ts_discontinuity_detect): a decode timestamp never goes
+ * BACKWARDS in a continuous stream, so a packet more than 0.1 s before the
+ * slot's last one is a splice; either way, more than dts_delta_threshold
+ * (10 s) from where the next packet was expected is one too. */
+#define DISCONT_BACK_US (AV_TIME_BASE / 10)
+#define DISCONT_JUMP_US (10LL * AV_TIME_BASE)
+/* How close to its own expectation a stream must land to JOIN the offset
+ * another stream of its input already took at a splice (the new segment's
+ * audio/video lead), and to count as a straggler of the old segment. */
+#define DISCONT_JOIN_US (1LL * AV_TIME_BASE)
+/* Offsets remembered per input: a straggler is at most one splice behind. */
+#define DISCONT_EPOCHS 4
+
 #define BUFFER_SIZE 1500
 
 #define STREAM_UNKNOWN (-1)
@@ -127,6 +142,20 @@ struct Downloader {
     int64_t current_recording_time[MAX_STREAMS];
     int64_t filter_in_rescale_delta_last[MAX_STREAMS];
     int64_t start_time;
+
+    /* Timeline continuity (reader thread only, see
+     * downloader_continue_timeline): per input, the offset added to every
+     * packet once a discontinuity was found, and whether the input's
+     * format can have one (AVFMT_TS_DISCONT: hls, mpegts); per capture
+     * slot, where its next packet is expected (AV_TIME_BASE units, offset
+     * applied). */
+    int64_t discont_offset_us[MAX_DOWNLOAD_INPUTS][DISCONT_EPOCHS];
+    int discont_epoch[MAX_DOWNLOAD_INPUTS];     /* the input's newest epoch */
+    int discont_input[MAX_DOWNLOAD_INPUTS];
+    int discont_slot_epoch[MAX_STREAMS];        /* the epoch a slot is in */
+    int64_t discont_next_dts_us[MAX_STREAMS];
+    int64_t discont_last_dts_us[MAX_STREAMS];
+    int discont_count;
 
     /* Progress-only state (mux thread, no lock). Tracks whether each stream's
      * recording-time accumulator is still advancing so a stalled track can be
@@ -415,6 +444,131 @@ void downloader_init_offset(struct Downloader *downloader) {
      * subtraction in the mux loop stays sane. */
     if (downloader->start_time == INT64_MAX)
         downloader->start_time = 0;
+
+    for (int i = 0; i < MAX_DOWNLOAD_INPUTS; i++) {
+        for (int e = 0; e < DISCONT_EPOCHS; e++)
+            downloader->discont_offset_us[i][e] = 0;
+        downloader->discont_epoch[i] = 0;
+        downloader->discont_input[i] = i < downloader->nb_inputs
+                && downloader->input_format_ctx[i] != NULL
+                && downloader->input_format_ctx[i]->iformat != NULL
+                && (downloader->input_format_ctx[i]->iformat->flags & AVFMT_TS_DISCONT);
+    }
+    for (int i = 0; i < MAX_STREAMS; i++) {
+        downloader->discont_slot_epoch[i] = 0;
+        downloader->discont_next_dts_us[i] = AV_NOPTS_VALUE;
+        downloader->discont_last_dts_us[i] = AV_NOPTS_VALUE;
+    }
+    downloader->discont_count = 0;
+}
+
+/*
+ * Keeps one continuous timeline across an HLS EXT-X-DISCONTINUITY / an
+ * MPEG-TS timestamp reset. An ad-stitched VOD (Twitch, Kick) restarts its
+ * timestamps at every splice; this muxer used to subtract one start time
+ * and then CLAMP every backward dts to the last one + 1, so each segment
+ * after a splice was written over the first: every frame in the file, a
+ * 40 s stream reading as 10 s with its timestamps running backwards (a
+ * host-made 4-segment stitched playlist, on a device; `ffmpeg -c copy`
+ * writes it as 40 s). The ffmpeg tool's own fix
+ * (ts_discontinuity_detect: one offset per INPUT that every stream of it
+ * shares, so audio and video keep their relative offset; a jump judged per
+ * capture SLOT against where that slot's next packet was expected, with
+ * its thresholds), plus EPOCHS for the case its single shared offset gets
+ * wrong: MPEG-TS releases a stream's last PES only when that stream's next
+ * one starts, so the old segment's final audio frame arrives AFTER the new
+ * segment's first video packet has already moved the offset. With one
+ * offset that straggler was shifted forward by the splice and the real
+ * post-splice audio then read as a second splice (the offset doubled: a
+ * 2 s hole after a Kick-shaped preroll, downloader-harness "pidswap"). So
+ * per packet:
+ *   - still continuous under its slot's OWN epoch: that offset (the normal
+ *     case, and a straggler of the old segment);
+ *   - else, the input moved to a newer epoch and the packet lands within
+ *     DISCONT_JOIN_US of its expectation under it: join it (the other
+ *     stream of the same splice — the new segment's own A/V lead is kept);
+ *   - else a splice of its own: a new epoch whose offset puts this packet
+ *     exactly where its slot expected it.
+ * A slot survives the re-bind a splice can force (see downloader_read).
+ * Only inputs whose format declares discontinuities (AVFMT_TS_DISCONT).
+ * Limits, both shared with the ffmpeg tool: a new segment whose audio and
+ * video start more than DISCONT_JOIN_US apart cannot join, so that lead is
+ * not kept; and a separate-audio input is another input with its own
+ * epochs, each landing its first post-splice packet where IT expected, so
+ * the renditions' end-of-segment difference is absorbed at every splice
+ * (measured by downloader-harness "separate").
+ */
+static int downloader_discont_fits(const struct Downloader *downloader, int stream_no,
+                                   int64_t dts_us) {
+    int64_t next = downloader->discont_next_dts_us[stream_no];
+    int64_t last = downloader->discont_last_dts_us[stream_no];
+    return FFABS(dts_us - next) <= DISCONT_JUMP_US
+           && !(last != AV_NOPTS_VALUE && dts_us + DISCONT_BACK_US < last);
+}
+
+static void downloader_continue_timeline(struct Downloader *downloader, int input_idx,
+                                         int stream_no, AVPacket *pkt, AVRational tb) {
+    int64_t raw_us;
+    int64_t next;
+    int64_t offset;
+    int64_t dur_us;
+    int slot_epoch;
+    int input_epoch;
+    int epoch;
+
+    if (input_idx < 0 || input_idx >= MAX_DOWNLOAD_INPUTS || !downloader->discont_input[input_idx])
+        return;
+    if (stream_no < 0 || stream_no >= MAX_STREAMS || tb.num <= 0 || tb.den <= 0)
+        return;
+
+    input_epoch = downloader->discont_epoch[input_idx];
+    slot_epoch = downloader->discont_slot_epoch[stream_no];
+    /* An epoch the ring no longer holds: the input's newest. */
+    if (input_epoch - slot_epoch >= DISCONT_EPOCHS)
+        slot_epoch = input_epoch;
+    epoch = slot_epoch;
+
+    if (pkt->dts != AV_NOPTS_VALUE) {
+        raw_us = av_rescale_q(pkt->dts, tb, AV_TIME_BASE_Q);
+        next = downloader->discont_next_dts_us[stream_no];
+        if (next == AV_NOPTS_VALUE) {
+            epoch = input_epoch;   /* a slot's first packet: the input's offset */
+        } else {
+            int64_t own = raw_us + downloader->discont_offset_us[input_idx][slot_epoch % DISCONT_EPOCHS];
+            int64_t newest = raw_us + downloader->discont_offset_us[input_idx][input_epoch % DISCONT_EPOCHS];
+            int own_fits = downloader_discont_fits(downloader, stream_no, own);
+            if (own_fits && (slot_epoch == input_epoch || FFABS(own - next) <= DISCONT_JOIN_US)) {
+                epoch = slot_epoch;    /* continuous, or a straggler of the old segment */
+            } else if (slot_epoch != input_epoch && FFABS(newest - next) <= DISCONT_JOIN_US) {
+                epoch = input_epoch;   /* the other stream of the same splice */
+            } else if (own_fits) {
+                epoch = slot_epoch;    /* behind the input, continuous with itself */
+            } else {
+                /* A splice of its own: the new offset lands it where expected. */
+                epoch = input_epoch + 1;
+                downloader->discont_offset_us[input_idx][epoch % DISCONT_EPOCHS] = next - raw_us;
+                downloader->discont_epoch[input_idx] = epoch;
+                downloader->discont_count++;
+                LOGW(1, "downloader_read discontinuity: input[%d] capture[%d] jump %"PRId64" us, epoch %d offset %"PRId64" us",
+                     input_idx, stream_no, own - next, epoch, next - raw_us);
+            }
+        }
+        offset = downloader->discont_offset_us[input_idx][epoch % DISCONT_EPOCHS];
+        dur_us = pkt->duration > 0 ? av_rescale_q(pkt->duration, tb, AV_TIME_BASE_Q) : 0;
+        downloader->discont_last_dts_us[stream_no] = raw_us + offset;
+        downloader->discont_next_dts_us[stream_no] = raw_us + offset + dur_us;
+    } else {
+        offset = downloader->discont_offset_us[input_idx][epoch % DISCONT_EPOCHS];
+    }
+    downloader->discont_slot_epoch[stream_no] = epoch;
+
+    if (offset != 0) {
+        int64_t offset_tb = av_rescale_q(offset, AV_TIME_BASE_Q, tb);
+        if (pkt->dts != AV_NOPTS_VALUE)
+            pkt->dts += offset_tb;
+        if (pkt->pts != AV_NOPTS_VALUE)
+            pkt->pts += offset_tb;
+    }
 }
 
 int downloader_create_context(struct Downloader *downloader,
@@ -1530,9 +1684,15 @@ void *downloader_mux(void *data) {
                      * accumulator is the better measure of muxed output, but it must
                      * never be reported above the total: the bar saturates at 100%
                      * (matching the recording_time/recording_time completion
-                     * callback) instead of showing a nonsensical >100%. */
-                    if (progress_total > 0 && progress_value > progress_total) {
-                        progress_value = progress_total;
+                     * callback) instead of showing a nonsensical >100%.
+                     * And to 99% of it, not 100%, until the end: a probe that
+                     * underestimates reaches its total long before the file
+                     * ends (a playlist understating its EXTINF sat at 100%
+                     * from 3 s of a 14 s download, on a device) — "100%"
+                     * while still downloading reads as done and stuck. The
+                     * completion callback below reports the whole total. */
+                    if (progress_total > 0 && progress_value > progress_total - progress_total / 100) {
+                        progress_value = progress_total - progress_total / 100;
                     }
                     break;
                 case PROGRESS_SIZE:
@@ -1977,6 +2137,9 @@ int downloader_read(struct Downloader *downloader) {
             pthread_mutex_unlock(&downloader->mutex_queue);
 
             packet_data->end_of_stream = FALSE;
+            if (pkt_stream != NULL)
+                downloader_continue_timeline(downloader, input_idx, stream_no, pkt,
+                                             pkt_stream->time_base);
             av_packet_ref(packet_data->packet, pkt);
             av_packet_unref(pkt);
             /* Tag with capture stream number so the muxer matches unambiguously. */
