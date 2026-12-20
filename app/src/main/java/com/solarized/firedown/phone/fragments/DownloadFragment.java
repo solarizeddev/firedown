@@ -293,6 +293,7 @@ public class DownloadFragment extends BaseDownloadFragment implements
 
         mLCEERecyclerView.setEmptyImageView(R.drawable.ill_baloons);
         mAdapter = new DownloadItemAdapter(getContext(), new DownloadDiffCallback(), this, mEnableGrid);
+        observeLiveProgress();
         seedGroupingSort();
         mSafeFolderAdapter = new SafeFolderHeaderAdapter(() ->
                 startActivity(new Intent(requireContext(), VaultActivity.class)));

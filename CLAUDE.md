@@ -15273,6 +15273,61 @@ when done, and never pass the APK on. (With and without the profile the
 janky-% ranges overlap over three runs; the profile's gain shows in the
 slow-UI-thread frames.)
 
+**A running download's progress lives in memory, not in its row**
+(`LiveProgressStore`, `DownloadDataRepository.liveProgress()`). Every row
+write starts a list generation (the index re-read, the headers re-laid), and
+a running download used to write its whole row on every progress tick (every
+1.5 s each): five downloads over a 2,000-row library kept the app at 35–73 %
+of a core with Downloads open (`DownloadsScaleStressTest`, Galaxy A42; 7 %
+now, a tick reaching the screen in ~21 ms instead of ~80). The rules:
+- `DownloadTask.onProgress` puts {percent, bytes from the file, live} in the
+  store and writes the row ONLY when the live flag flips or
+  `LiveProgressStore.CHECKPOINT_MS` (30 s) has passed since the task's last
+  write. Every state write (`persist()`: start, path, "Finishing…", status,
+  error, live, sizes known) still writes and carries the latest progress.
+  Don't add a per-tick `repository.add` or `onFileSizeKnown` back (SABR's
+  `reportProgress` had one).
+- Readers overlay it on PROGRESS rows through `LiveProgressStore.effective`
+  ("Finishing…", `PROCESSING_PROGRESS`, a state write, wins over the last
+  tick; any other status ignores the entry): the Downloads/vault adapter
+  (`live()` in the full bind, a `PAYLOAD_PROGRESS` partial bind driven by
+  `onLiveProgressChanged`, observed in `BaseDownloadFragment.observeLiveProgress`)
+  and the Captured sheet (`CaptureDownloadState.uid`,
+  `CaptureSections.marksByUrl(rows, store)`, merged in `BrowserDownloadViewModel`).
+  A new reader of a running download's progress or size reads the store.
+- The entry is removed `REMOVE_AFTER_MS` (2 s) AFTER the terminal row
+  write lands, and only if unchanged (`removeLater`): at the write, a reader
+  can still hold the PROGRESS row, which with no entry would show its older
+  stored percentage. Recycled-before-run / deleted tasks remove at once.
+- A process death leaves the last checkpoint in the row; startup takes the
+  size from the file before sealing it ERROR/SYSTEM_TIMEOUT (`App`), and
+  Retry resumes from the file, as before.
+- The "Downloading" header states its count only (its sizes trail the live
+  progress; a moving total is what rewrote it on every tick).
+
+**The section-header totals come from the list's own layout pass**
+(`buildLayout(…, totalsOut)`, published per generation through the
+`onAggregates` callback, generation-stamped in `DownloadsViewModel`): the
+old stream re-read every row whole (`SELECT *`) on every write, a second
+full-table read beside the index. `setAggregates` notifies only the headers
+whose totals changed — notifying the whole list on every change made
+RecyclerView re-lay every visible row on each progress write (104,850 row
+changes in 15 s → ~50).
+
+**A list generation lives at least `MIN_LIFETIME_MS` (300 ms) from its
+layout** (`DownloadListPagingSource.requestInvalidate`, used by its tracker
+observer and the repository belt): a write to a younger one is deferred to
+that age — one trailing invalidation, never dropped — so a burst of writes
+costs one generation per window, while a write to a quiet list refreshes at
+once. Search sources invalidate immediately.
+
+Checked by `DownloadsScaleStressTest` (`-e churn db` replays the old
+per-tick write for comparison), `LiveProgressDeviceTest` (real downloads from
+a local server: the row's stored progress stays put while the screen
+advances, no frame goes backward, a user Finish, `-e hold 1` for a
+kill-mid-download check) and the JVM `LiveProgressStoreTest` /
+`CaptureLiveProgressTest`.
+
 **The selection never depends on what is loaded.** With jumping, a fling
 drops the pages it left, so a scan of the loaded rows (`peek`) left
 selected-then-scrolled-away rows out of Delete / Share / Move while the

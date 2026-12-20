@@ -37,6 +37,14 @@ import dagger.hilt.android.qualifiers.ApplicationContext;
 @Singleton
 public class DownloadDataRepository {
 
+    /** Running downloads' progress, in memory (see {@link LiveProgressStore}). */
+    private final LiveProgressStore mLiveProgress = new LiveProgressStore();
+
+    @androidx.annotation.NonNull
+    public LiveProgressStore liveProgress() {
+        return mLiveProgress;
+    }
+
     private static final String TAG = "DownloadRepository";
 
     private final Context mContext;
@@ -107,7 +115,12 @@ public class DownloadDataRepository {
             mActivePagingSources.clear();
         }
         for (PagingSource<?, ?> source : sources) {
-            source.invalidate();
+            // The Downloads list defers a write that lands on a generation
+            // younger than its minimum lifetime (a burst → one refresh per
+            // window, DownloadListPagingSource.MIN_LIFETIME_MS); a search
+            // source refreshes at once as before.
+            if (source instanceof DownloadListPagingSource list) list.requestInvalidate();
+            else source.invalidate();
         }
     }
 
@@ -117,7 +130,15 @@ public class DownloadDataRepository {
      *  positions — see {@link DownloadListPagingSource}. */
     public PagingSource<Integer, Object> getDownloadList(int sortType, boolean safe,
                                                         java.util.function.Predicate<DownloadEntity> filter) {
-        return new DownloadListPagingSource(mDatabase, mDatabase.getQueryExecutor(), sortType, safe, filter);
+        return getDownloadList(sortType, safe, filter, null);
+    }
+
+    /** {@code onAggregates}: each generation's section-header totals, from the
+     *  same pass that lays out the headers (called on a background thread). */
+    public PagingSource<Integer, Object> getDownloadList(int sortType, boolean safe,
+                                                        java.util.function.Predicate<DownloadEntity> filter,
+                                                        @androidx.annotation.Nullable java.util.function.Consumer<java.util.Map<Integer, com.solarized.firedown.utils.GroupAggregate>> onAggregates) {
+        return new DownloadListPagingSource(mDatabase, mDatabase.getQueryExecutor(), sortType, safe, filter, onAggregates);
     }
 
     /** Every row of the Downloads (or vault) list in its order, chip applied
@@ -178,13 +199,6 @@ public class DownloadDataRepository {
         return mDatabase.downloadDao().search(sorting, safe, query);
     }
 
-    public LiveData<List<DownloadEntity>> getAllRegularLive() {
-        return mDatabase.downloadDao().getAllRegularLive();
-    }
-
-    public LiveData<List<DownloadEntity>> getAllSafeLive() {
-        return mDatabase.downloadDao().getAllSafeLive();
-    }
 
     /** Live download state of the downloads that came from the given pages —
      *  the Captured sheet's per-item marks. See

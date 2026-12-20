@@ -221,6 +221,13 @@ public interface DownloadDao {
     @Query("UPDATE download SET file_status = -1, file_error_message = :errorType WHERE file_status IN (0, 2)")
     int sealInterruptedSync(int errorType);
 
+    /** The rows {@link #sealInterruptedSync} is about to seal (a few at most). */
+    @Query("SELECT * FROM download WHERE file_status IN (0, 2)")
+    List<DownloadEntity> getInterruptedSync();
+
+    @Query("UPDATE download SET file_size = :size WHERE uid = :uid")
+    void updateFileSizeSync(int uid, long size);
+
     // --- Delete Operations ---
 
     @Delete
@@ -280,7 +287,7 @@ public interface DownloadDao {
      *  its page is one value; the caller caps the list under SQLite's bound
      *  variable limit. @Transaction per the 1.1.93 rule (unbounded read). */
     @Transaction
-    @Query("SELECT file_url AS url, file_status AS status, file_progress AS progress, " +
+    @Query("SELECT uid, file_url AS url, file_status AS status, file_progress AS progress, " +
             "file_live AS live, file_error_message AS error_type, " +
             "file_resolution AS resolution FROM download " +
             "WHERE file_safe = :safe AND file_origin_url IN (:origins)")
@@ -293,17 +300,4 @@ public interface DownloadDao {
     @Query("SELECT * FROM download WHERE file_safe = 0 AND file_status = 1")
     List<DownloadEntity> getRegularFinishedSync();
 
-    /** Live full list of regular (non-vault) downloads, used purely for
-     *  per-group aggregation on the downloads list section headers
-     *  (count + total bytes by sort category). Separate from the paging
-     *  source so the adapter can render aggregates without consuming
-     *  the entire paged stream. */
-    @Transaction
-    @Query("SELECT * FROM download WHERE file_safe = 0")
-    LiveData<List<DownloadEntity>> getAllRegularLive();
-
-    /** Vault equivalent of {@link #getAllRegularLive}. */
-    @Transaction
-    @Query("SELECT * FROM download WHERE file_safe = 1")
-    LiveData<List<DownloadEntity>> getAllSafeLive();
 }

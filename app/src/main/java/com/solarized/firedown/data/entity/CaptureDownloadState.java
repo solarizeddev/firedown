@@ -10,6 +10,10 @@ import androidx.room.ColumnInfo;
  */
 public class CaptureDownloadState {
 
+    /** The download's row id: its live progress (LiveProgressStore) is keyed by it. */
+    @ColumnInfo(name = "uid")
+    public int uid;
+
     @ColumnInfo(name = "url")
     public String url;
 

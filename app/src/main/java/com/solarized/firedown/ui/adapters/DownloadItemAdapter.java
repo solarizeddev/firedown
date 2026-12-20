@@ -309,6 +309,14 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
      * none of which change when the user enters action mode.
      */
     private static final Object PAYLOAD_SELECTION  = new Object();
+    /** A running row's live progress moved (LiveProgressStore): only its
+     *  progress views are rebound. */
+    private static final Object PAYLOAD_PROGRESS = new Object();
+    /** Running downloads' progress, in memory; null: rows show what is stored. */
+    @Nullable private com.solarized.firedown.data.repository.LiveProgressStore mLiveProgress;
+    /** The live value each running row was last bound with (by id): a tick
+     *  notifies only the rows whose value changed. Main thread. */
+    private final java.util.HashMap<Integer, com.solarized.firedown.data.repository.LiveProgressStore.Live> mShownLive = new java.util.HashMap<>();
 
     /** Per-group aggregates changed — only header subtitles need to
      *  re-render. Items ignore this payload entirely. */
@@ -626,6 +634,47 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         return item instanceof DownloadEntity entity ? entity : null;
     }
 
+    // ── Live progress ──────────────────────────────────────────────────
+
+    public void setLiveProgress(@Nullable com.solarized.firedown.data.repository.LiveProgressStore store) {
+        mLiveProgress = store;
+    }
+
+    /** The row as shown: a running row with live progress takes it. Records
+     *  what a running row was bound with. */
+    private DownloadEntity live(DownloadEntity row) {
+        if (mLiveProgress == null || row.getFileStatus() != Download.PROGRESS) return row;
+        com.solarized.firedown.data.repository.LiveProgressStore.Live l = mLiveProgress.get(row.getId());
+        if (l != null) mShownLive.put(row.getId(), l);
+        return com.solarized.firedown.data.repository.LiveProgressStore.effective(row, l);
+    }
+
+    /**
+     * The live store moved: rebind the progress of the loaded running rows
+     * whose value changed (a payload — not a new list generation, which is
+     * what a row write per tick used to cost). Main thread.
+     */
+    public void onLiveProgressChanged() {
+        if (mLiveProgress == null) return;
+        if (mLiveProgress.isEmpty()) {
+            mShownLive.clear();   // nothing running: forget what rows showed
+            return;
+        }
+        int n = getItemCount();
+        for (int i = 0; i < n; i++) {
+            if (peek(i) instanceof DownloadEntity e && e.getFileStatus() == Download.PROGRESS) {
+                com.solarized.firedown.data.repository.LiveProgressStore.Live l = mLiveProgress.get(e.getId());
+                if (l != null && !l.equals(mShownLive.get(e.getId()))) {
+                    mShownLive.put(e.getId(), l);
+                    notifyItemChanged(i, PAYLOAD_PROGRESS);
+                } else if (l == null) {
+                    // Ended: its terminal row write brings the next generation.
+                    mShownLive.remove(e.getId());
+                }
+            }
+        }
+    }
+
     // ── Section header aggregates ──────────────────────────────────────
 
     public void setAggregates(@NonNull Map<Integer, GroupAggregate> aggregates) {
@@ -879,6 +928,21 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
                 }
             }
 
+            // Live-progress payload: a running row's progress views only.
+            if (!payloads.isEmpty()
+                    && Collections.frequency(payloads, PAYLOAD_PROGRESS) == payloads.size()
+                    && viewHolder instanceof DownloadViewHolder holder) {
+                Object item = peek(position);
+                int viewType = getItemViewType(position);
+                if (item instanceof DownloadEntity entity && getStatus(viewType) == Download.PROGRESS) {
+                    Tracing.begin("bind:progressOnly");
+                    try {
+                        bindProgress(holder, live(entity), isGridType(viewType));
+                    } finally { Tracing.end(); }
+                    return;
+                }
+            }
+
             // Aggregates-only payload: header subtitle text. Items ignore.
             if (!payloads.isEmpty()
                     && Collections.frequency(payloads, PAYLOAD_AGGREGATES) == payloads.size()) {
@@ -941,8 +1005,11 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
             } finally { Tracing.end(); }
         }
 
-        if (!(viewHolder instanceof DownloadViewHolder holder) || !(item instanceof DownloadEntity entity))
+        if (!(viewHolder instanceof DownloadViewHolder holder) || !(item instanceof DownloadEntity stored))
             return;
+        // A running row shows its live progress (LiveProgressStore), not the
+        // last row write.
+        DownloadEntity entity = live(stored);
 
         int viewType = getItemViewType(position);
         int status = getStatus(viewType);

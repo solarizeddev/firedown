@@ -256,4 +256,57 @@ public class DownloadListPagingSourceTest {
         assertEquals("H 9 H 1 2", shape(l));
         assertEquals(DownloadSortOrganizer.ACTIVE_CATEGORY, ((DownloadSeparatorEntity) l.get(0)).getCategory());
     }
+
+    // ------------------------------------------------------------- header totals
+
+    @Test
+    public void headerTotals_countAndBytesPerCategory_fromTheSamePass() {
+        // > 1 GB: 2048 + 1536 MB | > 100 MB: 200 MB | < 1 MB: 5 KB (an image the filter drops)
+        java.util.Map<Integer, com.solarized.firedown.utils.GroupAggregate> totals = new java.util.HashMap<>();
+        List<Object> l = DownloadListPagingSource.buildLayout(Arrays.asList(
+                        row(1, Download.FINISHED, 2048 * MB, "video/mp4"),
+                        row(2, Download.FINISHED, 1536 * MB, "video/mp4"),
+                        row(3, Download.FINISHED, 200 * MB, "video/mp4"),
+                        row(4, Download.FINISHED, 5 * 1024, "image/png")),
+                new DownloadSortOrganizer(Sorting.SORT_SIZE), e -> e.getFileMimeType().startsWith("video/"),
+                null, totals);
+        assertEquals("H 1 2 H 3", shape(l));
+        assertEquals(2, totals.size());   // the dropped image's category has no header and no total
+        int bigCat = ((DownloadSeparatorEntity) l.get(0)).getCategory();
+        int midCat = ((DownloadSeparatorEntity) l.get(3)).getCategory();
+        assertEquals(new com.solarized.firedown.utils.GroupAggregate(2, 3584 * MB), totals.get(bigCat));
+        assertEquals(new com.solarized.firedown.utils.GroupAggregate(1, 200 * MB), totals.get(midCat));
+    }
+
+    @Test
+    public void headerTotals_matchTheOldFullListAggregator() {
+        // Parity with DownloadAggregator over the same filtered rows (what the
+        // headers showed before the totals moved into the layout pass).
+        List<DownloadIndexRow> rows = new ArrayList<>();
+        java.util.Random rnd = new java.util.Random(5);
+        for (int i = 1; i <= 300; i++) {
+            DownloadIndexRow r = row(i, i % 17 == 0 ? Download.PROGRESS : Download.FINISHED,
+                    (long) (rnd.nextDouble() * 3000) * MB, i % 3 == 0 ? "audio/mpeg" : "video/mp4");
+            r.fileName = (char) ('a' + rnd.nextInt(26)) + "name" + i;
+            r.fileDate = 1_700_000_000_000L + rnd.nextInt(1_000_000) * 1000L;
+            rows.add(r);
+        }
+        for (int sort : new int[]{Sorting.SORT_DATE, Sorting.SORT_SIZE, Sorting.SORT_ALPHABET}) {
+            java.util.Map<Integer, com.solarized.firedown.utils.GroupAggregate> totals = new java.util.HashMap<>();
+            java.util.function.Predicate<com.solarized.firedown.data.entity.DownloadEntity> videos =
+                    e -> e.getFileMimeType().startsWith("video/");
+            DownloadListPagingSource.buildLayout(rows, new DownloadSortOrganizer(sort), videos, null, totals);
+            List<com.solarized.firedown.data.entity.DownloadEntity> filtered = new ArrayList<>();
+            for (DownloadIndexRow r : rows) if (videos.test(r.toEntity())) filtered.add(r.toEntity());
+            java.util.Map<Integer, com.solarized.firedown.utils.GroupAggregate> old =
+                    new java.util.HashMap<>(com.solarized.firedown.utils.DownloadAggregator.aggregate(filtered, sort));
+            // The running block states its count only (its sizes trail the live
+            // progress): the one deliberate difference.
+            com.solarized.firedown.utils.GroupAggregate active = old.get(DownloadSortOrganizer.ACTIVE_CATEGORY);
+            if (active != null) {
+                old.put(DownloadSortOrganizer.ACTIVE_CATEGORY, new com.solarized.firedown.utils.GroupAggregate(active.count, 0));
+            }
+            assertEquals("sort " + sort, old, totals);
+        }
+    }
 }

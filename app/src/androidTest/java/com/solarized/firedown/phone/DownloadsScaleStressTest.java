@@ -88,6 +88,9 @@ public class DownloadsScaleStressTest {
             "h264_faststart.mp4", "av1.mp4", "vp9.webm", "hevc.mp4",
             "audio_cover.mp3", "img_photo.jpg", "img_square.png"};
     private static final long WRITE_EVERY_MS = 1500;   // DownloadTask's UPDATE_RATE
+    /** {@code -e churn db}: every tick writes the row (the shape before
+     *  LiveProgressStore), for comparison; default: the live store. */
+    private static final boolean DB_CHURN = "db".equals(arg("churn", "store"));
 
     private Context mApp;
     private DownloadDataRepository mRepo;
@@ -266,11 +269,19 @@ public class DownloadsScaleStressTest {
             if (w != null && !w.seen) {
                 AtomicReference<Boolean> shown = new AtomicReference<>(false);
                 InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
-                    for (int pos = 0; pos < Math.min(adapter.getItemCount(), 20); pos++) {
-                        if (adapter.peek(pos) instanceof DownloadEntity e && e.getId() == w.id
-                                && e.getFileProgress() >= w.progress) {
-                            shown.set(true);
-                        }
+                    // What the row SHOWS (the ring in grid, the bar in list):
+                    // with the live store the stored row does not change.
+                    for (int i = 0; i < rv.getChildCount(); i++) {
+                        android.view.View c = rv.getChildAt(i);
+                        RecyclerView.ViewHolder h = rv.getChildViewHolder(c);
+                        if (h.getBindingAdapter() != adapter) continue;
+                        int pos = h.getBindingAdapterPosition();
+                        if (pos == RecyclerView.NO_POSITION || !(adapter.peek(pos) instanceof DownloadEntity e) || e.getId() != w.id) continue;
+                        com.solarized.firedown.ui.ProgressOverlayView ring = c.findViewById(R.id.image_progress);
+                        com.google.android.material.progressindicator.LinearProgressIndicator bar = c.findViewById(R.id.progress_bar);
+                        int p = ring != null && ring.getVisibility() == android.view.View.VISIBLE ? ring.getProgress()
+                                : bar != null ? bar.getProgress() : -1;
+                        if (p >= w.progress) shown.set(true);
                     }
                 });
                 if (shown.get()) {
@@ -360,6 +371,7 @@ public class DownloadsScaleStressTest {
         final class Write { final int id; final int progress; final long at; volatile boolean seen;
             Write(int id, int progress, long at) { this.id = id; this.progress = progress; this.at = at; } }
         final AtomicInteger writes = new AtomicInteger();
+        final java.util.Map<Integer, Long> lastPersist = new java.util.concurrent.ConcurrentHashMap<>();
         final AtomicReference<Write> last = new AtomicReference<>();
         private final AtomicBoolean running = new AtomicBoolean();
         private HandlerThread thread;
@@ -383,7 +395,20 @@ public class DownloadsScaleStressTest {
                             e.setFileProgress(p);
                             e.setFileSize(e.getFileSize() + 1_048_576);
                             last.set(new Write(e.getId(), p, SystemClock.elapsedRealtime()));
-                            mRepo.add(e);
+                            if (DB_CHURN) {
+                                mRepo.add(e);   // the old shape: a row write per tick
+                            } else {
+                                // DownloadTask.onProgress now: the live store,
+                                // and a row write only as a 30 s checkpoint.
+                                mRepo.liveProgress().put(e.getId(), new com.solarized.firedown.data.repository.LiveProgressStore.Live(
+                                        p, e.getFileSize(), false));
+                                Long at = lastPersist.get(e.getId());
+                                long now = SystemClock.elapsedRealtime();
+                                if (at == null || now - at >= com.solarized.firedown.data.repository.LiveProgressStore.CHECKPOINT_MS) {
+                                    lastPersist.put(e.getId(), now);
+                                    mRepo.add(e);
+                                }
+                            }
                             writes.incrementAndGet();
                         }
                     }

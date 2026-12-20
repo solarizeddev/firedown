@@ -63,23 +63,63 @@ public class DownloadListPagingSource extends ListenableFuturePagingSource<Integ
     private final Predicate<DownloadEntity> mFilter;
     private final InvalidationTracker mTracker;
     private final InvalidationTracker.Observer mObserver;
+    /** Receives this generation's section-header totals (count + bytes per
+     *  category, chip applied) once its layout is built — from the SAME pass
+     *  that places the headers, so a header and its numbers always describe
+     *  one snapshot. Replaces a second full read of every row (SELECT *) that
+     *  re-ran on every write. Called on the executor; null: not wanted. */
+    @Nullable private final java.util.function.Consumer<Map<Integer, com.solarized.firedown.utils.GroupAggregate>> mOnAggregates;
 
     /** The final list of this generation: an Integer row id, or a header. */
     private List<Object> mLayout;
+
+    /**
+     * A generation lives at least this long. A write that would invalidate a
+     * younger one is deferred to that age — one trailing invalidation, never
+     * dropped — so a burst of writes (ten downloads starting, a batch
+     * finishing) costs about one list generation per window instead of one
+     * per write, while a write to a quiet list still refreshes at once.
+     */
+    static final long MIN_LIFETIME_MS = 300;
+    private static final java.util.concurrent.ScheduledExecutorService DEFERRED =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "paging-invalidate");
+                t.setDaemon(true);
+                return t;
+            });
+    private final long mCreatedAt = System.nanoTime() / 1_000_000L;
+    /** When this generation's layout was built (0 = not yet): the minimum
+     *  lifetime counts from it, so a slow index read on a huge library still
+     *  leaves the generation time to be presented. */
+    private volatile long mLaidOutAt;
+    /** A request that came while the layout was still being built: the end of
+     *  layout() schedules it (a slow index read on a huge library must not let
+     *  a stream of writes replace every generation before it is shown). */
+    private final java.util.concurrent.atomic.AtomicBoolean mPendingInvalidate = new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicBoolean mDeferred = new java.util.concurrent.atomic.AtomicBoolean();
     /** Registered on the executor at the first load, never on the thread
      *  that built the source: adding the first observer of a table syncs
      *  Room's triggers (database I/O). A source never loaded never registers. */
     private boolean mObserving;
 
     public DownloadListPagingSource(@NonNull DownloadDatabase database, @NonNull Executor executor,
-                                    int sortType, boolean safe, @NonNull Predicate<DownloadEntity> filter) {
-        this(database.downloadDao(), database.getInvalidationTracker(), executor, sortType, safe, filter);
+                                    int sortType, boolean safe, @NonNull Predicate<DownloadEntity> filter,
+                                    @Nullable java.util.function.Consumer<Map<Integer, com.solarized.firedown.utils.GroupAggregate>> onAggregates) {
+        this(database.downloadDao(), database.getInvalidationTracker(), executor, sortType, safe, filter, onAggregates);
     }
 
     /** {@code tracker} null: no self-invalidation (the JVM test's DAO fake). */
     DownloadListPagingSource(@NonNull DownloadDao dao, @Nullable InvalidationTracker tracker,
                              @NonNull Executor executor, int sortType, boolean safe,
                              @NonNull Predicate<DownloadEntity> filter) {
+        this(dao, tracker, executor, sortType, safe, filter, null);
+    }
+
+    DownloadListPagingSource(@NonNull DownloadDao dao, @Nullable InvalidationTracker tracker,
+                             @NonNull Executor executor, int sortType, boolean safe,
+                             @NonNull Predicate<DownloadEntity> filter,
+                             @Nullable java.util.function.Consumer<Map<Integer, com.solarized.firedown.utils.GroupAggregate>> onAggregates) {
+        mOnAggregates = onAggregates;
         mDao = dao;
         mExecutor = MoreExecutors.listeningDecorator(executor instanceof java.util.concurrent.ExecutorService es
                 ? es : new java.util.concurrent.AbstractExecutorService() {
@@ -99,7 +139,7 @@ public class DownloadListPagingSource extends ListenableFuturePagingSource<Integ
         mObserver = new InvalidationTracker.Observer("download") {
             @Override
             public void onInvalidated(@NonNull Set<String> tables) {
-                invalidate();
+                requestInvalidate();
             }
         };
         registerInvalidatedCallback(() -> {
@@ -109,6 +149,22 @@ public class DownloadListPagingSource extends ListenableFuturePagingSource<Integ
             mExecutor.execute(this::stopObserving);
             return kotlin.Unit.INSTANCE;
         });
+    }
+
+    /** {@link #invalidate()}, now if this generation is at least
+     *  {@link #MIN_LIFETIME_MS} old, else once it is (see there). */
+    public void requestInvalidate() {
+        if (mLaidOutAt == 0) {
+            // Not laid out yet: the end of layout() schedules it.
+            mPendingInvalidate.set(true);
+            if (mLaidOutAt == 0) return;   // else layout just ended: decide now
+        }
+        long wait = mLaidOutAt + MIN_LIFETIME_MS - System.nanoTime() / 1_000_000L;
+        if (wait <= 0) {
+            invalidate();
+        } else if (mDeferred.compareAndSet(false, true)) {
+            DEFERRED.schedule(this::invalidate, wait, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
     }
 
     @Override
@@ -213,11 +269,18 @@ public class DownloadListPagingSource extends ListenableFuturePagingSource<Integ
                 default -> mDao.indexByDate(mSafe);
             };
         } finally { com.solarized.firedown.utils.Tracing.end(); }
+        Map<Integer, com.solarized.firedown.utils.GroupAggregate> totals = new HashMap<>();
         com.solarized.firedown.utils.Tracing.begin("paging:layout");
         try {
             mLayout = buildLayout(index, new DownloadSortOrganizer(mSortType), mFilter,
-                    mSortType == Sorting.SORT_DOMAIN ? NEWEST_FIRST : null);
+                    mSortType == Sorting.SORT_DOMAIN ? NEWEST_FIRST : null, totals);
         } finally { com.solarized.firedown.utils.Tracing.end(); }
+        mLaidOutAt = System.nanoTime() / 1_000_000L;
+        if (mPendingInvalidate.getAndSet(false) && mDeferred.compareAndSet(false, true)) {
+            DEFERRED.schedule(this::invalidate, MIN_LIFETIME_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+        // A generation already replaced publishes nothing (the newer one does).
+        if (mOnAggregates != null && !getInvalid()) mOnAggregates.accept(totals);
         return mLayout;
     }
 
@@ -229,7 +292,14 @@ public class DownloadListPagingSource extends ListenableFuturePagingSource<Integ
     static List<Object> buildLayout(@NonNull List<DownloadIndexRow> index,
                                     @NonNull DownloadSortOrganizer organizer,
                                     @NonNull Predicate<DownloadEntity> filter) {
-        return buildLayout(index, organizer, filter, null);
+        return buildLayout(index, organizer, filter, null, null);
+    }
+
+    static List<Object> buildLayout(@NonNull List<DownloadIndexRow> index,
+                                    @NonNull DownloadSortOrganizer organizer,
+                                    @NonNull Predicate<DownloadEntity> filter,
+                                    @Nullable java.util.Comparator<DownloadIndexRow> withinCategory) {
+        return buildLayout(index, organizer, filter, withinCategory, null);
     }
 
     /** The index, filtered, each category as ONE block under one header, the
@@ -245,10 +315,14 @@ public class DownloadListPagingSource extends ListenableFuturePagingSource<Integ
      *  https). A header at each change gave a letter or a domain two
      *  headers, each with the whole category's count. Size and date sort
      *  are already contiguous, so this keeps them as they were. */
+    /** As {@link #buildLayout(List, DownloadSortOrganizer, Predicate, java.util.Comparator)},
+     *  also filling {@code totalsOut} (when given) with each category's row
+     *  count and total bytes — the section headers' numbers. */
     static List<Object> buildLayout(@NonNull List<DownloadIndexRow> index,
                                     @NonNull DownloadSortOrganizer organizer,
                                     @NonNull Predicate<DownloadEntity> filter,
-                                    @Nullable java.util.Comparator<DownloadIndexRow> withinCategory) {
+                                    @Nullable java.util.Comparator<DownloadIndexRow> withinCategory,
+                                    @Nullable Map<Integer, com.solarized.firedown.utils.GroupAggregate> totalsOut) {
         java.util.LinkedHashMap<Integer, List<DownloadIndexRow>> blocks = new java.util.LinkedHashMap<>();
         int rows = 0;
         for (DownloadIndexRow row : index) {
@@ -262,7 +336,19 @@ public class DownloadListPagingSource extends ListenableFuturePagingSource<Integ
             List<DownloadIndexRow> members = block.getValue();
             if (withinCategory != null) members.sort(withinCategory);   // stable
             layout.add(organizer.createSeparator(block.getKey()));
-            for (DownloadIndexRow row : members) layout.add(row.uid);
+            long bytes = 0;
+            for (DownloadIndexRow row : members) {
+                layout.add(row.uid);
+                bytes += row.fileSize;
+            }
+            if (totalsOut != null) {
+                // The running block states its count only: its rows' sizes are
+                // a checkpoint behind the live progress (LiveProgressStore), and
+                // a moving total is what rewrote that header on every tick.
+                // (formatGroupSubtitle prints "N files" alone for 0 bytes.)
+                if (block.getKey() == DownloadSortOrganizer.ACTIVE_CATEGORY) bytes = 0;
+                totalsOut.put(block.getKey(), new com.solarized.firedown.utils.GroupAggregate(members.size(), bytes));
+            }
         }
         return layout;
     }

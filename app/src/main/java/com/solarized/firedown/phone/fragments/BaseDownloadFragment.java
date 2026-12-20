@@ -1122,6 +1122,18 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
         }
     }
 
+    /** Running rows' progress comes from memory (LiveProgressStore), not from
+     *  a row write per tick: hand the store to the adapter and rebind the
+     *  progress of running rows when it moves. Call right after the adapter
+     *  is created, from onCreateView. */
+    protected void observeLiveProgress() {
+        com.solarized.firedown.data.repository.LiveProgressStore store = mDownloadsViewModel.getLiveProgress();
+        mAdapter.setLiveProgress(store);
+        store.changes().observe(getViewLifecycleOwner(), v -> {
+            if (mAdapter != null) mAdapter.onLiveProgressChanged();
+        });
+    }
+
     protected void configureRecyclerView(DownloadItemAdapter adapter, boolean isGrid) {
         if (mRecyclerView == null) return;
 

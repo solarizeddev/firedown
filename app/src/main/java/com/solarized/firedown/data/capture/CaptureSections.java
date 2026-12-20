@@ -383,11 +383,27 @@ public final class CaptureSections {
      *  (a retry beside the failed attempt) keep the stronger mark. */
     @NonNull
     public static Map<String, CaptureMark> marksByUrl(@Nullable List<CaptureDownloadState> rows) {
+        return marksByUrl(rows, null);
+    }
+
+    /** As {@link #marksByUrl(List)}, a running row taking its live progress
+     *  from {@code live} (a tick is no longer a row write): its percentage
+     *  and live flag — never over the row's "Finishing…". */
+    public static Map<String, CaptureMark> marksByUrl(@Nullable List<CaptureDownloadState> rows,
+                                                      @Nullable com.solarized.firedown.data.repository.LiveProgressStore live) {
         if (rows == null || rows.isEmpty()) return Collections.emptyMap();
         Map<String, CaptureMark> byUrl = new HashMap<>();
         for (CaptureDownloadState row : rows) {
             if (row == null || TextUtils.isEmpty(row.url)) continue;
-            CaptureMark mark = CaptureMark.fromRow(row.status, row.progress, row.live, row.errorType,
+            int progress = row.progress;
+            boolean isLive = row.live;
+            com.solarized.firedown.data.repository.LiveProgressStore.Live l = live != null ? live.get(row.uid) : null;
+            if (l != null && row.status == com.solarized.firedown.data.Download.PROGRESS
+                    && row.progress != com.solarized.firedown.data.Download.PROCESSING_PROGRESS) {
+                progress = l.percent;
+                isLive = l.live;
+            }
+            CaptureMark mark = CaptureMark.fromRow(row.status, progress, isLive, row.errorType,
                     row.resolution);
             if (mark != null) {
                 byUrl.put(row.url, CaptureMark.stronger(byUrl.get(row.url), mark));

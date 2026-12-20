@@ -495,7 +495,9 @@ public class SabrStrategy implements DownloadStrategy {
         // reports 0 % throughout and must not write on every segment.
         if (now - lastUpdated > UPDATE_RATE || percent >= 100 || (percent == 0 && downloaded <= 0)) {
             lastUpdated = now;
-            if (bytes > 0) callback.onFileSizeKnown(bytes);
+            // No onFileSizeKnown here: that is a ROW WRITE (it must survive a
+            // seal), and a tick is not one any more — onProgress reads the
+            // growing size from the file itself (LiveProgressStore).
             callback.onProgress(Math.min(percent, 100), downloaded, total);
         }
     }

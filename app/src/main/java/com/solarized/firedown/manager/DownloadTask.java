@@ -1,5 +1,6 @@
 package com.solarized.firedown.manager;
 
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -7,6 +8,7 @@ import android.util.Log;
 import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
+import com.solarized.firedown.data.repository.LiveProgressStore;
 import com.solarized.firedown.donation.DonationPrompt;
 import com.solarized.firedown.ffmpegutils.FFmpegEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
@@ -179,7 +181,7 @@ public class DownloadTask implements DownloadCallback {
                     this::onRunComplete
             );
 
-            repository.add(entity);
+            persist();
         }
     }
 
@@ -224,7 +226,7 @@ public class DownloadTask implements DownloadCallback {
                 this::onRunComplete
         );
 
-        repository.add(entity);
+        persist();
     }
 
     /**
@@ -278,6 +280,7 @@ public class DownloadTask implements DownloadCallback {
             // or the queued-finish updateRepository. Writing the entity here
             // would RESURRECT a deleted row as a ghost ERROR entry.
             Log.d(TAG, "onRunComplete: id=" + entity.getId() + " recycled before run, no write");
+            repository.liveProgress().remove(entity.getId());
         } else if (ctx.isDeleted()) {
             // Nothing: the ENGINE deletes the row and file when it recycles
             // this task (DownloadEngine.recycleTask, reached through the
@@ -285,6 +288,7 @@ public class DownloadTask implements DownloadCallback {
             // landed. Deleting here as well was a second, by-path file delete
             // that could take a successor download's file.
             Log.d(TAG, "onRunComplete: id=" + entity.getId() + " deleted, engine owns the delete");
+            repository.liveProgress().remove(entity.getId());
         } else {
             // Restore a terminal status that onProcessing temporarily overrode
             // to PROGRESS for the transient "Finishing…" display (user-finish
@@ -332,7 +336,12 @@ public class DownloadTask implements DownloadCallback {
             } else if (entity.getFileStatus() == Download.ERROR && !entity.isFileSafe()) {
                 DonationPrompt.noteDownloadFailed(engine.getContext());
             }
-            repository.add(entity);
+            // The live entry outlives this terminal row (LiveProgressStore.
+            // removeLater): a reader still holding the PROGRESS row would
+            // otherwise show its older stored percentage.
+            int uid = entity.getId();
+            lastPersistedAt = SystemClock.elapsedRealtime();
+            repository.add(entity, () -> repository.liveProgress().removeLater(uid));
         }
         Log.d(TAG, "onRunComplete: id=" + entity.getId() + " final write queued");
         if (!terminalMessageSent.getAndSet(true)) {
@@ -407,8 +416,10 @@ public class DownloadTask implements DownloadCallback {
         entity.setFileProgress(percent);
         // Mark as live if total is unknown — covers HLS live streams
         // where ICY headers aren't present but C reports AV_NOPTS_VALUE
+        boolean becameLive = false;
         if (total < 0 && !entity.getFileIsLive()) {
             entity.setFilelive(true);
+            becameLive = true;
         }
         setBarProgress(entity.getFileIsLive() ? DownloadProgressGroup.UNKNOWN : clampPercent(percent));
         // Update file size from disk so the UI can show current size during download.
@@ -420,6 +431,24 @@ public class DownloadTask implements DownloadCallback {
                 entity.setFileSize(fileLen);
             }
         }
+        // A tick is NOT a row write (LiveProgressStore): the list reads it from
+        // memory. The row is written when the live flag flips (a state) and as
+        // a checkpoint on a long quiet stretch; every state write below also
+        // carries the latest progress (repository.add snapshots the entity).
+        repository.liveProgress().put(entity.getId(), new LiveProgressStore.Live(
+                entity.getFileProgress(), entity.getFileSize(), entity.getFileIsLive()));
+        if (becameLive || SystemClock.elapsedRealtime() - lastPersistedAt >= LiveProgressStore.CHECKPOINT_MS) {
+            persist();
+        }
+    }
+
+    /** Elapsed-realtime of this task's last row write (persist). */
+    private volatile long lastPersistedAt;
+
+    /** Every row write of this task: a snapshot of the entity, queued on the
+     *  repository's disk executor. */
+    private void persist() {
+        lastPersistedAt = SystemClock.elapsedRealtime();
         repository.add(entity);
     }
 
@@ -436,7 +465,7 @@ public class DownloadTask implements DownloadCallback {
         }
         entity.setFileStatus(Download.PROGRESS);
         entity.setFileProgress(Download.PROCESSING_PROGRESS);
-        repository.add(entity);
+        persist();
         // The bytes are all here; the mux is the last step.
         setBarProgress(100);
     }
@@ -445,7 +474,7 @@ public class DownloadTask implements DownloadCallback {
     public synchronized void onStatusChanged(int status) {
         if (sealed.get()) return;
         entity.setFileStatus(status);
-        repository.add(entity);
+        persist();
     }
 
     @Override
@@ -455,7 +484,7 @@ public class DownloadTask implements DownloadCallback {
         terminalMessageSent.set(true);
         entity.setFileStatus(Download.ERROR);
         entity.setFileErrorType(errorType);
-        repository.add(entity);
+        persist();
         engine.handleState(this, DownloadEngine.MSG_ERROR);
     }
 
@@ -477,7 +506,7 @@ public class DownloadTask implements DownloadCallback {
         // metadata (img path) need to be persisted for thumbnail generation
         // after user-initiated stop.
         entity.setFileSize(size);
-        repository.add(entity);
+        persist();
     }
 
     @Override
@@ -506,7 +535,7 @@ public class DownloadTask implements DownloadCallback {
         entity.setFileName(FilenameUtils.getName(path));
         entity.setFilePath(path);
         entity.setFileImg(path);
-        repository.add(entity);
+        persist();
         return path;
     }
 
@@ -522,7 +551,7 @@ public class DownloadTask implements DownloadCallback {
         liveRecording = isLive;
         if (sealed.get()) return;
         entity.setFilelive(isLive);
-        repository.add(entity);
+        persist();
         setBarProgress(isLive ? DownloadProgressGroup.UNKNOWN : clampPercent(entity.getFileProgress()));
     }
 
@@ -573,7 +602,7 @@ public class DownloadTask implements DownloadCallback {
         // a user Finish seals the task. Anything that must run when a download
         // is DONE belongs in onRunComplete, which every ending reaches.
         if (sealed.get()) return;
-        repository.add(entity);
+        persist();
     }
 
     /**
@@ -773,7 +802,7 @@ public class DownloadTask implements DownloadCallback {
             return false;
         }
         entity.setFileStatus(Download.PROGRESS);
-        repository.add(entity);
+        persist();
         return true;
     }
 
@@ -817,7 +846,7 @@ public class DownloadTask implements DownloadCallback {
     }
 
     public void updateRepository() {
-        repository.add(entity);
+        persist();
     }
 
     public void recycle() {

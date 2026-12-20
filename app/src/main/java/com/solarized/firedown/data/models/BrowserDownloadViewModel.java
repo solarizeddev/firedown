@@ -109,9 +109,23 @@ public class BrowserDownloadViewModel extends ViewModel {
             if (query.origins.isEmpty()) {
                 return new MutableLiveData<>(Collections.emptyMap());
             }
-            return Transformations.map(
-                    downloadDataRepository.getCaptureStatesLive(query.safe, query.origins),
-                    CaptureSections::marksByUrl);
+            // The rows, and the running downloads' live progress (a tick is
+            // not a row write any more — LiveProgressStore): either moving
+            // rebuilds the marks.
+            com.solarized.firedown.data.repository.LiveProgressStore store = downloadDataRepository.liveProgress();
+            LiveData<List<com.solarized.firedown.data.entity.CaptureDownloadState>> rows =
+                    downloadDataRepository.getCaptureStatesLive(query.safe, query.origins);
+            androidx.lifecycle.MediatorLiveData<Map<String, CaptureMark>> byUrl = new androidx.lifecycle.MediatorLiveData<>();
+            java.util.concurrent.atomic.AtomicReference<List<com.solarized.firedown.data.entity.CaptureDownloadState>> last =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            byUrl.addSource(rows, r -> {
+                last.set(r);
+                byUrl.setValue(CaptureSections.marksByUrl(r, store));
+            });
+            byUrl.addSource(store.changes(), v -> {
+                if (last.get() != null) byUrl.setValue(CaptureSections.marksByUrl(last.get(), store));
+            });
+            return byUrl;
         });
         mItems.addSource(snapshots, snapshot -> {
             mSnapshot = snapshot;

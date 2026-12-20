@@ -167,8 +167,18 @@ public class App extends Application implements Configuration.Provider{
         // Downloads and in the Captured sheet forever. Seal it as the
         // retryable error a system stop is.
         mDiskExecutor.get().execute(() -> {
-            int sealed = mDownloadDatabase.get().downloadDao()
-                    .sealInterruptedSync(MessageHelper.SYSTEM_TIMEOUT);
+            com.solarized.firedown.data.dao.DownloadDao dao = mDownloadDatabase.get().downloadDao();
+            // A running download no longer writes its row on every progress
+            // tick (LiveProgressStore), so the row's size can be up to a
+            // checkpoint behind the file: take it from the file first.
+            for (com.solarized.firedown.data.entity.DownloadEntity e : dao.getInterruptedSync()) {
+                if (e.getFilePath() == null) continue;
+                java.io.File f = new java.io.File(e.getFilePath());
+                if (f.isFile() && f.length() > 0 && f.length() != e.getFileSize()) {
+                    dao.updateFileSizeSync(e.getId(), f.length());
+                }
+            }
+            int sealed = dao.sealInterruptedSync(MessageHelper.SYSTEM_TIMEOUT);
             if (sealed > 0) {
                 DebugLog.d(TAG, "Sealed " + sealed + " download(s) the previous process left running");
             }
