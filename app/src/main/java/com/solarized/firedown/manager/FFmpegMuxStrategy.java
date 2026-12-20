@@ -45,7 +45,6 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
 
     private static final String TAG = FFmpegMuxStrategy.class.getSimpleName();
     private static final int BYTE_SIZE = 8192;
-    private static final long UPDATE_RATE = 1500;
     /** A playlist larger than this is not read for liveness (a long EVENT
      *  playlist is a few hundred KB). */
     private static final long PLAYLIST_MAX_BYTES = 8L * 1024 * 1024;
@@ -56,7 +55,6 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
 
     private volatile FFmpegDownloader downloader;
     private DownloadCallback callback;
-    private long lastUpdated;
     private volatile boolean stopped;
 
     /** Guards {@link #downloader} across free(): stop()/discard() from the
@@ -322,18 +320,15 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
 
     private void reportProgress(long downloaded, long total) {
         if (callback == null) return;
-        long now = System.currentTimeMillis();
-        if (now - lastUpdated > UPDATE_RATE) {
-            lastUpdated = now;
-            // AV_NOPTS_VALUE (Long.MIN_VALUE) signals unknown duration (live stream)
-            if (downloaded == Long.MIN_VALUE || total == Long.MIN_VALUE) {
-                callback.onProgress(0, 0, -1);
-            } else if (total > 0) {
-                int percent = (int) ((downloaded * 100) / total);
-                callback.onProgress(percent, downloaded, total);
-            } else {
-                callback.onProgress(0, downloaded, total);
-            }
+        // Raw: DownloadTask.onProgress paces every report (one owner).
+        // AV_NOPTS_VALUE (Long.MIN_VALUE) signals unknown duration (live stream)
+        if (downloaded == Long.MIN_VALUE || total == Long.MIN_VALUE) {
+            callback.onProgress(0, 0, -1);
+        } else if (total > 0) {
+            int percent = (int) ((downloaded * 100) / total);
+            callback.onProgress(percent, downloaded, total);
+        } else {
+            callback.onProgress(0, downloaded, total);
         }
     }
 

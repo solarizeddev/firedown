@@ -49,7 +49,6 @@ import java.io.IOException;
 public class SabrStrategy implements DownloadStrategy {
 
     private static final String TAG = SabrStrategy.class.getSimpleName();
-    private static final long UPDATE_RATE = 1500;
 
     // The download phase fills the whole 0–100% bar; the subsequent FFmpeg
     // mux is shown as an indeterminate "Finishing…" state, not a determinate
@@ -70,7 +69,6 @@ public class SabrStrategy implements DownloadStrategy {
     private FFmpegDownloader activeRemux;
     private DownloadCallback callback;
     private DownloadContext context;
-    private long lastUpdated;
     private volatile boolean stopped;
     private Fmp4Muxer muxer;
 
@@ -483,23 +481,17 @@ public class SabrStrategy implements DownloadStrategy {
     }
 
     /**
-     * As {@link #reportProgress(int, long, long)}, but also publishes the
-     * current downloaded byte count ({@code bytes <= 0} = unknown, skipped).
-     * Throttled together with the progress tick so the size update rides the
-     * same ~1.5s cadence rather than firing a DB write per segment callback.
+     * As {@link #reportProgress(int, long, long)}; {@code bytes} is kept for
+     * the callers but not reported — DownloadTask.onProgress reads the growing
+     * size from the file itself, and paces every report.
      */
     private void reportProgress(int percent, long downloaded, long total, long bytes) {
         if (callback == null) return;
-        long now = System.currentTimeMillis();
-        // The first report (0, nothing yet) always goes out; a live recording
-        // reports 0 % throughout and must not write on every segment.
-        if (now - lastUpdated > UPDATE_RATE || percent >= 100 || (percent == 0 && downloaded <= 0)) {
-            lastUpdated = now;
-            // No onFileSizeKnown here: that is a ROW WRITE (it must survive a
-            // seal), and a tick is not one any more — onProgress reads the
-            // growing size from the file itself (LiveProgressStore).
-            callback.onProgress(Math.min(percent, 100), downloaded, total);
-        }
+        // Raw: DownloadTask.onProgress paces every report (one owner).
+        // No onFileSizeKnown here: that is a ROW WRITE (it must survive a
+        // seal), and a tick is not one any more — onProgress reads the
+        // growing size from the file itself (LiveProgressStore).
+        callback.onProgress(Math.min(percent, 100), downloaded, total);
     }
 
     /**

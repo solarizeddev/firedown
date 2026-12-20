@@ -39,10 +39,8 @@ public class GeckoStreamStrategy implements DownloadStrategy {
 
     private static final String TAG = GeckoStreamStrategy.class.getSimpleName();
     private static final int BYTE_SIZE = 8192;
-    private static final long UPDATE_RATE = 1500;
 
     private volatile boolean stopped;
-    private long lastUpdated;
 
     @Override
     public void execute(DownloadRequest request, DownloadContext context, DownloadCallback callback) throws IOException {
@@ -215,11 +213,8 @@ public class GeckoStreamStrategy implements DownloadStrategy {
     }
 
     private void reportProgress(DownloadCallback callback, long downloaded, long total) {
-        long now = System.currentTimeMillis();
-        if (now - lastUpdated > UPDATE_RATE) {
-            lastUpdated = now;
-            int percent = total > 0 ? (int) ((downloaded * 100) / total) : 0;
-            callback.onProgress(percent, downloaded, total);
-        }
+        // Raw: DownloadTask.onProgress paces every report (one owner).
+        int percent = total > 0 ? (int) ((downloaded * 100) / total) : 0;
+        callback.onProgress(percent, downloaded, total);
     }
 }

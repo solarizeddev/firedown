@@ -168,6 +168,48 @@ public class LiveProgressDeviceTest {
         assertEquals("a frame showed a LOWER percentage than the one before", 0, watch.backward);
     }
 
+    // ------------------------------------------------------------------ checkpoint
+
+    /** The 30 s checkpoint is a two-column UPDATE of a row still downloading:
+     *  it updates a running row, never brings back a deleted one, never
+     *  touches a sealed / failed one (a whole-row replace from onProgress,
+     *  not synchronised with delete, could re-insert a deleted row). */
+    @Test
+    public void theCheckpointOnlyTouchesARowStillDownloading() throws Exception {
+        String base = mServer.base() + "/checkpoint_";
+        int[] ids = {1_700_000_001, 1_700_000_002, 1_700_000_003};
+        int[] statuses = {Download.PROGRESS, Download.PROGRESS, Download.ERROR};
+        for (int i = 0; i < 3; i++) {
+            DownloadEntity e = new DownloadEntity();
+            e.setId(ids[i]);
+            e.setFileName("checkpoint_" + i + ".bin");
+            e.setFileUrl(base + i);
+            mUrls.add(base + i);
+            e.setFileStatus(statuses[i]);
+            e.setFileProgress(5);
+            e.setFileSize(500);
+            e.setFileErrorType(statuses[i] == Download.ERROR ? 15 : 0);
+            mRepo.addSync(e);
+        }
+        assertTrue(waitUntil(() -> mRepo.findByIdSync(ids[2]) != null, 5_000, 50));
+        // [1] is deleted, then checkpointed.
+        mRepo.deleteDownloads(java.util.Collections.singletonList(mRepo.findByIdSync(ids[1])), g -> { });
+        assertTrue(waitUntil(() -> mRepo.findByIdSync(ids[1]) == null, 5_000, 50));
+        for (int id : ids) mRepo.checkpointProgress(id, 60, 6_000);
+        Thread.sleep(1500);
+        DownloadEntity running = mRepo.findByIdSync(ids[0]);
+        DownloadEntity failed = mRepo.findByIdSync(ids[2]);
+        Log.i(TAG, "checkpoint: running " + running.getFileProgress() + "% " + running.getFileSize()
+                + ", deleted " + mRepo.findByIdSync(ids[1]) + ", failed status " + failed.getFileStatus()
+                + " progress " + failed.getFileProgress());
+        assertEquals(60, running.getFileProgress());
+        assertEquals(6_000, running.getFileSize());
+        assertNull("the checkpoint brought a deleted row back", mRepo.findByIdSync(ids[1]));
+        assertEquals(Download.ERROR, failed.getFileStatus());
+        assertEquals(15, failed.getFileErrorType());
+        assertEquals(5, failed.getFileProgress());
+    }
+
     // ------------------------------------------------------------------ process death
 
     /** {@code -e hold 1}: starts a slow download and waits — force-stop the

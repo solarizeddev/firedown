@@ -48,9 +48,7 @@ public class HttpDownloadStrategy implements DownloadStrategy {
     private static final boolean TRACE = BuildConfig.DEBUG || BuildConfig.DIAGNOSTIC;
     private static final long TRACE_BODY_BYTES = 512;
     private static final int BYTE_SIZE = 8192;
-    private static final long UPDATE_RATE = 1500;
     private volatile boolean stopped;
-    private long lastUpdated;
     private long downloadedLength;
     // Set when the response turns out to be an HLS/DASH manifest and we hand off
     // to ffmpeg mid-execute; stop() must forward cancellation to it.
@@ -594,12 +592,9 @@ public class HttpDownloadStrategy implements DownloadStrategy {
     }
 
     private void reportProgress(DownloadCallback callback, long downloaded, long total) {
-        long now = System.currentTimeMillis();
-        if (now - lastUpdated > UPDATE_RATE) {
-            lastUpdated = now;
-            int percent = total > 0 ? (int) ((downloaded * 100) / total) : 0;
-            callback.onProgress(percent, downloaded, total);
-        }
+        // Raw: DownloadTask.onProgress paces every report (one owner).
+        int percent = total > 0 ? (int) ((downloaded * 100) / total) : 0;
+        callback.onProgress(percent, downloaded, total);
     }
 
     private static boolean isIcyStream(Response response) {

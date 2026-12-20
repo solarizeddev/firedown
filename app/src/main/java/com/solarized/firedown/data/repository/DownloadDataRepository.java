@@ -37,6 +37,26 @@ import dagger.hilt.android.qualifiers.ApplicationContext;
 @Singleton
 public class DownloadDataRepository {
 
+    /** A running download's 30 s progress checkpoint: two columns, only while
+     *  the row is still downloading (DownloadDao.checkpointProgressSync). */
+    public void checkpointProgress(int uid, int progress, long size) {
+        mDiskExecutor.execute(() -> {
+            if (mDatabase.downloadDao().checkpointProgressSync(uid, progress, size) > 0) {
+                invalidateActivePagingSources();
+            }
+        });
+    }
+
+    /** A running download is a live stream: the flag, as a column update of a
+     *  row still downloading (DownloadDao.markLiveSync). */
+    public void markLive(int uid, int progress, long size) {
+        mDiskExecutor.execute(() -> {
+            if (mDatabase.downloadDao().markLiveSync(uid, progress, size) > 0) {
+                invalidateActivePagingSources();
+            }
+        });
+    }
+
     /** Running downloads' progress, in memory (see {@link LiveProgressStore}). */
     private final LiveProgressStore mLiveProgress = new LiveProgressStore();
 

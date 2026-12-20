@@ -15283,10 +15283,33 @@ now, a tick reaching the screen in ~21 ms instead of ~80). The rules:
 - `DownloadTask.onProgress` puts {percent, bytes from the file, live} in the
   store and writes the row ONLY when the live flag flips or
   `LiveProgressStore.CHECKPOINT_MS` (30 s) has passed since the task's last
-  write. Every state write (`persist()`: start, path, "Finishing…", status,
+  write — and BOTH are COLUMN updates of a row still downloading
+  (`DownloadDao.markLiveSync` / `checkpointProgressSync`: `file_status = 0`,
+  not the 101 "Finishing…" sentinel), never a whole-row replace. Defence in
+  depth, not a fix for an observed bug: `onProgress` is not synchronised with
+  a seal, so a whole-row snapshot from it could land after a user Finish /
+  timeout seal (transient — the terminal write corrects it); a column update
+  cannot change a status or create a row. (A delete of a running task cannot
+  race it: the engine deletes in `recycleTask`, after the download thread
+  has unwound.) `onProgress` never writes a whole row; `onLiveStream`, an
+  explicit state callback, still `persist()`s. Every state write (`persist()`: start, path, "Finishing…", status,
   error, live, sizes known) still writes and carries the latest progress.
   Don't add a per-tick `repository.add` or `onFileSizeKnown` back (SABR's
   `reportProgress` had one).
+- A download's progress cadence has ONE owner: `DownloadTask.onProgress`.
+  Strategies report RAW (no pacing code, no special cases): native
+  `downloader.c` calls Java at most every 50 ms on `av_gettime_relative`
+  (transport; its stall exclusion counts those ticks — leave it), the Java
+  loops per read buffer. `onProgress` records the percentage on the entity
+  (so a state write carries it), detects the live flip, then passes the
+  gate — a `manager/ProgressThrottle` (1.5 s, MONOTONIC, the first report and
+  the first 100 % always; reset in `initialize` / `resume` for a reused
+  task) — and only then reads the file length, puts the store, moves the
+  bar and checks the checkpoint. Each of the eight strategies used to
+  throttle itself on `System.currentTimeMillis()`, with its own special
+  cases; a wall-clock jump backwards froze every report for as long as the
+  jump. The media tasks (`TaskRunnable`, a separate service) keep their own
+  `ProgressThrottle`. A new strategy just calls `onProgress`.
 - Readers overlay it on PROGRESS rows through `LiveProgressStore.effective`
   ("Finishing…", `PROCESSING_PROGRESS`, a state write, wins over the last
   tick; any other status ignores the entry): the Downloads/vault adapter

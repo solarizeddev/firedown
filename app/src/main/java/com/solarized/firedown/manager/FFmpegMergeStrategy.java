@@ -26,11 +26,9 @@ import java.util.Map;
 public class FFmpegMergeStrategy implements DownloadStrategy, FFmpegListener {
 
     private static final String TAG = FFmpegMergeStrategy.class.getSimpleName();
-    private static final long UPDATE_RATE = 1500;
 
     private volatile FFmpegDownloader downloader;
     private DownloadCallback callback;
-    private long lastUpdated;
 
     /** Guards {@link #downloader} across free(): stop()/discard() from the
      *  engine thread must never reach a native object the download thread is
@@ -170,18 +168,15 @@ public class FFmpegMergeStrategy implements DownloadStrategy, FFmpegListener {
     @Override
     public void onProgress(long downloadedLength, long totalLength) {
         if (callback == null) return;
-        long now = System.currentTimeMillis();
-        if (now - lastUpdated > UPDATE_RATE) {
-            lastUpdated = now;
-            // AV_NOPTS_VALUE (Long.MIN_VALUE) signals unknown duration (live stream)
-            if (downloadedLength == Long.MIN_VALUE || totalLength == Long.MIN_VALUE) {
-                callback.onProgress(0, 0, -1);
-            } else if (totalLength > 0) {
-                int percent = (int) ((downloadedLength * 100) / totalLength);
-                callback.onProgress(percent, downloadedLength, totalLength);
-            } else {
-                callback.onProgress(0, downloadedLength, totalLength);
-            }
+        // Raw: DownloadTask.onProgress paces every report (one owner).
+        // AV_NOPTS_VALUE (Long.MIN_VALUE) signals unknown duration (live stream)
+        if (downloadedLength == Long.MIN_VALUE || totalLength == Long.MIN_VALUE) {
+            callback.onProgress(0, 0, -1);
+        } else if (totalLength > 0) {
+            int percent = (int) ((downloadedLength * 100) / totalLength);
+            callback.onProgress(percent, downloadedLength, totalLength);
+        } else {
+            callback.onProgress(0, downloadedLength, totalLength);
         }
     }
 

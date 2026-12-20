@@ -128,6 +128,7 @@ public class DownloadTask implements DownloadCallback {
         synchronized (engine) {
             sealed.set(false);
             terminalMessageSent.set(false);
+            resetProgressGate();
             mStatusBeforeFinishing = Integer.MIN_VALUE;
             mProbedFileDuration = 0;
 
@@ -192,6 +193,7 @@ public class DownloadTask implements DownloadCallback {
     public void resume(DownloadEntity existing) {
         sealed.set(false);
         terminalMessageSent.set(false);
+        resetProgressGate();
         mStatusBeforeFinishing = Integer.MIN_VALUE;
         mProbedFileDuration = 0;
         entity.parseDownload(existing);
@@ -412,7 +414,14 @@ public class DownloadTask implements DownloadCallback {
 
     @Override
     public void onProgress(int percent, long downloaded, long total) {
+        // THE one cadence owner of a download's progress. Strategies report
+        // RAW (native at most every 50 ms — transport, and its stall detection
+        // counts those ticks; Java loops per read buffer): everything below
+        // the gate runs at most once per ProgressThrottle.INTERVAL_MS. The
+        // gate's clock is monotonic (the strategies' old wall-clock copies
+        // froze progress after a backward clock jump).
         if (sealed.get()) return;
+        // Before the gate: a state write in between carries the latest value.
         entity.setFileProgress(percent);
         // Mark as live if total is unknown — covers HLS live streams
         // where ICY headers aren't present but C reports AV_NOPTS_VALUE
@@ -421,6 +430,10 @@ public class DownloadTask implements DownloadCallback {
             entity.setFilelive(true);
             becameLive = true;
         }
+        // The live flip and the first 100 % pass at once; the rest is paced.
+        boolean first100 = percent >= 100 && !reported100;
+        if (!progressGate.pass(becameLive || first100)) return;
+        if (first100) reported100 = true;
         setBarProgress(entity.getFileIsLive() ? DownloadProgressGroup.UNKNOWN : clampPercent(percent));
         // Update file size from disk so the UI can show current size during download.
         // For FFmpeg strategies, 'downloaded' is a timestamp not bytes, so use file length.
@@ -437,13 +450,35 @@ public class DownloadTask implements DownloadCallback {
         // carries the latest progress (repository.add snapshots the entity).
         repository.liveProgress().put(entity.getId(), new LiveProgressStore.Live(
                 entity.getFileProgress(), entity.getFileSize(), entity.getFileIsLive()));
-        if (becameLive || SystemClock.elapsedRealtime() - lastPersistedAt >= LiveProgressStore.CHECKPOINT_MS) {
-            persist();
+        if (becameLive) {
+            // A state, but written as COLUMNS like the checkpoint (defence in
+            // depth): the progress path is not synchronised with a seal, and a
+            // whole-row snapshot from here could land after a user Finish /
+            // timeout seal (transient — the terminal write corrects it). A
+            // column update of a row still downloading cannot change a status
+            // or re-create a row. onProgress never writes a whole row.
+            lastPersistedAt = SystemClock.elapsedRealtime();
+            repository.markLive(entity.getId(), entity.getFileProgress(), entity.getFileSize());
+        } else if (SystemClock.elapsedRealtime() - lastPersistedAt >= LiveProgressStore.CHECKPOINT_MS) {
+            // The checkpoint: progress and size only, and only while the row
+            // is still downloading (defence in depth — see the live flip).
+            lastPersistedAt = SystemClock.elapsedRealtime();
+            repository.checkpointProgress(entity.getId(), entity.getFileProgress(), entity.getFileSize());
         }
     }
 
     /** Elapsed-realtime of this task's last row write (persist). */
     private volatile long lastPersistedAt;
+
+    /** The pacing of {@link #onProgress} (see there). */
+    private final ProgressThrottle progressGate = new ProgressThrottle();
+    private volatile boolean reported100;
+
+    /** A run starts fresh: its first report passes, 100 % passes once. */
+    private void resetProgressGate() {
+        progressGate.reset();
+        reported100 = false;
+    }
 
     /** Every row write of this task: a snapshot of the entity, queued on the
      *  repository's disk executor. */

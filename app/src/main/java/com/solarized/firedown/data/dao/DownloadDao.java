@@ -228,6 +228,22 @@ public interface DownloadDao {
     @Query("UPDATE download SET file_size = :size WHERE uid = :uid")
     void updateFileSizeSync(int uid, long size);
 
+    /** A running download's progress checkpoint (DownloadTask, every 30 s):
+     *  two columns of a row STILL downloading — never a whole-row replace, so
+     *  it cannot change a status a seal / Finish / error has written, nor the
+     *  "Finishing…" sentinel (101) onProcessing wrote, nor create a row.
+     *  Defence in depth: the progress path is not synchronised with a seal.
+     *  Returns rows changed. */
+    @Query("UPDATE download SET file_progress = :progress, file_size = :size WHERE uid = :uid AND file_status = 0 AND file_progress != 101")
+    int checkpointProgressSync(int uid, int progress, long size);
+
+    /** A running download found to be a live stream (its first report with no
+     *  total): the flag, with progress and size, on a row STILL downloading —
+     *  never a whole-row replace from the progress path (see
+     *  {@link #checkpointProgressSync}). Returns rows changed. */
+    @Query("UPDATE download SET file_live = 1, file_progress = :progress, file_size = :size WHERE uid = :uid AND file_status = 0 AND file_progress != 101")
+    int markLiveSync(int uid, int progress, long size);
+
     // --- Delete Operations ---
 
     @Delete
