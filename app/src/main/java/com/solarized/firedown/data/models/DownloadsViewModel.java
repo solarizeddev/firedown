@@ -255,9 +255,12 @@ public class DownloadsViewModel extends ViewModel {
             // filtered subset (e.g. filtering to Images still showed all 3
             // files / 1.3 GB). chip_all short-circuits to no filtering (the
             // vault has no chip rail, so it always passes chip_all).
-            mExecutor.execute(() ->
-                    mediator.postValue(DownloadAggregator.aggregate(
-                            filterByChip(list, chipId), sortType)));
+            mExecutor.execute(() -> {
+                com.solarized.firedown.utils.Tracing.begin("aggregates:compute");
+                try {
+                    mediator.postValue(DownloadAggregator.aggregate(filterByChip(list, chipId), sortType));
+                } finally { com.solarized.firedown.utils.Tracing.end(); }
+            });
         });
         return mediator;
     }

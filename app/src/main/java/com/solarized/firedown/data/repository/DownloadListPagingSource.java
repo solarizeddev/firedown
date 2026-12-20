@@ -154,7 +154,10 @@ public class DownloadListPagingSource extends ListenableFuturePagingSource<Integ
         }
         Map<Integer, DownloadEntity> rows = new HashMap<>(ids.size() * 2);
         if (!ids.isEmpty()) {
-            for (DownloadEntity e : mDao.findByIds(ids)) rows.put(e.getId(), e);
+            com.solarized.firedown.utils.Tracing.begin("paging:rows");
+            try {
+                for (DownloadEntity e : mDao.findByIds(ids)) rows.put(e.getId(), e);
+            } finally { com.solarized.firedown.utils.Tracing.end(); }
         }
         List<Object> data = new ArrayList<>(end - start);
         for (int i = start; i < end; i++) {
@@ -200,14 +203,21 @@ public class DownloadListPagingSource extends ListenableFuturePagingSource<Integ
             mObserving = true;
             if (getInvalid()) stopObserving();   // invalidated meanwhile
         }
-        List<DownloadIndexRow> index = switch (mSortType) {
-            case Sorting.SORT_SIZE -> mDao.indexBySize(mSafe);
-            case Sorting.SORT_ALPHABET -> mDao.indexByName(mSafe);
-            case Sorting.SORT_DOMAIN -> mDao.indexByDomain(mSafe);
-            default -> mDao.indexByDate(mSafe);
-        };
-        mLayout = buildLayout(index, new DownloadSortOrganizer(mSortType), mFilter,
-                mSortType == Sorting.SORT_DOMAIN ? NEWEST_FIRST : null);
+        List<DownloadIndexRow> index;
+        com.solarized.firedown.utils.Tracing.begin("paging:index");
+        try {
+            index = switch (mSortType) {
+                case Sorting.SORT_SIZE -> mDao.indexBySize(mSafe);
+                case Sorting.SORT_ALPHABET -> mDao.indexByName(mSafe);
+                case Sorting.SORT_DOMAIN -> mDao.indexByDomain(mSafe);
+                default -> mDao.indexByDate(mSafe);
+            };
+        } finally { com.solarized.firedown.utils.Tracing.end(); }
+        com.solarized.firedown.utils.Tracing.begin("paging:layout");
+        try {
+            mLayout = buildLayout(index, new DownloadSortOrganizer(mSortType), mFilter,
+                    mSortType == Sorting.SORT_DOMAIN ? NEWEST_FIRST : null);
+        } finally { com.solarized.firedown.utils.Tracing.end(); }
         return mLayout;
     }
 
