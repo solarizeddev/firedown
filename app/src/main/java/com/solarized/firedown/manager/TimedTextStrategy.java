@@ -23,6 +23,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.solarized.firedown.okhttp.SafeHeaders;
 import okhttp3.Request;
@@ -112,6 +114,12 @@ public class TimedTextStrategy implements DownloadStrategy {
                             ? inputTimeJson.substring(0, Math.min(200, inputTimeJson.length()))
                             : "null"));
             }
+            // YouTube refuses a caption request with 200 and an empty body
+            // (no token, or an expired link): that is not an empty caption.
+            if (inputTimeJson == null || inputTimeJson.trim().isEmpty()) {
+                callback.onError(MessageHelper.STREAM_REFUSED);
+                return;
+            }
             String srtContent = JsonToSrtConverter.convert(inputTimeJson);
             input = new ByteArrayInputStream(srtContent.getBytes());
 
@@ -162,12 +170,17 @@ public class TimedTextStrategy implements DownloadStrategy {
     private String mintPoToken(DownloadRequest request, DownloadContext context) {
         PoTokenGenerator gen = context.getPoTokenGenerator();
         String videoId = request.getSabrVideoId();
+        if (TextUtils.isEmpty(videoId)) {
+            videoId = videoIdOf(request.getUrl());
+        }
+        // Passed on when known, not needed: the token is bound to the video.
+        // Requiring it left captions empty once a capture stopped fetching
+        // the page that named it (1.2.15): the message then carries neither.
         String visitorData = request.getSabrVisitorData();
 
-        if (gen == null || TextUtils.isEmpty(videoId) || TextUtils.isEmpty(visitorData)) {
+        if (gen == null || TextUtils.isEmpty(videoId)) {
             Log.d(TAG, "mintPoToken: skipping (gen=" + (gen != null)
-                    + " videoId=" + !TextUtils.isEmpty(videoId)
-                    + " visitorData=" + !TextUtils.isEmpty(visitorData) + ")");
+                    + " videoId=" + !TextUtils.isEmpty(videoId) + ")");
             return null;
         }
 
@@ -184,6 +197,15 @@ public class TimedTextStrategy implements DownloadStrategy {
             Log.w(TAG, "PoToken mint failed: " + e.getMessage());
         }
         return null;
+    }
+
+    private static final Pattern VIDEO_ID = Pattern.compile("[?&]v=([\\w-]{11})(?:&|$)");
+
+    /** The video a caption URL names ({@code /api/timedtext?v=…}), or null. */
+    @Nullable
+    static String videoIdOf(@Nullable String url) {
+        Matcher m = url == null ? null : VIDEO_ID.matcher(url);
+        return m != null && m.find() ? m.group(1) : null;
     }
 
     private static String appendPoToken(String url, String token) {

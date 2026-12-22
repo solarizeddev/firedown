@@ -6,6 +6,7 @@
 - Live recordings skip the opening ad on supported sites
 - Pluto TV videos are captured once, with their own title and picture
 - Downloads keep their full title, and you can search by it
+- YouTube downloads keep their last seconds, and captions are no longer empty
 - Fixed blank or solid green thumbnails on some videos
 - Deleted downloads no longer come back
 

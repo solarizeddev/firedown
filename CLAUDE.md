@@ -2109,6 +2109,27 @@ crashed the download engine's thread in 1.2.14 (`decodeUrl` now passes
 null/empty through, and `getFilePathForUrl` names the file from the URL or a
 UUID).
 
+**A video is complete with its LAST segment, not within 5 s of its length**
+(1.2.16, `SabrDownloader.lastSegmentMissing`). The loop called itself complete
+with under 5 s left, so a last segment shorter than that was never asked for
+and the picture ended up to 5 s before the sound (Big Buck Bunny: 122 of 123,
+630.0 of 634.6 s), in every build until then. FORMAT_INITIALIZATION_METADATA
+states each format's last segment (field 4, `endSegmentNumber`, the last
+segment's own number; init is 0): the selected picture and sound are waited
+for, bounded by the stall counter. A tail that is refused, unreachable or
+behind attestation ends the download with what it has, never as an error. Not
+covered: the loop still ends when the PICTURE reaches the length, whatever the
+sound lacks. Pinned by the `11`-`11i` cases of the SABR harness.
+
+**Captions need the video id only** (`TimedTextStrategy`): their PO token is
+bound to the video, and `visitorData` is passed on when known. Requiring both
+saved an empty `.srt` as FINISHED once a capture no longer knew the visitor;
+the id now falls back to the caption URL's `v=`. YouTube refuses with 200 and
+an empty body: that is `STREAM_REFUSED`, not a caption. (`TimedTextStrategyTest`.)
+
+Known gap: a stream opened at `/@channel/live` is not captured (no video id in
+the address); the same stream at `/watch?v=` is.
+
 **A refused stream URL fails fast and honestly.** A 401/403/404/410 gets one
 retry, then `SabrException` with `isStreamUrlRefused()`, and the row says
 `STREAM_REFUSED` ("Link expired. Open the page again"): a retry would send
