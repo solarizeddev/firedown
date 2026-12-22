@@ -182,7 +182,22 @@ function extractVideoId(url) {
     return match ? match[1] : null;
 }
 
+// A channel's live page (/@name/live, /channel/<id>/live, /c/…, /user/…, or the
+// old /name/live) plays the stream on air under an address with no video id.
+const CHANNEL_LIVE_RE = /^\/(?:@[^/]+|(?:channel|c|user)\/[^/]+|[^/]+)\/live\/?$/;
+function channelLivePath(url) {
+    try {
+        const u = new URL(url);
+        return /(^|\.)youtube\.com$/.test(u.hostname) && CHANNEL_LIVE_RE.test(u.pathname) ? u.pathname : null;
+    } catch (e) { return null; }
+}
+
+// The video a tab was last seen with: after an in-page navigation the player
+// still holds it for a moment, and it is not the one the new page is about.
+const lastTabVideo = new Map();
+
 function trackVideo(tabId, videoId) {
+    lastTabVideo.set(tabId, videoId);
     const key = `${tabId}:${videoId}`;
     const cached = videoCache.get(key);
     if (cached && (Date.now() - cached) < VIDEO_CACHE_TTL) return false;
@@ -1403,6 +1418,8 @@ async function tabShowsVideo(tabId, videoId, details) {
     try {
         const u = new URL(url);
         if (!/(^|\.)youtube\.com$/.test(u.hostname)) return false;
+        // Its player was just asked, and holds this video.
+        if (details._playerHolds && channelLivePath(url)) return true;
         if (!/^\/(watch|shorts\/|live\/)/.test(u.pathname)) return false;
     } catch (e) { return false; }
     return extractVideoId(url) === videoId;
@@ -1537,14 +1554,37 @@ browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
         // check. It's exactly 11 alphanumeric chars so the video ID regex
         // matches it, but YouTube always returns ERROR for this ID. No point
         // running the full extraction pipeline just to fail at every stage.
+        const inPage = !!changeInfo.url && tab.status === "complete";
         if (videoId && videoId !== 'yt-dlp-wins' && trackVideo(tabId, videoId)) {
-            processVideo({ url: triggerUrl, tabId, _resolvedTabId: tabId, _inPage: !!changeInfo.url && tab.status === "complete", requestId: `tab-${tabId}-${Date.now()}` }, videoId);
+            processVideo({ url: triggerUrl, tabId, _resolvedTabId: tabId, _inPage: inPage, requestId: `tab-${tabId}-${Date.now()}` }, videoId);
         }
+        const livePath = videoId ? null : channelLivePath(triggerUrl);
+        if (livePath) captureChannelLive(tabId, triggerUrl, livePath, inPage);
     }
 });
 
+// Which video a channel's live page plays: its player is asked, the address
+// doesn't say. A channel not on air has no player there, and nothing happens.
+async function captureChannelLive(tabId, url, path, inPage) {
+    const not = inPage ? lastTabVideo.get(tabId) || null : null;
+    let videoId = null;
+    for (let i = 0; i < 20 && videoId === null; i++) {
+        try {
+            videoId = await browser.tabs.sendMessage(tabId, { type: "fdPlayerVideoId", path, not }, { frameId: 0 }) || "";
+        } catch (e) {
+            await new Promise((r) => setTimeout(r, 300));   // no content script yet
+        }
+    }
+    if (typeof videoId !== "string" || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return;
+    log(`[Live] ${path} plays ${videoId} (tab ${tabId})`);
+    if (trackVideo(tabId, videoId)) {
+        processVideo({ url, tabId, _resolvedTabId: tabId, _inPage: inPage, _playerHolds: true, requestId: `live-${tabId}-${Date.now()}` }, videoId);
+    }
+}
+
 browser.tabs.onRemoved.addListener((tabId) => {
     clearTabFromCache(tabId);
+    lastTabVideo.delete(tabId);
     watchRequestEnded(tabId);
     watchArrival.delete(tabId);
     for (const [url, entry] of urlToTabCache) { if (entry.tabId === tabId) urlToTabCache.delete(url); }

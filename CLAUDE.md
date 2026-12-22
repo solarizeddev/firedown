@@ -2127,8 +2127,17 @@ saved an empty `.srt` as FINISHED once a capture no longer knew the visitor;
 the id now falls back to the caption URL's `v=`. YouTube refuses with 200 and
 an empty body: that is `STREAM_REFUSED`, not a caption. (`TimedTextStrategyTest`.)
 
-Known gap: a stream opened at `/@channel/live` is not captured (no video id in
-the address); the same stream at `/watch?v=` is.
+**A channel's live page names no video, so its player is asked**
+(`captureChannelLive`, 1.2.16): `/@name/live`, `/channel/<id>/live`, `/c/…`,
+`/user/…` and `/name/live` play the stream on air under an address with no id,
+and were never captured. On those paths only, `fdPlayerVideoId` (content.js)
+reads the id the top page's player holds, up to 10 s; the capture then runs as
+for a watch page (`_playerHolds` lets `tabShowsVideo` accept the address), and
+its origin is the video's own watch URL, so tomorrow's stream is another
+capture. After an in-page navigation the player still holds the video before:
+`lastTabVideo` rules it out. A channel not on air has no player there, and
+nothing is captured. Pinned by section 3 of `youtube-capture-smoke.mjs` (the
+background half; content.js was checked on a phone).
 
 **A refused stream URL fails fast and honestly.** A 401/403/404/410 gets one
 retry, then `SabrException` with `isStreamUrlRefused()`, and the row says
