@@ -100,10 +100,17 @@
  * (10 s) from where the next packet was expected is one too. */
 #define DISCONT_BACK_US (AV_TIME_BASE / 10)
 #define DISCONT_JUMP_US (10LL * AV_TIME_BASE)
-/* How close to its own expectation a stream must land to JOIN the offset
- * another stream of its input already took at a splice (the new segment's
- * audio/video lead), and to count as a straggler of the old segment. */
+/* Around a splice: how far AHEAD of the input's position a stream may land
+ * under the newest offset to join it, how far behind its own last packet
+ * (the longer of a segment's two streams), and how close to its own
+ * expectation a straggler of the old segment must be. */
 #define DISCONT_JOIN_US (1LL * AV_TIME_BASE)
+/* A straggler tested BEFORE the join, for a splice smaller than the join
+ * window: this close to its own expectation, with the input's position no
+ * further past it than the second value (after a silent ad it is an ad
+ * ahead, and that stream must join). */
+#define DISCONT_STRAGGLER_US (AV_TIME_BASE / 5)
+#define DISCONT_STRAGGLER_POS_US (2LL * AV_TIME_BASE)
 /* Offsets remembered per input: a straggler is at most one splice behind. */
 #define DISCONT_EPOCHS 4
 /* Packets the reader holds back until every capture slot has delivered one,
@@ -156,6 +163,8 @@ struct Downloader {
      * applied). */
     int64_t discont_offset_us[MAX_DOWNLOAD_INPUTS][DISCONT_EPOCHS];
     int discont_epoch[MAX_DOWNLOAD_INPUTS];     /* the input's newest epoch */
+    int64_t discont_pos_us[MAX_DOWNLOAD_INPUTS]; /* how far its output got, any stream */
+    int64_t discont_start_us[MAX_DOWNLOAD_INPUTS]; /* where its newest epoch began */
     int discont_input[MAX_DOWNLOAD_INPUTS];
     int discont_slot_epoch[MAX_STREAMS];        /* the epoch a slot is in */
     int64_t discont_next_dts_us[MAX_STREAMS];
@@ -465,6 +474,8 @@ void downloader_init_offset(struct Downloader *downloader) {
         for (int e = 0; e < DISCONT_EPOCHS; e++)
             downloader->discont_offset_us[i][e] = 0;
         downloader->discont_epoch[i] = 0;
+        downloader->discont_pos_us[i] = AV_NOPTS_VALUE;
+        downloader->discont_start_us[i] = 0;
         downloader->discont_input[i] = i < downloader->nb_inputs
                 && downloader->input_format_ctx[i] != NULL
                 && downloader->input_format_ctx[i]->iformat != NULL
@@ -501,19 +512,25 @@ void downloader_init_offset(struct Downloader *downloader) {
  * offset that straggler was shifted forward by the splice and the real
  * post-splice audio then read as a second splice (the offset doubled: a
  * 2 s hole after a Kick-shaped preroll, downloader-harness "pidswap"). So
- * per packet:
- *   - still continuous under its slot's OWN epoch: that offset (the normal
- *     case, and a straggler of the old segment);
- *   - else, the input moved to a newer epoch and the packet lands within
- *     DISCONT_JOIN_US of its expectation under it: join it (the other
- *     stream of the same splice — the new segment's own A/V lead is kept);
- *   - else a splice of its own: a new epoch whose offset puts this packet
- *     exactly where its slot expected it.
+ * per packet, with POSITION = how far the input's output has got on any
+ * stream:
+ *   - the slot is in the newest epoch: that offset, while it is continuous
+ *     with itself OR lands near the position (a stream that was silent);
+ *   - the input moved to a newer epoch: join it when the packet lands
+ *     between where that epoch BEGAN and the position (the other stream of
+ *     the splice, its A/V lead kept; an fMP4 one may trail by a fragment).
+ *     Before its beginning is another segment: a PES the demuxer kept for
+ *     30 s (its PID was away for the ad) opens an epoch of its own, and the
+ *     next part's first sound must not follow it back; else a straggler still continuous under its own offset;
+ *   - else a splice: a new epoch that puts this packet AT the position.
+ * The position, never the slot's own last packet, places a stream after a
+ * splice: Pluto TV's 30 s ads carry no audio at all, and the first version
+ * resumed the sound where it had STOPPED — 25 s early, for the rest of the
+ * film (2026-12, on a device; harness "silentad" / "silentshort").
  * A slot survives the re-bind a splice can force (see downloader_read).
  * Only inputs whose format declares discontinuities (AVFMT_TS_DISCONT).
- * Limits, both shared with the ffmpeg tool: a new segment whose audio and
- * video start more than DISCONT_JOIN_US apart cannot join, so that lead is
- * not kept; and a separate-audio input is another input with its own
+ * Limits, shared with the ffmpeg tool: a FORWARD jump under DISCONT_JUMP_US
+ * is not told from a real gap and stays as one; and a separate-audio input is another input with its own
  * epochs, each landing its first post-splice packet where IT expected, so
  * the renditions' end-of-segment difference is absorbed at every splice
  * (measured by downloader-harness "separate").
@@ -524,6 +541,23 @@ static int downloader_discont_fits(const struct Downloader *downloader, int stre
     int64_t last = downloader->discont_last_dts_us[stream_no];
     return FFABS(dts_us - next) <= DISCONT_JUMP_US
            && !(last != AV_NOPTS_VALUE && dts_us + DISCONT_BACK_US < last);
+}
+
+/* A remembered epoch (not the slot's, newest first) that puts the packet
+ * right AT the input's position, or -1: the other stream of a splice whose
+ * epoch is no longer the newest, because one stale frame opened another. */
+static int downloader_discont_partner(const struct Downloader *downloader, int input_idx,
+                                      int stream_no, int64_t raw_us) {
+    int newest = downloader->discont_epoch[input_idx];
+    int64_t pos = downloader->discont_pos_us[input_idx];
+    int64_t last = downloader->discont_last_dts_us[stream_no];
+    for (int e = newest - 1; e >= 0 && newest - e < DISCONT_EPOCHS; e--) {
+        int64_t at = raw_us + downloader->discont_offset_us[input_idx][e % DISCONT_EPOCHS];
+        if (e != downloader->discont_slot_epoch[stream_no] && FFABS(at - pos) <= DISCONT_JOIN_US
+            && at + DISCONT_BACK_US >= last)
+            return e;
+    }
+    return -1;
 }
 
 static void downloader_continue_timeline(struct Downloader *downloader, int input_idx,
@@ -556,27 +590,40 @@ static void downloader_continue_timeline(struct Downloader *downloader, int inpu
         } else {
             int64_t own = raw_us + downloader->discont_offset_us[input_idx][slot_epoch % DISCONT_EPOCHS];
             int64_t newest = raw_us + downloader->discont_offset_us[input_idx][input_epoch % DISCONT_EPOCHS];
+            int64_t last = downloader->discont_last_dts_us[stream_no];
+            int64_t pos = downloader->discont_pos_us[input_idx];
             int own_fits = downloader_discont_fits(downloader, stream_no, own);
-            if (own_fits && (slot_epoch == input_epoch || FFABS(own - next) <= DISCONT_JOIN_US)) {
-                epoch = slot_epoch;    /* continuous, or a straggler of the old segment */
-            } else if (slot_epoch != input_epoch && FFABS(newest - next) <= DISCONT_JOIN_US) {
+            if (slot_epoch == input_epoch
+                && (own_fits || (own + DISCONT_BACK_US >= last && FFABS(own - pos) <= DISCONT_JUMP_US))) {
+                epoch = slot_epoch;    /* continuous, or back after a silence */
+            } else if (slot_epoch != input_epoch && FFABS(own - next) <= DISCONT_STRAGGLER_US
+                       && pos - next <= DISCONT_STRAGGLER_POS_US) {
+                epoch = slot_epoch;    /* the old segment's last packet */
+            } else if (slot_epoch != input_epoch && newest + DISCONT_JOIN_US >= last
+                       && newest + DISCONT_JOIN_US >= downloader->discont_start_us[input_idx]
+                       && newest <= pos + DISCONT_JOIN_US) {
                 epoch = input_epoch;   /* the other stream of the same splice */
-            } else if (own_fits) {
-                epoch = slot_epoch;    /* behind the input, continuous with itself */
+            } else if (slot_epoch != input_epoch && own_fits && pos - own <= DISCONT_JUMP_US) {
+                epoch = slot_epoch;    /* a straggler, or continuous with itself */
+            } else if ((epoch = downloader_discont_partner(downloader, input_idx, stream_no, raw_us)) >= 0) {
+                /* a stale frame opened an epoch between the splice's two streams */
             } else {
-                /* A splice of its own: the new offset lands it where expected. */
                 epoch = input_epoch + 1;
-                downloader->discont_offset_us[input_idx][epoch % DISCONT_EPOCHS] = next - raw_us;
+                downloader->discont_offset_us[input_idx][epoch % DISCONT_EPOCHS] = pos - raw_us;
                 downloader->discont_epoch[input_idx] = epoch;
+                downloader->discont_start_us[input_idx] = pos;
                 downloader->discont_count++;
                 LOGW(1, "downloader_read discontinuity: input[%d] capture[%d] jump %"PRId64" us, epoch %d offset %"PRId64" us",
-                     input_idx, stream_no, own - next, epoch, next - raw_us);
+                     input_idx, stream_no, own - next, epoch, pos - raw_us);
             }
         }
         offset = downloader->discont_offset_us[input_idx][epoch % DISCONT_EPOCHS];
         dur_us = pkt->duration > 0 ? av_rescale_q(pkt->duration, tb, AV_TIME_BASE_Q) : 0;
         downloader->discont_last_dts_us[stream_no] = raw_us + offset;
         downloader->discont_next_dts_us[stream_no] = raw_us + offset + dur_us;
+        if (downloader->discont_pos_us[input_idx] == AV_NOPTS_VALUE
+            || raw_us + offset + dur_us > downloader->discont_pos_us[input_idx])
+            downloader->discont_pos_us[input_idx] = raw_us + offset + dur_us;
     } else {
         offset = downloader->discont_offset_us[input_idx][epoch % DISCONT_EPOCHS];
     }

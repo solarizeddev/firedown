@@ -12732,12 +12732,25 @@ only when its next one starts: the old segment's final audio frame arrives
 AFTER the new segment's first video packet has moved a single shared offset,
 was shifted by the splice, and the real new audio then read as a second
 splice (the offset doubled, a 2 s hole; harness "pidswap", the Kick preroll
-shape — whose audio also decoded to 0 s before the fix). A packet keeps its
-slot's epoch while continuous under it (a straggler), joins the input's
-newer epoch when within 1 s of its expectation under it (the other stream
-of the same splice, so the new segment's A/V lead is kept), else opens a
-new epoch that lands it where its slot expected. Limits, both shared with
-the ffmpeg tool: an A/V lead over 1 s at a splice is not kept; separate
+shape — whose audio also decoded to 0 s before the fix). A returning stream
+is placed by the input's POSITION (how far its output has got on any
+stream), **never by where that stream itself stopped**: the first version
+did the latter, and Pluto TV's 30 s ads carry NO audio stream, so the sound
+came back 25 s early and stayed out of sync for the rest of the film (found
+on a device two days after it shipped: picture 3029 s, sound 3005 s). The
+rules, in order: in the newest epoch, stay while self-continuous or, after a
+silence, near the position; a straggler of the old segment (0.2 s from its
+own expectation, position under 2 s past it) keeps its epoch; join the
+newest epoch when the packet lands between where that epoch BEGAN and the
+position; else an older remembered epoch that puts it AT the position
+(`downloader_discont_partner`); else a new epoch at the position. The last
+two exist for one real sequence: the demuxer keeps a bumper's last video PES
+while the ad plays on another PID and releases it AFTER the ad, a stale
+frame that opens an epoch of its own between the next part's first sound and
+first picture. Pinned by harness silentad / silentshort / silentpid /
+silentfirst. Limits, shared with the ffmpeg tool: a FORWARD jump under 10 s
+at a splice is not told from a real pause and stays as one (Pluto: a 4 s
+still picture as each ad starts, sync kept); separate
 renditions are separate inputs, each absorbing its own end-of-segment
 difference at every splice (harness "separate": +31 ms per splice with
 separately encoded audio segments, the worst case). Kick VODs as the parser
@@ -12748,15 +12761,15 @@ real segments on a device: 120.02 s, every frame, clean. **Verify with
 `driver.c` with a stub JNIEnv/JavaVM, on a host FFmpeg of the pinned
 version built with the HLS/MPEG-TS/MP4 pieces (cached, a few minutes once);
 cases continuous, stitched, preroll, overlap, pidswap, gap, short,
-separate, live, late; checks duration, frame count, dts never backwards, A/V starting
+separate, live, late, silentad, silentshort, silentpid, silentfirst; checks duration, frame count, dts never backwards, A/V starting
 and ending together, the audio decoding to its whole length, progress never
 over its total and at 100 % only at the close (the harness copy reports
 progress on every packet); mutants with no continuation and the cap at 100 %
 each fail it. On a device, `LiveProgressDeviceTest#anHlsDownloadNeverReportsOver100`
 with `-e hlsUrl` (a host playlist through `adb reverse`, or a live usher URL
-with `-e finishAfterSeconds N`). Not covered by real-site evidence: an
-MPEG-TS (not CMAF) ad-stitched VOD — the TS reset path rests on the
-harness.
+with `-e finishAfterSeconds N`). Real MPEG-TS stitching: Pluto TV (13
+splices a film; check a slice FROM ITS START, since FFmpeg's 33-bit wrap
+correction makes a mid-film slice's clocks read differently).
 
 **The output starts where its first written packet does, not where the
 probe started** (`downloader_hold_for_start`, 2026-12, reviewed with Fable).

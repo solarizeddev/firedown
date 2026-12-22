@@ -27,6 +27,11 @@
 #   live        a playlist with no ENDLIST at a 1000 s clock, stopped after
 #               3 s like a Finish: the recording starts at 0 (it started
 #               34 s in when the start came from the probe)
+#   silentad    an ad break whose ad has no audio stream (Pluto TV), 12 s;
+#   silentpid   the same on another PID (a stale frame released after it);
+#   silentfirst the same, the next part's SOUND arriving first;
+#   silentshort the same, 5 s: the sound resumes where the picture is (it
+#               resumed where the sound had stopped, and stayed early)
 #   late        audio starting 21 s in, past the 512-packet start hold:
 #               video at 0, the audio keeps its place
 #   short       one encode whose playlist UNDERSTATES every segment (2 s
@@ -98,15 +103,17 @@ fi
 
 # --- media (cached) -----------------------------------------------------------
 MEDIA="$CACHE/media-v2"
+# PES: extra mpegts muxer options (silentpid: one audio frame per PES).
+PES=""; ADELAY=""   # ADELAY: the sound starting a little after the picture
 # seg <file> <seconds> <ts offset s> <sine Hz> [video pid] [audio pid]
 seg() {
   [ -f "$1" ] && return 0
   pids=""
   [ -n "$5" ] && pids="-streamid 0:$5 -streamid 1:$6"
   ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc=size=320x180:rate=25" \
-    -f lavfi -i "sine=frequency=$4:sample_rate=44100" -t "$2" \
+    $ADELAY -f lavfi -i "sine=frequency=$4:sample_rate=44100" -t "$2" \
     -c:v libx264 -preset ultrafast -g 25 -pix_fmt yuv420p -c:a aac -b:a 64k \
-    -output_ts_offset "$3" $pids -f mpegts "$1.tmp" && mv "$1.tmp" "$1"
+    -output_ts_offset "$3" $pids $PES -f mpegts "$1.tmp" && mv "$1.tmp" "$1"
 }
 # playlist <dir> <declared s> <seg>... ; "D" before a segment = a discontinuity
 playlist() {
@@ -199,6 +206,28 @@ if [ ! -f "$LATE/.ready" ]; then
     -f mp4 "$LATE/a.mp4"
   touch "$LATE/.ready"
 fi
+# silentad / silentshort: an ad break whose ad has NO audio stream (Pluto TV:
+# every 30 s ad), 12 s and 5 s, between bumpers, every part on its own clock.
+# The sound must resume where the PICTURE is, not where the sound stopped.
+# silentpid: the ad's video on another PID, so the demuxer keeps the bumper's
+# last video PES until that PID returns, AFTER the ad, and one audio frame per
+# PES, so the next part's sound arrives before its picture (as on Pluto): that
+# one stale frame must not carry the first sound back with it.
+SILENT="$CACHE/silent-v6"
+if [ ! -f "$SILENT/.ready" ]; then
+  for n in silentad:12 silentshort:5 silentpid:12 silentfirst:12; do
+    d="$SILENT/${n%:*}"; mkdir -p "$d"
+    pid=""; PES=""
+    [ "${n%:*}" = silentfirst ] && PES="-pes_payload_size 0"
+    if [ "${n%:*}" = silentpid ]; then pid="-streamid 0:300 -output_ts_offset 40"; PES="-pes_payload_size 0"; ADELAY="-itsoffset 0.03"; fi
+    seg "$d/m0.ts" 5 0 440; seg "$d/b0.ts" 5 0 880; seg "$d/b1.ts" 5 0 880; seg "$d/m1.ts" 10 5 440
+    PES=""; ADELAY=""
+    ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc=size=320x180:rate=25" -t "${n#*:}" \
+      -c:v libx264 -preset ultrafast -g 25 -pix_fmt yuv420p $pid -f mpegts "$d/ad.ts"
+    playlist "$d" 5 m0.ts D b0.ts D "ad.ts:${n#*:}" D b1.ts D m1.ts:10
+  done
+  touch "$SILENT/.ready"
+fi
 LIVE="$CACHE/live-v1"
 if [ ! -f "$LIVE/.ready" ]; then
   mkdir -p "$LIVE"
@@ -290,6 +319,26 @@ live_case() { # binary prefix
   check "${P}live: dts never backwards" "$(ok [ "$(ffmpeg -hide_banner -v warning -i "$OUT" -c copy -f null - 2>&1 | grep -c 'non monotonically')" = 0 ])" ""
 }
 
+silent_case() { # binary prefix name ad-seconds
+  B=$1; P=$2; N=$3; AD=$4; OUT="$BUILD/out/$P$N.mp4"
+  rm -f "$OUT"
+  "$B" "$OUT" "$SILENT/$N/index.m3u8" > "$BUILD/out/$P$N.txt" 2> "$BUILD/out/$P$N.err" || true
+  [ -s "$OUT" ] || { fail "$P$N: no output"; return; }
+  dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$OUT")
+  # the one hole in the sound: "from to" (steps over 0.6 s; a PES is under 0.4)
+  hole=$(ffprobe -v error -select_streams a -show_entries packet=dts_time -of csv=p=0 "$OUT" \
+    | tr -d , | awk 'NR>1 && $1-p>0.6 {n++; a=p; b=$1} {p=$1} END{print n+0, a+0, b+0, p+0}')
+  vh=$(ffprobe -v error -select_streams v -show_entries packet=dts_time -of csv=p=0 "$OUT" \
+    | tr -d , | awk 'NR>1 && $1-p>0.2 {n++} {p=$1} END{print n+0}')
+  set -- $hole
+  check "$P$N: $((25 + AD)) s long" "$(ok near "$dur" $((25 + AD)) 0.4)" "duration=$dur"
+  check "$P$N: no hole in the picture" "$(ok [ "$vh" = 0 ])" "holes=$vh"
+  check "$P$N: one hole in the sound, the ad's" "$(ok [ "$1" = 1 ])" "holes=$1"
+  check "$P$N: the sound stops when the ad starts (10 s)" "$(ok near "$2" 10 0.4)" "stops=$2"
+  check "$P$N: the sound resumes when the ad ends ($((10 + AD)) s)" "$(ok near "$3" $((10 + AD)) 0.4)" "resumes=$3"
+  check "$P$N: sound and picture end together" "$(ok near "$4" "$dur" 0.2)" "a=$4 v=$dur"
+}
+
 late_case() { # binary prefix
   B=$1; P=$2; OUT="$BUILD/out/${P}late.mp4"
   rm -f "$OUT"
@@ -317,6 +366,10 @@ suite() { # binary prefix
   case_run "$1" "$2" separate 60 1500
   live_case "$1" "$2"
   late_case "$1" "$2"
+  silent_case "$1" "$2" silentad 12
+  silent_case "$1" "$2" silentshort 5
+  silent_case "$1" "$2" silentpid 12
+  silent_case "$1" "$2" silentfirst 12
 }
 
 echo "== real =="
@@ -347,6 +400,7 @@ if [ "${MUTANTS:-1}" = 1 ]; then
   echo
   echo "== mutants (each must fail a check) =="
   mutant no-continuation 's/&& (downloader->input_format_ctx\[i\]->iformat->flags & AVFMT_TS_DISCONT);/\&\& 0;/'
+  mutant join-near-position 's/newest + DISCONT_JOIN_US >= downloader->discont_start_us\[input_idx\]/newest >= pos - DISCONT_JUMP_US/'
   mutant probed-start 's/        downloader->start_time = downloader->start_first_us;/        (void) 0;/'
   mutant cap-at-100 's/progress_value > progress_total - progress_total \/ 100/progress_value > progress_total/; s/progress_value = progress_total - progress_total \/ 100;/progress_value = progress_total;/'
 fi
