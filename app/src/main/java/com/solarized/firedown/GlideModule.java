@@ -97,7 +97,7 @@ public class GlideModule extends AppGlideModule {
         registry.append(FaviconModel.class, InputStream.class,
                 new FaviconModelLoader.Factory(entryPoint.getFaviconStore(), client));
         // Before Glide's own: a finished video whose frame is blank gets a
-        // later one (FrameSearch).
+        // later one (FlatFrame).
         registry.prepend(Registry.BUCKET_BITMAP, ParcelFileDescriptor.class, Bitmap.class,
                 new VideoFrameDecoder(glide.getBitmapPool()));
         registry.append(ParcelFileDescriptor.class, Bitmap.class, new PdfDecoder(glide.getBitmapPool()));

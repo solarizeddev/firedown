@@ -15665,21 +15665,31 @@ intro. Keep the offset **small** — NEXT_SYNC only needs to clear the opening,
 and a large offset would clamp the many short clips this app captures to the
 head frame.
 
-**A flat platform frame is never trusted: FFmpeg reads the position again**
-(`FrameSearch`, 1.2.16). `VideoFrameDecoder`, prepended before Glide's own
-decoder for a finished video at a position, takes Glide's frame unless it is
-one flat colour; then `FFmpegPfdDecoder` reads the same position and, if that
-is flat too, the keyframes 3, 10, 30 and 60 s later. Two causes, one look:
-black keyframes past the 2 s offset, and a file SPLICED from two encodes (a
-rating card or an ad before a film: two sets of H.264 parameters), for which
-the A53's MediaMetadataRetriever returned solid green for EVERY keyframe past
-the splice while playback, `OPTION_CLOSEST` and FFmpeg were right. So stepping
-on with the platform does not help; the first cut did that, passed its test
-and left the real films green. The backup preview (`VaultThumbnail`) does the
-same, and Save frame takes `OPTION_CLOSEST` when the keyframe is flat. FFmpeg's
-frame ignores rotation, so one lying the other way is refused
-(`FrameSearch.better`). A thumbnail already in Glide's disk cache keeps its old
-picture until Regenerate. Pinned by `FrameSearchTest` (JVM) and
+**`thumbnailer.c` skips flat frames** (1.2.16): when the keyframe at a
+position is one flat colour (`frame_is_flat`: 48x27 point samples, under 1 in
+50 further than 12 from the mean), it tries the keyframes 3, 10, 30 and 60 s
+later in the same open file (the last one when none follows), starts no step
+after 2 s, and uses the first frame when all are flat or the file ends. Every
+local file gets it. Not position 0 (the head), nor after
+`setExactPosition(true)`: Save frame (the moment the user picked) and the
+Captured sheet's REMOTE grabs, where each step is more requests on a slow host
+and could spend a single-use key. Pinned by `sh scripts/thumbnailer-harness/run.sh` (the real file under
+ASan/UBSan with leaks, 12 cases, 8 mutants; run the downloader harness once
+first, it builds FFmpeg).
+
+**A flat PLATFORM frame is never trusted: FFmpeg reads the position again**
+(`FlatFrame`, the same test in Java). `VideoFrameDecoder`, prepended before
+Glide's own decoder for a finished video at a position, takes Glide's frame
+unless it is flat, then `FFmpegPfdDecoder`'s. Why not search on with the
+platform: in a file SPLICED from two encodes (a rating card or an ad before a
+film: two sets of H.264 parameters) the A53's MediaMetadataRetriever returned
+solid green for EVERY keyframe past the splice, while playback,
+`OPTION_CLOSEST` and FFmpeg were right; the first cut did search with it,
+passed its test and left the real films green. The backup preview
+(`VaultThumbnail`) does the same; Save frame and the GIF maker's timeline take
+`OPTION_CLOSEST` when the keyframe is flat. FFmpeg's frame ignores rotation, so one lying the other way
+is refused (`FlatFrame.better`). A thumbnail already in Glide's disk cache
+keeps its old picture until Regenerate. Pinned by `FlatFrameTest` (JVM) and
 `BlankFrameDeviceTest` (needs `card_black_25s.mp4` and `spliced.mp4` in
 `/data/local/tmp/poscorpus/`: a card 5 s, black 20 s, `testsrc2`; and two
 x264 encodes, `bframes=0:ref=3` then `bframes=3:ref=4`, joined by ffmpeg's

@@ -102,6 +102,10 @@ public class FFmpegUriDecoder implements ResourceDecoder<Uri, Bitmap> {
                 mFFmepgThumbnailer.setTargetSizeHint(outWidth, outHeight);
             }
 
+            // No search past a flat frame over the network: a seek per step on
+            // a slow host, and a single-use key some sites give would be spent.
+            mFFmepgThumbnailer.setExactPosition(isRemote);
+
             Bitmap bitmap = mFFmepgThumbnailer.getBitmap(length);
 
             if (bitmap == null) {

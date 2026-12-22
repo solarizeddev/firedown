@@ -18,11 +18,13 @@ import com.solarized.firedown.utils.FileUriHelper;
 import java.io.IOException;
 
 /**
- * Glide's own video frame decoder, and FFmpeg's when that frame is blank: black
- * in the film, or never decoded ({@link FrameSearch}). Registered before it, for a finished
- * download's video at a position ({@link GlideRequestOptions#FRAME}); every
- * other request is Glide's, unchanged. A video it cannot decode throws, as
- * Glide's does, and the next decoders get their turn.
+ * Glide's own video frame decoder, and FFmpeg's when that one fails or its
+ * frame is one flat colour: black in the film, or never decoded
+ * ({@link FlatFrame}). Registered before it, for a finished download's video at
+ * a position ({@link GlideRequestOptions#FRAME}); every other request is
+ * Glide's, unchanged. FFmpeg comes in here, not later in Glide's own order,
+ * because Glide's decoder would first fail on the same file once more (for an
+ * FLV, crash Samsung's media.extractor a second time).
  */
 public final class VideoFrameDecoder implements ResourceDecoder<ParcelFileDescriptor, Bitmap> {
 
@@ -45,18 +47,29 @@ public final class VideoFrameDecoder implements ResourceDecoder<ParcelFileDescri
     @Override
     public Resource<Bitmap> decode(@NonNull ParcelFileDescriptor source, int width, int height,
                                    @NonNull Options options) throws IOException {
-        Resource<Bitmap> frame = mGlide.decode(source, width, height, options);
-        if (frame == null || !FrameSearch.isBlank(frame.get()) || !mFfmpeg.handles(source, options)) return frame;
-        Resource<Bitmap> found;
+        Resource<Bitmap> frame;
         try {
-            found = mFfmpeg.decode(source, width, height, options);
-        } catch (RuntimeException e) {
-            Log.w("VideoFrameDecoder", "FFmpeg frame", e);
-            return frame;
+            frame = mGlide.decode(source, width, height, options);
+        } catch (IOException | RuntimeException e) {
+            Resource<Bitmap> found = ffmpeg(source, width, height, options);
+            if (found == null) throw e;
+            return found;
         }
-        if (found == null) return frame;
-        boolean better = FrameSearch.better(frame.get(), found.get()) != frame.get();
+        if (frame != null && !FlatFrame.is(frame.get())) return frame;
+        Resource<Bitmap> found = ffmpeg(source, width, height, options);
+        if (frame == null || found == null) return frame == null ? found : frame;
+        boolean better = FlatFrame.better(frame.get(), found.get()) != frame.get();
         (better ? frame : found).recycle();
         return better ? found : frame;
+    }
+
+    @Nullable
+    private Resource<Bitmap> ffmpeg(ParcelFileDescriptor source, int width, int height, Options options) {
+        try {
+            return mFfmpeg.handles(source, options) ? mFfmpeg.decode(source, width, height, options) : null;
+        } catch (RuntimeException e) {
+            Log.w("VideoFrameDecoder", "FFmpeg frame", e);
+            return null;
+        }
     }
 }

@@ -69,6 +69,9 @@ public class FFmpegGlideUrlDecoder implements ResourceDecoder<GlideUrl, Bitmap> 
                 throw new IOException("FFmpegThumbnailer setDataSource error");
             }
 
+            // As FFmpegUriDecoder: no search past a flat frame over the network.
+            mFFmepgThumbnailer.setExactPosition(true);
+
             Bitmap bitmap = mFFmepgThumbnailer.getBitmap(length);
 
             if (bitmap == null) {

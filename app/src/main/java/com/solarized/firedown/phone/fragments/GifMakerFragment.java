@@ -41,6 +41,7 @@ import com.solarized.firedown.IntentActions;
 import com.solarized.firedown.Keys;
 import com.solarized.firedown.R;
 import com.solarized.firedown.ffmpegutils.FFmpegThumbnailer;
+import com.solarized.firedown.glide.FlatFrame;
 import com.solarized.firedown.data.RestoredFileAccess;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegGifMaker;
@@ -483,15 +484,24 @@ public class GifMakerFragment extends BaseFocusFragment {
      *  internally, saving a full-res allocation and a downstream
      *  scaleDown pass. The output bitmap is at least the target
      *  dimensions in both axes (Android sizing contract), so we still
-     *  run scaleDown afterwards as a safety cap. */
+     *  run scaleDown afterwards as a safety cap.
+     *
+     *  A keyframe of one flat colour may never have been decoded (solid
+     *  green past a splice, FlatFrame): the exact frame is right there, and
+     *  only those slots pay for it. */
     private static Bitmap extractFrame(MediaMetadataRetriever retriever, long posUs) {
-        if (BuildUtils.hasAndroid27()) {
-            return retriever.getScaledFrameAtTime(posUs,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    THUMB_MAX_DIM, THUMB_MAX_DIM);
+        Bitmap frame = extractFrame(retriever, posUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+        if (frame == null || !FlatFrame.is(frame)) {
+            return frame;
         }
-        return retriever.getFrameAtTime(posUs,
-                MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+        Bitmap exact = extractFrame(retriever, posUs, MediaMetadataRetriever.OPTION_CLOSEST);
+        return exact != null ? exact : frame;
+    }
+
+    private static Bitmap extractFrame(MediaMetadataRetriever retriever, long posUs, int option) {
+        return BuildUtils.hasAndroid27()
+                ? retriever.getScaledFrameAtTime(posUs, option, THUMB_MAX_DIM, THUMB_MAX_DIM)
+                : retriever.getFrameAtTime(posUs, option);
     }
 
     /** Single-frame fallback via the project's FFmpeg-based decoder, used

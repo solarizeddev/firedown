@@ -11,7 +11,7 @@ import com.solarized.firedown.data.TaskEvent;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
 import com.solarized.firedown.ffmpegutils.FFmpegThumbnailer;
-import com.solarized.firedown.glide.FrameSearch;
+import com.solarized.firedown.glide.FlatFrame;
 import com.solarized.firedown.manager.ServiceActions;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.StoragePaths;
@@ -134,7 +134,7 @@ public class SaveFrameTask extends TaskRunnable {
      *  A restored file this install doesn't own EACCES-es on its path, so
      *  both readers open it through the restore grant (RestoredFileAccess). */
     private Bitmap grabFrame(String filePath, long posMs) {
-        // A flat frame may be one the platform never decoded (FrameSearch):
+        // A flat frame may be one the platform never decoded (FlatFrame):
         // FFmpeg reads the position again, and this is kept if it can't.
         Bitmap blank = null;
         MediaMetadataRetriever retriever = new MediaMetadataRetriever();
@@ -142,7 +142,7 @@ public class SaveFrameTask extends TaskRunnable {
             RestoredFileAccess.setDataSource(mTaskManager, retriever, filePath);
             Bitmap bmp = retriever.getFrameAtTime(posMs * 1000L,
                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-            if (bmp != null && FrameSearch.isBlank(bmp)) {
+            if (bmp != null && FlatFrame.is(bmp)) {
                 // The exact frame decodes its way there from the keyframe, so
                 // it is right where a keyframe alone comes out green. A black
                 // one then is the moment the user picked.
@@ -168,8 +168,9 @@ public class SaveFrameTask extends TaskRunnable {
                     ? thumb.setDataSource(pfd.getFileDescriptor(), null)
                     : thumb.setDataSource(filePath, null);
             if (err < 0) return blank;
+            thumb.setExactPosition(true);   // the moment the user picked, black or not
             Bitmap read = thumb.getBitmap(posMs * 1000L);
-            return blank == null ? read : FrameSearch.better(blank, read);
+            return blank == null ? read : FlatFrame.better(blank, read);
         } catch (Throwable t) {
             Log.e(TAG, "FFmpegThumbnailer fallback failed", t);
             return blank;

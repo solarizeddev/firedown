@@ -12,7 +12,7 @@ import android.util.Log;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.RestoredFileAccess;
 import com.solarized.firedown.ffmpegutils.FFmpegThumbnailer;
-import com.solarized.firedown.glide.FrameSearch;
+import com.solarized.firedown.glide.FlatFrame;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -260,9 +260,9 @@ public final class VaultThumbnail {
             if (frame != null) {
                 // Blank: FFmpeg's, as in the list (VideoFrameDecoder), so the
                 // two still show the same picture.
-                Bitmap found = FrameSearch.isBlank(frame)
+                Bitmap found = FlatFrame.is(frame)
                         ? decodeVideoFrameNative(context, path, offsetUs, maxDim) : null;
-                return FrameSearch.better(frame, found);
+                return FlatFrame.better(frame, found);
             }
             // A short clip with no keyframe past the offset — take the head frame.
             frame = mmr.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
@@ -318,8 +318,7 @@ public final class VaultThumbnail {
                 }
                 return null;
             }
-            return FrameSearch.find(frameUs > 0 ? frameUs : -1L, thumbnailer::getBitmap,
-                    FrameSearch::isBlank, Bitmap::recycle);
+            return thumbnailer.getBitmap(frameUs > 0 ? frameUs : -1L);
         } catch (Exception e) {
             if (BuildConfig.DEBUG) {
                 Log.w(TAG, "native thumbnail failed", e);

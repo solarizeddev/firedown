@@ -87,14 +87,14 @@ public class BlankFrameDeviceTest {
         try (ParcelFileDescriptor pfd = ParcelFileDescriptor.open(sSpliced, ParcelFileDescriptor.MODE_READ_ONLY)) {
             Options o = options().set(GlideRequestOptions.FILEPATH, sSpliced.getAbsolutePath());
             Bitmap own = VideoDecoder.parcel(new LruBitmapPool(8 << 20)).decode(pfd, 512, 320, o).get();
-            Log.i("BlankFrame", "spliced, the platform's frame: blank=" + FrameSearch.isBlank(own) + " "
+            Log.i("BlankFrame", "spliced, the platform's frame: blank=" + FlatFrame.is(own) + " "
                     + Integer.toHexString(own.getPixel(own.getWidth() / 2, own.getHeight() / 2)));
-            assertFalse(FrameSearch.isBlank(new VideoFrameDecoder(new LruBitmapPool(8 << 20)).decode(pfd, 512, 320, o).get()));
+            assertFalse(FlatFrame.is(new VideoFrameDecoder(new LruBitmapPool(8 << 20)).decode(pfd, 512, 320, o).get()));
         }
         Bitmap backup = com.solarized.firedown.sync.VaultThumbnail.generateBitmap(
                 sApp, sSpliced.getAbsolutePath(), "video/mp4", AT);
         assertNotNull(backup);
-        assertFalse("the backup preview is blank", FrameSearch.isBlank(backup));
+        assertFalse("the backup preview is blank", FlatFrame.is(backup));
     }
 
     private static Options options() {
@@ -113,7 +113,7 @@ public class BlankFrameDeviceTest {
         try (ParcelFileDescriptor pfd = open()) {
             Bitmap b = VideoDecoder.parcel(new LruBitmapPool(8 << 20)).decode(pfd, 512, 320, options()).get();
             Log.i("BlankFrame", "Glide's own frame: " + Integer.toHexString(b.getPixel(b.getWidth() / 2, b.getHeight() / 2)));
-            assertTrue(FrameSearch.isBlank(b));
+            assertTrue(FlatFrame.is(b));
         }
     }
 
@@ -127,7 +127,7 @@ public class BlankFrameDeviceTest {
             long t0 = SystemClock.elapsedRealtime();
             Bitmap b = decoder.decode(pfd, 512, 320, options()).get();
             Log.i("BlankFrame", "found in " + (SystemClock.elapsedRealtime() - t0) + " ms");
-            assertFalse(FrameSearch.isBlank(b));
+            assertFalse(FlatFrame.is(b));
         }
     }
 
@@ -135,7 +135,7 @@ public class BlankFrameDeviceTest {
     public void theFfmpegFallback_findsItToo() throws Exception {
         try (ParcelFileDescriptor pfd = open()) {
             Bitmap b = new FFmpegPfdDecoder(new LruBitmapPool(8 << 20)).decode(pfd, 512, 320, options()).get();
-            assertFalse(FrameSearch.isBlank(b));
+            assertFalse(FlatFrame.is(b));
         }
     }
 
@@ -145,7 +145,30 @@ public class BlankFrameDeviceTest {
         try (ParcelFileDescriptor pfd = ParcelFileDescriptor.open(sSpliced, ParcelFileDescriptor.MODE_READ_ONLY)) {
             android.system.Os.lseek(pfd.getFileDescriptor(), 1_000_000, android.system.OsConstants.SEEK_SET);
             Options o = options().set(GlideRequestOptions.FILEPATH, "/nowhere/spliced.mp4");
-            assertFalse(FrameSearch.isBlank(new VideoFrameDecoder(new LruBitmapPool(8 << 20)).decode(pfd, 512, 320, o).get()));
+            assertFalse(FlatFrame.is(new VideoFrameDecoder(new LruBitmapPool(8 << 20)).decode(pfd, 512, 320, o).get()));
+        }
+    }
+
+    /** thumbnailer.c by itself, as the Captured sheet uses it. */
+    @Test
+    public void theNativeSide_skipsFlatFrames_unlessAskedForThatMoment() {
+        assertFalse("past the black", FlatFrame.is(nativeFrame(sFile, 6_000_000L, false)));
+        assertTrue("that very moment", FlatFrame.is(nativeFrame(sFile, 6_000_000L, true)));
+        assertFalse("its own position, 3 s", FlatFrame.is(nativeFrame(sFile, -1L, false)));
+        assertFalse("the head is the card", FlatFrame.is(nativeFrame(sFile, 0L, false)));
+    }
+
+    private static Bitmap nativeFrame(File file, long positionUs, boolean exact) {
+        com.solarized.firedown.ffmpegutils.FFmpegThumbnailer t = new com.solarized.firedown.ffmpegutils.FFmpegThumbnailer();
+        try {
+            assertTrue(t.setDataSource(file.getAbsolutePath(), null) >= 0);
+            t.setTargetSizeHint(512, 320);
+            t.setExactPosition(exact);
+            Bitmap b = t.getBitmap(positionUs);
+            assertNotNull(b);
+            return b;
+        } finally {
+            t.release();
         }
     }
 
@@ -167,6 +190,6 @@ public class BlankFrameDeviceTest {
         Object got = request.submit(512, 320).get();
         Bitmap b = got instanceof Bitmap bitmap ? bitmap
                 : ((android.graphics.drawable.BitmapDrawable) got).getBitmap();
-        assertFalse("the list's thumbnail is blank", FrameSearch.isBlank(b.copy(Bitmap.Config.ARGB_8888, false)));
+        assertFalse("the list's thumbnail is blank", FlatFrame.is(b.copy(Bitmap.Config.ARGB_8888, false)));
     }
 }

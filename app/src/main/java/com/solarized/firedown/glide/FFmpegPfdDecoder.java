@@ -22,7 +22,6 @@ import com.solarized.firedown.utils.BitmapUtils;
 import com.solarized.firedown.utils.FileUriHelper;
 
 import java.io.FileDescriptor;
-import java.io.IOException;
 import java.util.Locale;
 
 /**
@@ -134,17 +133,9 @@ public class FFmpegPfdDecoder implements ResourceDecoder<ParcelFileDescriptor, B
         // Prefer the real path (owned local files — the common case). Fall back to
         // the open fd for a restored/foreign file whose absolute path FFmpeg can't
         // open directly but whose content-URI PFD is readable.
-        // A blank frame gets a later one, as in VideoFrameDecoder. The auto
-        // position is native's own, ~3 s in; a search from it starts there.
-        Bitmap bitmap;
-        try {
-            bitmap = FrameSearch.find(streamPos, position -> {
-                Bitmap b = decodeByPath(filePath, position, outWidth, outHeight);
-                return b != null || source.getFileDescriptor() == null ? b
-                        : decodeByFd(source.getFileDescriptor(), position, outWidth, outHeight);
-            }, FrameSearch::isBlank, Bitmap::recycle);
-        } catch (IOException e) {
-            bitmap = null;
+        Bitmap bitmap = decodeByPath(filePath, streamPos, outWidth, outHeight);
+        if (bitmap == null && source.getFileDescriptor() != null) {
+            bitmap = decodeByFd(source.getFileDescriptor(), streamPos, outWidth, outHeight);
         }
         if (bitmap == null) {
             return null; // both open targets failed → Glide falls to the mime glyph
