@@ -176,6 +176,19 @@ public class DownloadDataRepository {
         for (com.solarized.firedown.data.entity.DownloadIndexRow row : index) {
             if (filter.test(row.toEntity())) ids.add(row.uid);
         }
+        return rowsOf(ids);
+    }
+
+    /** Every row a search finds, the same condition as {@link #getSearch}, any
+     *  order. Off the main thread. */
+    public List<DownloadEntity> getSearchRowsSync(boolean safe, String query,
+                                                  java.util.function.Predicate<DownloadEntity> filter) {
+        List<DownloadEntity> rows = rowsOf(mDatabase.downloadDao().searchIds(safe, query));
+        rows.removeIf(row -> !filter.test(row));
+        return rows;
+    }
+
+    private List<DownloadEntity> rowsOf(List<Integer> ids) {
         List<DownloadEntity> rows = new ArrayList<>(ids.size());
         for (int i = 0; i < ids.size(); i += 500) {   // SQLite's variable limit
             rows.addAll(mDatabase.downloadDao().findByIds(ids.subList(i, Math.min(ids.size(), i + 500))));

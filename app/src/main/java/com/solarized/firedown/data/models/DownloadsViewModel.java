@@ -282,7 +282,7 @@ public class DownloadsViewModel extends ViewModel {
     private PagingSource<Integer, DownloadEntity> createPagingSource(String query, int sortType, boolean isSafe) {
         PagingSource<Integer, DownloadEntity> source;
         if (!TextUtils.isEmpty(query)) {
-            source = mRepository.getSearch(sortType, isSafe, "%" + query + "%");
+            source = mRepository.getSearch(sortType, isSafe, likePattern(query));
         } else {
             source = switch (sortType) {
                 case Sorting.SORT_ALPHABET -> isSafe ? mRepository.getSafeName() : mRepository.getDownloadsName();
@@ -299,6 +299,10 @@ public class DownloadsViewModel extends ViewModel {
         // See DownloadDataRepository.mActivePagingSources.
         mRepository.registerActivePagingSource(source);
         return source;
+    }
+
+    private static String likePattern(String query) {
+        return "%" + query + "%";
     }
 
     // --- Actions ---
@@ -321,6 +325,14 @@ public class DownloadsViewModel extends ViewModel {
             mPendingDebounce = null;
         };
         mDebounceHandler.postDelayed(mPendingDebounce, SEARCH_DEBOUNCE_MS);
+    }
+
+    /** The query typed last applies now, not after the pause. */
+    public void flushSearch() {
+        Runnable pending = mPendingDebounce;
+        if (pending == null) return;
+        mDebounceHandler.removeCallbacks(pending);
+        pending.run();
     }
 
     public void setSortType(int sortType) {
@@ -380,8 +392,8 @@ public class DownloadsViewModel extends ViewModel {
         mRepository.add(download);
     }
 
-    /** Every row of the list as it stands (sort and chip; the vault has no
-     *  chip), read off the main thread, handed back on it — for "Select all",
+    /** Every row of the list as it stands (search, sort and chip; the vault has
+     *  no chip), read off the main thread, handed back on it — for "Select all",
      *  which must reach rows the list has unloaded. */
     public void listRows(boolean safe, java.util.function.Consumer<List<DownloadEntity>> onMain) {
         DownloadsState state = mStateTrigger.getValue();
@@ -390,8 +402,10 @@ public class DownloadsViewModel extends ViewModel {
         int chipId = safe ? R.id.chip_all : state.chipId;
         android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
         mExecutor.execute(() -> {
-            List<DownloadEntity> rows = mRepository.getDownloadListRowsSync(sortType, safe,
-                    entity -> mSorting.getPredicateDownloads(entity, chipId));
+            java.util.function.Predicate<DownloadEntity> filter = entity -> mSorting.getPredicateDownloads(entity, chipId);
+            List<DownloadEntity> rows = TextUtils.isEmpty(state.query)
+                    ? mRepository.getDownloadListRowsSync(sortType, safe, filter)
+                    : mRepository.getSearchRowsSync(safe, likePattern(state.query), filter);
             main.post(() -> onMain.accept(rows));
         });
     }

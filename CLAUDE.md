@@ -15636,7 +15636,15 @@ and "Select all" selects the loaded rows at once, then every row of the
 list read from the database (`DownloadsViewModel.listRows`: the index, the
 chip, `findByIds` in chunks of 500), dropped if the selection changed after
 the tap (`getSelectionGeneration`, bumped by a toggle, deselect all and
-closing the action mode). A search keeps the loaded-rows-only select all.
+closing the action mode).
+**In a search** (long-press selects there too, since 1.2.16): the field is put
+aside with its text (`suspendSearchBar`; `isSearchActive` stays true) and Back
+returns to it. A file that is no result must never be selected, Delete is the
+next tap: "Select all" takes exactly `DownloadDao.searchIds` (the same condition
+as `search`), never the loaded rows, which may be the list from before the
+query; and after every tick `dropWhatIsNoResult` unselects what the results do
+not hold. (`SearchSelectionDeviceTest`; the Safe Folder shares the code, not
+tested there.)
 
 Checked by `DownloadsThumbnailStressTest` (androidTest, a generated corpus
 in `/data/local/tmp/thumbcorpus`; placeholders on screen are a state of

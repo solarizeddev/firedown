@@ -102,6 +102,11 @@ public interface DownloadDao {
             "CASE WHEN :order = 3 THEN file_origin_url END ASC")
     PagingSource<Integer, DownloadEntity> search(int order, boolean safe, String search);
 
+    /** Every row of {@link #search}: keep the two conditions the same, "Select
+     *  all" in a search selects these and Delete deletes them. */
+    @Query("SELECT uid FROM download WHERE file_safe = :safe AND (file_name LIKE :search OR file_title LIKE :search)")
+    List<Integer> searchIds(boolean safe, String search);
+
     // --- One-shot Queries ---
     //
     // EVERY unbounded list read in this DAO is @Transaction — the 1.1.93

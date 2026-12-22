@@ -845,20 +845,26 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
             stopActionMode();
         } else if (id == R.id.action_select_all) {
             // The loaded rows at once, then every row of the list: the list
-            // jumps, so rows above or below may not be loaded (a search keeps
-            // the loaded rows only — its results come from another source).
-            mAdapter.selectAll();
-            setActionModeTitle(mAdapter.getSelectedSize());
-            if (!isSearchActive()) {
-                int generation = mAdapter.getSelectionGeneration();
-                mDownloadsViewModel.listRows(mCurrentDestinationId == R.id.vault, rows -> {
-                    // Dropped when the selection changed after the tap (a row
-                    // unticked, deselect all, action mode closed).
-                    if (mAdapter == null || mAdapter.getSelectionGeneration() != generation) return;
-                    mAdapter.selectAll(rows);
-                    setActionModeTitle(mAdapter.getSelectedSize());
-                });
+            // jumps, so rows above or below may not be loaded. NOT in a search:
+            // the rows loaded may still be the list from before the query, and
+            // a file that is no result must never be selected (Delete is the
+            // next tap). There the results themselves are the selection.
+            boolean search = isSearchActive();
+            if (search) {
+                mSelectionRound++;   // replaces the selection: nothing to prune
+            } else {
+                mAdapter.selectAll();
+                setActionModeTitle(mAdapter.getSelectedSize());
             }
+            int generation = mAdapter.getSelectionGeneration();
+            mDownloadsViewModel.listRows(mCurrentDestinationId == R.id.vault, rows -> {
+                // Dropped when the selection changed after the tap (a row
+                // unticked, deselect all, action mode closed).
+                if (mAdapter == null || mAdapter.getSelectionGeneration() != generation) return;
+                if (search) mAdapter.selectOnly(rows);
+                else mAdapter.selectAll(rows);
+                setActionModeTitle(mAdapter.getSelectedSize());
+            });
         } else if (id == R.id.action_deselect_all) {
             mAdapter.deselectAll();
             setActionModeTitle(mAdapter.getSelectedSize());
@@ -1503,15 +1509,51 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
             mAdapter.clearSelected();
             mAdapter.setActionMode(false);
         }
+        resumeSearchBar();   // a selection among search results: back to them
+        if (isSearchActive()) mToolbar.setTitle("");
+        else mToolbar.setTitle(mDestinationTitle);
         mToolbar.invalidateMenu();
-        mToolbar.setTitle(mDestinationTitle);
     }
 
 
+    /** A row ticked or unticked while selecting. */
+    protected void toggleSelected(int position) {
+        mAdapter.setSelected(position);
+        setActionModeTitle(mAdapter.getSelectedSize());
+        dropWhatIsNoResult();
+    }
+
+    /**
+     * In a search, after every tick: a row touched may be from the list the
+     * results were about to replace. It would stay selected, unseen, for
+     * Delete to take. Nothing left ends the selection.
+     */
+    private void dropWhatIsNoResult() {
+        if (!isSearchActive()) return;
+        int round = mSelectionRound;
+        mDownloadsViewModel.listRows(mCurrentDestinationId == R.id.vault, rows -> {
+            if (mAdapter == null || !mActionModeEnabled || mListLocked || round != mSelectionRound) return;
+            if (!mAdapter.retainSelected(rows)) return;
+            if (mAdapter.isSelectedEmpty()) stopActionMode();
+            else setActionModeTitle(mAdapter.getSelectedSize());
+        });
+    }
+
+    /** Counts selections, so an answer for an earlier one is ignored. */
+    private int mSelectionRound;
+
     protected void startActionMode(int position) {
         mActionModeEnabled = true;
+        mSelectionRound++;
+        if (isSearchActive()) {
+            // The results settle first (typing is debounced): "Select all" is
+            // the search on screen, and the field no longer changes it.
+            mDownloadsViewModel.flushSearch();
+            suspendSearchBar();
+        }
         mAdapter.setActionMode(true);
         mAdapter.setSelected(position);
+        dropWhatIsNoResult();
         setActionModeTitle(mAdapter.getSelectedSize());
         mToolbar.invalidateMenu();
     }

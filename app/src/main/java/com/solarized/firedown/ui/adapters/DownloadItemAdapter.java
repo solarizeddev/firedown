@@ -388,6 +388,24 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         notifyItemRangeChanged(0, getItemCount(), PAYLOAD_SELECTION);
     }
 
+    /** These rows and no others, whatever was selected before. */
+    public void selectOnly(@NonNull java.util.List<DownloadEntity> rows) {
+        mSelected.clear();
+        mSelectedRows.clear();
+        selectAll(rows);
+    }
+
+    /** Unselects what is not among these rows. @return whether anything was. */
+    public boolean retainSelected(@NonNull java.util.List<DownloadEntity> rows) {
+        HashSet<Integer> ids = new HashSet<>();
+        for (DownloadEntity row : rows) ids.add(row.getId());
+        if (!mSelected.retainAll(ids)) return false;
+        mSelectedRows.keySet().retainAll(ids);
+        mSelectionGeneration++;
+        notifyItemRangeChanged(0, getItemCount(), PAYLOAD_SELECTION);
+        return true;
+    }
+
     public void deselectAll() {
         mSelected.clear();
         mSelectedRows.clear();
