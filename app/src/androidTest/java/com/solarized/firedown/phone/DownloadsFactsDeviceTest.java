@@ -168,6 +168,105 @@ public class DownloadsFactsDeviceTest {
         assertTrue(String.join("\n", mProblems), mProblems.isEmpty());
     }
 
+    /** A recording has no percentage: its size, growing in memory with no row
+     *  write, is what says it is alive, in grid and in list. */
+    @Test
+    public void aLiveRecordingShowsItsSizeGrowing() {
+        DownloadEntity e = new DownloadEntity();
+        e.setId(1_800_000_900);
+        e.setFileName("facts live.mp4");
+        e.setFilePath(new File(mDir, "live.mp4").getAbsolutePath());
+        e.setFileUrl(URL_BASE + "live");
+        e.setFileOriginUrl(URL_BASE + "page/live");
+        e.setFileMimeType("video/mp4");
+        e.setFileStatus(Download.PROGRESS);
+        e.setFilelive(true);
+        e.setFileDate(System.currentTimeMillis());
+        mRepo.addSync(e);
+        com.solarized.firedown.data.repository.LiveProgressStore store = mRepo.liveProgress();
+        for (boolean grid : new boolean[]{true, false}) {
+            String at = grid ? "grid" : "list";
+            int id = grid ? R.id.image_progress : R.id.progress_text;
+            store.remove(e.getId());
+            prefs(Sorting.SORT_DATE, grid);
+            mScenario = ActivityScenario.launch(new Intent(mApp, DownloadsActivity.class));
+            SystemClock.sleep(2500);
+            String before = liveText(e.getId(), id);
+            Log.i(TAG, at + ", nothing written yet: \"" + before + "\"");
+            if (grid && !"".equals(before)) mProblems.add(at + ": a caption with nothing recorded: " + before);
+            for (long mb : new long[]{1, 2, 7, 1500}) {
+                store.put(e.getId(), new com.solarized.firedown.data.repository.LiveProgressStore.Live(0, mb * MB, true));
+                SystemClock.sleep(500);
+                String shown = liveText(e.getId(), id);
+                Log.i(TAG, at + ", recording at " + mb + " MB: \"" + shown + "\"");
+                if (!Utils.getFileSize(mb * MB).equals(shown)) {
+                    mProblems.add(at + ": " + mb + " MB recorded, the row shows \"" + shown + "\"");
+                }
+                String header = runningHeader();
+                String want = runningHeaderWanted(e.getId(), mb * MB);
+                Log.i(TAG, at + ", its header: \"" + header + "\"");
+                if (!want.equals(header)) mProblems.add(at + ": the Downloading header reads \"" + header + "\", want \"" + want + "\"");
+            }
+            store.put(e.getId(), new com.solarized.firedown.data.repository.LiveProgressStore.Live(40, 9 * MB, false));
+            SystemClock.sleep(500);
+            String percent = liveText(e.getId(), id);
+            Log.i(TAG, at + ", an ordinary download at 40 %: \"" + percent + "\"");
+            if (grid && !"".equals(percent)) mProblems.add(at + ": a download with a percentage also states " + percent);
+            mScenario.close();
+            mScenario = null;
+        }
+        store.remove(e.getId());
+        assertTrue(String.join("\n", mProblems), mProblems.isEmpty());
+    }
+
+    private String runningHeaderWanted(int id, long bytes) {
+        int count = 0;
+        for (DownloadEntity e : mRepo.getAllRawList()) {
+            if (e.isFileSafe() || e.getFileStatus() != Download.PROGRESS && e.getFileStatus() != Download.QUEUED) continue;
+            count++;
+            if (e.getId() != id && e.getFileStatus() == Download.PROGRESS) bytes += e.getFileSize();
+        }
+        return mApp.getResources().getQuantityString(R.plurals.downloads_group_files, count, count) + " · " + Utils.getFileSize(bytes);
+    }
+
+    /** The "Downloading" header's second line, or null when it is off screen. */
+    private String runningHeader() {
+        RecyclerView rv = recycler();
+        DownloadItemAdapter adapter = adapter(rv);
+        AtomicReference<String> out = new AtomicReference<>();
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            for (int i = 0; i < rv.getChildCount(); i++) {
+                RecyclerView.ViewHolder h = rv.getChildViewHolder(rv.getChildAt(i));
+                if (h.getBindingAdapter() == adapter && h.getBindingAdapterPosition() >= 0
+                        && adapter.peek(h.getBindingAdapterPosition()) instanceof DownloadSeparatorEntity sep
+                        && sep.getCategory() == DownloadSortOrganizer.ACTIVE_CATEGORY) {
+                    out.set(text(rv.getChildAt(i), R.id.item_header_subtitle));
+                }
+            }
+        });
+        return out.get();
+    }
+
+    /** The text of view {@code id} on the row of a download on screen, or null. */
+    private String liveText(int downloadId, int id) {
+        RecyclerView rv = recycler();
+        DownloadItemAdapter adapter = adapter(rv);
+        AtomicReference<String> out = new AtomicReference<>();
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            for (int i = 0; i < rv.getChildCount(); i++) {
+                View c = rv.getChildAt(i);
+                RecyclerView.ViewHolder h = rv.getChildViewHolder(c);
+                if (h.getBindingAdapter() == adapter && h.getBindingAdapterPosition() >= 0
+                        && adapter.peek(h.getBindingAdapterPosition()) instanceof DownloadEntity d && d.getId() == downloadId) {
+                    out.set(id == R.id.image_progress
+                            ? ((com.solarized.firedown.ui.ProgressOverlayView) c.findViewById(id)).getIndeterminateLabel()
+                            : text(c, id));
+                }
+            }
+        });
+        return out.get();
+    }
+
     /** A sort picked in the dialog: does a header go without its size on the way? */
     @Test
     public void headersKeepTheirSizeWhileTheSortChanges() {

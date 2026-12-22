@@ -15593,8 +15593,16 @@ now, a tick reaching the screen in ~21 ms instead of ~80). The rules:
 - A process death leaves the last checkpoint in the row; startup takes the
   size from the file before sealing it ERROR/SYSTEM_TIMEOUT (`App`), and
   Retry resumes from the file, as before.
-- The "Downloading" header states its count only (its sizes trail the live
-  progress; a moving total is what rewrote it on every tick).
+- The "Downloading" header's size comes from the store too: the paging source
+  states that block's count alone (its rows trail the live progress), and the
+  adapter adds the running rows' live bytes (`headerTotals`), rebinding that
+  one header per tick. It stated the count only for a few builds, and the owner
+  missed the size. A download with no percentage (a live recording, an unknown
+  length) also states its size in the grid, INSIDE the ring where a percentage
+  goes (`setIndeterminateLabel`): the endless ring alone said nothing, and a
+  caption line under the title pushed the title into the ring.
+  (`DownloadsFactsDeviceTest`,
+  `aLiveRecordingShowsItsSizeGrowing`.)
 
 **The section-header totals come from the list's own layout pass**
 (`buildLayout(…, totalsOut)`, published per generation through the

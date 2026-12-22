@@ -44,6 +44,7 @@ import com.solarized.firedown.ui.ProgressOverlayView;
 import com.solarized.firedown.utils.DateOrganizer;
 import com.solarized.firedown.utils.DateUtils;
 import com.solarized.firedown.utils.FileUriHelper;
+import com.solarized.firedown.utils.DownloadSortOrganizer;
 import com.solarized.firedown.utils.GroupAggregate;
 import com.solarized.firedown.utils.MessageHelper;
 import com.solarized.firedown.utils.SelectionStyling;
@@ -661,6 +662,16 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
             return;
         }
         int n = getItemCount();
+        // The header above them, alone (a payload: its text): the size of what
+        // is running, once per tick.
+        if (n > 0 && peek(0) instanceof DownloadSeparatorEntity sep
+                && sep.getCategory() == DownloadSortOrganizer.ACTIVE_CATEGORY) {
+            long bytes = runningBytes();
+            if (bytes != mShownRunningBytes) {
+                mShownRunningBytes = bytes;   // off screen it is not bound
+                notifyItemChanged(0, PAYLOAD_AGGREGATES);
+            }
+        }
         for (int i = 0; i < n; i++) {
             if (peek(i) instanceof DownloadEntity e && e.getFileStatus() == Download.PROGRESS) {
                 com.solarized.firedown.data.repository.LiveProgressStore.Live l = mLiveProgress.get(e.getId());
@@ -673,6 +684,36 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
                 }
             }
         }
+    }
+
+    /** What the "Downloading" header was last bound with. Main thread. */
+    private long mShownRunningBytes;
+
+    /** The running downloads' bytes so far, from memory: their rows are a
+     *  checkpoint behind. They are the first block of every sort. */
+    private long runningBytes() {
+        long bytes = 0;
+        int n = getItemCount();
+        for (int i = 0; i < n; i++) {
+            Object item = peek(i);
+            if (item == null) break;   // not loaded
+            if (item instanceof DownloadSeparatorEntity sep) {
+                if (sep.getCategory() != DownloadSortOrganizer.ACTIVE_CATEGORY) break;
+            } else if (item instanceof DownloadEntity e && e.getFileStatus() == Download.PROGRESS) {
+                com.solarized.firedown.data.repository.LiveProgressStore.Live l =
+                        mLiveProgress == null ? null : mLiveProgress.get(e.getId());
+                bytes += Math.max(0, l != null && l.bytes > 0 ? l.bytes : e.getFileSize());
+            }
+        }
+        return bytes;
+    }
+
+    /** A header's count and size; the "Downloading" one's size is live. */
+    private @Nullable GroupAggregate headerTotals(int category) {
+        GroupAggregate totals = mAggregates.get(category);
+        if (totals == null || category != DownloadSortOrganizer.ACTIVE_CATEGORY) return totals;
+        mShownRunningBytes = runningBytes();
+        return new GroupAggregate(totals.count, mShownRunningBytes);
     }
 
     // ── Section header aggregates ──────────────────────────────────────
@@ -954,7 +995,7 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         if (!(viewHolder instanceof HeaderViewHolder header)) return;
         Object item = peek(position);
         if (!(item instanceof DownloadSeparatorEntity sep)) return;
-        GroupAggregate agg = mAggregates.get(sep.getCategory());
+        GroupAggregate agg = headerTotals(sep.getCategory());
         if (agg != null) {
             header.subtitle.setVisibility(View.VISIBLE);
             header.subtitle.setText(formatGroupSubtitle(header.itemView.getContext(), agg));
@@ -986,7 +1027,7 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
                     header.text.setText(sep.getTitleText());
                 }
 
-                GroupAggregate agg = mAggregates.get(category);
+                GroupAggregate agg = headerTotals(category);
                 if (agg != null) {
                     header.subtitle.setVisibility(View.VISIBLE);
                     header.subtitle.setText(formatGroupSubtitle(header.itemView.getContext(), agg));
@@ -1280,6 +1321,13 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
             if (holder.imageProgress != null) {
                 holder.imageProgress.setVisibility(View.VISIBLE);
                 holder.imageProgress.setIndeterminate(retrieving);
+                // No percentage (a live recording, an unknown length): the
+                // ring states the size as it grows, where a percentage goes,
+                // or an endless ring says nothing. Not as a caption line: it
+                // pushed the title up into the ring.
+                holder.imageProgress.setIndeterminateLabel(
+                        retrieving && !processing && entity.getFileSize() > 0
+                                ? Utils.readableFileSize(entity.getFileSize()) : null);
                 if (!retrieving) {
                     holder.imageProgress.setProgress(entity.getFileProgress());
                 }

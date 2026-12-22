@@ -342,10 +342,9 @@ public class DownloadListPagingSource extends ListenableFuturePagingSource<Integ
                 bytes += row.fileSize;
             }
             if (totalsOut != null) {
-                // The running block states its count only: its rows' sizes are
-                // a checkpoint behind the live progress (LiveProgressStore), and
-                // a moving total is what rewrote that header on every tick.
-                // (formatGroupSubtitle prints "N files" alone for 0 bytes.)
+                // The running block's size is not stated here: its rows are a
+                // checkpoint behind the live progress. The adapter adds it from
+                // memory (DownloadItemAdapter.headerTotals).
                 if (block.getKey() == DownloadSortOrganizer.ACTIVE_CATEGORY) bytes = 0;
                 totalsOut.put(block.getKey(), new com.solarized.firedown.utils.GroupAggregate(members.size(), bytes));
             }
