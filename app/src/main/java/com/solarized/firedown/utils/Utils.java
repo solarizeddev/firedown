@@ -635,7 +635,10 @@ public class Utils {
         final String[] units = new String[] { "B", "KB", "MB", "GB", "TB" };
         int digitGroups = (int) (Math.log10(size) / Math.log10(1024));
 
-        return new DecimalFormat("#,##0.#").format(size / Math.pow(1024, digitGroups)) + " " + units[digitGroups];
+        // Just under a unit would round up to "1,024 KB", a megabyte listed
+        // under the size sort's "< 1 MB".
+        double value = Math.min(size / Math.pow(1024, digitGroups), 1023.9);
+        return new DecimalFormat("#,##0.#").format(value) + " " + units[digitGroups];
     }
 
 

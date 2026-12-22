@@ -14577,12 +14577,13 @@ here:
   Downloads reconfigures only on an actual density transition
   (`refreshGridDensityIfChanged`); the vault has no chip rail and keeps normal
   density. The Downloads grid meta row reads `[chip] duration · size`
-  unfiltered and **`duration` alone under an active chip** (`joinWithSize`):
-  size drops with the mime, the same redundancy rule one fact further down —
-  it isn't what a grid is scanned for, and the list row + item sheet both keep
-  it. It ALSO drops under `SORT_SIZE`, where the section header states the
-  size bucket (the `setGroupingSort` rule the list row obeys) — two
-  independent reasons, hence an OR rather than one flag. Date always stays
+  unfiltered and `duration · size` under an active chip (`DownloadFacts.grid`):
+  the chip states the type, so the mime drops, but not the size. Size used to
+  drop with it (until 1.2.16), which left a document, APK or archive tile with
+  no fact at all, and the owner missed it. It drops only under `SORT_SIZE` with the mime shown:
+  the section header states the bucket there, but under a chip the tile would
+  be left bare again. Grid and list texts are `DownloadFacts`
+  (`DownloadFactsTest`: every sort, chip and type). Date always stays
   out of the tile: the section header carries it, in grid as in list.
 - **The grid gets the SAME date section headers as the list. Don't "fix" the
   half-empty rows.** A header is a full-span item, so a section holding one

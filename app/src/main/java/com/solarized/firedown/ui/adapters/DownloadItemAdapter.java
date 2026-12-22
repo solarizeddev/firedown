@@ -204,7 +204,7 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
 
     /** Per-category aggregates used to fill the header subtitle
      *  ("N files · X MB"). Empty until the ViewModel's aggregator emits. */
-    @NonNull private Map<Integer, GroupAggregate> mAggregates = Collections.emptyMap();
+    private final HeaderTotals mAggregates = new HeaderTotals();
 
     /** Localized "VÍDEO" / "IMAGEN" / etc. label per mime type, computed
      *  the first time we see a given mime then reused for every subsequent
@@ -678,9 +678,8 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
     // ── Section header aggregates ──────────────────────────────────────
 
     public void setAggregates(@NonNull Map<Integer, GroupAggregate> aggregates) {
-        if (mAggregates == aggregates || mAggregates.equals(aggregates)) return;
-        Map<Integer, GroupAggregate> old = mAggregates;
-        mAggregates = aggregates;
+        java.util.Set<Integer> changed = mAggregates.update(aggregates);
+        if (changed.isEmpty()) return;
         // Only the HEADERS whose numbers changed, with a payload (items would
         // short out of it anyway, but a full rebind would re-fire Glide loads).
         // It notified the whole list: a running download grows its file on
@@ -690,13 +689,6 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         // the list missed 18.7 % of frames while flinging and the app sat at
         // ~73 % of a core idle (DownloadsScaleStressTest). An unloaded header
         // reads mAggregates when it binds.
-        java.util.Set<Integer> changed = new java.util.HashSet<>();
-        for (Map.Entry<Integer, GroupAggregate> e : aggregates.entrySet()) {
-            if (!e.getValue().equals(old.get(e.getKey()))) changed.add(e.getKey());
-        }
-        for (Integer k : old.keySet()) {
-            if (!aggregates.containsKey(k)) changed.add(k);
-        }
         int n = getItemCount();
         for (int i = 0; i < n; i++) {
             if (peek(i) instanceof DownloadSeparatorEntity sep && changed.contains(sep.getCategory())) {
@@ -1384,18 +1376,8 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
             // the section header carries it, in grid as in list. (mimeDuration
             // is absent in the dense tile, which shows no text at all.)
             //
-            // Size drops for EITHER of two independent reasons, which is why
-            // this is an OR and not one flag:
-            //   - an active filter chip (mSuppressMime) — the same redundancy
-            //     rule that hides the mime, one fact further down. Size isn't
-            //     what a grid is scanned for; it's on the list row and in the
-            //     item sheet, and under a chip the caption reads better as
-            //     title / duration.
-            //   - SORT_SIZE — the section header states the size bucket, the
-            //     setGroupingSort rule that the list row obeys too.
+            // Which facts drop, and when: DownloadFacts.grid.
             if (holder.mimeDuration != null) {
-                boolean dropSize = mSuppressMime || mGroupingSort == Sorting.SORT_SIZE;
-
                 // The " · " separator is prepended HERE rather than appended to
                 // the mime label, so neither token can leave a dangling
                 // separator: a non-FINISHED tile hides mimeDuration entirely
@@ -1403,8 +1385,8 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
                 // (mSuppressMime) leaves the facts without a leading "·".
                 // That's also why the layout gives mime_duration no start
                 // margin — the separator carries the gap.
-                String label = joinWithSize(secondary,
-                        dropSize ? 0 : entity.getFileSize());
+                String label = DownloadFacts.grid(secondary, entity.getFileSize(),
+                        mGroupingSort == Sorting.SORT_SIZE, mSuppressMime);
                 boolean mimeShown = holder.mimeText != null
                         && holder.mimeText.getVisibility() == View.VISIBLE;
                 String shown = TextUtils.isEmpty(label) ? ""
@@ -1412,7 +1394,7 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
                 // ── Cloud-backup mark, TRAILING this row (see CloudMark.trailing;
                 // the list's twin is the LEADING mark on its facts line). The
                 // row stays visible for the mark alone when every text fact
-                // dropped (SORT_SIZE under an active chip) — a backed-up file
+                // dropped (a filtered file of unknown size) — a backed-up file
                 // never loses its state to a display rule. gapBefore is off
                 // only when nothing at all precedes the glyph in the row.
                 if (isBackupInFlight(entity)) {
@@ -1469,7 +1451,8 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
                 holder.statusText.setText(mCloudMark.leading(holder.statusText, facts));
                 // The span is invisible to TalkBack; say the state out loud.
                 holder.statusText.setContentDescription(
-                        mContext.getString(R.string.cloud_backed_up_desc) + ", " + facts);
+                        mContext.getString(R.string.cloud_backed_up_desc)
+                                + (facts.isEmpty() ? "" : ", " + facts));
             } else {
                 holder.statusText.setText(facts);
                 holder.statusText.setContentDescription(null);
@@ -1551,33 +1534,12 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         }
         Tracing.begin("finishedLabel:miss");
         try {
-            // Built from PARTS rather than a fixed format, because size and
-            // date can each be dropped when the section header already groups
-            // by it (see setGroupingSort). The type's secondary metadatum
-            // (duration / resolution / language) is never dropped; nothing
-            // groups by it — and it LEADS the line, matching the grid caption's
-            // "duration · size" order: the two presentations of this screen
-            // used to state the same facts in opposite orders (grid
-            // "3:51 · 40,1 MB", list "40,1 MB · 3:51"). Identifying fact
-            // first, housekeeping after.
-            StringBuilder label = new StringBuilder();
-            String secondary = secondaryMetaLabel(entity, entity.getFileMimeType());
-            if (!TextUtils.isEmpty(secondary)) {
-                label.append(secondary);
-            }
-            if (!omitSize) {
-                if (label.length() > 0) {
-                    label.append(" · ");
-                }
-                label.append(Utils.getFileSize(size));
-            }
-            if (!omitDate) {
-                if (label.length() > 0) {
-                    label.append(" · ");
-                }
-                label.append(DateUtils.getFileDate(date));
-            }
-            String text = label.toString();
+            // Size and date each drop when the section header already groups
+            // by it (setGroupingSort). The duration / resolution / language
+            // LEADS, as in the grid caption: the two used to state the same
+            // facts in opposite orders.
+            String text = DownloadFacts.list(secondaryMetaLabel(entity, entity.getFileMimeType()),
+                    size, omitSize, omitDate ? null : DateUtils.getFileDate(date));
             holder.cachedFinishedKeyId = id;
             holder.cachedFinishedKeySize = size;
             holder.cachedFinishedKeyDate = date;
@@ -1695,24 +1657,6 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
             cache.put(mimeType, label);
             return label;
         } finally { Tracing.end(); }
-    }
-
-    /**
-     * "{secondary} · {size}" — the grid tile's meta-row facts after the mime
-     * chip. Either part may be absent (HLS captures can finish with no
-     * duration until the post-download refresh runs; size can be 0 for a
-     * live/chunked source) — the join degrades to whichever part exists,
-     * or null when neither does (caller keeps the view GONE).
-     */
-    private static @Nullable String joinWithSize(@Nullable String secondary, long size) {
-        String sizeText = size > 0 ? Utils.getFileSize(size) : null;
-        if (TextUtils.isEmpty(secondary)) {
-            return sizeText;
-        }
-        if (sizeText == null) {
-            return secondary;
-        }
-        return secondary + " · " + sizeText;
     }
 
     /**
