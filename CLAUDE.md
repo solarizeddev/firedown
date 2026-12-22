@@ -1312,7 +1312,7 @@ producers:
   backbone hit/miss/feeder-down/HEAD-probe, the show-page lookup; on-device
   unverified at write time (the stitched host and its headers in particular).
 
-### Pluto TV — no parser: a master that needs the player's token
+### Pluto TV — generic capture, and a parser that only names (`js/parsers/pluto.js`)
 
 One film was THREE tiles (684p, 360p, audio). Every cause was generic, so the
 fixes are too (2026-12, reviewed with Fable; real page, A53):
@@ -1346,11 +1346,31 @@ fixes are too (2026-12, reviewed with Fable; real page, A53):
   every request (open).
 
 Its DRM prompt is only the web player asking for a key system: declined, it
-plays AES-128 HLS, which downloads. The page also plays a live channel in the
-background, captured as a tile of its own under the film's title (it shows no
-duration), and both carry the page's logo as picture: names are what a parser
-would add. Pinned by the smoke's `auth-master:` and `decide:` checks,
-`M3U8ParserTest`, `CredentialHeadersTest`.
+plays AES-128 HLS, which downloads.
+
+**`pluto.js` emits nothing, it answers "what is this playlist called?"**
+(2026-12). A page has one title for everything it plays, and a film's page
+also plays a live channel in the background: both were "Ver <film> gratis en
+línea | Pluto TV" with Pluto's logo. The master's URL holds the id of what
+it plays (`/stitch/hls/(episode|channel)/<id>/`), and the site's own data
+describes that id: `__NEXT_DATA__`, `/api/tn/app-shell/graphql/`,
+`/_next/data/…`. Shapes, walked for, not looked up by endpoint: film and
+episode `{contentId, title, seriesTitle?, seasonNum?, episodeNum?,
+thumbnailSet[] | movieAssets | thumb}`, channel `{videoContentId,
+channelName, resolvedfilepathDefaultBackground}`; a channel's listings carry
+the same `videoContentId` under the PROGRAMME's title, so the ranks matter.
+The public `service-*.clusters.pluto.tv` APIs answer other shapes the web
+page never asks for: the first cut read those, passed its tests and named
+nothing on a phone. The page-state handler asks `nameClip(url)`
+(`registerClipNamer`, common.js) at EACH send, since the data can arrive
+between the first one and the credentialed one; no answer keeps the page's
+title. No `parser-blocklist.js` rule: it owns no capture. Checked on the A53
+(film, episode, live channel).
+
+Pinned by `parsers-replay.mjs` (`pluto:`), the smoke's `auth-master:` and
+`decide:` checks, `M3U8ParserTest`, `CredentialHeadersTest`,
+`WebUtilsNameTest` (a description equal to the name is not appended to the
+file's name).
 
 ### Google Drive — the Workspace playback API (`js/parsers/drive.js`)
 

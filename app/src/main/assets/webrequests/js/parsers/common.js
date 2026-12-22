@@ -507,6 +507,21 @@ function readFilteredJson(details, tag, label, onParsed) {
 // then per (page, clip), here and in the native uid. `siblings` are the
 // clip's progressive files folded beside the master: a single capture of one
 // of them is this capture (the repository replaces it, or refuses it).
+// What a site's own data calls a playlist the page-state bridge captures: a
+// module that names clips but emits none (pluto.js) registers
+// fn(url) → { name, img } | null, asked when the capture is sent.
+const clipNamers = [];
+function registerClipNamer(fn) { clipNamers.push(fn); }
+function nameClip(url) {
+    for (const fn of clipNamers) {
+        try {
+            const meta = fn(url);
+            if (meta && meta.name) return meta;
+        } catch (e) { log("NAMER", `error ${e.message}`); }
+    }
+    return null;
+}
+
 async function enumerateMasterNative(details, { url, origin, name, description, img, duration, requestHeaders, clipId, pageTitled, siblings, resend, measure }) {
     if (!url) return;
 
@@ -1090,6 +1105,6 @@ export {
     filterResponseText, readFilteredBody, readFilteredJson, collectFilteredResponse,
     FILTER_BODY_MAX_BYTES,
     cacheTabUrl, resolveTabId, ensureTabId, tabOfDetails, tabUrls, allTabUrls, tabIdForUrl, tabClaims, __tabStateCount,
-    registerSpaHandler, runSpaHandlers, registerMessageHandler,
+    registerSpaHandler, runSpaHandlers, registerMessageHandler, registerClipNamer, nameClip,
     registerPlaceholderHandler, queuePlaceholderCapture, placeholderEmbedderOrigin, placeholderQueueIdle,
 };

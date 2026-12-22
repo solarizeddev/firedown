@@ -111,7 +111,7 @@ const count = (path) => (registrations[path] ?? []).length;
 // serialized server data lists (a response filter, js/parsers/apple-podcasts.js).
 // The 54th: Rumble's live master as a feed preview fetches it, named by the
 // page's card (read-only, js/parsers/rumble.js).
-expect(count("webRequest.onBeforeRequest") === 54, `webRequest.onBeforeRequest registrations == 54 (got ${count("webRequest.onBeforeRequest")})`);
+expect(count("webRequest.onBeforeRequest") === 55, `webRequest.onBeforeRequest registrations == 55 (got ${count("webRequest.onBeforeRequest")})`);
 // The snapshot archiver's Referer rewrite for its own privileged fetches
 // (requests.js snapshotReferers) — the one blocking onBeforeSendHeaders.
 expect(count("webRequest.onBeforeSendHeaders") === 1, `webRequest.onBeforeSendHeaders registrations == 1 (got ${count("webRequest.onBeforeSendHeaders")})`);
@@ -125,7 +125,7 @@ expect(count("webRequest.onBeforeSendHeaders") === 1, `webRequest.onBeforeSendHe
 // publication on its own domain, named by its response headers and read like
 // a *.substack.com document (blocking, main_frame only, js/parsers/substack.js).
 expect(count("webRequest.onSendHeaders") === 4, `webRequest.onSendHeaders registrations == 4 (got ${count("webRequest.onSendHeaders")})`);
-expect(count("webRequest.onHeadersReceived") === 6, `webRequest.onHeadersReceived registrations == 6 (got ${count("webRequest.onHeadersReceived")})`);
+expect(count("webRequest.onHeadersReceived") === 7, `webRequest.onHeadersReceived registrations == 7 (got ${count("webRequest.onHeadersReceived")})`);
 expect(count("webRequest.onResponseStarted") === 1, `webRequest.onResponseStarted registrations == 1 (got ${count("webRequest.onResponseStarted")})`);
 expect(count("webRequest.onErrorOccurred") === 1, `webRequest.onErrorOccurred registrations == 1 (got ${count("webRequest.onErrorOccurred")})`);
 expect(count("webRequest.onCompleted") === 2, `webRequest.onCompleted registrations == 2 (got ${count("webRequest.onCompleted")})`);

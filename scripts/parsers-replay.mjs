@@ -231,7 +231,7 @@ globalThis.fetch = async (url, opts) => {
 // never match the pattern check below, so they can't contaminate dispatches.)
 for (const mod of ["tiktok", "bluesky", "facebook", "vimeo", "rumble", "kick",
                    "twitch", "niconico", "apple-podcasts", "newsoveraudio", "videee",
-                   "deezer", "substack", "acast", "youtube-facade", "twitter", "spotify", "drive"]) {
+                   "deezer", "substack", "acast", "youtube-facade", "twitter", "spotify", "drive", "page-state", "pluto"]) {
     await import(pathToFileURL(join(parserDir, mod + ".js")));
 }
 
@@ -2770,6 +2770,86 @@ const micro = async (n) => { for (let i = 0; i < n; i++) await null; };
 
     browser.cookies.getAll = realGetAll;
     browser.tabs.get = realGet;
+}
+
+// ---------------------------------------------------------------------------
+// Pluto TV — names the masters the page-state bridge captures, emits nothing.
+// ---------------------------------------------------------------------------
+{
+    const FILM = "64fafebbf6f05d00134d83fe", CHAN = "628751bb7154a40007168843", EPI = "60f7cd71cd9d6f0013a5b09c";
+    const master = (kind, id, q = "a=1") => `https://ipv4.pluto.tv/api/tn/video/playout/v2/stitch/hls/${kind}/${id}/master.m3u8?${q}`;
+    const PAGE = "https://pluto.tv/es/movies/64fafebbf6f05d00134d83fe/";
+    const bridge = async (url, tabId, origin) => {
+        const before = nativeSent.length;
+        for (const r of registrations.filter(r => r.path === "runtime.onMessage")) {
+            r.fn({ kind: "page-state-hls", payload: { url, origin, title: "Ver Headhunters gratis en línea | Pluto TV",
+                titleFromPage: true, img: "https://pluto.tv/logo.png", siblings: [] } }, { tab: { id: tabId, url: origin }, url: origin, frameId: 0 });
+        }
+        await new Promise(r => setTimeout(r, 120));
+        return nativeSent.slice(before).filter(isCapture).map(s => s.msg);
+    };
+
+    const [unnamed] = await bridge(master("episode", FILM), 110, PAGE + "?0");
+    check("pluto: a clip nothing described keeps the page's title", unnamed?.name === "Ver Headhunters gratis en línea | Pluto TV"
+        && unnamed.pageTitled === true && unnamed.img === "https://pluto.tv/logo.png", JSON.stringify(unnamed));
+
+    // An XHR the way Pluto's page makes it: the reader opens at the headers.
+    const answer = async (url, requestId, body, contentType = "application/json; charset=utf-8", method = "POST") => {
+        const before = nativeSent.length;
+        for (const l of registrations.filter(l => l.path === "webRequest.onHeadersReceived" && l.extra?.includes?.("blocking")
+                && l.filter?.types?.includes("xmlhttprequest") && l.filter.urls.some(p => patternMatches(p, url) && p.includes("pluto")))) {
+            l.fn({ url, type: "xmlhttprequest", tabId: 111, requestId, method, responseHeaders: [{ name: "Content-Type", value: contentType }] });
+        }
+        const f = filters.get(requestId);
+        if (f) { f.ondata({ data: new TextEncoder().encode(body).buffer }); f.onstop(); }
+        await new Promise(r => setTimeout(r, 30));
+        return { filtered: !!f, emits: nativeSent.slice(before).filter(isCapture) };
+    };
+    const nextDoc = (pageProps) => `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps } })}</script></html>`;
+    const query = (data) => ({ dehydratedState: { queries: [{ state: { data } }] } });
+    // The film's page: the film described twice, its picture only in one.
+    const docRead = await drive(PAGE, "main_frame", 111, "pl1", nextDoc({ id: FILM, movieMetadata: { title: "Headhunters" }, ...query({ movieDetail: { movie: {
+        id: FILM, contentId: FILM, title: "Headhunters", description: "Un reclutador corporativo…", movieAssets: { filepath_movie_keep_watching: "" },
+        _apiRaw: { contentId: FILM, title: "Headhunters", movieAssets: { filepath_movie_thumbnail: "files/pplcrn/ptvm/series/64/featuredImage_17.jpg" } } } } }) }));
+    check("pluto: reading its data emits nothing", docRead.matched >= 1 && docRead.emits.length === 0, JSON.stringify([docRead.matched, docRead.emits.length]));
+    // The channel, its programme listed AFTER it and before it.
+    const listing = { videoContentId: CHAN, title: "Un programa", description: "x", resolvedfilePathThumb: "https://wwwimage-us.plutostatic.tv/t/ep.jpg",
+        contentCANVideo: { label: "Un programa", mediaType: "Live", contentId: CHAN } };
+    const guide = { videoContentId: CHAN, channelName: "South Park", description: "La serie", currentListing: [listing], upcomingListing: [listing],
+        resolvedfilepathDefaultBackground: "https://wwwimage-us.plutostatic.tv/t/bg.jpg" };
+    const GQL = "https://pluto.tv/api/tn/app-shell/graphql/";
+    const xhr = await answer(GQL, "pl2", JSON.stringify({ data: { l: [listing], c: guide } }));
+    check("pluto: its JSON answers are read too, a POST included", xhr.filtered && xhr.emits.length === 0, JSON.stringify([xhr.filtered, xhr.emits.length]));
+    // A channel known only by its listings goes by the programme on air, the newest answer's.
+    const CH2 = "628751bb7154a400071688ff", now = Date.now();
+    const slot = (title, from, to) => ({ videoContentId: CH2, title, startTimestamp: now + from, endTimestamp: now + to });
+    await answer(GQL, "pl2b", JSON.stringify({ a: [slot("Después", 1e6, 2e6), slot("Ahora", -1e6, 1e6), slot("Antes", -2e6, -1e6)] }));
+    const [onAir] = await bridge(master("channel", CH2), 116, "https://pluto.tv/es/a/");
+    check("pluto: a channel only listed goes by the programme on air", onAir?.name === "Ahora", JSON.stringify(onAir?.name));
+    await answer(GQL, "pl2c", JSON.stringify({ a: [slot("Más tarde", -1e5, 1e6)] }));
+    const [later] = await bridge(master("channel", CH2, "a=2"), 117, "https://pluto.tv/es/b/");
+    check("pluto: ...and by the newer one once told", later?.name === "Más tarde", JSON.stringify(later?.name));
+    // The page plays the live channel, then the film: two clips, two names.
+    const [live] = await bridge(master("channel", CHAN), 111, PAGE);
+    const [film] = await bridge(master("episode", FILM), 111, PAGE + "#open");
+    check("pluto: the film is named by Pluto, with its own picture", film?.name === "Headhunters" && film.type === "hls-master"
+        && film.img === "https://wwwimage-us.plutostatic.tv/thumbnails/photos/w1024-q80/pplcrn/ptvm/series/64/featuredImage_17.jpg" && !film.pageTitled
+        && film.description === "Headhunters", JSON.stringify(film));
+    check("pluto: the background channel under its own name, not the film's or its programme's", live?.name === "South Park"
+        && live.img === "https://wwwimage-us.plutostatic.tv/t/bg.jpg", JSON.stringify(live));
+
+    await drive("https://pluto.tv/es/shows/2940044/episode/" + EPI + "/", "main_frame", 112, "pl3", nextDoc(query({ videoItem: {
+        contentId: EPI, title: "Las Matemáticas de las Lágrimas", label: "Las Matemáticas de las Lágrimas", seriesTitle: "Andrómeda", seasonNum: "1", episodeNum: "12",
+        thumbnailSet: [{ height: 960, width: 1280, url: "https://thumbnails.cbsig.net/p/4_3.jpg" }, { height: 1080, width: 1920, url: "https://thumbnails.cbsig.net/p/16_9.jpg" }] } })));
+    const [ep] = await bridge(master("episode", EPI), 112, "https://pluto.tv/es/shows/2940044/episode/" + EPI + "/");
+    check("pluto: an episode carries its series and number", ep?.name === "Andrómeda - S01E12 - Las Matemáticas de las Lágrimas", JSON.stringify(ep?.name));
+    check("pluto: ...and its widest picture", ep?.img === "https://thumbnails.cbsig.net/_x/w1024-q80/p/16_9.jpg", ep?.img);
+
+    const [far] = await bridge(`https://cdn.other.example/stitch/hls/episode/${FILM}/master.m3u8?a=1`, 114, "https://other.example/x");
+    check("pluto: another site's URL of that shape is not named by it", far?.name !== "Headhunters", JSON.stringify(far?.name));
+    const pl = await answer(master("episode", FILM), "pl5", "#EXTM3U", "application/vnd.apple.mpegurl", "GET");
+    const lic = await answer("https://service-concierge.clusters.pluto.tv/v1/wv/alt", "pl6", "x", "application/octet-stream");
+    check("pluto: playlists and a licence answer are left alone", !pl.filtered && !lic.filtered, JSON.stringify([pl.filtered, lic.filtered]));
 }
 
 console.log(failures ? `\nparsers-replay: ${failures} FAILURE(S)` : "\nparsers-replay: all checks passed");

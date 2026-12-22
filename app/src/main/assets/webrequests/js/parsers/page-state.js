@@ -4,7 +4,7 @@
 // matchInParserBlocklist / __getAmbientHeaders are now real module imports —
 // the guards existed only because the classic script ran before the deferred
 // modules published them, which module evaluation order makes impossible.
-import { log, sendNative, sendVariants, enumerateMasterNative, decodeHtmlEntities, registerMessageHandler,
+import { log, sendNative, sendVariants, enumerateMasterNative, decodeHtmlEntities, registerMessageHandler, nameClip,
     tabClaims } from './common.js';
 import { matchInParserBlocklist } from '../parser-blocklist.js';
 import { getAmbientHeaders, dropDefaultPort, claimPlayerMedia, claimMaster, withFrameCaption, catcherCaptured, catcherCopiesOf, askFrameMeta,
@@ -426,20 +426,25 @@ async function handlePageStateHls(message, sender) {
         ambient: !!realAcceptLanguage
     });
 
-    const emit = (url, headers, resend) => enumerateMasterNative(details, {
-        url,
-        origin: pageUrl,
-        name: title,
-        description: title,
-        img,
-        requestHeaders: headers,
-        resend,
-        measure: true,
-        // One clip of several on the page (the bridge's postHlsMaster).
-        clipId: (typeof p.clipId === "string" && p.clipId) ? p.clipId.slice(0, 200) : undefined,
-        pageTitled,
-        siblings: Array.isArray(p.siblings) ? p.siblings : undefined
-    });
+    const emit = (url, headers, resend) => {
+        // The site's own name for this playlist, asked at each send: its data
+        // may arrive between the first one and the credentialed one.
+        const known = nameClip(url);
+        return enumerateMasterNative(details, {
+            url,
+            origin: pageUrl,
+            name: known ? known.name : title,
+            description: known ? known.name : title,
+            img: (known && known.img) || img,
+            requestHeaders: headers,
+            resend,
+            measure: true,
+            // One clip of several on the page (the bridge's postHlsMaster).
+            clipId: (typeof p.clipId === "string" && p.clipId) ? p.clipId.slice(0, 200) : undefined,
+            pageTitled: pageTitled && !known,
+            siblings: Array.isArray(p.siblings) ? p.siblings : undefined
+        });
+    };
     if (master.wire) {
         emit(master.wire.url, master.wire.headers);
     } else {

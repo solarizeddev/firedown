@@ -155,6 +155,22 @@ public class WebUtils {
     }
 
     /**
+     * "name - text", the text without links or line breaks and cut at 50
+     * characters. A text that only repeats the name adds nothing: a capture
+     * that knows one title sends it as both, and a one-word title was saved
+     * as "Headhunters - Headhunters".
+     */
+    public static String joinNameAndText(String name, String text) {
+        String clean = text == null ? "" : text.replaceAll("https?://\\S+", "")
+                .replaceAll("[\\n\\r]+", " ")
+                .trim();
+        boolean named = name != null && !name.isEmpty();
+        if (clean.isEmpty() || (named && clean.equalsIgnoreCase(name.trim()))) return name;
+        if (clean.length() > 50) clean = clean.substring(0, 50).trim();
+        return named ? name + " - " + clean : clean;
+    }
+
+    /**
      * Maximum number of characters we keep from a page title before
      * truncating. 80 is a balance between "still readable" and "won't
      * trip the 255-byte filesystem limit even after UTF-8 expansion".

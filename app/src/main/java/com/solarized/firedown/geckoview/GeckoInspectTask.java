@@ -970,7 +970,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         // parser extension. For these we keep the
         // existing "author - text" build to preserve the established
         // filename shape downstream code may depend on.
-        String name = buildFileName(mName, mDescription);
+        String name = WebUtils.joinNameAndText(mName, mDescription);
         if (!TextUtils.isEmpty(name)) {
             DebugLog.d(NAME_TAG, "applyDisplayName: buildFileName -> " + DebugLog.preview(name));
             entity.setFileName(name);
@@ -1000,17 +1000,6 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         if (descriptive != null) {
             entity.setFileName(descriptive);
         }
-    }
-
-    private String buildFileName(String author, String text) {
-        if (TextUtils.isEmpty(text)) return author;
-        String clean = text.replaceAll("https?://\\S+", "")
-                .replaceAll("[\\n\\r]+", " ")
-                .trim();
-        if (clean.length() > 50) clean = clean.substring(0, 50).trim();
-        if (TextUtils.isEmpty(clean)) return author;
-        if (!TextUtils.isEmpty(author)) return author + " - " + clean;
-        return clean;
     }
 
     // ========================================================================
