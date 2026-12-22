@@ -25,6 +25,7 @@ import com.solarized.firedown.glide.FFmpegPfdDecoder;
 import com.solarized.firedown.data.FaviconStore;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.glide.FFmpegUriDecoder;
+import com.solarized.firedown.glide.VideoFrameDecoder;
 import com.solarized.firedown.glide.VaultObjectModel;
 import com.solarized.firedown.glide.VaultThumbModel;
 import com.solarized.firedown.glide.VaultObjectModelLoader;
@@ -95,6 +96,10 @@ public class GlideModule extends AppGlideModule {
         // DiskCacheStrategy.NONE — the store is the disk cache.
         registry.append(FaviconModel.class, InputStream.class,
                 new FaviconModelLoader.Factory(entryPoint.getFaviconStore(), client));
+        // Before Glide's own: a finished video whose frame is blank gets a
+        // later one (FrameSearch).
+        registry.prepend(Registry.BUCKET_BITMAP, ParcelFileDescriptor.class, Bitmap.class,
+                new VideoFrameDecoder(glide.getBitmapPool()));
         registry.append(ParcelFileDescriptor.class, Bitmap.class, new PdfDecoder(glide.getBitmapPool()));
         // Native-FFmpeg video-frame FALLBACK for the PFD path (finished downloads).
         // Appended AFTER Glide's built-in MMR/still-image PFD decoders, so it runs

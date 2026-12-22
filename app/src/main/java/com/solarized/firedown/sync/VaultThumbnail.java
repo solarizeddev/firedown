@@ -12,6 +12,7 @@ import android.util.Log;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.RestoredFileAccess;
 import com.solarized.firedown.ffmpegutils.FFmpegThumbnailer;
+import com.solarized.firedown.glide.FrameSearch;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -241,6 +242,7 @@ public final class VaultThumbnail {
             // (GlideHelper, VideoDecoder.FRAME_OPTION = OPTION_NEXT_SYNC) uses, so
             // the stored preview matches the list frame.
             long offsetUs = frameUs > 0 ? frameUs : videoFrameOffsetUs(mmr);
+            Bitmap frame = null;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 // Ask for 2x the target and let generateBitmap's scaleDown
                 // (createScaledBitmap, filter=true — bilinear) do the final
@@ -249,15 +251,18 @@ public final class VaultThumbnail {
                 // aliased/"compressed" even before the JPEG touched it. The 2:1
                 // filtered downscale is the same headroom decodeImage keeps via
                 // sampleSize (longest ≤ 2x maxDim before the filtered scale).
-                Bitmap scaled = mmr.getScaledFrameAtTime(offsetUs,
+                frame = mmr.getScaledFrameAtTime(offsetUs,
                         MediaMetadataRetriever.OPTION_NEXT_SYNC, maxDim * 2, maxDim * 2);
-                if (scaled != null) {
-                    return scaled;
-                }
             }
-            Bitmap frame = mmr.getFrameAtTime(offsetUs, MediaMetadataRetriever.OPTION_NEXT_SYNC);
+            if (frame == null) {
+                frame = mmr.getFrameAtTime(offsetUs, MediaMetadataRetriever.OPTION_NEXT_SYNC);
+            }
             if (frame != null) {
-                return frame;
+                // Blank: FFmpeg's, as in the list (VideoFrameDecoder), so the
+                // two still show the same picture.
+                Bitmap found = FrameSearch.isBlank(frame)
+                        ? decodeVideoFrameNative(context, path, offsetUs, maxDim) : null;
+                return FrameSearch.better(frame, found);
             }
             // A short clip with no keyframe past the offset — take the head frame.
             frame = mmr.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
@@ -313,7 +318,8 @@ public final class VaultThumbnail {
                 }
                 return null;
             }
-            return thumbnailer.getBitmap(frameUs > 0 ? frameUs : -1L);
+            return FrameSearch.find(frameUs > 0 ? frameUs : -1L, thumbnailer::getBitmap,
+                    FrameSearch::isBlank, Bitmap::recycle);
         } catch (Exception e) {
             if (BuildConfig.DEBUG) {
                 Log.w(TAG, "native thumbnail failed", e);

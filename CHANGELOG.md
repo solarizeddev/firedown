@@ -6,6 +6,7 @@
 - Live recordings skip the opening ad on supported sites
 - Pluto TV videos are captured once, with their own title and picture
 - Downloads keep their full title, and you can search by it
+- Fixed blank or solid green thumbnails on some videos
 - Deleted downloads no longer come back
 
 ## [1.2.15] - 2026-12-17

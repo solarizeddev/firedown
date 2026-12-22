@@ -69,6 +69,8 @@ public class FFmpegThumbnailer {
             Log.w(TAG, "getBitmap NOT SUPPORTED");
             return null;
         }
+        // Null when this position can't be read, not the previous one's frame.
+        mBitmap = null;
         bitmapExtract(streamPos);
         return mBitmap;
     }

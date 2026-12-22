@@ -11,6 +11,7 @@ import com.solarized.firedown.data.TaskEvent;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
 import com.solarized.firedown.ffmpegutils.FFmpegThumbnailer;
+import com.solarized.firedown.glide.FrameSearch;
 import com.solarized.firedown.manager.ServiceActions;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.StoragePaths;
@@ -128,17 +129,28 @@ public class SaveFrameTask extends TaskRunnable {
         }
     }
 
-    /** Full-resolution frame at {@code posMs}; FFmpeg fallback at pos 0.
+    /** Full-resolution frame at {@code posMs}; FFmpeg's when the platform's
+     *  is missing or flat (its next keyframe, the head when none can be read).
      *  A restored file this install doesn't own EACCES-es on its path, so
      *  both readers open it through the restore grant (RestoredFileAccess). */
     private Bitmap grabFrame(String filePath, long posMs) {
+        // A flat frame may be one the platform never decoded (FrameSearch):
+        // FFmpeg reads the position again, and this is kept if it can't.
+        Bitmap blank = null;
         MediaMetadataRetriever retriever = new MediaMetadataRetriever();
         try {
             RestoredFileAccess.setDataSource(mTaskManager, retriever, filePath);
             Bitmap bmp = retriever.getFrameAtTime(posMs * 1000L,
                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (bmp != null && FrameSearch.isBlank(bmp)) {
+                // The exact frame decodes its way there from the keyframe, so
+                // it is right where a keyframe alone comes out green. A black
+                // one then is the moment the user picked.
+                blank = bmp;
+                bmp = retriever.getFrameAtTime(posMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST);
+            }
             if (bmp != null) return bmp;
-            Log.w(TAG, "MMR null at " + posMs + "ms; trying FFmpegThumbnailer (pos 0)");
+            Log.w(TAG, "MMR null at " + posMs + "ms; trying FFmpegThumbnailer");
         } catch (Throwable t) {
             Log.e(TAG, "MMR extraction failed", t);
         } finally {
@@ -155,11 +167,12 @@ public class SaveFrameTask extends TaskRunnable {
             int err = pfd != null
                     ? thumb.setDataSource(pfd.getFileDescriptor(), null)
                     : thumb.setDataSource(filePath, null);
-            if (err < 0) return null;
-            return thumb.getBitmap(0L);
+            if (err < 0) return blank;
+            Bitmap read = thumb.getBitmap(posMs * 1000L);
+            return blank == null ? read : FrameSearch.better(blank, read);
         } catch (Throwable t) {
             Log.e(TAG, "FFmpegThumbnailer fallback failed", t);
-            return null;
+            return blank;
         } finally {
             try { thumb.release(); } catch (Throwable ignored) { }
             if (pfd != null) {
