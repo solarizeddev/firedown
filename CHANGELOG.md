@@ -1,3 +1,13 @@
+## [1.2.16] - 2026-12-22
+
+- Updated the GeckoView browser engine to 162.0.2
+- The Downloads list scrolls faster and stays smooth while downloading
+- Videos with ad breaks keep picture and sound in sync
+- Live recordings skip the opening ad on supported sites
+- Pluto TV videos are captured once, with their own title and picture
+- Downloads keep their full title, and you can search by it
+- Deleted downloads no longer come back
+
 ## [1.2.15] - 2026-12-17
 
 - Updated the GeckoView browser engine to 162.0.1
