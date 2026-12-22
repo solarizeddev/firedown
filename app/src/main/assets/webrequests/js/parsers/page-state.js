@@ -7,7 +7,7 @@
 import { log, sendNative, sendVariants, enumerateMasterNative, decodeHtmlEntities, registerMessageHandler,
     tabClaims } from './common.js';
 import { matchInParserBlocklist } from '../parser-blocklist.js';
-import { getAmbientHeaders, dropDefaultPort, claimPlayerMedia, withFrameCaption, catcherCaptured, catcherCopiesOf, askFrameMeta,
+import { getAmbientHeaders, dropDefaultPort, claimPlayerMedia, claimMaster, withFrameCaption, catcherCaptured, catcherCopiesOf, askFrameMeta,
     clipMetaOf, capturedRequestHeaders } from '../requests.js';
 
 // Page-world state media (generic): any site that inlines its media into page
@@ -329,6 +329,8 @@ async function handlePageStateHls(message, sender) {
     // (Brightcove posts https/http × hls/dash) is "already sent" here, but the
     // frame and its URLs are still this clip's.
     claimPlayerMedia(tabId, sender.url || pageUrl, claimUrlsOf(p));
+    // The player's own fetch of it may carry a credential we cannot read.
+    const master = claimMaster(tabId, p.url);
     // The catcher already sent this master (the wire saw the player fetch it
     // a moment before the bridge read the player): one row, which takes the
     // player's name for the clip when the bridge has one.
@@ -424,18 +426,26 @@ async function handlePageStateHls(message, sender) {
         ambient: !!realAcceptLanguage
     });
 
-    enumerateMasterNative(details, {
-        url: p.url,
+    const emit = (url, headers, resend) => enumerateMasterNative(details, {
+        url,
         origin: pageUrl,
         name: title,
         description: title,
         img,
-        requestHeaders,
+        requestHeaders: headers,
+        resend,
+        measure: true,
         // One clip of several on the page (the bridge's postHlsMaster).
         clipId: (typeof p.clipId === "string" && p.clipId) ? p.clipId.slice(0, 200) : undefined,
         pageTitled,
         siblings: Array.isArray(p.siblings) ? p.siblings : undefined
     });
+    if (master.wire) {
+        emit(master.wire.url, master.wire.headers);
+    } else {
+        master.send = (url, headers) => emit(url, headers, true);
+        emit(p.url, requestHeaders);
+    }
 }
 
 // Mega.nz folder link (page-state-bridge extractMega). The folder share key is

@@ -2,7 +2,9 @@ package com.solarized.firedown.utils;
 
 import androidx.annotation.Nullable;
 
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 
 import okhttp3.HttpUrl;
 
@@ -43,6 +45,48 @@ public final class CredentialHeaders {
         String ha = host(a);
         String hb = host(b);
         return ha != null && ha.equals(hb);
+    }
+
+    /** Internal, never sent: the host FFmpeg's {@code Authorization} belongs to. */
+    private static final String BOUND_TO = "X-Firedown-Authorization-Host";
+
+    private static boolean isAuthorization(@Nullable String name) {
+        return isCredential(name) && !name.trim().equalsIgnoreCase("cookie");
+    }
+
+    /**
+     * The headers for one FFmpeg input, noting which host its
+     * {@code Authorization} is for ({@code owner}, the URL it was captured
+     * with). FFmpeg hands one header set to every request an input makes: a
+     * playlist's segments, keys and stitched ads live on other hosts, and a
+     * browser sends the header only where the page set it. The same map when
+     * there is nothing to bind (none carried, or no owner given); an owner
+     * with no host (unparseable) drops the header.
+     */
+    public static Map<String, String> bind(Map<String, String> headers, @Nullable String owner) {
+        String host = host(owner);
+        boolean carries = false;
+        for (String name : headers.keySet()) carries |= isAuthorization(name);
+        if (!carries || owner == null) return headers;
+        Map<String, String> bound = new HashMap<>(headers);
+        if (host != null) {
+            bound.put(BOUND_TO, host);
+        } else {
+            dropAuthorization(bound);   // an owner nothing can match: to nobody
+        }
+        return bound;
+    }
+
+    /** Before a request to {@code url}: drops the note, and an
+     *  {@code Authorization} noted for another host. */
+    public static void apply(Map<String, String> headers, @Nullable String url) {
+        String owner = headers.remove(BOUND_TO);
+        if (owner != null && !owner.equals(host(url))) dropAuthorization(headers);
+    }
+
+    /** Removes {@code Authorization} and {@code Proxy-Authorization}. */
+    public static void dropAuthorization(Map<String, String> headers) {
+        headers.keySet().removeIf(CredentialHeaders::isAuthorization);
     }
 
     @Nullable

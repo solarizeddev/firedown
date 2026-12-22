@@ -507,12 +507,14 @@ function readFilteredJson(details, tag, label, onParsed) {
 // then per (page, clip), here and in the native uid. `siblings` are the
 // clip's progressive files folded beside the master: a single capture of one
 // of them is this capture (the repository replaces it, or refuses it).
-async function enumerateMasterNative(details, { url, origin, name, description, img, duration, requestHeaders, clipId, pageTitled, siblings }) {
+async function enumerateMasterNative(details, { url, origin, name, description, img, duration, requestHeaders, clipId, pageTitled, siblings, resend, measure }) {
     if (!url) return;
 
     const tabId = await resolveTabId(details);
     const key = (origin && clipId) ? `${origin}#${clipId}` : origin;
-    if (key && alreadySent(key, tabId)) { log("HLS", "already sent", { key, tabId }); return; }
+    // `resend`: the same capture again with headers its first emit lacked
+    // (requests.js claimMaster); native drops it when the first one worked.
+    if (!resend && key && alreadySent(key, tabId)) { log("HLS", "already sent", { key, tabId }); return; }
     if (key) markSent(key, tabId);
     let incognito = false;
     if (tabId >= 0) {
@@ -527,6 +529,9 @@ async function enumerateMasterNative(details, { url, origin, name, description, 
     if (Array.isArray(requestHeaders) && requestHeaders.length > 0) message.requestHeaders = requestHeaders;
     if (clipId) message.clipId = clipId;
     if (pageTitled && name) message.pageTitled = true;
+    // Renditions the master states no size for may be opened to learn it: the
+    // bridge's generic masters only, never a parser's (single-use keys).
+    if (measure) message.measure = true;
     if (Array.isArray(siblings)) {
         const files = siblings.filter((u) => typeof u === "string" && /^https?:\/\//i.test(u)).slice(0, 32);
         if (files.length) message.siblings = files;

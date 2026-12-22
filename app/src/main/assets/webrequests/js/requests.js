@@ -787,6 +787,13 @@ function decideCapture(data, listenerName, skipClassify = false) {
     return reject('ext-context');
   }
 
+  // A CORS preflight answers permission, never media: 2xx with no body, for the
+  // URL of the request that follows. A player that sends Authorization to a
+  // cross-origin master (Pluto TV) preflights it, and the empty answer was
+  // captured as the master: native got nothing, and the page-state bridge
+  // stood down for "the catcher's copy".
+  if (data.method === 'OPTIONS') return reject('preflight');
+
   // A playlist fetched with Low-Latency HLS directives is the bare playlist
   // (stripHlsDirectives): the master's child list names it that way, and a
   // delta update cannot be downloaded.
@@ -876,6 +883,7 @@ function decideCapture(data, listenerName, skipClassify = false) {
   // this clip (see claimPlayerMedia): the wire fetching it on play, or the
   // content script scraping it off the embed's og:video, is that clip again.
   if (data.type === 'media' && isPlayerClaimedUrl(data.tabId, data.url)) {
+    noteCredentialedMaster(data);
     if (interesting) dlog('reject:player-claimed-url', data.url);
     return reject('player-claimed-url');
   }
@@ -1764,13 +1772,42 @@ function rememberHlsChildren(children, tabId, master) {
 // unknown tab is a wildcard on either side: a master read without a tab
 // covers every tab's children, and a child fetched without a tab is checked
 // against every tab's masters.
+//
+// The player may ADD parameters to the URL the master lists (hls.js / dash.js
+// send CMCD, the Common Media Client Data parameter; Pluto TV adds `paln`
+// too), so a fetch that holds every listed parameter with its value is that
+// child. One direction only: a parameter the master states and the fetch
+// lacks, or states otherwise (?rendition=720 / 360), is another child.
 function isHlsChildOfSeenMaster(data) {
   const url = urlKey(data.url);
-  if (typeof data.tabId === 'number' && data.tabId >= 0) {
-    return !!(peekTabState(data.tabId)?.hlsChildren.has(url) || peekTabState(-1)?.hlsChildren.has(url));
+  const states = (typeof data.tabId === 'number' && data.tabId >= 0)
+    ? [peekTabState(data.tabId), peekTabState(-1)].filter(Boolean)
+    : Array.from(allTabStates());
+  for (const s of states) if (s.hlsChildren.has(url)) return true;
+  const q = url.indexOf('?');
+  if (q < 0) return false;
+  const path = url.slice(0, q);
+  for (const s of states) {
+    for (const [listed] of s.hlsChildren) {
+      if (listed.startsWith(path) && queryAddsTo(listed, url)) return true;
+    }
   }
-  for (const s of allTabStates()) if (s.hlsChildren.has(url)) return true;
   return false;
+}
+
+// `fetched` is `listed` with nothing but parameters added (none listed: any).
+export function queryAddsTo(listed, fetched) {
+  let a;
+  let b;
+  try {
+    a = new URL(listed);
+    b = new URL(fetched);
+  } catch (_) {
+    return false;
+  }
+  if (a.origin !== b.origin || a.pathname !== b.pathname) return false;
+  for (const [k, v] of a.searchParams) if (b.searchParams.getAll(k).indexOf(v) < 0) return false;
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1815,6 +1852,39 @@ export function claimPlayerMedia(tabId, frameUrl, urls) {
   if (waiters) {
     state.claimWaiters.delete(fkey);
     for (const resolve of waiters) resolve(true);
+  }
+}
+
+// A MASTER the bridge claimed and posts to native (parsers/page-state.js). The
+// bridge reads its URL from the player, not the credential the player sends
+// WITH it: Pluto TV's master answers 401 without the page's Authorization
+// header, native got the 401, and the player's own good fetch was rejected as
+// claimed — so the film arrived as its loose renditions. When the player's
+// fetch of a claimed master carried Authorization and was answered, the
+// bridge's emit goes out once more with that request's URL and headers. The
+// same capture (native keys it on the page and clip): one that had worked
+// without the header absorbs it.
+// Returns the record; the poster sets `send(url, headers)` when its emit is
+// ready, or finds `wire` already there and uses it at once.
+export function claimMaster(tabId, url) {
+  const rec = { send: null, wire: null };
+  tabState(tabId).claimedMasters.set(urlKey(url), rec);
+  return rec;
+}
+
+function noteCredentialedMaster(data) {
+  if (data.statusCode < 200 || data.statusCode >= 300) return;
+  const headers = requestRecords.get(data.requestId)?.sent?.requestHeaders;
+  if (!headers || !headers.some((h) => h.name.toLowerCase() === 'authorization')) return;
+  const masters = peekTabState(data.tabId)?.claimedMasters;
+  if (!masters) return;
+  const url = urlKey(data.url);
+  for (const [claimed, rec] of masters) {
+    if (rec.wire || (claimed !== url && !sameFileQueryRefined(claimed, url))) continue;
+    rec.wire = { url: data.url, headers };
+    if (DEBUG) dlog('claimed-master:credentialed', data.url);
+    if (rec.send) rec.send(data.url, headers);
+    return;
   }
 }
 

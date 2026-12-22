@@ -1997,6 +1997,17 @@ expect(!matchInParserBlocklist("https://e-cdns-images.dzcdn.net/images/cover/x/5
     // is the same rendition, and a capture never carries the directives.
     r = decide(wire("d-c3", `${CHILD}?_HLS_msn=12&_HLS_skip=YES`, { tabId: 81, type: "xmlhttprequest", responseHeaders: ct("application/vnd.apple.mpegurl", 300) }));
     expect(r.action === "reject" && r.reason === "hls-child-of-master", `decide: a delta request of a listed rendition is rejected as that rendition (got ${JSON.stringify(r)})`);
+    // The player adds parameters to the listed URL (hls.js CMCD): that child.
+    const LISTED = "https://cdn.example/renditions/cmcd-720.m3u8?sid=7&jwt=aa";
+    const BARE = "https://cdn.example/renditions/bare.m3u8";
+    for (const fn of headersReceived) fn(wire("d-m2", MASTER + "?2", { tabId: 81, type: "xmlhttprequest", responseHeaders: ct("application/vnd.apple.mpegurl", 120) }));
+    for (const f of filters.get("d-m2") ?? []) { if (f.ondata) f.ondata({ data: new TextEncoder().encode(`#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=910000\n${LISTED}\n#EXT-X-STREAM-INF:BANDWIDTH=9\n${BARE}\n`).buffer }); if (f.onstop) f.onstop(); }
+    await new Promise((res) => setTimeout(res, 120));
+    const child = (rid, url) => decide(wire(rid, url, { tabId: 81, type: "xmlhttprequest", responseHeaders: ct("application/vnd.apple.mpegurl", 300) }));
+    expect(child("d-c5", LISTED + "&CMCD=ot%3Dm&paln=x").reason === "hls-child-of-master", "decide: a listed rendition fetched with added parameters is that rendition");
+    expect(child("d-c6", BARE + "?CMCD=ot%3Dm").reason === "hls-child-of-master", "decide: ...also when the master lists it with none");
+    expect(child("d-c7", LISTED.replace("jwt=aa", "jwt=bb") + "&CMCD=1").action === "emit", "decide: another value of a listed parameter is another playlist");
+    expect(child("d-c8", "https://cdn.example/renditions/cmcd-720.m3u8?sid=7").action === "emit", "decide: a listed parameter missing from the fetch is another playlist");
     const delta = wire("d-c4", "https://cdn.example/live/dynamic_delta.m3u8?type=live&_HLS_skip=YES", { tabId: 83, type: "xmlhttprequest", responseHeaders: ct("application/vnd.apple.mpegurl", 300) });
     r = decide(delta);
     expect(r.action === "emit" && delta.url === "https://cdn.example/live/dynamic_delta.m3u8?type=live", `decide: a playlist captured with no master is taken without its _HLS_ directives (got ${delta.url})`);
@@ -2498,6 +2509,60 @@ expect(!matchInParserBlocklist("https://e-cdns-images.dzcdn.net/images/cover/x/5
   wire(99, M6, "race-6");
   await wait(300);
   expect(wireOf(M6).length === 0, "race: ...so the wire's later fetch of it is the claimed clip");
+
+  // 1b) A claimed master whose real fetch carries Authorization (Pluto TV: 401
+  // without it) goes to native again with the player's URL and headers.
+  const authed = (tabId, url, rid, { headers = [{ name: "authorization", value: "Bearer t0k" }], statusCode = 200, method = "GET" } = {}) => {
+    const d = { requestId: rid, url, type: "xmlhttprequest", method, tabId, frameId: 0, statusCode, documentUrl: PAGE, originUrl: PAGE,
+      requestHeaders: headers, responseHeaders: [{ name: "content-type", value: "application/vnd.apple.mpegurl" }, { name: "content-length", value: "900" }] };
+    for (const fn of registrations["webRequest.onSendHeaders"]) fn(d);
+    for (const fn of registrations["webRequest.onHeadersReceived"]) fn(d);
+  };
+  const P1 = "https://ipv4.stitch.example/hls/episode/64/master.m3u8?&includeExtendedEvents=true&gdpr=1&_fw=1";
+  const P1w = "https://ipv4.stitch.example/hls/episode/64/master.m3u8?includeExtendedEvents=true&gdpr=1&_fw=1";
+  dispatch({ kind: "page-state-hls", payload: { url: P1, origin: PAGE + "#a1", title: "Headhunters", siblings: [] } }, top(101));
+  await wait(400);
+  authed(101, P1w, "auth-1", { statusCode: 401 });
+  await wait(100);
+  expect(hlsOf(P1).length === 1 && hlsOf(P1w).length === 0, "auth-master: a refused fetch of a claimed master sends nothing more");
+  authed(101, P1w, "auth-2");
+  await wait(200);
+  const again = hlsOf(P1w)[0]?.msg;
+  expect(again && again.origin === PAGE + "#a1" && again.name === "Headhunters"
+    && (again.requestHeaders || []).some((h) => h.name === "authorization" && h.value === "Bearer t0k"),
+    "auth-master: the player's credentialed fetch sends the bridge's capture again, with its headers");
+  expect(again?.measure === true, "auth-master: a bridge master's unsized renditions may be measured");
+  expect(wireOf(P1w).length === 0, "auth-master: ...and not as a second capture of the catcher's");
+  authed(101, P1w, "auth-3");
+  await wait(200);
+  expect(hlsOf(P1w).length === 1, "auth-master: ...once, however often the player fetches it");
+  const P2 = P1.replace("/64/", "/65/");
+  dispatch({ kind: "page-state-hls", payload: { url: P2, origin: PAGE + "#a2", title: "B", siblings: [] } }, top(102));
+  await wait(400);
+  authed(102, P2, "auth-4", { headers: [{ name: "cookie", value: "s=1" }] });
+  await wait(200);
+  expect(hlsOf(P2).length === 1, "auth-master: a cookie is not such a credential: nothing is sent twice");
+  // The player faster than the bridge's own emit: one message, credentialed.
+  const P3 = P1.replace("/64/", "/66/");
+  browser.tabs.sendMessage = async () => { await wait(250); return null; };
+  dispatch({ kind: "page-state-hls", payload: { url: P3, origin: PAGE + "#a3", title: "C", titleFromPage: true, siblings: [] } }, top(103));
+  await wait(50);
+  authed(103, P3, "auth-5");
+  await wait(3500);
+  expect(hlsOf(P3).length === 1 && (hlsOf(P3)[0].msg.requestHeaders || []).some((h) => h.name === "authorization"),
+    `auth-master: a fetch that beats the bridge's emit lends it its headers (${hlsOf(P3).length})`);
+  browser.tabs.sendMessage = async () => answer;
+  // The CORS preflight of that fetch lands first and is not a capture.
+  const P4 = P1.replace("/64/", "/67/");
+  authed(104, P4, "auth-6", { method: "OPTIONS", headers: [{ name: "origin", value: "https://pluto.example" }] });
+  await wait(300);
+  expect(wireOf(P4).length === 0, "auth-master: a CORS preflight is not captured");
+  dispatch({ kind: "page-state-hls", payload: { url: P4, origin: PAGE + "#a4", title: "D", siblings: [] } }, top(104));
+  await wait(300);
+  authed(104, P4, "auth-7");
+  await wait(200);
+  expect(hlsOf(P4).length === 2 && (hlsOf(P4)[1].msg.requestHeaders || []).some((h) => h.name === "authorization"),
+    `auth-master: ...so the bridge posts the master, and again with the credential (${hlsOf(P4).length})`);
 
   // 2) A page-titled bridge clip is named by its frame's content script.
   const A1 = "https://traffic.omny.example/d/clips/1/6a0f/audio.mp3?accessToken=tok1";

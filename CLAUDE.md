@@ -1312,6 +1312,46 @@ producers:
   backbone hit/miss/feeder-down/HEAD-probe, the show-page lookup; on-device
   unverified at write time (the stitched host and its headers in particular).
 
+### Pluto TV — no parser: a master that needs the player's token
+
+One film was THREE tiles (684p, 360p, audio). Every cause was generic, so the
+fixes are too (2026-12, reviewed with Fable; real page, A53):
+
+- **The page-state bridge cannot read the credential the player sends with a
+  URL.** It posted the player's master, native got `401 JWT verification
+  fails`, and the player's own fetch, which carries `Authorization`, was then
+  rejected as claimed. `claimMaster` (requests.js) keeps the bridge's emit;
+  when a claimed master's real request carried `Authorization` and got a 2xx,
+  that SAME emit goes out once more with its URL and headers
+  (`claimed-master:credentialed`). Same page + clip uid natively, so one that
+  had worked bare absorbs it. Never let the catcher emit the wire copy
+  instead: a `media` capture probes the MASTER, and downloading two spliced
+  playlists through one FFmpeg input leaves holes of a minute.
+- **A CORS preflight is not a capture** (`reject:preflight`): that header
+  makes one, its empty 200 for the master's URL was captured, and the bridge
+  stood down for "the catcher's copy": no tile at all.
+- **A listed rendition fetched with ADDED parameters is that rendition**
+  (`queryAddsTo`; hls.js/dash.js send `CMCD`, Pluto adds `paln`). One way
+  only: a listed parameter missing or different is another playlist.
+- **No RESOLUTION but a video codec is a video of unknown size**
+  (`M3U8Parser.hasVideoCodec`), not audio-only. `VariantProcessor.
+  measureUnsized` opens each such rendition (max 8) for its size and the
+  length, ONLY when the message says `measure`, which only the bridge sets:
+  opening one fetches its key, and niconico's are single-use. The exception
+  to "capture never opens a segment", with one residual: an unknown site with
+  single-use keys, no RESOLUTION and no parser would lose a key to it.
+- **An FFmpeg input's `Authorization` goes to its own host only**
+  (`CredentialHeaders.bind` / `apply` in `FFmpegOkhttp`): the token reached
+  the playlist host and none of 772 segment requests. Cookies still go with
+  every request (open).
+
+Its DRM prompt is only the web player asking for a key system: declined, it
+plays AES-128 HLS, which downloads. The page also plays a live channel in the
+background, captured as a tile of its own under the film's title (it shows no
+duration), and both carry the page's logo as picture: names are what a parser
+would add. Pinned by the smoke's `auth-master:` and `decide:` checks,
+`M3U8ParserTest`, `CredentialHeadersTest`.
+
 ### Google Drive — the Workspace playback API (`js/parsers/drive.js`)
 
 A Drive video (`drive.google.com/file/d/<id>/view`, the same file inside

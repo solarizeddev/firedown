@@ -81,7 +81,7 @@ public class FFmpegDownloader {
             return UNSUPPORTED_ERROR;
         }
 
-        Map<String, String> dict = FFmpegUtils.buildFFmpegOptions(dictionary);
+        Map<String, String> dict = FFmpegUtils.buildFFmpegOptions(dictionary, fileName);
 
         @SuppressWarnings("unchecked")
         Map<String, String>[] dicts = new Map[]{dict};
@@ -130,7 +130,7 @@ public class FFmpegDownloader {
         Map<String, String>[] dicts = new Map[urls.length];
         for (int i = 0; i < urls.length; i++) {
             if (headers != null && i < headers.length && headers[i] != null) {
-                dicts[i] = FFmpegUtils.buildFFmpegOptions(headers[i]);
+                dicts[i] = FFmpegUtils.buildFFmpegOptions(headers[i], urls[0]);
             }
         }
 
@@ -172,7 +172,7 @@ public class FFmpegDownloader {
         Map<String, String>[] dicts = new Map[urls.length];
         for (int i = 0; i < urls.length; i++) {
             if (headers != null && i < headers.length && headers[i] != null) {
-                dicts[i] = FFmpegUtils.buildFFmpegOptions(headers[i]);
+                dicts[i] = FFmpegUtils.buildFFmpegOptions(headers[i], urls[0]);
             }
         }
 
