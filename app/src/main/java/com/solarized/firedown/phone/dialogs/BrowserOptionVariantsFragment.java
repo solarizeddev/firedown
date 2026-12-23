@@ -37,9 +37,7 @@ import com.solarized.firedown.Keys;
 import com.solarized.firedown.utils.FragmentArgs;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 
 
 public class BrowserOptionVariantsFragment extends BaseFocusFragment implements OnItemClickListener, View.OnClickListener {
@@ -153,9 +151,7 @@ public class BrowserOptionVariantsFragment extends BaseFocusFragment implements 
      * mime). Hides the whole section when the video has no captured tracks
      * — most non-YouTube origins, and YouTube videos with captions disabled.
      *
-     * <p>Pre-checks the row whose language matches the device locale, so
-     * the user's most likely choice is one tap away and a no-op confirms it.
-     * English isn't pre-checked separately to avoid surprising downloads.</p>
+     * <p>Opens with the track the sheet's standing choice saves, if any.</p>
      */
     private void bindCaptionsSection(View root) {
         View section = root.findViewById(R.id.captions_section);
@@ -173,16 +169,9 @@ public class BrowserOptionVariantsFragment extends BaseFocusFragment implements 
         section.setVisibility(View.VISIBLE);
 
         mCaptionAdapter = new BrowserOptionCaptionAdapter(captions);
-        // Pre-check the device locale's language. YouTube ships languageCode
-        // as either a bare code ("en") or with a region tag ("es-419"); seed
-        // both shapes plus the language root so a Spanish device matches an
-        // "es" track even when the device locale is "es-ES".
-        Locale locale = Locale.getDefault();
-        List<String> preselect = new ArrayList<>(Arrays.asList(
-                locale.toLanguageTag(),
-                locale.getLanguage()
-        ));
-        mCaptionAdapter.preselectLanguages(preselect);
+        // What a tap would save, no more and no less: a tile that says
+        // "CC EN" over a page with nothing ticked would say two things.
+        mCaptionAdapter.preselect(browserVm.chosenCaption(mEntity));
         mCaptionAdapter.attachTo(captionsChips);
     }
 

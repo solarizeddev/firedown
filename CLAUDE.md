@@ -4126,7 +4126,9 @@ type, not a mode.
     or an id with a default of 0), and `ReplaceDownload` checks both again,
     and that it may still be stopped (`CaptureMark.canBeReplaced`: queued, or
     a real percentage; NEVER a live stream, whose beginning would be lost).
-    The new download starts in every case. The deletion is `Keys.QUIET`: its
+    One that FINISHED while the user was choosing goes too: the button says
+    Replace, and on a fast connection keeping it left two files (seen on
+    YouTube). The new download starts in every case. The deletion is `Keys.QUIET`: its
     "deleted" message would show later in Downloads.
   - **Nothing on a tile may end in "…"** (`BrowserOptionAdapter.fits`): the
     captions were behind it on every half-width tile while the test, which

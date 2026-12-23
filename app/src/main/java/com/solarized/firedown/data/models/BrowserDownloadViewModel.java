@@ -649,6 +649,19 @@ public class BrowserDownloadViewModel extends ViewModel {
                 .collect(Collectors.toList());
     }
 
+    /** The track a tap would save with this video, or null: what the options
+     *  page ticks when it opens. */
+    @Nullable
+    public BrowserDownloadEntity chosenCaption(@NonNull BrowserDownloadEntity video) {
+        List<BrowserDownloadEntity> entities = mBrowserDownloadRepository.getData().getValue();
+        if (entities == null) return null;
+        int currentTabId = mGeckoRuntimeHelper.getTabId();
+        List<BrowserDownloadEntity> tab = entities.stream()
+                .filter(e -> e != null && e.getTabId() == currentTabId).collect(Collectors.toList());
+        return CaptureChoice.of(video, getSetting(), CaptureChoice.Captions.of(tab),
+                FFmpegUtils.FFmpegEntityComparator).caption;
+    }
+
     public void clearBrowserDownloads() {
         mBrowserDownloadRepository.postClear();
     }

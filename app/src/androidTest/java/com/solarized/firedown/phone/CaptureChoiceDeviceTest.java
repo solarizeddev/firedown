@@ -21,6 +21,7 @@ import android.os.SystemClock;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.TextView;
@@ -35,19 +36,25 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
 import androidx.test.runner.lifecycle.Stage;
 
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.chip.Chip;
 import com.google.android.material.color.MaterialColors;
 import com.solarized.firedown.Preferences;
+import com.solarized.firedown.StoragePaths;
 import com.solarized.firedown.R;
+import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.capture.CaptureItem;
 import com.solarized.firedown.data.di.RepositoryEntryPoint;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.entity.FFmpegTagEntity;
+import com.solarized.firedown.data.entity.OptionEntity;
 import com.solarized.firedown.data.repository.BrowserDownloadRepository;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
 import com.solarized.firedown.ffmpegutils.FFmpegEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegStreamInfo;
 import com.solarized.firedown.geckoview.GeckoState;
+import com.solarized.firedown.manager.DownloadRequest;
+import com.solarized.firedown.manager.ReplaceDownload;
 import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.phone.dialogs.BrowserOptionFragment;
 import com.solarized.firedown.phone.dialogs.BrowserOptionVariantsFragment;
@@ -232,6 +239,75 @@ public class CaptureChoiceDeviceTest {
         assertEquals("under the same name", first, new File(rows("snow-480p").get(0).getFilePath()).getName());
         waitFor("the card says so", () -> mApp().getString(R.string.capture_downloading_in, "480p")
                 .equals(text(R.id.capture_started_text)));
+    }
+
+    /** A fast connection: the first one is done before "Replace" is pressed.
+     *  It still goes, file and row, and the page had ticked the generated
+     *  captions the tile promised. */
+    @Test
+    public void replaceKeepsItsWordWhenTheFirstOneFinished() {
+        mServer.rate = 6;
+        choose(1080, true);
+        openPage();
+        video("Snow", "snow", 0xFFEEF3F8, 1080, 720, 480);
+        track("Snow", "snow", mLang + "-auto");
+        waitFor("the captures", () -> captures() >= 2);
+        openSheet();
+        assertTrue(facts("Snow"), facts("Snow").contains(" · CC "));
+        tap("Snow");
+        waitFor("Change", () -> shown(R.id.capture_started_change));
+        onMain(() -> sheet().requireView().findViewById(R.id.capture_started_change).performClick());
+        waitFor("the options page", () -> options() != null && options().getView() != null);
+        onMain(() -> assertTrue("the captions a tap saves are ticked", ((Chip) ((ViewGroup) mOptions.requireView()
+                .findViewById(R.id.captions_chips)).getChildAt(0)).isChecked()));
+        waitFor("it finished", () -> rows("snow-1080p").get(0).getFileStatus() == Download.FINISHED);
+        SystemClock.sleep(1500);
+        String first = rows("snow-1080p").get(0).getFilePath();
+        assertTrue(new File(first).exists());
+        onMain(() -> pickQuality("480p"));
+        onMain(() -> options().requireView().findViewById(R.id.button).performClick());
+        waitFor("the 480p file", () -> rows("snow-480p").size() == 1);
+        assertEquals("the first one is gone", 0, rows("snow-1080p").size());
+        assertEquals("captions once", 1, rows("snow-cc-").size());
+        waitFor("its name is free for the new one", () -> first.equals(rows("snow-480p").get(0).getFilePath()));
+    }
+
+    /** A live recording finished while its options were open is the only copy
+     *  there is: whatever the page was told to replace, it stays. */
+    @Test
+    public void aFinishedLiveRecordingIsNeverReplaced() throws Exception {
+        String url = mServer.url("/f/live-kept.mp4");
+        StoragePaths.ensureDownloadPath(mApp);
+        File file = new File(StoragePaths.getDownloadPath(mApp), "capture-choice-live.mp4");
+        try (FileOutputStream out = new FileOutputStream(file)) { out.write(new byte[]{1}); }
+        DownloadEntity row = new DownloadEntity();
+        row.setId(1_830_000_000);
+        row.setFileName(file.getName());
+        row.setFilePath(file.getAbsolutePath());
+        row.setFileUrl(url);
+        row.setFileOriginUrl(mServer.url("/v/live"));
+        row.setFileMimeType("video/mp4");
+        row.setFileStatus(Download.FINISHED);
+        row.setFileSize(1);
+        row.setFileDate(System.currentTimeMillis());
+        row.setFilelive(true);
+        mDownloads.addSync(row);
+        waitFor("the row", () -> rows("live-kept").size() == 1);
+        BrowserDownloadEntity next = new BrowserDownloadEntity();
+        next.setUid(mNextUid++);
+        next.setFileName("Next");
+        next.setHeaders(new java.util.HashMap<>());
+        next.setMimeType("video/mp4");
+        next.setType(UrlType.FILE.getValue());
+        next.setFileOrigin(mServer.url("/v/live"));
+        next.setFileUrl(mServer.url("/f/next.mp4"));
+        openPage();
+        ReplaceDownload.start(mApp, mDownloads, mEntry.getTaskRepository(),
+                new OptionEntity.Replaced(row.getId(), url), List.of(DownloadRequest.from(next)));
+        waitFor("the new one starts", () -> rows("next").size() == 1);
+        SystemClock.sleep(1500);
+        assertEquals("the recording stays", 1, rows("live-kept").size());
+        assertTrue(file.exists());
     }
 
     /** A stream with no end: restarted, its beginning would be lost. */
@@ -766,6 +842,8 @@ public class CaptureChoiceDeviceTest {
     private static final class Server {
         final java.util.Map<String, Integer> pictures = new java.util.concurrent.ConcurrentHashMap<>();
         volatile boolean pageServed;
+        /** Times the ordinary 300 KB/s. */
+        volatile int rate = 1;
         private final ServerSocket mSocket = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
         private volatile boolean mStopped;
 
@@ -810,7 +888,7 @@ public class CaptureChoiceDeviceTest {
                     for (int sent = 0; !mStopped && (live || sent < size); sent += chunk.length) {
                         out.write(chunk, 0, live ? chunk.length : Math.min(chunk.length, size - sent));
                         out.flush();
-                        SystemClock.sleep(100);
+                        SystemClock.sleep(100 / rate);
                     }
                 } else if (path.equals("/")) {
                     respond(out, "text/html", ("<!doctype html><meta name=viewport content='width=device-width'>"

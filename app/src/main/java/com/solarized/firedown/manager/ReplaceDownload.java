@@ -18,10 +18,12 @@ import java.util.List;
 
 /**
  * "Change" in the Captured sheet: a download just started gives way to the
- * same video with other options. The running one is deleted only if it still
- * may be when the user has chosen ({@link CaptureMark#canBeReplaced}): one
- * that finished meanwhile, or turned out to be a live stream, is kept and the
- * new one starts beside it. The new one always starts.
+ * same video with other options. The page's button says "Replace", so the first
+ * one goes also when it finished while the user was choosing (a fast
+ * connection: kept, it left two files). It must be that very download, by row
+ * and URL, and never a live stream, recorded or recording, or one still finishing
+ * ({@link CaptureMark#canBeReplaced}): then it is kept and the new one starts
+ * beside it. The new one always starts.
  *
  * <p>It waits for the old one to be gone, a moment, so the new file takes its
  * name instead of "name (1)". On a thread of its own: the wait would hold the
@@ -60,7 +62,9 @@ public final class ReplaceDownload {
         DownloadEntity now = LiveProgressStore.effective(row, live);
         CaptureMark mark = CaptureMark.fromRow(now.getFileStatus(), now.getFileProgress(),
                 now.getFileIsLive(), 0);
-        if (!CaptureMark.canBeReplaced(mark)) return;
+        // A finished live recording can't be had again: the row keeps the flag.
+        boolean saved = mark != null && mark.state == CaptureMark.SAVED && !row.getFileIsLive();
+        if (!saved && !CaptureMark.canBeReplaced(mark)) return;
         ArrayList<DownloadEntity> gone = new ArrayList<>();
         gone.add(row);
         if (!tasks.requestDelete(app, gone, true)) return;
