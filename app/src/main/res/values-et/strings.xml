@@ -909,6 +909,8 @@
     <string name="capture_downloading_in">Allalaadimine: %1$s</string>
     <string name="capture_replace">Asenda</string>
     <string name="capture_options_title">Allalaadimise valikud</string>
+    <string name="capture_options">Valikud</string>
+    <string name="capture_change">Muuda</string>
     <string name="settings_translations">Tõlked</string>
     <string name="settings_translations_summary">Tõlgi lehti selles seadmes</string>
     <string name="settings_translations_notice">Keelefailid laaditakse alla Mozillast</string>

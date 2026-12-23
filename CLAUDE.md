@@ -4083,14 +4083,16 @@ type, not a mode.
   title and stays. A subtitle tile is titled by its LANGUAGE when the parser
   named one, and then carries the file's name in its meta row so two
   "English" tracks of two videos stay told apart.
-- **The standing choice is a sentence, and each video has a caret** (2026-12;
+- **The standing choice is a sentence, and each video has an arrow** (2026-12;
   canvas "Captured sheet alternatives", then two blind comparisons by
   reviewers who did not know which design was which: this one came first with
   all three, 1.2.16's tile ⋮ last). "Tap downloads: up to 1080p + CC EN"
   under the title (`capture_choice`, one popup with Quality and Captions),
   remembered (`Preferences.CAPTURE_MAX_QUALITY`, `CAPTURE_CAPTIONS`; default
-  Best and Off, what a tap always did). The caret on a tile
-  (`capture_tile_options.xml`) opens that video's own options.
+  Best and Off, what a tap always did). The arrow on a tile
+  (`capture_tile_options.xml`, "the caret" below and in the tests) opens that
+  video's own options. It points RIGHT: it goes to a page; as ▾ it read as
+  "show more", and ▾ stays with the sentence, which opens a menu.
   Built or drawn, and turned down: the tile's ⋮ (white on the picture it
   vanished on a pale one, and read as the toolbar's button twice), a sliders
   icon (heavy with many videos), "Quality: Best · Captions: Off" (two
@@ -4116,6 +4118,18 @@ type, not a mode.
   - **The sentence and its menu's parts show only while they change something
     in the list.** While selecting it stays, dimmed: leaving would move the
     tile under the finger.
+  - **The page's only video says "Options ›"** ("Change ›" while it
+    downloads). That tile is a view type of its own (`VIEW_WIDE_TILE`,
+    `TileHolder.widen`): title 14sp on up to two lines, facts 12sp, 12dp
+    padding, `capture_wide_scrim`. With the half-width tile's caption under a
+    picture four times the area it looked uneven: a footnote, and a lone
+    arrow after an empty stretch. The word is plain text on the facts line (a
+    filled button is the pill turned down before) and the first thing to go
+    where there's no room (large fonts, Russian at 1.15), never a fact.
+    Half-width tiles keep the bare arrow: their line is full. Its baseline is
+    set from the laid out facts (`levelWord`): Android 15+ makes the line
+    taller in Hindi, Japanese and Chinese. No `singleLine` on it: with an end
+    gravity that text is scrolled into view only before a draw on screen.
   - **The caret is a small target inside a large one whose tap costs a
     download**: 48dp, at the bottom end, where the scrim is darkest, and it
     takes the touch. It must not vanish while a user could aim at it: hidden
@@ -4452,9 +4466,9 @@ type, not a mode.
   tracks was the generic catcher capturing the player's own caption fetch;
   it is parser-block-listed now (see the YouTube section).
 
-### Captured tile — one caret, no action slot; Copy is multi-select; Share/Open DECIDED AGAINST
+### Captured tile — one arrow, no action slot; Copy is multi-select; Share/Open DECIDED AGAINST
 
-The Captured tile's one button is the caret to its options (the quality ⋮
+The Captured tile's one button is the arrow to its options (the quality ⋮
 until 2026-12; see "The standing choice" in the Captured sheet section). The options page's toolbar
 carries NO actions — a Copy URL icon lived there and was REMOVED: it copied
 the root/page URL, never the highlighted tile, which read as "copy this

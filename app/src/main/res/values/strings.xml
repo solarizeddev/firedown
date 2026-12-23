@@ -80,6 +80,8 @@
     <string name="capture_downloading_in">Downloading in %1$s</string>
     <string name="capture_replace">Replace</string>
     <string name="capture_options_title">Download options</string>
+    <string name="capture_options">Options</string>
+    <string name="capture_change">Change</string>
     <!-- Captured sheet: the fold row that holds earlier pages' captures, the
          per-capture download status, and the batch card. -->
     <string name="capture_earlier_in_tab">Earlier in this tab</string>

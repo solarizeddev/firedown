@@ -1023,6 +1023,8 @@
     <string name="capture_downloading_in">Pobieranie w %1$s</string>
     <string name="capture_replace">Zastąp</string>
     <string name="capture_options_title">Opcje pobierania</string>
+    <string name="capture_options">Opcje</string>
+    <string name="capture_change">Zmień</string>
     <string name="settings_translations">Tłumaczenia</string>
     <string name="settings_translations_summary">Tłumacz strony na tym urządzeniu</string>
     <string name="settings_translations_notice">Pliki językowe są pobierane od Mozilli</string>

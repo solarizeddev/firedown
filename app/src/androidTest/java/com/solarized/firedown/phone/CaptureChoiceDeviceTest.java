@@ -61,6 +61,7 @@ import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.phone.dialogs.BrowserOptionFragment;
 import com.solarized.firedown.phone.dialogs.BrowserOptionVariantsFragment;
 import com.solarized.firedown.ui.LCEERecyclerView;
+import com.solarized.firedown.ui.OnItemClickListener;
 import com.solarized.firedown.ui.adapters.BrowserOptionAdapter;
 
 import org.junit.After;
@@ -226,6 +227,70 @@ public class CaptureChoiceDeviceTest {
         touch("Snow", 60 * d, 60 * d);
         waitFor("the tile's own tap", () -> rows("snow-720p").size() == 1);
         assertTrue("and no options", options() == null);
+    }
+
+    /** The page's only video: its arrow has a word, on the facts' own baseline
+     *  and clear of them; a finger on the word opens the options, one beside
+     *  it downloads; "Change" while that runs. A second video, and both are
+     *  small tiles again with the small caption and no word. */
+    @Test
+    public void theOnlyVideoSaysOptions() {
+        choose(1080, true);
+        openPage();
+        seedOne();
+        openSheet();
+        assertEquals(mApp().getString(R.string.capture_options), word("Snow"));
+        float wide = titleSize("Snow");
+        float d = mApp.getResources().getDisplayMetrics().density;
+        View options = tile("Snow").itemView.findViewById(R.id.tile_options);
+        assertTrue("48dp to tap", options.getHeight() >= 48 * d - 1 && options.getWidth() >= 48 * d - 1);
+        for (float[] at : new float[][]{{16, 18}, {options.getWidth() / d - 6, 20}, {options.getWidth() / d - 6, 44}}) {
+            touch("Snow", at[0] * d, at[1] * d);
+            waitFor("the options at " + at[0] + "," + at[1], () -> options() != null && options().getView() != null);
+            onMain(() -> options().requireView().findViewById(R.id.cancel_button).performClick());
+            waitFor("back", () -> options() == null);
+            SystemClock.sleep(700);
+        }
+        assertEquals("no download from the word", 0, rows("").size());
+        touch("Snow", options.getWidth() + 12 * d, 20 * d);
+        waitFor("the tile's own tap", () -> rows("snow-1080p").size() == 1);
+        waitFor("it runs", () -> runs("Snow"));
+        assertEquals(mApp().getString(R.string.capture_change), word("Snow"));
+        video("Forest", "forest", 0xFF5B8A6C, 720, 360);
+        waitFor("two videos", () -> tile("Forest") != null && caret("Forest"));
+        waitFor("a small tile, no word", () -> word("Snow").isEmpty() && word("Forest").isEmpty());
+        assertTrue("the small caption", titleSize("Snow") < wide && titleSize("Forest") == titleSize("Snow"));
+        SystemClock.sleep(900);
+        shot("12-second-video");
+    }
+
+    /** A name on two lines, over a pale picture and with none (the mime
+     *  placeholder); nothing to choose: no word. */
+    @Test
+    public void theOnlyVideosName() {
+        String name = "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film";
+        choose(0, false);
+        openPage();
+        video(name, "long", 0xFFFFFFFF, 2160, 1080);
+        waitFor("the capture", () -> captures() >= 1);
+        openSheet(name);
+        assertEquals(mApp().getString(R.string.capture_options), word(name));
+        onMain(() -> assertEquals("all of it", 2, ((TextView) mTile.itemView.findViewById(R.id.file_name)).getLineCount()));
+        SystemClock.sleep(600);
+        shot("11-long");
+    }
+
+    @Test
+    public void theOnlyVideoWithoutAChoice() {
+        choose(0, false);
+        openPage();
+        video("City", "nopicture", 0, 2160);
+        waitFor("the capture", () -> captures() >= 1);
+        openSheet("City");
+        facts("City");
+        assertFalse(caret("City"));
+        SystemClock.sleep(600);
+        shot("13-nothing-to-choose");
     }
 
     /** The menus: picked in the sheet, stated at once, kept. */
@@ -495,6 +560,111 @@ public class CaptureChoiceDeviceTest {
         });
     }
 
+    /** The phone turned with the sheet open, and back: the arrow still opens
+     *  the options, its word level and clear of the facts. */
+    @Test
+    public void turnedWithTheSheetOpen() {
+        choose(1080, true);
+        openPage();
+        seedOne();
+        openSheet();
+        BrowserMainActivity a = browser();
+        AtomicReference<AccessibilityNodeInfo> node = new AtomicReference<>();
+        RecyclerView.ViewHolder snow = tile("Snow");
+        onMain(() -> node.set(snow.itemView.findViewById(R.id.tile_options).createAccessibilityNodeInfo()));
+        assertEquals("a button to a screen reader", "android.widget.Button", String.valueOf(node.get().getClassName()));
+        try {
+            onMain(() -> a.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+            waitFor("landscape", () -> a.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE);
+            SystemClock.sleep(1800);
+            shot("15-turned");
+            assertTrue("the tile is there", tile("Snow") != null && caret("Snow"));
+            Log.i(TAG, "turned: " + facts("Snow") + " | word " + word("Snow"));
+        } finally {
+            onMain(() -> a.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
+            waitFor("portrait", () -> a.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT);
+            SystemClock.sleep(1500);
+            shot("16-turned-back");
+            onMain(() -> a.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED));
+        }
+        assertEquals(mApp().getString(R.string.capture_options), word("Snow"));
+        openCaret("Snow");
+        assertEquals("nothing was downloaded", 0, rows("").size());
+    }
+
+    /** The page's only video in every language, at three widths and font
+     *  sizes: no fact is cut, and the word is whole and clear of them, or
+     *  gone. Draws one of each language. */
+    @Test
+    public void theOnlyVideoInEveryLanguage() {
+        choose(1080, true);
+        openPage();
+        seedOne();
+        openSheet();
+        String[] tags = {"en", "bg", "cs", "de", "es", "et", "fi", "fr", "hi", "in", "ja", "nl", "pl", "pt", "ru", "tr", "uk", "vi", "zh-CN", "ar"};
+        BrowserMainActivity a = browser();
+        onMain(() -> {
+            float d = a.getResources().getDisplayMetrics().density;
+            List<CaptureItem> items = new ArrayList<>(((BrowserOptionAdapter) list().getAdapter()).getCurrentList());
+            int cell = Math.round(384 * d), high = Math.round(225 * d);
+            Bitmap all = Bitmap.createBitmap(cell * 4, high * 5, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(all);
+            canvas.drawColor(0xFF6A7F8C);
+            StringBuilder wrong = new StringBuilder();
+            for (int i = 0; i < tags.length; i++) {
+                StringBuilder words = new StringBuilder();
+                for (float[] c : new float[][]{{384, 1.15f}, {360, 1f}, {360, 1.3f}, {320, 1.3f}, {360, 2f}}) {
+                    Configuration config = new Configuration(a.getResources().getConfiguration());
+                    config.setLocale(Locale.forLanguageTag(tags[i]));
+                    config.fontScale = c[1];
+                    Context context = new ContextThemeWrapper(a.createConfigurationContext(config), R.style.Theme_FireDown);
+                    RecyclerView rv = new RecyclerView(context);
+                    rv.setItemAnimator(null); // it would draw the tile before its fade in
+                    rv.setLayoutDirection(config.getLayoutDirection());
+                    rv.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(context));
+                    BrowserOptionAdapter adapter = new BrowserOptionAdapter(context, (OnItemClickListener) mSheet);
+                    rv.setAdapter(adapter);
+                    int width = Math.round((c[0] - 32) * d);
+                    // The list binds knowing its width, as the sheet's does.
+                    for (int pass = 0; pass < 2; pass++) {
+                        rv.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                                View.MeasureSpec.makeMeasureSpec(high, View.MeasureSpec.EXACTLY));
+                        rv.layout(0, 0, width, high);
+                        if (pass == 0) adapter.submitList(items);
+                    }
+                    View tile = rv.getChildAt(0);
+                    TextView word = tile.findViewById(R.id.tile_options), meta = tile.findViewById(R.id.mime_duration);
+                    View row = tile.findViewById(R.id.row_mime);
+                    String at = tags[i] + " " + c[0] + " x" + c[1] + " ";
+                    boolean rtl = rv.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+                    // Not in a window: positions within the list.
+                    android.graphics.Rect w = new android.graphics.Rect(), m = new android.graphics.Rect();
+                    rv.offsetDescendantRectToMyCoords(word, w);
+                    rv.offsetDescendantRectToMyCoords(meta, m);
+                    float gap = (rtl ? m.left - (w.left + word.getWidth() - word.getPaddingStart())
+                            : w.left + word.getPaddingStart() - (m.left + meta.getWidth())) / d;
+                    float clear = row.getPaddingEnd() / d;
+                    if (meta.getLayout().getEllipsisCount(0) > 0 || meta.getLayout().getLineWidth(0) > meta.getWidth() + 1) wrong.append(at).append("cut; ");
+                    if (word.length() > 0 && gap < 8) wrong.append(at).append("word on the facts: ").append(gap).append("; ");
+                    if (Math.abs(w.top + word.getTranslationY() + word.getBaseline() - m.top - meta.getBaseline()) > 1 && word.length() > 0) wrong.append(at).append("baseline ").append(w.top + word.getTranslationY() + word.getBaseline() - m.top - meta.getBaseline()).append("; ");
+                    if (c[1] == 1f && word.length() == 0) wrong.append(at).append("no word; ");
+                    if (word.getLayout().getWidth() > word.getWidth()) wrong.append(at).append("word out of sight; ");
+                    words.append(word.length() > 0 ? word.getText() : "-").append(String.format(Locale.ROOT, "(%.0f) ", clear));
+                    if (c[0] == 384) {
+                        canvas.save();
+                        canvas.translate((i % 4) * cell + 16 * d, (i / 4) * high + 8 * d);
+                        rv.draw(canvas);
+                        canvas.restore();
+                    }
+                    rv.setAdapter(null);
+                }
+                Log.i(TAG, "word " + tags[i] + " (384 x1.15, 360 x1, x1.3, 320 x1.3, 360 x2): " + words);
+            }
+            save(all, "14-languages-wide");
+            assertEquals("", wrong.toString());
+        });
+    }
+
     // ── The captures ─────────────────────────────────────────────────────
 
     private void seedMixed() {
@@ -616,10 +786,12 @@ public class CaptureChoiceDeviceTest {
         SystemClock.sleep(1500);
     }
 
-    private void openSheet() {
+    private void openSheet() { openSheet("Snow", "Live"); }
+
+    private void openSheet(String... anyOf) {
         BrowserMainActivity a = browser();
         onMain(() -> a.findViewById(R.id.download_button).performClick());
-        waitFor("the sheet", () -> sheet() != null && sheet().getView() != null && tile("Snow", "Live") != null);
+        waitFor("the sheet", () -> sheet() != null && sheet().getView() != null && tile(anyOf) != null);
         SystemClock.sleep(1500);
     }
 
@@ -719,6 +891,37 @@ public class CaptureChoiceDeviceTest {
         AtomicReference<Boolean> out = new AtomicReference<>(false);
         if (h != null) onMain(() -> out.set(h.itemView.findViewById(R.id.tile_options).isShown()));
         return out.get();
+    }
+
+    private RecyclerView.ViewHolder mTile;
+
+    /** The arrow's word, "" for none; seen whole, level with the facts and
+     *  clear of them. */
+    private String word(String name) {
+        mTile = tile(name);
+        if (mTile == null) return "?";
+        AtomicReference<String> out = new AtomicReference<>();
+        onMain(() -> {
+            TextView w = mTile.itemView.findViewById(R.id.tile_options), meta = mTile.itemView.findViewById(R.id.mime_duration);
+            out.set(w.getText().toString());
+            if (w.length() == 0 || !w.isLaidOut() || w.isLayoutRequested()) return;
+            int[] a = new int[2], b = new int[2];
+            w.getLocationOnScreen(a);
+            meta.getLocationOnScreen(b);
+            float d = mApp.getResources().getDisplayMetrics().density;
+            float gap = (a[0] + w.getPaddingStart() - b[0] - meta.getWidth()) / d;
+            Log.i(TAG, String.format(Locale.ROOT, "word %s: baseline off by %d px, %.1f dp after the facts, %.0f dp wide to tap",
+                    w.getText(), a[1] + w.getBaseline() - b[1] - meta.getBaseline(), gap, w.getWidth() / d));
+            assertEquals("one baseline", b[1] + meta.getBaseline(), a[1] + w.getBaseline(), 1.01);
+            assertTrue("clear of the facts: " + gap, gap >= 8);
+            assertEquals("whole", 0, w.getLayout().getEllipsisCount(0));
+        });
+        return out.get();
+    }
+
+    private float titleSize(String name) {
+        RecyclerView.ViewHolder h = tile(name);
+        return h == null ? 0 : ((TextView) h.itemView.findViewById(R.id.file_name)).getTextSize();
     }
 
     /** Some of it is here, and its caret with it. */

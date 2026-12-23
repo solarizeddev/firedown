@@ -1009,6 +1009,8 @@
     <string name="capture_downloading_in">Downloaden in %1$s</string>
     <string name="capture_replace">Vervangen</string>
     <string name="capture_options_title">Downloadopties</string>
+    <string name="capture_options">Opties</string>
+    <string name="capture_change">Wijzigen</string>
     <string name="settings_translations">Vertalingen</string>
     <string name="settings_translations_summary">Vertaal pagina\'s op dit apparaat</string>
     <string name="settings_translations_notice">Taalbestanden worden van Mozilla gedownload</string>

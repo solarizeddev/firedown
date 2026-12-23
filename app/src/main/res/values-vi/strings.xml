@@ -525,6 +525,8 @@
     <string name="capture_downloading_in">Đang tải xuống ở %1$s</string>
     <string name="capture_replace">Thay thế</string>
     <string name="capture_options_title">Tùy chọn tải xuống</string>
+    <string name="capture_options">Tùy chọn</string>
+    <string name="capture_change">Thay đổi</string>
     <string name="capture_status_downloading">Đang tải xuống · %1$d%%</string>
     <string name="capture_status_failed">Không thể tải xuống</string>
     <string name="capture_status_saved">Đã lưu</string>

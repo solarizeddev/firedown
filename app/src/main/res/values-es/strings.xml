@@ -1105,6 +1105,8 @@
     <string name="capture_downloading_in">Descargando en %1$s</string>
     <string name="capture_replace">Reemplazar</string>
     <string name="capture_options_title">Opciones de descarga</string>
+    <string name="capture_options">Opciones</string>
+    <string name="capture_change">Cambiar</string>
     <string name="settings_translations">Traducciones</string>
     <string name="settings_translations_summary">Traduce páginas en este dispositivo</string>
     <string name="settings_translations_notice">Los archivos de idioma se descargan de Mozilla</string>

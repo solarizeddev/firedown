@@ -1092,6 +1092,8 @@
     <string name="capture_downloading_in">%1$s でダウンロード中</string>
     <string name="capture_replace">置き換える</string>
     <string name="capture_options_title">ダウンロード オプション</string>
+    <string name="capture_options">オプション</string>
+    <string name="capture_change">変更</string>
     <string name="settings_translations">翻訳</string>
     <string name="settings_translations_summary">このデバイス上でページを翻訳します。</string>
     <string name="settings_translations_notice">言語ファイルは Mozilla からダウンロードされます</string>

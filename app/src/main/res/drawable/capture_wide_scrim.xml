@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- bottom_scrim for the Captured tile that spans the row: its caption is
+     taller (a title of up to two lines) and a video's own lettering showed
+     through the title at the middle of that curve. The caption's 32dp of top
+     padding is where it fades out. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient
+        android:angle="90"
+        android:startColor="#E6000000"
+        android:centerColor="#99000000"
+        android:endColor="@android:color/transparent" />
+</shape>

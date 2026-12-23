@@ -938,6 +938,8 @@
     <string name="capture_downloading_in">%1$s में डाउनलोड हो रहा है</string>
     <string name="capture_replace">इसकी जगह डाउनलोड करें</string>
     <string name="capture_options_title">डाउनलोड विकल्प</string>
+    <string name="capture_options">विकल्प</string>
+    <string name="capture_change">बदलें</string>
     <string name="settings_translations">अनुवाद</string>
     <string name="settings_translations_summary">इस डिवाइस पर पेज अनुवाद करें</string>
     <string name="settings_translations_notice">भाषा फ़ाइलें Mozilla से डाउनलोड होती हैं</string>

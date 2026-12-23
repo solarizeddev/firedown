@@ -1,23 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  A Captured TILE's options: the caret of the sentence above the list, at the
-  bottom end of the caption, for this one capture (BrowserOptionFragment). In
+  A Captured TILE's options: a chevron at the bottom end of the caption, to
+  this one capture's page (BrowserOptionFragment). It points right because it
+  goes to a page, which slides in from there; the sentence above the list opens
+  a menu and keeps the down one, which on a tile read as "show more". In
   the corner the scrim is darkest, so it reads on any picture; the ⋮ it stands
   in for sat on the picture itself and vanished on a pale one. 48dp to tap, a
-  near miss starts a download; the glyph's centre is 18dp from the end and
-  level with the facts line. Added in code by BrowserOptionAdapter, like
-  capture_tile_progress: the Downloads grid has no use for it.
+  near miss starts a download; the 24dp glyph (11dp of ink) ends on the
+  caption's 8dp padding and is level with the facts line. On the tile that
+  spans the row it has its word before it, "Options" or "Change", and
+  TileHolder.widen sets its paddings; a half-width tile has no room for one.
+  Added in code by BrowserOptionAdapter, like capture_tile_progress: the
+  Downloads grid has no use for it.
 -->
-<androidx.appcompat.widget.AppCompatImageButton xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.appcompat.widget.AppCompatTextView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/tile_options"
-    android:layout_width="48dp"
+    android:layout_width="wrap_content"
     android:layout_height="48dp"
     android:background="?attr/selectableItemBackgroundBorderless"
-    android:paddingStart="12dp"
+    android:fallbackLineSpacing="false"
+    android:fontFamily="sans-serif-medium"
+    android:gravity="center_vertical|end"
+    android:maxLines="1"
+    android:minWidth="48dp"
+    android:paddingStart="24dp"
     android:paddingTop="17dp"
     android:paddingEnd="0dp"
     android:paddingBottom="0dp"
-    android:scaleType="center"
+    android:textColor="@android:color/white"
+    android:textSize="12sp"
     android:visibility="gone"
-    app:srcCompat="@drawable/expand_more_24" />
+    app:drawableEndCompat="@drawable/ic_chevron_right_24"
+    tools:ignore="UnusedAttribute"
+    tools:text="Options" />

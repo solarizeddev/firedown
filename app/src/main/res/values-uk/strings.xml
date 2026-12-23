@@ -954,6 +954,8 @@
     <string name="capture_downloading_in">Завантаження у %1$s</string>
     <string name="capture_replace">Замінити</string>
     <string name="capture_options_title">Параметри завантаження</string>
+    <string name="capture_options">Параметри</string>
+    <string name="capture_change">Змінити</string>
     <string name="settings_translations">Переклади</string>
     <string name="settings_translations_summary">Перекладати сторінки на цьому пристрої</string>
     <string name="settings_translations_notice">Мовні файли завантажуються від Mozilla</string>

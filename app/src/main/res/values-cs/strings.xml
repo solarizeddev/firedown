@@ -983,6 +983,8 @@
     <string name="capture_downloading_in">Stahuje se v %1$s</string>
     <string name="capture_replace">Nahradit</string>
     <string name="capture_options_title">Možnosti stahování</string>
+    <string name="capture_options">Možnosti</string>
+    <string name="capture_change">Změnit</string>
     <string name="settings_translations">Překlady</string>
     <string name="settings_translations_summary">Překládat stránky v tomto zařízení</string>
     <string name="settings_translations_notice">Jazykové soubory se stahují od Mozilly</string>

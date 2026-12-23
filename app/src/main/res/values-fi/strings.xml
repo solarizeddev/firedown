@@ -967,6 +967,8 @@
     <string name="capture_downloading_in">Ladataan laadulla %1$s</string>
     <string name="capture_replace">Korvaa</string>
     <string name="capture_options_title">Latausvalinnat</string>
+    <string name="capture_options">Valinnat</string>
+    <string name="capture_change">Vaihda</string>
     <string name="settings_translations">Käännökset</string>
     <string name="settings_translations_summary">Käännä sivuja tällä laitteella</string>
     <string name="settings_translations_notice">Kielitiedostot ladataan Mozillalta</string>

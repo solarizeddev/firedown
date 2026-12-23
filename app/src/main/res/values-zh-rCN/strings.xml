@@ -1092,6 +1092,8 @@
     <string name="capture_downloading_in">正在以 %1$s 下载</string>
     <string name="capture_replace">替换</string>
     <string name="capture_options_title">下载选项</string>
+    <string name="capture_options">选项</string>
+    <string name="capture_change">更改</string>
     <string name="settings_translations">翻译</string>
     <string name="settings_translations_summary">在本设备上翻译网页。</string>
     <string name="settings_translations_notice">语言文件从 Mozilla 下载</string>

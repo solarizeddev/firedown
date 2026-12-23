@@ -931,6 +931,8 @@
     <string name="capture_downloading_in">Изтегля се в %1$s</string>
     <string name="capture_replace">Замяна</string>
     <string name="capture_options_title">Опции за изтегляне</string>
+    <string name="capture_options">Опции</string>
+    <string name="capture_change">Промяна</string>
     <string name="settings_translations">Преводи</string>
     <string name="settings_translations_summary">Превеждайте страници на това устройство</string>
     <string name="settings_translations_notice">Езиковите файлове се изтеглят от Mozilla</string>

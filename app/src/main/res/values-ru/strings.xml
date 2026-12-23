@@ -1025,6 +1025,8 @@
     <string name="capture_downloading_in">Загрузка в %1$s</string>
     <string name="capture_replace">Заменить</string>
     <string name="capture_options_title">Параметры загрузки</string>
+    <string name="capture_options">Параметры</string>
+    <string name="capture_change">Изменить</string>
     <string name="settings_translations">Переводы</string>
     <string name="settings_translations_summary">Переводить страницы на этом устройстве</string>
     <string name="settings_translations_notice">Языковые файлы загружаются от Mozilla</string>

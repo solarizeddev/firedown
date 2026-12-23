@@ -484,6 +484,8 @@
     <string name="capture_downloading_in">Mengunduh dalam %1$s</string>
     <string name="capture_replace">Ganti</string>
     <string name="capture_options_title">Opsi unduhan</string>
+    <string name="capture_options">Opsi</string>
+    <string name="capture_change">Ubah</string>
     <string name="capture_status_downloading">Mengunduh · %1$d%%</string>
     <string name="capture_status_failed">Gagal diunduh</string>
     <string name="capture_status_saved">Tersimpan</string>
