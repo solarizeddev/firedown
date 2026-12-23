@@ -122,6 +122,7 @@ import org.apache.commons.io.FilenameUtils;
 import org.mozilla.geckoview.AllowOrDeny;
 import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoRuntime;
+import org.mozilla.gecko.GeckoThread;
 import org.mozilla.geckoview.GeckoSession;
 import org.mozilla.geckoview.Image;
 import org.mozilla.geckoview.MediaSession;
@@ -2189,8 +2190,19 @@ public class BrowserFragment extends BaseBrowserFragment
         }
     }
 
+    /**
+     * CompositorController passes this straight to a native method, with none
+     * of the readiness checks its other calls have, and an open session is
+     * only one whose window was asked for: until the engine is up (the app
+     * killed in the PiP window and started again) the method does not exist
+     * and the call throws UnsatisfiedLinkError, or, a moment later, it
+     * overtakes the queued opening and crashes on Gecko's thread (SIGSEGV,
+     * the compositor has no native half yet). From PROFILE_READY on the
+     * opening is always ahead of it in that queue. Nothing is lost by skipping:
+     * no page is loaded yet, and resendPipMode tells the one that will be.
+     */
     private static void notifyPipMode(GeckoSession session, boolean inPip) {
-        if (!session.isOpen()) {
+        if (!session.isOpen() || !GeckoThread.isStateAtLeast(GeckoThread.State.PROFILE_READY)) {
             return;
         }
         if (BuildConfig.DEBUG) {

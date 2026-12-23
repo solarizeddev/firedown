@@ -4,6 +4,7 @@ import android.app.PictureInPictureParams;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentSender;
+import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.Handler;
@@ -29,6 +30,8 @@ import com.solarized.firedown.UpdatePromptPolicy;
 import com.solarized.firedown.phone.fragments.BrowserFragment;
 
 import org.mozilla.geckoview.GeckoRuntime;
+
+import java.util.UUID;
 
 
 /**
@@ -70,6 +73,11 @@ public class BrowserMainActivity extends BaseActivity {
     private int mWidthBucket;
 
     private static final String STATE_IN_PIP_STAY = "firedown.pip.stay";
+    private static final String STATE_PROCESS = "firedown.process";
+
+    /** This process. The saved state also comes back after it was killed,
+     *  when nothing of the page's fullscreen or its window is left. */
+    private static final String PROCESS = UUID.randomUUID().toString();
 
     /** The task the browser's PiP window shows, or -1 (main thread). */
     private static int sPipTaskId = -1;
@@ -127,10 +135,18 @@ public class BrowserMainActivity extends BaseActivity {
         // Recreated while in a PiP window (dark mode, locale): the stay goes
         // on, and the resource bucket is taken once out of the window. The
         // saved flag carries it whether or not the framework reports the
-        // mode before the first callback.
-        boolean recreatedInPip = savedInstanceState != null
+        // mode before the first callback, within the process that saved it.
+        boolean sameProcess = savedInstanceState != null
+                && PROCESS.equals(savedInstanceState.getString(STATE_PROCESS));
+        boolean savedInPip = savedInstanceState != null
                 && savedInstanceState.getBoolean(STATE_IN_PIP_STAY, false);
-        if (recreatedInPip || isInPictureInPictureMode()) {
+        if (savedInstanceState != null && !sameProcess) {
+            // Android kept the orientation a fullscreen video had asked for;
+            // the page is loaded again and not fullscreen, so nothing would
+            // ever give it back and the browser stayed sideways.
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        }
+        if (PipPolicy.createdInWindow(savedInPip, sameProcess, isInPictureInPictureMode())) {
             mPip.recreatedInPip();
             sPipTaskId = getTaskId();
             mWidthBucket = WIDTH_BUCKET_UNKNOWN;
@@ -321,6 +337,7 @@ public class BrowserMainActivity extends BaseActivity {
         // (a mode exit not yet settled), and the new instance must not
         // think it floats.
         outState.putBoolean(STATE_IN_PIP_STAY, isInPictureInPictureMode());
+        outState.putString(STATE_PROCESS, PROCESS);
     }
 
     @Override

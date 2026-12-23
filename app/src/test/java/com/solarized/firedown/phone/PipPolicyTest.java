@@ -142,4 +142,16 @@ public class PipPolicyTest {
         assertEquals(2, PipPolicy.widthBucket(720));
         assertEquals(2, PipPolicy.widthBucket(1280));
     }
+
+    @Test
+    public void theSavedWindowCountsOnlyInTheProcessThatSavedIt() {
+        assertTrue("dark mode in the window, mode not reported yet",
+                PipPolicy.createdInWindow(true, true, false));
+        assertFalse("killed in the window, opened again full size",
+                PipPolicy.createdInWindow(true, false, false));
+        assertTrue("killed and started again in the window",
+                PipPolicy.createdInWindow(true, false, true));
+        assertTrue(PipPolicy.createdInWindow(false, false, true));
+        assertFalse(PipPolicy.createdInWindow(false, true, false));
+    }
 }

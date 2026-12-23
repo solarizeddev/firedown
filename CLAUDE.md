@@ -15074,6 +15074,25 @@ wiring is `BrowserMainActivity` + `BrowserFragment`'s PiP block.
   never sends it again, so it is resent when the page in the window
   commits or stops loading (a session opened in the window, a navigation
   into another process).
+  **Android kills the app in the window and starts it again** (crash report
+  from 1.2.16, Xiaomi, Android 15): the restored tab is "open" while the
+  engine still loads, and `onPipModeChanged` is a bare native method with
+  none of the readiness checks the controller's other calls have, so it
+  threw UnsatisfiedLinkError; a few ms later in the start the same call
+  overtook the queued `Window.open` and died as a SIGSEGV on the Gecko
+  thread (null native peer; seen on an A53, and no Java crash report has
+  it). `notifyPipMode` waits for `GeckoThread.State.PROFILE_READY`: by then
+  the opening is ahead of it in the same queue; the resend on commit tells
+  the page. The saved PiP flag counts only in the process that saved it
+  (`PipPolicy.createdInWindow`): after a process death the browser can come
+  back full size, and believing it would pin the page's videos and read the
+  next leave as a closed window. The orientation a fullscreen video asked
+  for is given back there too: Android keeps it, and the reloaded page never
+  leaves a fullscreen it isn't in. A test inside the app can't cover this
+  (it dies with the process). By hand: video in the window, let the screen
+  time out (only a STOPPED activity has a saved state; killed while visible,
+  Android just closes the window), `run-as … kill -9` (Android 16; SELinux
+  refuses it on 12), wake: the app starts again in the window.
 - **The page's own controls are hidden by a user stylesheet while in the
   window** (`requests.js` `setPipLayout` / `PIP_LAYOUT_CSS`, sent by
   `GeckoRuntimeHelper.setPipLayout` from `applyPipMode`, on entry and exit
