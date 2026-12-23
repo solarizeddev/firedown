@@ -236,7 +236,6 @@
     <string name="download">Ladata</string>
     <string name="download_finished">Lataus valmis</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Latauksen laatu</string>
     <string name="download_queued">Odottaa…</string>
     <string name="download_rename_error">Tiedostonimi on jo käytössä.</string>
     <string name="download_saving_gif">Luodaan GIF:iä, odota…</string>
@@ -956,7 +955,18 @@
         <item quantity="one">URL-osoite kopioitu</item>
         <item quantity="other">%d URL-osoitetta kopioitu</item>
     </plurals>
-    <string name="capture_show_variants">Valitse laatu</string>
+    <string name="capture_quality_line">Laatu: %1$s</string>
+    <string name="capture_captions_line">Tekstitykset: %1$s</string>
+    <string name="capture_quality_best">Paras</string>
+    <string name="capture_quality_up_to">enintään %1$s</string>
+    <string name="capture_captions_off">Ei</string>
+    <string name="capture_captions_mine_named">Oma kieleni (%1$s)</string>
+    <string name="capture_no_captions">ei CC</string>
+    <string name="capture_downloading_in">Ladataan laadulla %1$s</string>
+    <string name="capture_change">Vaihda</string>
+    <string name="capture_replace">Korvaa</string>
+    <string name="capture_options">Valinnat</string>
+    <string name="capture_options_title">Latausvalinnat</string>
     <string name="settings_translations">Käännökset</string>
     <string name="settings_translations_summary">Käännä sivuja tällä laitteella</string>
     <string name="settings_translations_notice">Kielitiedostot ladataan Mozillalta</string>
@@ -978,7 +988,6 @@
     <string name="browser_menu_show_original">Näytä alkuperäinen</string>
     <string name="browser_snapshot_unsupported">Tätä sivua ei voi tallentaa tilannevedoksena</string>
     <string name="caption_auto_label">automaattisesti luotu</string>
-    <string name="caption_count_badge">CC %1$d</string>
     <string name="captions_section_title">Tekstitykset</string>
     <string name="translate_from">Kielestä</string>
     <string name="translate_to">Kieleen</string>

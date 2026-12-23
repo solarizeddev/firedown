@@ -227,7 +227,6 @@
     <string name="download">Lae alla</string>
     <string name="download_finished">Allalaadimine on lõppenud</string>
     <string name="download_ongoing_notification">Tulekahju</string>
-    <string name="download_quality">Allalaadimise kvaliteet</string>
     <string name="download_queued">Ootel…</string>
     <string name="download_rename_error">Failinimi on juba kasutusel.</string>
     <string name="downloading">Allalaadimine…</string>
@@ -898,7 +897,18 @@
         <item quantity="one">URL kopeeritud</item>
         <item quantity="other">%d URL-i kopeeritud</item>
     </plurals>
-    <string name="capture_show_variants">Vali kvaliteet</string>
+    <string name="capture_quality_line">Kvaliteet: %1$s</string>
+    <string name="capture_captions_line">Subtiitrid: %1$s</string>
+    <string name="capture_quality_best">Parim</string>
+    <string name="capture_quality_up_to">kuni %1$s</string>
+    <string name="capture_captions_off">Ei</string>
+    <string name="capture_captions_mine_named">Minu keel (%1$s)</string>
+    <string name="capture_no_captions">CC-d pole</string>
+    <string name="capture_downloading_in">Allalaadimine: %1$s</string>
+    <string name="capture_change">Muuda</string>
+    <string name="capture_replace">Asenda</string>
+    <string name="capture_options">Valikud</string>
+    <string name="capture_options_title">Allalaadimise valikud</string>
     <string name="settings_translations">Tõlked</string>
     <string name="settings_translations_summary">Tõlgi lehti selles seadmes</string>
     <string name="settings_translations_notice">Keelefailid laaditakse alla Mozillast</string>
@@ -920,7 +930,6 @@
     <string name="browser_menu_show_original">Näita originaali</string>
     <string name="browser_snapshot_unsupported">Seda lehte ei saa hetktõmmisena salvestada</string>
     <string name="caption_auto_label">automaatselt loodud</string>
-    <string name="caption_count_badge">CC %1$d</string>
     <string name="captions_section_title">Subtiitrid</string>
     <string name="translate_from">Keelest</string>
     <string name="translate_to">Keelde</string>

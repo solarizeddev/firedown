@@ -10,12 +10,12 @@ import androidx.annotation.NonNull;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
 import com.solarized.firedown.R;
+import com.solarized.firedown.data.capture.CaptureChoice;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -98,10 +98,8 @@ public class BrowserOptionCaptionAdapter {
      */
     private static CharSequence chipLabel(ChipGroup group, BrowserDownloadEntity entity) {
         String langCode = extractLangCode(entity);
-        boolean isAuto = langCode != null && langCode.endsWith("-auto");
-        String displayCode = isAuto
-                ? langCode.substring(0, langCode.length() - 5)
-                : langCode;
+        boolean isAuto = CaptureChoice.isAuto(langCode);
+        String displayCode = langCode != null ? CaptureChoice.baseTag(langCode) : null;
 
         String label = null;
         if (!TextUtils.isEmpty(displayCode)) {
@@ -121,12 +119,7 @@ public class BrowserOptionCaptionAdapter {
      *  ("Title [en-auto].srt" → "en-auto"). Returns null when absent so the
      *  caller can fall back to the raw filename. */
     private static String extractLangCode(BrowserDownloadEntity entity) {
-        String name = entity.getFileName();
-        if (TextUtils.isEmpty(name)) return null;
-        Matcher m = Pattern.compile("\\[([A-Za-z0-9-]+)]").matcher(name);
-        String last = null;
-        while (m.find()) last = m.group(1);
-        return last;
+        return CaptureChoice.languageTag(entity.getFileName());
     }
 
     private static String stripLangSuffix(String name) {

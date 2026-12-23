@@ -246,7 +246,6 @@
     <string name="download">Скачать</string>
     <string name="download_finished">Загрузка завершена</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Качество загрузки</string>
     <string name="download_queued">В ожидании…</string>
     <string name="download_rename_error">Имя файла уже используется.</string>
     <string name="download_saving_gif">Создаём GIF, подождите…</string>
@@ -1014,7 +1013,18 @@
         <item quantity="one">URL скопирован</item>
         <item quantity="other">Скопировано URL: %d</item>
     </plurals>
-    <string name="capture_show_variants">Выбрать качество</string>
+    <string name="capture_quality_line">Качество: %1$s</string>
+    <string name="capture_captions_line">Субтитры: %1$s</string>
+    <string name="capture_quality_best">Лучшее</string>
+    <string name="capture_quality_up_to">до %1$s</string>
+    <string name="capture_captions_off">Нет</string>
+    <string name="capture_captions_mine_named">Мой язык (%1$s)</string>
+    <string name="capture_no_captions">без CC</string>
+    <string name="capture_downloading_in">Загрузка в %1$s</string>
+    <string name="capture_change">Изменить</string>
+    <string name="capture_replace">Заменить</string>
+    <string name="capture_options">Параметры</string>
+    <string name="capture_options_title">Параметры загрузки</string>
     <string name="settings_translations">Переводы</string>
     <string name="settings_translations_summary">Переводить страницы на этом устройстве</string>
     <string name="settings_translations_notice">Языковые файлы загружаются от Mozilla</string>
@@ -1036,7 +1046,6 @@
     <string name="browser_menu_show_original">Показать оригинал</string>
     <string name="browser_snapshot_unsupported">Эту страницу нельзя сохранить как снимок</string>
     <string name="caption_auto_label">автоматические</string>
-    <string name="caption_count_badge">CC %1$d</string>
     <string name="captions_section_title">Субтитры</string>
     <string name="translate_from">С</string>
     <string name="translate_to">На</string>

@@ -59,7 +59,6 @@
     <string name="download">డౌన్‌లోడ్ చేయండి</string>
     <string name="download_finished">డౌన్‌లోడ్ పూర్తయింది</string>
     <string name="download_ongoing_notification">ఫైర్డౌన్</string>
-    <string name="download_quality">డౌన్‌లోడ్ నాణ్యత</string>
     <string name="download_queued">పెండింగ్‌లో ఉంది…</string>
     <string name="download_rename_error">ఫైల్ పేరు ఇప్పటికే వాడుకలో ఉంది.</string>
     <string name="downloading">డౌన్‌లోడ్ చేస్తోంది…</string>

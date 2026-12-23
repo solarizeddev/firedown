@@ -104,6 +104,17 @@ public final class CaptureMark {
         };
     }
 
+    /**
+     * Whether this download may be stopped and started again in another
+     * quality. Never a live stream: stopped, its beginning is gone for good.
+     * Until a percentage arrives nothing says it isn't one, so it waits for
+     * one; a queued download has fetched nothing yet.
+     */
+    public static boolean canBeReplaced(@Nullable CaptureMark mark) {
+        return mark != null && (mark.state == PENDING
+                || mark.state == PROGRESS && !mark.indeterminate && mark.percent > 0);
+    }
+
     public boolean isActive() {
         return state == PROGRESS || state == PENDING;
     }

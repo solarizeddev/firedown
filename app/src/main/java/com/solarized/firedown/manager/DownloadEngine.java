@@ -590,6 +590,7 @@ public class DownloadEngine {
 		}
 
 		int count = downloadEntities.size();
+		boolean quiet = intent.getBooleanExtra(Keys.QUIET, false);
 
 		// 1. Build lookup maps for O(1) task matching instead of O(n×m) nested loops
 		Map<Integer, DownloadTask> activeById = new HashMap<>(mActiveTasks.size());
@@ -641,7 +642,7 @@ public class DownloadEngine {
 			}
 			if (!needGrant.isEmpty()) {
 				mTaskRepository.sendEvent(new TaskEvent.NeedsDeleteGrant(needGrant));
-			} else if (count > 0) {
+			} else if (count > 0 && !quiet) {
 				mTaskRepository.sendEvent(new TaskEvent.Deleted(count));
 			}
 		});

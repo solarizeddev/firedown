@@ -67,7 +67,6 @@
     <string name="download">ດາວໂຫຼດ</string>
     <string name="download_finished">ດາວໂຫຼດແລ້ວໆ</string>
     <string name="download_ongoing_notification">ໄຟໄໝ້</string>
-    <string name="download_quality">ຄຸນນະພາບການດາວໂຫຼດ</string>
     <string name="download_queued">ລໍຖ້າຢູ່…</string>
     <string name="download_rename_error">ຊື່ໄຟລ໌ຖືກໃຊ້ແລ້ວ.</string>
     <string name="downloading">ກຳລັງດາວໂຫຼດ…</string>

@@ -226,7 +226,6 @@
     <string name="download">Tải xuống</string>
     <string name="download_finished">Tải xuống đã hoàn tất</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Chất lượng tải xuống</string>
     <string name="download_queued">Đang chờ xử lý…</string>
     <string name="download_rename_error">Tên tập tin đã được sử dụng.</string>
     <string name="downloading">Đang tải xuống…</string>
@@ -499,7 +498,6 @@
     <string name="browser_snapshot_saving">Đang lưu bản chụp trang…</string>
     <string name="browser_snapshot_unsupported">Không thể lưu trang này thành bản chụp</string>
     <string name="caption_auto_label">tự động tạo</string>
-    <string name="caption_count_badge">CC %1$d</string>
     <string name="captions_section_title">Phụ đề</string>
     <string name="capture_audio_on_site">Âm thanh trên %1$s</string>
     <plurals name="capture_batch_downloading">
@@ -515,7 +513,18 @@
     <string name="capture_copy_url">Sao chép URL</string>
     <string name="capture_earlier_in_tab">Trước đó trong thẻ này</string>
     <string name="capture_scanning">Đang tìm phương tiện…</string>
-    <string name="capture_show_variants">Chọn chất lượng</string>
+    <string name="capture_quality_line">Chất lượng: %1$s</string>
+    <string name="capture_captions_line">Phụ đề: %1$s</string>
+    <string name="capture_quality_best">Tốt nhất</string>
+    <string name="capture_quality_up_to">tối đa %1$s</string>
+    <string name="capture_captions_off">Tắt</string>
+    <string name="capture_captions_mine_named">Ngôn ngữ của tôi (%1$s)</string>
+    <string name="capture_no_captions">không có CC</string>
+    <string name="capture_downloading_in">Đang tải xuống ở %1$s</string>
+    <string name="capture_change">Thay đổi</string>
+    <string name="capture_replace">Thay thế</string>
+    <string name="capture_options">Tùy chọn</string>
+    <string name="capture_options_title">Tùy chọn tải xuống</string>
     <string name="capture_status_downloading">Đang tải xuống · %1$d%%</string>
     <string name="capture_status_failed">Không thể tải xuống</string>
     <string name="capture_status_saved">Đã lưu</string>

@@ -644,6 +644,12 @@ public class Preferences {
     /** Settings → Downloads → Storage: a click-row door to the Downloads-hosted Storage screen. */
     public static final String SETTINGS_STORAGE_SCREEN = "com.solarized.firedown.preferences.downloads.storage";
 
+    /** The Captured sheet's standing choice: the highest quality a tap saves
+     *  (CaptureChoice.BEST, 0, for no maximum) and whether captions in the
+     *  phone's language come with it. */
+    public static final String CAPTURE_MAX_QUALITY = "com.solarized.firedown.preferences.capture.max.quality";
+    public static final String CAPTURE_CAPTIONS = "com.solarized.firedown.preferences.capture.captions";
+
     public static final String SETTINGS_SAVE_ASK = "com.solarized.firedown.preferences.downloads.save.ask";
 
     public static final String SETTINGS_GALLERY = "com.solarized.firedown.preferences.downloads.gallery";

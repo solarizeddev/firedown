@@ -63,7 +63,6 @@
     <string name="download">Descarcă</string>
     <string name="download_finished">Descărcarea s-a terminat</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Calitate descărcare</string>
     <string name="download_queued">Se așteaptă…</string>
     <string name="download_rename_error">Numele fișierului este deja utilizat.</string>
     <string name="downloading">Se descarcă…</string>

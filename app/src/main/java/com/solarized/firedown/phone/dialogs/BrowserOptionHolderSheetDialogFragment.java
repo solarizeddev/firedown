@@ -16,6 +16,7 @@ import android.widget.FrameLayout;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleEventObserver;
@@ -32,7 +33,11 @@ import com.solarized.firedown.R;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.entity.OptionEntity;
 import com.solarized.firedown.data.models.FragmentsOptionsViewModel;
+import com.solarized.firedown.data.repository.DownloadDataRepository;
+import com.solarized.firedown.data.repository.TaskRepository;
+import com.solarized.firedown.manager.DownloadIntents;
 import com.solarized.firedown.manager.DownloadRequest;
+import com.solarized.firedown.manager.ReplaceDownload;
 import com.solarized.firedown.IntentActions;
 import com.solarized.firedown.Keys;
 import com.solarized.firedown.utils.NavigationUtils;
@@ -53,6 +58,8 @@ public class BrowserOptionHolderSheetDialogFragment extends BaseBottomSheetDialo
     private FragmentsOptionsViewModel mFragmentsViewModel;
 
     @Inject SharedPreferences mSharedPreferences;
+    @Inject DownloadDataRepository mDownloads;
+    @Inject TaskRepository mTasks;
 
     private FrameLayout mFrameHolder;
 
@@ -256,6 +263,48 @@ public class BrowserOptionHolderSheetDialogFragment extends BaseBottomSheetDialo
         }
     }
 
+    private static void putReplaces(@NonNull Bundle args, @Nullable OptionEntity.Replaced replaces) {
+        if (replaces == null) return;
+        args.putInt(Keys.REPLACES, replaces.row());
+        args.putString(Keys.REPLACES_URL, replaces.url());
+    }
+
+    /** The other half: what a page or a dialog was told to replace. */
+    @Nullable
+    static OptionEntity.Replaced replacesIn(@Nullable Bundle args) {
+        String url = args != null ? args.getString(Keys.REPLACES_URL) : null;
+        return url != null ? new OptionEntity.Replaced(args.getInt(Keys.REPLACES), url) : null;
+    }
+
+    /**
+     * Starts one capture's download with the captions that go with it, in
+     * place of a running one when the option names its row. The list's card
+     * says so when it can be changed there, else the usual message.
+     */
+    private void startCapture(@NonNull OptionEntity option, @NonNull DownloadRequest request) {
+        if (mActivity == null) return;
+        ArrayList<DownloadRequest> captions = new ArrayList<>();
+        if (option.getDownloadRequests() != null) {
+            captions.addAll(option.getDownloadRequests());
+        }
+        boolean replaces = option.getReplaces() != null;
+        BrowserDownloadEntity entity = option.getBrowserDownloadEntity();
+        Fragment list = getChildFragmentManager().findFragmentByTag(BrowserOptionFragment.class.getSimpleName());
+        boolean card = entity != null && list instanceof BrowserOptionFragment sheet
+                && sheet.onDownloadStarting(entity, request, captions, replaces);
+        ArrayList<DownloadRequest> requests = new ArrayList<>();
+        requests.add(request);
+        requests.addAll(captions);
+        if (replaces) {
+            ReplaceDownload.start(mActivity, mDownloads, mTasks, option.getReplaces(), requests);
+        } else {
+            DownloadIntents.start(mActivity, requests);
+        }
+        if (!card) {
+            showDownloadSnackbar(mAnchorView, request.isSaveToVault());
+        }
+    }
+
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
@@ -290,13 +339,14 @@ public class BrowserOptionHolderSheetDialogFragment extends BaseBottomSheetDialo
             int id = optionEntity.getId();
 
             if (id == R.id.item_download_more) {
-                // Captured row ⋮ (multi-variant capture) — the quality picker
+                // A capture's options (Change, or Options while selecting)
                 // as an IN-SHEET page; never a second bottom sheet stacked on
                 // this one (sheets don't stack — Material guidance and the
                 // Downloads sheet's own in-place Media-tools precedent).
                 Bundle bundle = new Bundle();
                 bundle.putBoolean(Keys.IS_INCOGNITO, mIsIncognito);
                 bundle.putParcelable(Keys.ITEM_ID, optionEntity.getBrowserDownloadEntity());
+                putReplaces(bundle, optionEntity.getReplaces());
                 BrowserOptionVariantsFragment variantsFragment = new BrowserOptionVariantsFragment();
                 variantsFragment.setArguments(bundle);
                 getChildFragmentManager().beginTransaction()
@@ -324,20 +374,15 @@ public class BrowserOptionHolderSheetDialogFragment extends BaseBottomSheetDialo
                         Bundle bundle = new Bundle();
                         bundle.putParcelable(Keys.ITEM_ID, entity);
                         bundle.putParcelable(Keys.DOWNLOAD_REQUEST, request);
+                        // The ticked captions are not asked about (their names
+                        // are "<Title> [lang].srt" already), but start only
+                        // once the video's name is confirmed.
+                        bundle.putParcelableArrayList(Keys.DOWNLOAD_REQUEST_LIST, optionEntity.getDownloadRequests());
+                        putReplaces(bundle, optionEntity.getReplaces());
                         NavigationUtils.navigateSafe(mNavController, R.id.dialog_save_file, bundle);
                     } else {
-                        startDownload(request, mAnchorView);
+                        startCapture(optionEntity, request);
                     }
-                }
-                // Captions the user ticked in the variant picker's captions
-                // section ride on the same OptionEntity via downloadRequests.
-                // Fire them as a batch unconditionally — they bypass the
-                // SaveFileDialog filename prompt because they already carry
-                // meaningful "<Title> [lang].srt" names from the parser, and
-                // prompting per-track would be hostile UX.
-                ArrayList<DownloadRequest> captionRequests = optionEntity.getDownloadRequests();
-                if (captionRequests != null && !captionRequests.isEmpty()) {
-                    startDownloads(captionRequests, mAnchorView);
                 }
 
             } else if (id == R.id.empty_button || id == R.id.action_help) {
@@ -367,7 +412,7 @@ public class BrowserOptionHolderSheetDialogFragment extends BaseBottomSheetDialo
                 // Direct download — new path uses DownloadRequest
                 DownloadRequest request = optionEntity.getDownloadRequest();
                 if (request != null) {
-                    startDownload(request, mAnchorView);
+                    startCapture(optionEntity, request);
                 }
             }
         });
@@ -416,7 +461,7 @@ public class BrowserOptionHolderSheetDialogFragment extends BaseBottomSheetDialo
                             }
                         }
                         if (request != null) {
-                            startDownload(request, mAnchorView);
+                            startCapture(optionEntity, request);
                         }
                     } else {
                         Snackbar snackbar = Snackbar.make(mFrameHolder.getRootView(), R.string.error_general, Snackbar.LENGTH_LONG);

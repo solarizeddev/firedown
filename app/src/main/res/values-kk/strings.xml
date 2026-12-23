@@ -67,7 +67,6 @@
     <string name="download">Жүктеп алу</string>
     <string name="download_finished">Жүктеп алу аяқталды</string>
     <string name="download_ongoing_notification">Өрт сөндіру</string>
-    <string name="download_quality">Жүктеп алу сапасы</string>
     <string name="download_queued">Күтуде…</string>
     <string name="download_rename_error">Файл атауы бұрыннан қолданыста.</string>
     <string name="downloading">Жүктеп алынуда…</string>

@@ -30,6 +30,11 @@ public class Keys {
      *  reads the element back from THAT tab, not whichever is current. */
     public static final String TAB_ID = "com.solarized.firedown.TAB_ID";
     public static final String ITEM_IS_HOME = "com.solarized.firedown.ITEM_IS_HOME";
+    /** The row a new download takes the place of (ReplaceDownload), or absent. */
+    public static final String REPLACES = "com.solarized.firedown.REPLACES";
+    public static final String REPLACES_URL = "com.solarized.firedown.REPLACES_URL";
+    /** A deletion the user did not ask for by name: no "deleted" message. */
+    public static final String QUIET = "com.solarized.firedown.QUIET";
     public static final String ITEM_POSITION = "com.solarized.firedown.ITEM_POSITION";
     /** The download sheet's row is "Cancel backup" rather than "Back up to…"
      *  while this file's backup is enqueued or running (the Downloads list's

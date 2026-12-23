@@ -68,7 +68,6 @@
     <string name="download">Deskargatu</string>
     <string name="download_finished">Deskarga amaitu da</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Deskarga kalitatea</string>
     <string name="download_queued">Zain…</string>
     <string name="download_rename_error">Fitxategiaren izena dagoeneko erabiltzen ari da.</string>
     <string name="downloading">Deskargatzen…</string>

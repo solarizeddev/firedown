@@ -235,7 +235,6 @@
     <string name="download">Изтегляне</string>
     <string name="download_finished">Изтеглянето приключи</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Качество на изтеглянето</string>
     <string name="download_queued">Изчаква…</string>
     <string name="download_rename_error">Името на файла вече се използва.</string>
     <string name="downloading">Изтегля се…</string>
@@ -920,7 +919,18 @@
         <item quantity="one">URL адресът е копиран</item>
         <item quantity="other">Копирани са %d URL адреса</item>
     </plurals>
-    <string name="capture_show_variants">Избор на качество</string>
+    <string name="capture_quality_line">Качество: %1$s</string>
+    <string name="capture_captions_line">Субтитри: %1$s</string>
+    <string name="capture_quality_best">Най-доброто</string>
+    <string name="capture_quality_up_to">до %1$s</string>
+    <string name="capture_captions_off">Не</string>
+    <string name="capture_captions_mine_named">Моят език (%1$s)</string>
+    <string name="capture_no_captions">без CC</string>
+    <string name="capture_downloading_in">Изтегля се в %1$s</string>
+    <string name="capture_change">Промяна</string>
+    <string name="capture_replace">Замяна</string>
+    <string name="capture_options">Опции</string>
+    <string name="capture_options_title">Опции за изтегляне</string>
     <string name="settings_translations">Преводи</string>
     <string name="settings_translations_summary">Превеждайте страници на това устройство</string>
     <string name="settings_translations_notice">Езиковите файлове се изтеглят от Mozilla</string>
@@ -942,7 +952,6 @@
     <string name="browser_menu_show_original">Показване на оригинала</string>
     <string name="browser_snapshot_unsupported">Тази страница не може да бъде запазена като снимка</string>
     <string name="caption_auto_label">автоматично генерирани</string>
-    <string name="caption_count_badge">CC %1$d</string>
     <string name="captions_section_title">Субтитри</string>
     <string name="translate_from">От</string>
     <string name="translate_to">На</string>

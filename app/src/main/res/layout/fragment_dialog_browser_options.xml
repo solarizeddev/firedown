@@ -15,10 +15,132 @@
         android:id="@+id/toolbar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:theme="@style/ThemeOverlay.FireDown.Toolbar"
+        android:theme="@style/ThemeOverlay.FireDown.Toolbar.Capture"
         app:navigationIconTint="?attr/colorOnSurface"
         app:popupTheme="@style/Theme.FireDown.Popup"
         app:title="@string/navigation_captured" />
+
+    <!-- The standing choice: "Quality: up to 1080p", "Captions: English", what
+         every tap below saves. Each menu shows only while it changes something
+         in the list (BrowserOptionFragment.renderChoices), so a page of images
+         has no line. 48dp to tap; the words start on the 16dp gutter (8dp here,
+         8dp in the button) and wrap to a second line when both don't fit. The toolbar's own height
+         leaves room to spare under the title, so the line sits 8dp into it. -->
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/capture_choices"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="-8dp"
+        android:paddingHorizontal="8dp"
+        android:visibility="gone">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/capture_quality"
+            style="@style/Firedown.Widget.CaptureChoice"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/capture_captions"
+            style="@style/Firedown.Widget.CaptureChoice"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+
+        <androidx.constraintlayout.helper.widget.Flow
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            app:constraint_referenced_ids="capture_quality,capture_captions"
+            app:flow_firstHorizontalBias="0"
+            app:flow_firstHorizontalStyle="packed"
+            app:flow_horizontalBias="0"
+            app:flow_horizontalStyle="packed"
+            app:flow_wrapMode="chain"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+
+    </androidx.constraintlayout.widget.ConstraintLayout>
+
+    <!-- The download a tap just started: its title (several may run, and
+         Change is about this one), "Downloading in 1080p", and Change
+         while it can still give way to other options
+         (CaptureMark.canBeReplaced). The batch card's anatomy and place, never
+         both at once; a tap opens Downloads. Once shown it stays until the
+         sheet closes, saying how that download went: leaving would move the
+         tiles under the next tap. -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/capture_started_card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="16dp"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone"
+        app:cardBackgroundColor="?attr/colorSurfaceContainerLow"
+        app:cardCornerRadius="12dp"
+        app:cardElevation="0dp"
+        app:strokeWidth="0dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="48dp"
+            android:orientation="horizontal"
+            android:paddingStart="14dp"
+            android:paddingEnd="4dp">
+
+            <androidx.appcompat.widget.AppCompatImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:contentDescription="@null"
+                android:src="@drawable/download_24"
+                app:tint="?attr/colorOnSurfaceVariant" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingVertical="8dp">
+
+                <TextView
+                    android:id="@+id/capture_started_name"
+                    style="@style/TextAppearance.Material3.BodyMedium"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="?attr/colorOnSurface" />
+
+                <TextView
+                    android:id="@+id/capture_started_text"
+                    style="@style/TextAppearance.Material3.BodySmall"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+
+            </LinearLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/capture_started_change"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="48dp"
+                android:text="@string/capture_change"
+                android:textColor="?attr/brandInk"
+                android:visibility="invisible" />
+
+        </LinearLayout>
+
+    </com.google.android.material.card.MaterialCardView>
 
     <!-- Batch card: shown after the sheet sent two or more captures to
          Downloads at once, counting them down ("Saved 3 of 20 · 4 downloading

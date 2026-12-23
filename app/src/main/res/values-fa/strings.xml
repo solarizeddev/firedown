@@ -68,7 +68,6 @@
     <string name="download">دانلود</string>
     <string name="download_finished">دانلود تمام شد</string>
     <string name="download_ongoing_notification">آتش سوزی</string>
-    <string name="download_quality">کیفیت دانلود</string>
     <string name="download_queued">انتظار…</string>
     <string name="download_rename_error">نام فایل در حال حاضر در حال استفاده است.</string>
     <string name="downloading">در حال دانلود…</string>

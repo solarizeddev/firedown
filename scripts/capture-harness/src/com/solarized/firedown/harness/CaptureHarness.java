@@ -20,7 +20,7 @@ public class CaptureHarness {
     StringBuilder b = new StringBuilder();
     for (CaptureItem i : items) {
       b.append(switch (i.type) {
-        case CaptureItem.TYPE_TILE -> "T" + i.uid() + (i.showDomain ? "d" : "") + (i.captionCount > 0 ? "c" + i.captionCount : "") + (i.onlyVideo ? "w" : "");
+        case CaptureItem.TYPE_TILE -> "T" + i.uid() + (i.showDomain ? "d" : "") + (i.choice.caption != null ? "c" + i.choice.caption.getUid() : i.choice.captionMissing ? "m" : "") + (i.onlyVideo ? "w" : "") + (i.markOnly ? "" : i.entity != null && CaptureSections.isVideo(i.entity) && !i.onlyVideo && LABELS ? "v" : "");
         case CaptureItem.TYPE_SQUARE -> "S" + i.uid();
         case CaptureItem.TYPE_HEADER -> "H" + i.group + ":" + i.count;
         default -> "F" + i.count + (!i.collapsible ? "h" : i.open ? "o" : "c"); }).append(' ');
@@ -38,6 +38,89 @@ public class CaptureHarness {
     CaptureDownloadState s = new CaptureDownloadState(); s.url = url; s.status = status; s.progress = progress; s.live = live; s.errorType = err; return s;
   }
 
+  static final List<String> EN = List.of("en-US", "en");
+  static final Comparator<FFmpegEntity> ORDER = (p, q) -> Integer.compare(digits(q.info), digits(p.info));
+  static int digits(String s) { String d = s == null ? "" : s.replaceAll("[^0-9]", ""); return d.isEmpty() ? 0 : Integer.parseInt(d); }
+  static java.util.function.Function<BrowserDownloadEntity, CaptureChoice> choices(List<BrowserDownloadEntity> tab, CaptureChoice.Setting s) {
+    CaptureChoice.Captions c = CaptureChoice.Captions.of(tab);
+    return x -> CaptureChoice.of(x, s, c, ORDER);
+  }
+  /** A video with one rendition per short side, landscape. */
+  static BrowserDownloadEntity ladder(int uid, String origin, int... sides) {
+    BrowserDownloadEntity v = e(uid, "video/mp4", "v" + uid, origin);
+    for (int h : sides) v.streams.add(new FFmpegEntity(h + "p", h * 16 / 9, h));
+    return v;
+  }
+  static CaptureChoice pick(BrowserDownloadEntity v, int max) {
+    return CaptureChoice.of(v, new CaptureChoice.Setting(max, false, EN), CaptureChoice.Captions.NONE, ORDER);
+  }
+  static String got(BrowserDownloadEntity v, int max) { CaptureChoice c = pick(v, max); return c.stream == null ? "none" : c.stream.info; }
+  static BrowserDownloadEntity track(int uid, String origin, String tag) {
+    BrowserDownloadEntity t = e(uid, "text/vtt", "t" + uid, origin); t.name = tag == null ? "subs.vtt" : "A [1] film [" + tag + "].vtt"; return t;
+  }
+  static int caption(List<String> languages, String... tags) {
+    BrowserDownloadEntity v = e(1, "video/mp4", "v", PAGE);
+    List<BrowserDownloadEntity> tab = new ArrayList<>(List.of(v));
+    for (int i = 0; i < tags.length; i++) tab.add(track(10 + i, PAGE, tags[i]));
+    CaptureChoice c = CaptureChoice.of(v, new CaptureChoice.Setting(0, true, languages), CaptureChoice.Captions.of(tab), ORDER);
+    return c.caption != null ? c.caption.getUid() - 10 : c.captionMissing ? -1 : -2;
+  }
+
+  /** What a tap saves under "Quality: ... · Captions: ...". */
+  static void choice() {
+    BrowserDownloadEntity v = ladder(1, PAGE, 360, 2160, 1080, 720);
+    check("quality: best is the default", got(v, 0).equals("2160p") && CaptureChoice.DEFAULT.maxQuality == 0 && !CaptureChoice.DEFAULT.captions);
+    check("quality: the one asked for", got(v, 1080).equals("1080p") && got(v, 720).equals("720p"));
+    check("quality: the closest below", got(v, 480).equals("360p") && got(ladder(2, PAGE, 720, 360), 1080).equals("720p"));
+    check("quality: all above, the lowest", got(ladder(3, PAGE, 2160, 1440), 1080).equals("1440p"));
+    check("quality: one rendition is that one", got(ladder(4, PAGE, 2160), 480).equals("2160p") && !pick(ladder(4, PAGE, 2160), 480).qualityApplies);
+    BrowserDownloadEntity portrait = e(5, "video/mp4", "p", PAGE);
+    portrait.streams.addAll(List.of(new FFmpegEntity("1080p", 1080, 1920), new FFmpegEntity("720p", 720, 1280)));
+    check("quality: a portrait video by its short side", got(portrait, 1080).equals("1080p") && got(portrait, 720).equals("720p"));
+    BrowserDownloadEntity rounded = e(6, "video/mp4", "r", PAGE);
+    rounded.streams.addAll(List.of(new FFmpegEntity("1088p", 1920, 1088), new FFmpegEntity("736p", 1280, 736), new FFmpegEntity("536p", 1280, 536)));
+    check("quality: 1088 rows are 1080p", got(rounded, 1080).equals("1088p") && got(rounded, 720).equals("736p") && got(rounded, 480).equals("536p"));
+    BrowserDownloadEntity label = e(7, "video/mp4", "l", PAGE);
+    label.streams.addAll(List.of(new FFmpegEntity("1080p60", 0, 1080), new FFmpegEntity("720p", 0, 720)));
+    check("quality: no width, the label", got(label, 720).equals("720p") && got(label, 1080).equals("1080p60"));
+    BrowserDownloadEntity unknown = e(8, "video/mp4", "u", PAGE);
+    unknown.streams.addAll(List.of(new FFmpegEntity("1080p", 1920, 1080), new FFmpegEntity("2.5 Mbps", 0, 0), new FFmpegEntity("480p", 854, 480)));
+    check("quality: a rung of unknown size stands down", got(unknown, 480).equals(got(unknown, 0)) && !pick(unknown, 480).qualityApplies && pick(unknown, 480).options);
+    BrowserDownloadEntity withAudio = ladder(9, PAGE, 1080, 720);
+    FFmpegEntity ao = new FFmpegEntity("44100 Hz", 0, 0); ao.audioOnly = true; withAudio.streams.add(ao);
+    check("quality: an audio-only rung is never the pick", got(withAudio, 720).equals("720p") && got(withAudio, 480).equals("720p") && pick(withAudio, 480).qualityApplies);
+    BrowserDownloadEntity same = e(10, "video/mp4", "s", PAGE);
+    FFmpegEntity first = new FFmpegEntity("720p", 1280, 720), second = new FFmpegEntity("720p", 1280, 720);
+    same.streams.addAll(List.of(new FFmpegEntity("1080p", 1920, 1080), first, second));
+    check("quality: equals, the order's first", pick(same, 720).stream == first);
+    check("quality: the entity's list is left in its order", got(v, 720) != null && v.streams.get(0).info.equals("360p"));
+    check("quality: no streams, nothing stated", got(e(11, "video/mp4", "n", PAGE), 720).equals("none") && !pick(e(11, "video/mp4", "n", PAGE), 720).options);
+    BrowserDownloadEntity song = ladder(12, PAGE, 1080, 720); song.audio = true;
+    check("quality: not a video, untouched", got(song, 480).equals("1080p") && !pick(song, 480).qualityApplies && pick(song, 480).options);
+
+    check("captions: the phone's language", caption(EN, "es", "en", "fr") == 1);
+    check("captions: a person's before a generated one", caption(EN, "en-auto", "en-GB") == 1 && caption(EN, "es", "en-auto") == 1);
+    check("captions: its own region first", caption(List.of("es-MX", "es"), "es-419", "es", "es-MX") == 2 && caption(List.of("es-ES", "es"), "es-419", "es") == 1
+        && caption(List.of("es-ES", "es"), "en", "es-419") == 1);
+    check("captions: the script a phone's tag names", caption(List.of("zh-Hans-CN", "zh"), "zh-Hant", "zh-Hans") == 1);
+    check("captions: another language, none and it says so", caption(EN, "es", "fr") == -1);
+    check("captions: a track that names no language is never guessed", caption(EN, (String) null) == -2 && caption(EN, null, "en") == 1 && caption(EN, null, "es") == -1);
+    check("captions: a video with none says nothing", caption(EN) == -2);
+    BrowserDownloadEntity a = e(1, "video/mp4", "a", PAGE), b = e(2, "video/mp4", "b", PAGE);
+    List<BrowserDownloadEntity> shared = List.of(a, b, track(10, PAGE, "en"));
+    CaptureChoice s = CaptureChoice.of(a, new CaptureChoice.Setting(0, true, EN), CaptureChoice.Captions.of(shared), ORDER);
+    check("captions: two videos on one address, never added by itself", s.caption == null && s.captionMissing && !s.captionsApply && s.options);
+    CaptureChoice off = CaptureChoice.of(a, new CaptureChoice.Setting(0, false, EN), CaptureChoice.Captions.of(List.of(a, track(10, PAGE, "en"))), ORDER);
+    check("captions: off adds and says nothing, the menu shows", off.caption == null && !off.captionMissing && off.captionsApply && off.options);
+
+    CaptureItem plain = CaptureItem.tile(a, 0, false, false, false, pick(ladder(20, PAGE, 720), 0), null), rich = CaptureItem.tile(a, 0, false, false, false, pick(v, 0), null);
+    CaptureItem cc = CaptureItem.tile(a, 0, false, false, false, off, null);
+    check("line: only when a menu changes something", !CaptureChoice.anyQuality(List.of(plain)) && CaptureChoice.anyQuality(List.of(plain, rich))
+        && !CaptureChoice.anyCaptions(List.of(plain, rich)) && CaptureChoice.anyCaptions(List.of(plain, cc))
+        && !CaptureChoice.anyQuality(List.of(CaptureItem.header(0, 3))));
+  }
+
+  static boolean LABELS;
   static final String PAGE = "https://site.example/watch/42";
   static final String CDN = "https://cdn.site.example/v/42/";
 
@@ -388,13 +471,15 @@ public class CaptureHarness {
         e(4,"image/gif","g1",P), e(5,"image/png","i1",P), e(6,"image/png","i2",P),
         e(7,"video/mp4","v2",Q), e(8,"image/png","i3",Q), e(9,"image/png","i4",Q));
     Set<Integer> current = Set.of(1,2,3,4,5,6);
-    Map<String,Integer> cc = CaptureSections.captionCounts(shown);
+    shown.get(2).name = "Clip [en].vtt";
+    java.util.function.Function<BrowserDownloadEntity, CaptureChoice> cc = choices(shown, new CaptureChoice.Setting(0, true, EN));
+    java.util.function.Function<BrowserDownloadEntity, CaptureChoice> plainChoice = x -> CaptureChoice.NONE;
     List<CaptureItem> items = CaptureSections.build(shown, x -> current.contains(x.getUid()), 3, 40, earlier(43, false, "firedown.app"), Map.of(), cc);
-    check("fold closed: " + shape(items), shape(items).equals("T1c1w T2 T3 H0:3 S4 S5 S6 F43c"));
+    check("fold closed: " + shape(items), shape(items).equals("T1c3w T2 T3 H0:3 S4 S5 S6 F43c"));
 
     // open, one earlier site: the fold names it, the tiles don't repeat it
     items = CaptureSections.build(shown, x -> current.contains(x.getUid()), 3, 40, earlier(43, true, "firedown.app"), Map.of(), cc);
-    check("fold open: " + shape(items), shape(items).equals("T1c1w T2 T3 H0:3 S4 S5 S6 F43o T7 H1:40 S8 S9"));
+    check("fold open: " + shape(items), shape(items).equals("T1c3w T2 T3 H0:3 S4 S5 S6 F43o T7 H1:40 S8 S9"));
 
     // an "Images" header heads the squares under it, up to the next row that
     // is not a square (the fold here): its select check takes exactly those,
@@ -413,18 +498,18 @@ public class CaptureHarness {
 
     // open, several earlier sites: each earlier tile carries its own
     items = CaptureSections.build(shown, x -> current.contains(x.getUid()), 3, 40, earlier(43, true, "firedown.app", "a.example"), Map.of(), cc);
-    check("fold open, many sites: " + shape(items), shape(items).equals("T1c1w T2 T3 H0:3 S4 S5 S6 F43o T7d H1:40 S8 S9"));
+    check("fold open, many sites: " + shape(items), shape(items).equals("T1c3w T2 T3 H0:3 S4 S5 S6 F43o T7d H1:40 S8 S9"));
 
     // a page of images only: the header still leads them (it carries the
     // section's select check), and the fold follows
     List<BrowserDownloadEntity> imgs = List.of(e(5,"image/png","i1",P), e(6,"image/png","i2",P), e(8,"image/png","i3",Q));
-    items = CaptureSections.build(imgs, x -> current.contains(x.getUid()), 2, 1, earlier(1, true, "firedown.app"), Map.of(), Map.of());
+    items = CaptureSections.build(imgs, x -> current.contains(x.getUid()), 2, 1, earlier(1, true, "firedown.app"), Map.of(), plainChoice);
     check("images only, open: " + shape(items), shape(items).equals("H0:2 S5 S6 F1o H1:1 S8"));
-    items = CaptureSections.build(imgs, x -> current.contains(x.getUid()), 2, 1, earlier(1, false, "firedown.app"), Map.of(), Map.of());
+    items = CaptureSections.build(imgs, x -> current.contains(x.getUid()), 2, 1, earlier(1, false, "firedown.app"), Map.of(), plainChoice);
     check("images only, closed: " + shape(items), shape(items).equals("H0:2 S5 S6 F1c"));
 
     // no current page (home): everything is earlier, under the fold as a heading
-    items = CaptureSections.build(shown, x -> false, 0, 4, earlierOnly(9, "clips.example", "firedown.app"), Map.of(), Map.of());
+    items = CaptureSections.build(shown, x -> false, 0, 4, earlierOnly(9, "clips.example", "firedown.app"), Map.of(), plainChoice);
     check("no anchor: " + shape(items), shape(items).equals("F9h T1d T2d T3d H1:4 S4 S5 S6 T7d S8 S9"));
     // (input not re-sorted, so two squares sit after a tile, under no header
     // of their own: the header above the tile is not theirs, and its check
@@ -436,7 +521,7 @@ public class CaptureHarness {
     // the page caught nothing yet: the earlier videos under the heading,
     // never a lone fold
     List<BrowserDownloadEntity> vids = List.of(e(7,"video/mp4","v2",Q), e(10,"video/mp4","v3",Q));
-    items = CaptureSections.build(vids, x -> current.contains(x.getUid()), 0, 0, earlierOnly(2, "firedown.app"), Map.of(), Map.of());
+    items = CaptureSections.build(vids, x -> current.contains(x.getUid()), 0, 0, earlierOnly(2, "firedown.app"), Map.of(), plainChoice);
     check("page has none: " + shape(items), shape(items).equals("F2h T7 T10"));
 
     // the open decision: nothing of the page listed opens it whatever the
@@ -452,27 +537,28 @@ public class CaptureHarness {
     // group, and the view model's sort puts the tiles first.)
 
     // only the current page: no fold
-    items = CaptureSections.build(shown.subList(0, 6), x -> true, 3, 0, CaptureSections.Earlier.NONE, Map.of(), Map.of());
+    items = CaptureSections.build(shown.subList(0, 6), x -> true, 3, 0, CaptureSections.Earlier.NONE, Map.of(), plainChoice);
     check("current only: " + shape(items), shape(items).equals("T1w T2 T3 H0:3 S4 S5 S6"));
 
     // the limit cut the list before any earlier capture: the fold still ends it
-    items = CaptureSections.build(shown.subList(0, 2), x -> true, 3, 0, earlier(5, false, "firedown.app"), Map.of(), Map.of());
+    items = CaptureSections.build(shown.subList(0, 2), x -> true, 3, 0, earlier(5, false, "firedown.app"), Map.of(), plainChoice);
     check("limit before the fold: " + shape(items), shape(items).equals("T1w T2 F5c"));
 
     // the CC count lands on the video only, never on the audio-flagged mp4
+    BrowserDownloadEntity subEn = e(13, "text/vtt", "s9", P); subEn.name = "Clip [en].vtt";
     BrowserDownloadEntity cm = e(11, "video/mp4", "m", P); cm.audio = true;
-    items = CaptureSections.build(List.of(e(1,"video/mp4","v1",P), cm), x -> true, 0, 0, CaptureSections.Earlier.NONE, Map.of(), Map.of(P, 2));
-    check("cc on video only: " + shape(items), shape(items).equals("T1c2w T11"));
+    items = CaptureSections.build(List.of(e(1,"video/mp4","v1",P), cm), x -> true, 0, 0, CaptureSections.Earlier.NONE, Map.of(), choices(List.of(e(1,"video/mp4","v1",P), cm, subEn), new CaptureChoice.Setting(0, true, EN)));
+    check("cc on video only: " + shape(items), shape(items).equals("T1c13w T11"));
 
     // the page's only video spans the row; with two, neither does (no video
     // is "the" one), and an earlier page's lone video never does
     List<BrowserDownloadEntity> twoVids = List.of(e(1,"video/mp4","v1",P), e(12,"video/mp4","v4",P), e(3,"text/vtt","s1",P));
-    items = CaptureSections.build(twoVids, x -> true, 0, 0, CaptureSections.Earlier.NONE, Map.of(), Map.of());
+    items = CaptureSections.build(twoVids, x -> true, 0, 0, CaptureSections.Earlier.NONE, Map.of(), plainChoice);
     check("two videos, none wide: " + shape(items), shape(items).equals("T1 T12 T3"));
-    items = CaptureSections.build(List.of(e(7,"video/mp4","v2",Q)), x -> false, 0, 0, earlierOnly(1, "firedown.app"), Map.of(), Map.of());
+    items = CaptureSections.build(List.of(e(7,"video/mp4","v2",Q)), x -> false, 0, 0, earlierOnly(1, "firedown.app"), Map.of(), plainChoice);
     check("earlier lone video, not wide: " + shape(items), shape(items).equals("F1h T7"));
     // the page's one video spans even with an earlier page's video open below
-    items = CaptureSections.build(List.of(e(1,"video/mp4","v1",P), e(7,"video/mp4","v2",Q)), x -> x.getUid() == 1, 0, 0, earlier(1, true, "firedown.app"), Map.of(), Map.of());
+    items = CaptureSections.build(List.of(e(1,"video/mp4","v1",P), e(7,"video/mp4","v2",Q)), x -> x.getUid() == 1, 0, 0, earlier(1, true, "firedown.app"), Map.of(), plainChoice);
     check("one video, earlier open: " + shape(items), shape(items).equals("T1w F1o T7"));
 
     // the fold's thumbnails: pictures first, anything else only to fill
@@ -545,46 +631,58 @@ public class CaptureHarness {
     List<String> origins = CaptureSections.origins(many);
     check("origins capped", origins.size() == CaptureSections.MAX_ORIGINS && origins.get(0).equals("o0") && new HashSet<>(origins).size() == origins.size());
 
-    // a subtitle rides with its video when the video's ⋮ offers it: a video
-    // with quality variants is a caption door for its page; one quality (no
-    // ⋮), an audio capture in a video container, or no origin is not
-    BrowserDownloadEntity door = e(40, "video/mp4", "dv", P); door.variants = true;
-    BrowserDownloadEntity oneQuality = e(41, "video/mp4", "ov", Q);
-    BrowserDownloadEntity audioDoor = e(42, "video/mp4", "ad.m4a", "https://r.example/a"); audioDoor.audio = true; audioDoor.variants = true;
-    BrowserDownloadEntity noOrigin = e(43, "video/mp4", "nv", null); noOrigin.variants = true;
-    Set<String> doors = CaptureSections.captionDoors(List.of(door, oneQuality, audioDoor, noOrigin));
-    check("caption doors: " + doors, doors.equals(Set.of(P)));
-    check("track rides with its video", CaptureSections.ridesWithVideo(e(44, "text/vtt", "t1", P), doors));
-    check("track with no door keeps its tile", !CaptureSections.ridesWithVideo(e(45, "text/vtt", "t2", Q), doors)
-        && !CaptureSections.ridesWithVideo(e(46, "text/vtt", "t3", null), doors)
-        && !CaptureSections.ridesWithVideo(e(44, "text/vtt", "t1", P), Set.of()));
-    check("only tracks ride", !CaptureSections.ridesWithVideo(door, doors)
-        && !CaptureSections.ridesWithVideo(e(47, "image/png", "i", P), doors));
-    // what the view model does: drop the riding tracks, keep the
-    // CC count (counted over the whole tab), so the page's video is the
-    // page's only tile and spans; a one-quality video's track stays beside it
-    BrowserDownloadEntity v1 = e(1, "video/mp4", "v1", P); v1.variants = true;
-    List<BrowserDownloadEntity> tabJ = List.of(v1, e(3, "text/vtt", "s1", P),
-        e(5, "image/png", "i1", P), oneQuality, e(48, "text/vtt", "s2", Q));
-    Set<String> doorsJ = CaptureSections.captionDoors(tabJ);
-    List<BrowserDownloadEntity> shownJ = tabJ.stream().filter(t -> !CaptureSections.ridesWithVideo(t, doorsJ)).toList();
-    Set<Integer> currentJ = Set.of(1, 3, 5);
+    // a subtitle rides with its video when the page has ONE: the Captions
+    // menu and the video's options offer it. With several videos on one
+    // address nobody can tell whose it is, so it keeps its tile.
+    BrowserDownloadEntity one = e(40, "video/mp4", "dv", P);
+    BrowserDownloadEntity q1 = e(41, "video/mp4", "ov", Q), q2 = e(42, "video/mp4", "ov2", Q);
+    BrowserDownloadEntity podcast = e(43, "video/mp4", "ad.m4a", "https://r.example/a"); podcast.audio = true;
+    BrowserDownloadEntity noOrigin = e(49, "video/mp4", "nv", null);
+    CaptureChoice.Captions cap = CaptureChoice.Captions.of(List.of(one, q1, q2, podcast, noOrigin));
+    check("track rides with its page's one video", cap.ridesWithVideo(track(44, P, "en")) && cap.ridesWithVideo(track(44, P, "es")));
+    check("a track that names no language keeps its tile", !cap.ridesWithVideo(track(44, P, null)));
+    check("track keeps its tile: two videos, no video, no origin", !cap.ridesWithVideo(track(45, Q, "en"))
+        && !cap.ridesWithVideo(track(46, "https://r.example/a", "en"))
+        && !cap.ridesWithVideo(track(46, null, "en"))
+        && !CaptureChoice.Captions.NONE.ridesWithVideo(track(44, P, "en")));
+    check("only tracks ride", !cap.ridesWithVideo(one) && !cap.ridesWithVideo(e(47, "image/png", "i", P)));
+    // what the view model does: drop the riding tracks, then build
+    BrowserDownloadEntity sQ = e(48, "text/vtt", "s2", Q); sQ.name = "B [en].vtt";
+    List<BrowserDownloadEntity> tabJ = List.of(e(1, "video/mp4", "v1", P), subEn, e(5, "image/png", "i1", P), q1, q2, sQ);
+    CaptureChoice.Captions capJ = CaptureChoice.Captions.of(tabJ);
+    List<BrowserDownloadEntity> shownJ = tabJ.stream().filter(t -> !capJ.ridesWithVideo(t)).toList();
+    Set<Integer> currentJ = Set.of(1, 13, 5);
     items = CaptureSections.build(shownJ, t -> currentJ.contains(t.getUid()), 1, 0,
-        earlier(2, true, "firedown.app"), Map.of(), CaptureSections.captionCounts(tabJ));
-    check("track left to its video: " + shape(items), shape(items).equals("T1c1w H0:1 S5 F2o T41c1 T48"));
+        earlier(3, true, "firedown.app"), Map.of(), choices(tabJ, new CaptureChoice.Setting(0, true, EN)));
+    check("track left to its video, or its own tile: " + shape(items), shape(items).equals("T1c13w H0:1 S5 F3o T41m T42m T48"));
+    choice();
+
+    // one label rule per page: any video that states its captions, and every
+    // video wears the play mark alone; else all keep the word
+    LABELS = true;
+    items = CaptureSections.build(shownJ, t -> true, 1, 0, CaptureSections.Earlier.NONE, Map.of(), choices(tabJ, new CaptureChoice.Setting(0, true, EN)));
+    check("labels: captions stated, the mark alone on all: " + shape(items), shape(items).equals("T1c13 H0:1 S5 T41m T42m T48"));
+    items = CaptureSections.build(shownJ, t -> true, 1, 0, CaptureSections.Earlier.NONE, Map.of(), choices(tabJ, CaptureChoice.DEFAULT));
+    check("labels: none stated, the word on all: " + shape(items), shape(items).equals("T1v H0:1 S5 T41v T42v T48"));
+    LABELS = false;
 
     // diff: a mark-only change is a payload; a presentation change is not
     CaptureItemDiffCallback diff = new CaptureItemDiffCallback();
     BrowserDownloadEntity x = e(30, "video/mp4", "v", P);
-    CaptureItem a0 = CaptureItem.tile(x, 0, false, false, 0, null);
-    CaptureItem a1 = CaptureItem.tile(x, 0, false, false, 0, prog);
-    CaptureItem a2 = CaptureItem.tile(x, 0, true, false, 0, null);
+    CaptureItem a0 = CaptureItem.tile(x, 0, false, false, false, CaptureChoice.NONE, null);
+    CaptureItem a1 = CaptureItem.tile(x, 0, false, false, false, CaptureChoice.NONE, prog);
+    CaptureItem a2 = CaptureItem.tile(x, 0, true, false, false, CaptureChoice.NONE, null);
     check("same item", diff.areItemsTheSame(a0, a1) && diff.areItemsTheSame(a0, a2));
     check("mark change differs", !diff.areContentsTheSame(a0, a1) && diff.getChangePayload(a0, a1) == CaptureItemDiffCallback.PAYLOAD_MARK);
     check("presentation change no payload", !diff.areContentsTheSame(a0, a2) && diff.getChangePayload(a0, a2) == null);
     // a second video landing un-spans the first: a full rebind, not a mark payload
-    CaptureItem aw = CaptureItem.tile(x, 0, false, true, 0, null);
+    CaptureItem aw = CaptureItem.tile(x, 0, false, true, false, CaptureChoice.NONE, null);
     check("only-video change rebinds", diff.areItemsTheSame(a0, aw) && !diff.areContentsTheSame(a0, aw) && diff.getChangePayload(a0, aw) == null);
+    // the setting changed: the tile states something else, a full rebind
+    BrowserDownloadEntity lad = ladder(50, P, 1080, 720);
+    CaptureItem q0 = CaptureItem.tile(lad, 0, false, false, false, pick(lad, 0), null), q7 = CaptureItem.tile(lad, 0, false, false, false, pick(lad, 720), null);
+    check("choice change rebinds, the same choice does not", !diff.areContentsTheSame(q0, q7) && diff.getChangePayload(q0, q7) == null
+        && diff.areContentsTheSame(q0, CaptureItem.tile(lad, 0, false, false, false, pick(lad, 0), null)));
     check("headers by group", diff.areItemsTheSame(CaptureItem.header(0, 3), CaptureItem.header(0, 4))
         && !diff.areItemsTheSame(CaptureItem.header(0, 3), CaptureItem.header(1, 3))
         && !diff.areContentsTheSame(CaptureItem.header(0, 3), CaptureItem.header(0, 4)));

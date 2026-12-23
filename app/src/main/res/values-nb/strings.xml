@@ -41,7 +41,6 @@
     <string name="download">Last ned</string>
     <string name="download_finished">Nedlasting fullført</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Nedlastingskvalitet</string>
     <string name="download_queued">Avventer…</string>
     <string name="download_rename_error">Filnavnet er allerede i bruk.</string>
     <string name="download_saving_gif">Oppretter GIF, vennligst vent…</string>

@@ -209,7 +209,6 @@
     <string name="download">Download</string>
     <string name="download_finished">Download concluído</string>
     <string name="download_ongoing_notification">Incêndio</string>
-    <string name="download_quality">Qualidade de download</string>
     <string name="download_queued">Pendente…</string>
     <string name="download_rename_error">O nome do arquivo já está em uso.</string>
     <string name="download_saving_gif">A criar o GIF, aguarde…</string>
@@ -1003,7 +1002,18 @@
         <item quantity="one">URL copiado</item>
         <item quantity="other">%d URLs copiados</item>
     </plurals>
-    <string name="capture_show_variants">Selecionar qualidade</string>
+    <string name="capture_quality_line">Qualidade: %1$s</string>
+    <string name="capture_captions_line">Legendas: %1$s</string>
+    <string name="capture_quality_best">Melhor</string>
+    <string name="capture_quality_up_to">até %1$s</string>
+    <string name="capture_captions_off">Não</string>
+    <string name="capture_captions_mine_named">Meu idioma (%1$s)</string>
+    <string name="capture_no_captions">sem CC</string>
+    <string name="capture_downloading_in">Baixando em %1$s</string>
+    <string name="capture_change">Alterar</string>
+    <string name="capture_replace">Substituir</string>
+    <string name="capture_options">Opções</string>
+    <string name="capture_options_title">Opções de download</string>
     <string name="settings_translations">Traduções</string>
     <string name="settings_translations_summary">Traduza páginas neste dispositivo</string>
     <string name="settings_translations_notice">Os arquivos de idioma são baixados da Mozilla</string>
@@ -1025,7 +1035,6 @@
     <string name="browser_menu_show_original">Mostrar original</string>
     <string name="browser_snapshot_unsupported">Esta página não pode ser salva como instantâneo</string>
     <string name="caption_auto_label">gerada automaticamente</string>
-    <string name="caption_count_badge">CC %1$d</string>
     <string name="captions_section_title">Legendas</string>
     <string name="translate_from">De</string>
     <string name="translate_to">Para</string>

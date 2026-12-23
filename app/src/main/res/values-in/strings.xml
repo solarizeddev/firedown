@@ -226,7 +226,6 @@
     <string name="download">Unduh</string>
     <string name="download_finished">Pengunduhan selesai</string>
     <string name="download_ongoing_notification">Penembakan</string>
-    <string name="download_quality">Kualitas unduhan</string>
     <string name="download_queued">Tertunda…</string>
     <string name="download_rename_error">Nama file sudah digunakan.</string>
     <string name="downloading">Mengunduh…</string>
@@ -458,7 +457,6 @@
     <string name="browser_snapshot_saving">Menyimpan snapshot…</string>
     <string name="browser_snapshot_unsupported">Halaman ini tidak dapat disimpan sebagai snapshot</string>
     <string name="caption_auto_label">dibuat otomatis</string>
-    <string name="caption_count_badge">CC %1$d</string>
     <string name="captions_section_title">Teks</string>
     <string name="capture_audio_on_site">Audio di %1$s</string>
     <plurals name="capture_batch_downloading">
@@ -474,7 +472,18 @@
     <string name="capture_copy_url">Salin URL</string>
     <string name="capture_earlier_in_tab">Sebelumnya di tab ini</string>
     <string name="capture_scanning">Memeriksa media…</string>
-    <string name="capture_show_variants">Pilih kualitas</string>
+    <string name="capture_quality_line">Kualitas: %1$s</string>
+    <string name="capture_captions_line">Teks: %1$s</string>
+    <string name="capture_quality_best">Terbaik</string>
+    <string name="capture_quality_up_to">maks. %1$s</string>
+    <string name="capture_captions_off">Tidak</string>
+    <string name="capture_captions_mine_named">Bahasa saya (%1$s)</string>
+    <string name="capture_no_captions">tanpa CC</string>
+    <string name="capture_downloading_in">Mengunduh dalam %1$s</string>
+    <string name="capture_change">Ubah</string>
+    <string name="capture_replace">Ganti</string>
+    <string name="capture_options">Opsi</string>
+    <string name="capture_options_title">Opsi unduhan</string>
     <string name="capture_status_downloading">Mengunduh · %1$d%%</string>
     <string name="capture_status_failed">Gagal diunduh</string>
     <string name="capture_status_saved">Tersimpan</string>

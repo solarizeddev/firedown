@@ -51,7 +51,6 @@
     <string name="download">ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ</string>
     <string name="download_finished">ಡೌನ್‌ಲೋಡ್ ಮುಗಿದಿದೆ</string>
     <string name="download_ongoing_notification">ಫೈರ್ಡೌನ್</string>
-    <string name="download_quality">ಡೌನ್‌ಲೋಡ್ ಗುಣಮಟ್ಟ</string>
     <string name="download_queued">ಬಾಕಿಯಿದೆ…</string>
     <string name="download_rename_error">ಫೈಲ್ ಹೆಸರು ಈಗಾಗಲೇ ಬಳಕೆಯಲ್ಲಿದೆ.</string>
     <string name="downloading">ಡೌನ್‌ಲೋಡ್ ಮಾಡಲಾಗುತ್ತಿದೆ…</string>

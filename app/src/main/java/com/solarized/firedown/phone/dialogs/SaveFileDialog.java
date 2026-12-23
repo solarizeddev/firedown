@@ -15,6 +15,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.os.BundleCompat;
 import androidx.navigation.NavBackStackEntry;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -213,6 +214,12 @@ public class SaveFileDialog extends BaseDialogFragment {
                                         .title(captureTitle)
                                         .build();
                         optionEntity.setDownloadRequest(outgoing);
+                        // What the caller sent along, handed back as it came:
+                        // the captions, and the download this one replaces.
+                        Bundle args = requireArguments();
+                        optionEntity.setDownloadRequests(BundleCompat.getParcelableArrayList(args,
+                                Keys.DOWNLOAD_REQUEST_LIST, DownloadRequest.class));
+                        optionEntity.setReplaces(BrowserOptionHolderSheetDialogFragment.replacesIn(args));
                         navBackStackEntry.getSavedStateHandle().set(IntentActions.DOWNLOAD, optionEntity);
                     }
 

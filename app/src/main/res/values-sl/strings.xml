@@ -68,7 +68,6 @@
     <string name="download">Prenesi</string>
     <string name="download_finished">Prenos končan</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Kakovost prenosa</string>
     <string name="download_queued">V teku…</string>
     <string name="download_rename_error">Ime datoteke je že v uporabi.</string>
     <string name="downloading">Prenašanje …</string>

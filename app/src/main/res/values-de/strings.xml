@@ -267,7 +267,6 @@
     <string name="download">Herunterladen</string>
     <string name="download_finished">Download abgeschlossen</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Download-Qualität</string>
     <string name="download_queued">Ausstehend…</string>
     <string name="download_rename_error">Der Dateiname wird bereits verwendet.</string>
     <string name="download_saved_to_vault">Im sicheren Ordner gespeichert</string>
@@ -1089,7 +1088,18 @@
         <item quantity="one">URL kopiert</item>
         <item quantity="other">%d URLs kopiert</item>
     </plurals>
-    <string name="capture_show_variants">Qualität wählen</string>
+    <string name="capture_quality_line">Qualität: %1$s</string>
+    <string name="capture_captions_line">Untertitel: %1$s</string>
+    <string name="capture_quality_best">Beste</string>
+    <string name="capture_quality_up_to">bis %1$s</string>
+    <string name="capture_captions_off">Aus</string>
+    <string name="capture_captions_mine_named">Meine Sprache (%1$s)</string>
+    <string name="capture_no_captions">ohne CC</string>
+    <string name="capture_downloading_in">Wird in %1$s heruntergeladen</string>
+    <string name="capture_change">Ändern</string>
+    <string name="capture_replace">Ersetzen</string>
+    <string name="capture_options">Optionen</string>
+    <string name="capture_options_title">Download-Optionen</string>
     <string name="settings_translations">Übersetzungen</string>
     <string name="settings_translations_summary">Seiten auf diesem Gerät übersetzen</string>
     <string name="settings_translations_notice">Sprachdateien werden von Mozilla heruntergeladen</string>
@@ -1111,7 +1121,6 @@
     <string name="browser_menu_show_original">Original anzeigen</string>
     <string name="browser_snapshot_unsupported">Diese Seite kann nicht als Snapshot gespeichert werden</string>
     <string name="caption_auto_label">automatisch erzeugt</string>
-    <string name="caption_count_badge">CC %1$d</string>
     <string name="captions_section_title">Untertitel</string>
     <string name="translate_from">Von</string>
     <string name="translate_to">Nach</string>

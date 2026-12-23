@@ -40,7 +40,6 @@
     <string name="download">Lejupielādēt</string>
     <string name="download_finished">Lejupielāde ir pabeigta</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Lejupielādes kvalitāte</string>
     <string name="download_queued">Notiek gaidīšana…</string>
     <string name="download_rename_error">Faila nosaukums jau tiek izmantots.</string>
     <string name="downloading">Notiek lejupielāde…</string>

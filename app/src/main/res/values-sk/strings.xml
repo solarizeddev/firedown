@@ -68,7 +68,6 @@
     <string name="download">Stiahnuť ▼</string>
     <string name="download_finished">Sťahovanie dokončené</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Kvalita sťahovania</string>
     <string name="download_queued">Čaká sa…</string>
     <string name="download_rename_error">Názov súboru sa už používa.</string>
     <string name="downloading">Sťahuje sa…</string>

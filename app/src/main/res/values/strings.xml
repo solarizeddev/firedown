@@ -63,7 +63,22 @@
         <item quantity="one">URL copied</item>
         <item quantity="other">%d URLs copied</item>
     </plurals>
-    <string name="capture_show_variants">Select quality</string>
+    <!-- The Captured sheet's standing choice, one line above the list
+         ("Quality: up to 1080p", "Captions: English"), and what a tap then
+         saves: "no CC" on a tile means the video has captions but none is
+         saved with it. -->
+    <string name="capture_quality_line">Quality: %1$s</string>
+    <string name="capture_captions_line">Captions: %1$s</string>
+    <string name="capture_quality_best">Best</string>
+    <string name="capture_quality_up_to">up to %1$s</string>
+    <string name="capture_captions_off">Off</string>
+    <string name="capture_captions_mine_named">My language (%1$s)</string>
+    <string name="capture_no_captions">no CC</string>
+    <string name="capture_downloading_in">Downloading in %1$s</string>
+    <string name="capture_change">Change</string>
+    <string name="capture_replace">Replace</string>
+    <string name="capture_options">Options</string>
+    <string name="capture_options_title">Download options</string>
     <!-- Captured sheet: the fold row that holds earlier pages' captures, the
          per-capture download status, and the batch card. -->
     <string name="capture_earlier_in_tab">Earlier in this tab</string>
@@ -182,7 +197,6 @@
          (e.g. YouTube/SABR), in place of a frozen progress percent. -->
     <string name="download_finishing">Finishing…</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Download quality</string>
     <string name="download_queued">Pending…</string>
     <string name="download_rename_error">The file name is already in use.</string>
     <string name="download_saved_to_vault">Saved to Vault</string>
@@ -730,8 +744,8 @@
     <string name="select_all">Select all</string>
     <string name="select_all_not">Deselect all</string>
     <string name="separator">·</string>
-    <!-- Caption-count badge on a video row, e.g. "CC 52". %1$d = track count. -->
-    <string name="caption_count_badge">CC %1$d</string>
+    <!-- A tile's captions, by language: "CC EN", "CC English". -->
+    <string name="capture_caption_language" translatable="false">CC %1$s</string>
     <!-- Section headers in the variant/download picker sheet. -->
     <string name="quality_section_title">Quality</string>
     <string name="captions_section_title">Captions</string>

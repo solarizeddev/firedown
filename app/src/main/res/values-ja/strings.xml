@@ -263,7 +263,6 @@
     <string name="download">ダウンロード</string>
     <string name="download_finished">ダウンロードが完了しました</string>
     <string name="download_ongoing_notification">ファイアダウン</string>
-    <string name="download_quality">ダウンロード品質</string>
     <string name="download_queued">保留中…</string>
     <string name="download_rename_error">ファイル名はすでに使用されています。</string>
     <string name="download_saved_to_vault">セーフフォルダに保存しました</string>
@@ -1081,7 +1080,18 @@
         <item quantity="one">URLをコピーしました</item>
         <item quantity="other">%d 件の URL をコピーしました</item>
     </plurals>
-    <string name="capture_show_variants">画質を選択</string>
+    <string name="capture_quality_line">画質: %1$s</string>
+    <string name="capture_captions_line">字幕: %1$s</string>
+    <string name="capture_quality_best">最高</string>
+    <string name="capture_quality_up_to">最大 %1$s</string>
+    <string name="capture_captions_off">なし</string>
+    <string name="capture_captions_mine_named">自分の言語（%1$s）</string>
+    <string name="capture_no_captions">CC なし</string>
+    <string name="capture_downloading_in">%1$s でダウンロード中</string>
+    <string name="capture_change">変更</string>
+    <string name="capture_replace">置き換える</string>
+    <string name="capture_options">オプション</string>
+    <string name="capture_options_title">ダウンロード オプション</string>
     <string name="settings_translations">翻訳</string>
     <string name="settings_translations_summary">このデバイス上でページを翻訳します。</string>
     <string name="settings_translations_notice">言語ファイルは Mozilla からダウンロードされます</string>
@@ -1103,7 +1113,6 @@
     <string name="browser_menu_show_original">原文を表示</string>
     <string name="browser_snapshot_unsupported">このページはスナップショットとして保存できません</string>
     <string name="caption_auto_label">自動生成</string>
-    <string name="caption_count_badge">CC %1$d</string>
     <string name="captions_section_title">字幕</string>
     <string name="translate_from">翻訳元</string>
     <string name="translate_to">翻訳先</string>

@@ -4025,13 +4025,11 @@ type, not a mode.
   layout's header comment). Don't fork a Captured copy of it. The sheet
   paints in code what differs: the card tone (`colorSurfaceContainerLow`,
   the sheet's — the layout's `surfaceContainerHigh` vanishes into the sheet
-  while a picture loads), the download badge, and the ⋮ only for a capture
-  with qualities to pick (`TileHolder` reports it as `R.id.item_download_more`,
-  now declared in `ids.xml`, since the layout's own id is
-  `item_download_action`).
+  while a picture loads) and the download badge; the layout's ⋮ is hidden
+  here (see "The standing choice" below).
 - **The tile binds the way Downloads binds its grid tile.** Mime label in
   `mime_text` unfiltered only; facts in `mime_duration` (a video's quality,
-  then duration — no size; an audio's size and duration; the CC count on a
+  then duration — no size; an audio's size and duration; the captions saved with a
   video; the primary fact and size for a file; the domain on earlier pages
   from several sites — see "A capture states what a tap downloads" below);
   `applyTileGround` is
@@ -4085,37 +4083,62 @@ type, not a mode.
   title and stays. A subtitle tile is titled by its LANGUAGE when the parser
   named one, and then carries the file's name in its meta row so two
   "English" tracks of two videos stay told apart.
-- **A subtitle its video already offers is NOT an item of the sheet**
-  (canvas row "Subtitles ride with their video", board J). A video
-  with quality variants wears the ⋮, and the ⋮'s picker has a Captions
-  section listing every subtitle of that page (same tab, same origin,
-  `subtitlesForOrigin`), with the device language pre-ticked. So the track's
-  own tile was a second door to the same file, and the one that cost the
-  most room: a whole 16:10 tile for a glyph, and under a page's only video
-  it put back the half-empty row the wide tile removes (on-device).
-  `CaptureSections.captionDoors` (the origins of videos with variants) and
-  `ridesWithVideo` decide it; the view model drops those tracks in
-  `snapshot()` BEFORE anything is counted, so the fold's "N files" and the
-  empty-page rule count what is shown. **The Subtitle chip went with it**
-  (and then the whole rail, see the no-chips bullet below): for one build
-  the tracks were hidden only while no chip was checked and listed under
-  the Subtitle chip, and the maintainer read it as broken: a filter chip
-  only ever narrows, so a chip showing items the unfiltered list lacks
-  says the list lost them. Two consistent answers were weighed, show
-  every track again or offer them only through the video, and the
-  maintainer took the second. What stays: the video's "CC n" (counted over the whole tab,
-  unchanged), and the tile of a track with NO door — no video of its page
-  captured, or a video with one quality and so no ⋮ (the generic catcher's
-  mp4 + `.vtt` is the common case, and it keeps the half row). Showing the ⋮ on a
-  captioned one-quality video (a picker with only the Captions section)
-  would close that last case; not built yet. Costs, accepted: a riding
-  track downloads only beside its video (the picker has no captions-only
-  download), its URL can no longer be copied from the sheet, and
-  select-all never picks it up. Don't list the riding tracks anywhere else
-  in this sheet; the Downloads rail keeps its Subtitle chip, where a
-  subtitle is a file.
-  Rows were the other answer and are why this exists instead: board F drew
-  subtitles as compact rows and on-device they read as a third tile style.
+- **The standing choice: one line decides what every tap saves, and no tile
+  has a ⋮** (2026-12, canvas "Captured sheet alternatives", idea 3, reviewed
+  with Fable). The tile's ⋮ sat under the toolbar's and read as the same
+  button twice; it also hid captions and audio languages behind something
+  that said "quality". Now "Quality: up to 1080p · Captions: English" sits
+  under the title (`capture_choices`), remembered
+  (`Preferences.CAPTURE_MAX_QUALITY`, `CAPTURE_CAPTIONS`; default Best and
+  Off, what a tap did before). Tried and turned down by the maintainer: a
+  sliders icon on the tile (heavy with many videos), the ⋮ in the caption
+  line, no toolbar ⋮, a "video on top" page (two taps per download).
+  - **`CaptureChoice` is the one place that decides**, pure, and the tile's
+    facts, the tap, the batch and the options page's first tick all read it.
+    A tile that states one thing while the tap saves another is the bug this
+    cannot have; don't compute either side anywhere else.
+  - **Quality is a MAXIMUM on the frame's short side** (+16 rows, 1088 is
+    1080p): the best at or below, the lowest when all are above. One video
+    rung of unknown size and it stands down for that capture.
+  - **Captions come along only when the page address has ONE video**: tracks
+    are matched to a video by origin alone, so with two a tap would save
+    another video's. One track, the phone's language, a person's before a
+    generated one. Such tracks are not items of the sheet
+    (`Captions.ridesWithVideo`; a tile each was a second door to one file).
+    With several videos, with none, or when the track names no language (a
+    plain site's `.vtt`; YouTube, X and TikTok name it), it keeps its tile.
+    The tile says "CC EN" for what is saved, "no CC" when captions are on and
+    it has none to add, nothing when they are off.
+  - **Each menu shows only while it changes something in the list**, so an
+    images page has no line. While selecting it stays, dimmed: leaving would
+    move the tile under the finger.
+  - **One video's own options**: "Change" on the card after the tap, or
+    long-press → Options (one capture selected), or a screen reader's action
+    on the tile. All open `BrowserOptionVariantsFragment`.
+  - **The card (`capture_started_card`)** takes the "Downloading…" message's
+    place for a capture with options, names the video (several may run), and
+    stays until the sheet closes, for the same reason: tiles must not move
+    under the next tap. Never beside the batch card.
+  - **Change deletes a running download, so it proves which one**: rows of
+    that URL known before the tap are subtracted and exactly one new one must
+    remain (`trackStarted`/`updateStarted`); it travels as
+    `OptionEntity.Replaced` (row AND url, null by default; never a position
+    or an id with a default of 0), and `ReplaceDownload` checks both again,
+    and that it may still be stopped (`CaptureMark.canBeReplaced`: queued, or
+    a real percentage; NEVER a live stream, whose beginning would be lost).
+    The new download starts in every case. The deletion is `Keys.QUIET`: its
+    "deleted" message would show later in Downloads.
+  - **Nothing on a tile may end in "…"** (`BrowserOptionAdapter.fits`): the
+    captions were behind it on every half-width tile while the test, which
+    read the text, passed. The word VIDEO goes first (its mark stays), then
+    the duration; when any video states captions, all of a page's videos wear
+    the mark alone (`CaptureItem.markOnly`).
+  - Text size: a Galaxy A53's FACTORY font scale is 1.15. The line must fit
+    on one row there; check new wording with `everyLanguageFits`.
+  - Verify: `sh scripts/capture-harness/run.sh` and, on an unlocked phone,
+    `CaptureChoiceDeviceTest` (rows against tiles, Change, live, selecting,
+    16dp gutters, 20 languages, right to left; screenshots in the app's
+    `files/capture-choice`).
 - **Earlier pages are FOLDED, not divided.** F ended the current page with a
   full-width line and a TitleMedium "Earlier in this tab N" heading, then
   every earlier capture; on-device it read as a seam in the list, not as a
@@ -4154,7 +4177,7 @@ type, not a mode.
   synchronously.
 - **The VIEW MODEL builds the items** (`CaptureSections.build` →
   `CaptureItem`): the sections, the header and fold facts, each item's
-  type-label and domain flags, the CC count and the download mark all ride
+  type-label and domain flags, the choice and the download mark all ride
   inside the items, so they land in ONE submit with the list they belong
   to. This replaced the adapter-side presentation flags and the
   `submitWithPresentation` commit-callback dance (with its
@@ -4353,7 +4376,7 @@ type, not a mode.
   one), the smoke's `size:` and `e2e:` checks, `parsers-replay.mjs`'s
   TikTok size check and `instagram-replay.mjs`'s DASH bitrate check.
   On-device unverified at write time.
-- **Two resolutions of one video are ONE capture — the quality ⋮ exists
+- **Two resolutions of one video are ONE capture — the quality choice exists
   only on a capture with renditions.** The same 1.2.2 report, which the
   maintainer then pinned down: the reporter's button was not PRESENT. The ⋮
   shows only when `getHasVariants()`, and a video whose renditions arrived
@@ -4418,16 +4441,14 @@ type, not a mode.
   tracks was the generic catcher capturing the player's own caption fetch;
   it is parser-block-listed now (see the YouTube section).
 
-### Captured row action slot — the ⋮ only; Copy is multi-select; Share/Open DECIDED AGAINST
+### Captured tile — no action slot; Copy is multi-select; Share/Open DECIDED AGAINST
 
-The Captured tile has ONE action slot (`BrowserOptionAdapter` +
-`BrowserOptionFragment.onItemClick`; it is the Downloads tile's top-end ⋮,
-reported as `R.id.item_download_more`) and it shows
-ONLY the ⋮ of a multi-variant capture → the quality picker (whose toolbar
+The Captured tile has NO button (it had the quality ⋮ until 2026-12; see "The
+standing choice" in the Captured sheet section). The options page's toolbar
 carries NO actions — a Copy URL icon lived there and was REMOVED: it copied
-the root/page URL, never the highlighted tile, which on a "Download quality"
-sheet read as "copy this rendition", and on YouTube it copied the watch-page
-link already in the address bar). Every other row shows NO button. **Copy URL
+the root/page URL, never the highlighted tile, which read as "copy this
+rendition", and on YouTube it copied the watch-page link already in the
+address bar. **Copy URL
 is long-press → multi-select** (`menu_capture_action`, every selected URL one
 per line), tiles and squares alike; the URL is `CaptureUrlActions.externalUrl` —
 the ROOT manifest / page URL, never the highlighted tile (bitrate belongs to

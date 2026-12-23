@@ -68,7 +68,6 @@
     <string name="download">አውርድ</string>
     <string name="download_finished">ማውረዱ አልቋል</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">የማውረድ ጥራት</string>
     <string name="download_queued">በመጠባበቅ ላይ…</string>
     <string name="download_rename_error">የፋይሉ ስም አስቀድሞ ጥቅም ላይ ውሏል።</string>
     <string name="downloading">በማውረድ ላይ…</string>

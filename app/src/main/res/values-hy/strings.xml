@@ -40,7 +40,6 @@
     <string name="download">Բեռնել</string>
     <string name="download_finished">Ներբեռնումն ավարտված է</string>
     <string name="download_ongoing_notification">Հրդեհաշիջում</string>
-    <string name="download_quality">Ներբեռնման որակը</string>
     <string name="download_queued">Սպասվում է…</string>
     <string name="download_rename_error">Ֆայլի անունը արդեն օգտագործվում է:</string>
     <string name="downloading">Ներբեռնվում է…</string>

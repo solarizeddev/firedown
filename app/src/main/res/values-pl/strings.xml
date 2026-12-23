@@ -246,7 +246,6 @@
     <string name="download">Pobierać</string>
     <string name="download_finished">Pobieranie zakończone</string>
     <string name="download_ongoing_notification">Wystrzał</string>
-    <string name="download_quality">Jakość pobierania</string>
     <string name="download_queued">Aż do…</string>
     <string name="download_rename_error">Nazwa pliku jest już używana.</string>
     <string name="download_saving_gif">Tworzenie GIF-u, proszę czekać…</string>
@@ -1012,7 +1011,18 @@
         <item quantity="one">Skopiowano adres URL</item>
         <item quantity="other">Skopiowano %d adresów URL</item>
     </plurals>
-    <string name="capture_show_variants">Wybierz jakość</string>
+    <string name="capture_quality_line">Jakość: %1$s</string>
+    <string name="capture_captions_line">Napisy: %1$s</string>
+    <string name="capture_quality_best">Najlepsza</string>
+    <string name="capture_quality_up_to">do %1$s</string>
+    <string name="capture_captions_off">Nie</string>
+    <string name="capture_captions_mine_named">Mój język (%1$s)</string>
+    <string name="capture_no_captions">bez CC</string>
+    <string name="capture_downloading_in">Pobieranie w %1$s</string>
+    <string name="capture_change">Zmień</string>
+    <string name="capture_replace">Zastąp</string>
+    <string name="capture_options">Opcje</string>
+    <string name="capture_options_title">Opcje pobierania</string>
     <string name="settings_translations">Tłumaczenia</string>
     <string name="settings_translations_summary">Tłumacz strony na tym urządzeniu</string>
     <string name="settings_translations_notice">Pliki językowe są pobierane od Mozilli</string>
@@ -1034,7 +1044,6 @@
     <string name="browser_menu_show_original">Pokaż oryginał</string>
     <string name="browser_snapshot_unsupported">Tej strony nie można zapisać jako migawki</string>
     <string name="caption_auto_label">wygenerowane automatycznie</string>
-    <string name="caption_count_badge">CC %1$d</string>
     <string name="captions_section_title">Napisy</string>
     <string name="translate_from">Z</string>
     <string name="translate_to">Na</string>

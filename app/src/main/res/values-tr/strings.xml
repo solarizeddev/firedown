@@ -238,7 +238,6 @@
     <string name="download">İndirmek</string>
     <string name="download_finished">İndirme tamamlandı</string>
     <string name="download_ongoing_notification">Ateşleme</string>
-    <string name="download_quality">İndirme kalitesi</string>
     <string name="download_queued">Askıda olması…</string>
     <string name="download_rename_error">Dosya adı zaten kullanılıyor.</string>
     <string name="download_saving_gif">GIF oluşturuluyor, lütfen bekleyin…</string>
@@ -998,7 +997,18 @@
         <item quantity="one">URL kopyalandı</item>
         <item quantity="other">%d URL kopyalandı</item>
     </plurals>
-    <string name="capture_show_variants">Kalite seç</string>
+    <string name="capture_quality_line">Kalite: %1$s</string>
+    <string name="capture_captions_line">Altyazılar: %1$s</string>
+    <string name="capture_quality_best">En iyi</string>
+    <string name="capture_quality_up_to">en çok %1$s</string>
+    <string name="capture_captions_off">Kapalı</string>
+    <string name="capture_captions_mine_named">Benim dilim (%1$s)</string>
+    <string name="capture_no_captions">CC yok</string>
+    <string name="capture_downloading_in">%1$s olarak indiriliyor</string>
+    <string name="capture_change">Değiştir</string>
+    <string name="capture_replace">Yenisiyle değiştir</string>
+    <string name="capture_options">Seçenekler</string>
+    <string name="capture_options_title">İndirme seçenekleri</string>
     <string name="settings_translations">Çeviriler</string>
     <string name="settings_translations_summary">Sayfaları bu cihazda çevir</string>
     <string name="settings_translations_notice">Dil dosyaları Mozilla\'dan indirilir</string>
@@ -1020,7 +1030,6 @@
     <string name="browser_menu_show_original">Orijinali göster</string>
     <string name="browser_snapshot_unsupported">Bu sayfa anlık görüntü olarak kaydedilemiyor</string>
     <string name="caption_auto_label">otomatik oluşturuldu</string>
-    <string name="caption_count_badge">CC %1$d</string>
     <string name="captions_section_title">Altyazılar</string>
     <string name="translate_from">Kaynak</string>
     <string name="translate_to">Hedef</string>

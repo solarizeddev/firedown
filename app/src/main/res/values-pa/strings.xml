@@ -39,7 +39,6 @@
     <string name="download">ਡਾਊਨਲੋਡ ਕਰੋ</string>
     <string name="download_finished">ਡਾਊਨਲੋਡ ਪੂਰਾ ਹੋਇਆ</string>
     <string name="download_ongoing_notification">ਫਾਇਰਡਾਊਨ</string>
-    <string name="download_quality">ਗੁਣਵੱਤਾ ਡਾਊਨਲੋਡ ਕਰੋ</string>
     <string name="download_queued">ਬਕਾਇਆ…</string>
     <string name="download_rename_error">ਫਾਈਲ ਨਾਮ ਪਹਿਲਾਂ ਹੀ ਵਰਤੋਂ ਵਿੱਚ ਹੈ।</string>
     <string name="downloading">ਡਾਊਨਲੋਡ ਕੀਤਾ ਜਾ ਰਿਹਾ ਹੈ…</string>

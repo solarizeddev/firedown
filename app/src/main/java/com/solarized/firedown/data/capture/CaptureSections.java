@@ -19,6 +19,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
@@ -71,7 +72,7 @@ public final class CaptureSections {
      * sheet is usually for, and the images sit as one block below them instead
      * of interleaving. Ranks 0–3 are all tiles, so a video and its audio sit
      * side by side on one line (its subtitles too, when they have no door:
-     * see {@link #ridesWithVideo}).
+     * see {@link CaptureChoice.Captions#ridesWithVideo}).
      */
     public static int typeRank(@NonNull BrowserDownloadEntity e) {
         String mime = e.getMimeType();
@@ -98,9 +99,7 @@ public final class CaptureSections {
      * @param earlier        the fold: the earlier group's count, sites and
      *                       preview, before the limit, and whether it is open
      * @param marks          download marks by capture uid
-     * @param captionCounts  subtitle tracks per page origin, over the tab's
-     *                       captures, the tracks left to their video
-     *                       included (see {@link #captionCounts})
+     * @param choice         what a tap on a capture saves
      */
     @NonNull
     public static List<CaptureItem> build(@NonNull List<BrowserDownloadEntity> shown,
@@ -109,7 +108,7 @@ public final class CaptureSections {
                                           int earlierImages,
                                           @NonNull Earlier earlier,
                                           @NonNull Map<Integer, CaptureMark> marks,
-                                          @NonNull Map<String, Integer> captionCounts) {
+                                          @NonNull Function<BrowserDownloadEntity, CaptureChoice> choice) {
         List<CaptureItem> out = new ArrayList<>(shown.size() + 3);
         boolean multiSite = earlier.domains.size() > 1;
         // The page's videos, counted in what is shown: the current group comes
@@ -120,6 +119,14 @@ public final class CaptureSections {
             if (e != null && isCurrent.test(e) && isVideo(e)) {
                 currentVideos++;
             }
+        }
+        Map<Integer, CaptureChoice> choices = new HashMap<>();
+        boolean markOnly = false;
+        for (BrowserDownloadEntity e : shown) {
+            if (e == null || isSquare(e) || !earlier.open && !isCurrent.test(e)) continue;
+            CaptureChoice c = choice.apply(e);
+            choices.put(e.getUid(), c);
+            markOnly |= c.caption != null || c.captionMissing;
         }
         boolean foldAdded = false;
         int group = -1;
@@ -153,7 +160,7 @@ public final class CaptureSections {
                 boolean onlyVideo = g == CaptureItem.GROUP_CURRENT && currentVideos == 1
                         && isVideo(e);
                 out.add(CaptureItem.tile(e, g, showDomain, onlyVideo,
-                        captionCountFor(e, captionCounts), mark));
+                        markOnly && !onlyVideo && isVideo(e), choices.getOrDefault(e.getUid(), CaptureChoice.NONE), mark));
             }
         }
         // The limit can cut the list before any earlier capture: the fold
@@ -290,76 +297,6 @@ public final class CaptureSections {
      */
     public static boolean earlierOpen(@Nullable Boolean choice, int currentTotal) {
         return currentTotal == 0 || Boolean.TRUE.equals(choice);
-    }
-
-    /**
-     * Subtitle captures per page origin. The count lands on the VIDEO of that
-     * page only ({@link #captionCountFor}): captions belong to a video,
-     * and every other capture of the page (thumbnail sprites, a player-logo
-     * SVG, posters, the audio) shares the origin and would otherwise inherit
-     * it — the "CC 1 on a PNG" bug.
-     */
-    @NonNull
-    public static Map<String, Integer> captionCounts(@Nullable Collection<BrowserDownloadEntity> captures) {
-        if (captures == null || captures.isEmpty()) return Collections.emptyMap();
-        Map<String, Integer> counts = new HashMap<>();
-        for (BrowserDownloadEntity e : captures) {
-            if (e == null || !FileUriHelper.isSubtitle(e.getMimeType())) continue;
-            String origin = e.getFileOrigin();
-            if (!TextUtils.isEmpty(origin)) {
-                counts.merge(origin, 1, Integer::sum);
-            }
-        }
-        return counts;
-    }
-
-    /**
-     * The pages whose video is a door to its own captions: a video capture
-     * with quality variants, so its tile wears the ⋮ and the ⋮ opens the
-     * picker, whose Captions section lists every subtitle of that page (same
-     * tab, same origin: {@code BrowserDownloadViewModel.subtitlesForOrigin}).
-     * Keyed by origin like {@link #captionCounts}, so the tracks a door hides
-     * are exactly the ones its CC count counts.
-     */
-    @NonNull
-    public static Set<String> captionDoors(@Nullable Collection<BrowserDownloadEntity> captures) {
-        if (captures == null || captures.isEmpty()) return Collections.emptySet();
-        Set<String> doors = new HashSet<>();
-        for (BrowserDownloadEntity e : captures) {
-            if (e == null || !isVideo(e) || !e.getHasVariants()) continue;
-            String origin = e.getFileOrigin();
-            if (!TextUtils.isEmpty(origin)) {
-                doors.add(origin);
-            }
-        }
-        return doors;
-    }
-
-    /**
-     * A subtitle track its video already offers: not an item of the sheet,
-     * where it was a second door to the same file and the one that cost the
-     * most room (a whole tile for a glyph, and under a page's only video the
-     * half-empty row the wide tile removes). The video's tile counts it
-     * ("CC 1") and its ⋮ picks it; nothing else in the sheet lists it (the
-     * sheet had a Subtitle chip that did, and a chip showing what the list
-     * leaves out read as the list having lost it). A track with no door
-     * keeps its tile: no video of its page was captured, or that video has
-     * one quality and so no ⋮.
-     */
-    public static boolean ridesWithVideo(@NonNull BrowserDownloadEntity e,
-                                         @NonNull Set<String> doors) {
-        if (doors.isEmpty() || !FileUriHelper.isSubtitle(e.getMimeType())) return false;
-        String origin = e.getFileOrigin();
-        return !TextUtils.isEmpty(origin) && doors.contains(origin);
-    }
-
-    private static int captionCountFor(@NonNull BrowserDownloadEntity e,
-                                       @NonNull Map<String, Integer> counts) {
-        if (!isVideo(e)) return 0;
-        String origin = e.getFileOrigin();
-        if (TextUtils.isEmpty(origin)) return 0;
-        Integer count = counts.get(origin);
-        return count != null ? count : 0;
     }
 
     /** Distinct non-empty origins of the given captures, in order, capped at

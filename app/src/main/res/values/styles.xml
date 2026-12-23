@@ -166,6 +166,13 @@
         <item name="titleTextColor">?attr/colorOnSurface</item>
     </style>
 
+    <!-- The Captured sheet's: its "Options" is a word, written like the app's
+         other buttons rather than in AppCompat's capitals. -->
+    <style name="ThemeOverlay.FireDown.Toolbar.Capture">
+        <item name="actionMenuTextAppearance">@style/TextAppearance.Material3.LabelLarge</item>
+        <item name="actionMenuTextColor">?attr/colorOnSurface</item>
+    </style>
+
     <style name="ThemeOverlay.FireDown.Toolbar.Vault" parent="ThemeOverlay.FireDown.Toolbar">
         <item name="colorOnSurface">@color/incognito_on_surface</item>
         <item name="colorOnSurfaceVariant">@color/incognito_on_surface_variant</item>
@@ -925,4 +932,25 @@
         <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
     </style>
 
+
+    <!-- One menu of the Captured sheet's standing choice: plain text with a
+         caret, not a chip (that sheet's filter chips were removed: a chip says
+         "show only these", this says how they are saved). -->
+    <style name="Firedown.Widget.CaptureChoice" parent="Widget.Material3.Button.TextButton">
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">4dp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:textAppearance">@style/TextAppearance.Material3.BodyMedium</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+        <item name="icon">@drawable/expand_more_24</item>
+        <item name="iconGravity">textEnd</item>
+        <item name="iconPadding">0dp</item>
+        <item name="iconSize">18dp</item>
+        <item name="iconTint">?attr/colorOnSurfaceVariant</item>
+    </style>
 </resources>

@@ -60,7 +60,6 @@
     <string name="download">ডাউনলোড করুন</string>
     <string name="download_finished">ডাউনলোড শেষ</string>
     <string name="download_ongoing_notification">ফায়ারডাউন</string>
-    <string name="download_quality">ডাউনলোড গুণমান</string>
     <string name="download_queued">বিচারাধীন…</string>
     <string name="download_rename_error">ফাইলের নামটি ইতিমধ্যেই ব্যবহার করা হচ্ছে৷</string>
     <string name="downloading">ডাউনলোড হচ্ছে…</string>

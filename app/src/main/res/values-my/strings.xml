@@ -60,7 +60,6 @@
     <string name="download">ဒေါင်းလုဒ်လုပ်ပါ။</string>
     <string name="download_finished">ဒေါင်းလုဒ် ပြီးပါပြီ။</string>
     <string name="download_ongoing_notification">မီးပျက်</string>
-    <string name="download_quality">ဒေါင်းလုဒ်အရည်အသွေး</string>
     <string name="download_queued">စောင့်ဆိုင်းနေသည်…</string>
     <string name="download_rename_error">ဖိုင်အမည်ကို အသုံးပြုနေပြီဖြစ်သည်။</string>
     <string name="downloading">ဒေါင်းလုဒ်လုပ်နေသည်…</string>

@@ -67,7 +67,6 @@
     <string name="download">Descargar</string>
     <string name="download_finished">Descarga rematada</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Calidade de descarga</string>
     <string name="download_queued">Pendente…</string>
     <string name="download_rename_error">O nome do ficheiro xa está en uso.</string>
     <string name="downloading">Descargando…</string>

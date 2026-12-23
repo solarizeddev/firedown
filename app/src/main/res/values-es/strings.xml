@@ -271,7 +271,6 @@
     <string name="download">Descargar</string>
     <string name="download_finished">Descarga terminada</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Calidad de descarga</string>
     <string name="download_queued">Pendiente…</string>
     <string name="download_rename_error">El nombre del archivo ya está en uso.</string>
     <string name="download_saved_to_vault">Guardado en la Carpeta segura</string>
@@ -1094,7 +1093,18 @@
         <item quantity="one">URL copiada</item>
         <item quantity="other">%d URL copiadas</item>
     </plurals>
-    <string name="capture_show_variants">Seleccionar calidad</string>
+    <string name="capture_quality_line">Calidad: %1$s</string>
+    <string name="capture_captions_line">Subtítulos: %1$s</string>
+    <string name="capture_quality_best">Mejor</string>
+    <string name="capture_quality_up_to">hasta %1$s</string>
+    <string name="capture_captions_off">No</string>
+    <string name="capture_captions_mine_named">Mi idioma (%1$s)</string>
+    <string name="capture_no_captions">sin CC</string>
+    <string name="capture_downloading_in">Descargando en %1$s</string>
+    <string name="capture_change">Cambiar</string>
+    <string name="capture_replace">Reemplazar</string>
+    <string name="capture_options">Opciones</string>
+    <string name="capture_options_title">Opciones de descarga</string>
     <string name="settings_translations">Traducciones</string>
     <string name="settings_translations_summary">Traduce páginas en este dispositivo</string>
     <string name="settings_translations_notice">Los archivos de idioma se descargan de Mozilla</string>
@@ -1116,7 +1126,6 @@
     <string name="browser_menu_show_original">Mostrar original</string>
     <string name="browser_snapshot_unsupported">Esta página no se puede guardar como instantánea</string>
     <string name="caption_auto_label">generados automáticamente</string>
-    <string name="caption_count_badge">CC %1$d</string>
     <string name="captions_section_title">Subtítulos</string>
     <string name="translate_from">De</string>
     <string name="translate_to">A</string>

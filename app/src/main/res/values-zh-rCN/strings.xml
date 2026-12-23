@@ -263,7 +263,6 @@
     <string name="download">下载</string>
     <string name="download_finished">下载完成</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">下载质量</string>
     <string name="download_queued">待办中…</string>
     <string name="download_rename_error">文件名已被使用。</string>
     <string name="download_saved_to_vault">已保存到保险箱</string>
@@ -1081,7 +1080,18 @@
         <item quantity="one">已复制网址</item>
         <item quantity="other">已复制 %d 个 URL</item>
     </plurals>
-    <string name="capture_show_variants">选择画质</string>
+    <string name="capture_quality_line">画质：%1$s</string>
+    <string name="capture_captions_line">字幕：%1$s</string>
+    <string name="capture_quality_best">最佳</string>
+    <string name="capture_quality_up_to">最高 %1$s</string>
+    <string name="capture_captions_off">无</string>
+    <string name="capture_captions_mine_named">我的语言（%1$s）</string>
+    <string name="capture_no_captions">无 CC</string>
+    <string name="capture_downloading_in">正在以 %1$s 下载</string>
+    <string name="capture_change">更改</string>
+    <string name="capture_replace">替换</string>
+    <string name="capture_options">选项</string>
+    <string name="capture_options_title">下载选项</string>
     <string name="settings_translations">翻译</string>
     <string name="settings_translations_summary">在本设备上翻译网页。</string>
     <string name="settings_translations_notice">语言文件从 Mozilla 下载</string>
@@ -1103,7 +1113,6 @@
     <string name="browser_menu_show_original">显示原文</string>
     <string name="browser_snapshot_unsupported">此页面无法保存为快照</string>
     <string name="caption_auto_label">自动生成</string>
-    <string name="caption_count_badge">CC %1$d</string>
     <string name="captions_section_title">字幕</string>
     <string name="translate_from">源语言</string>
     <string name="translate_to">目标语言</string>

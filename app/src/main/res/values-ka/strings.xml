@@ -67,7 +67,6 @@
     <string name="download">Ჩამოტვირთვა</string>
     <string name="download_finished">Ჩამოტვირთვა დასრულდა</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Ჩამოტვირთვის ხარისხი</string>
     <string name="download_queued">Მომლოდინე…</string>
     <string name="download_rename_error">Ფაილის სახელი უკვე გამოიყენება.</string>
     <string name="downloading">Მიმდინარეობს ჩამოტვირთვა…</string>

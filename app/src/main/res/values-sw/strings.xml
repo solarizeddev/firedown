@@ -40,7 +40,6 @@
     <string name="download">Pakua</string>
     <string name="download_finished">Upakuaji umekamilika</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Ubora wa kupakua</string>
     <string name="download_queued">Inasubiri...</string>
     <string name="download_rename_error">Jina la faili tayari linatumika.</string>
     <string name="downloading">Inapakua…</string>

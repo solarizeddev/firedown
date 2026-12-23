@@ -36,6 +36,7 @@ import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.GlideHelper;
 import com.solarized.firedown.GlideRequestOptions;
 import com.solarized.firedown.R;
+import com.solarized.firedown.data.capture.CaptureChoice;
 import com.solarized.firedown.data.capture.CaptureFacts;
 import com.solarized.firedown.data.capture.CaptureItem;
 import com.solarized.firedown.data.capture.CaptureMark;
@@ -374,9 +375,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
 
         final int boundUid = entity.getUid();
         holder.boundUid = boundUid;
-        holder.hasVariants = entity.getHasVariants();
-        holder.more.setImageResource(R.drawable.ic_baseline_more_vert_24);
-        holder.more.setContentDescription(context.getString(R.string.capture_show_variants));
+        bindOptionsAction(holder, item);
 
         holder.setTextOrHide(holder.fileName, tileTitle(context, entity));
         holder.bottomBlock.setVisibility(View.VISIBLE);
@@ -411,7 +410,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
 
     /**
      * "VIDEO" in the mime slot, then
-     * " · 1080p · 45 MB · 2:01:32 · CC 1" and, on earlier pages from several
+     * " · 1080p · 45 MB · 2:01:32 · CC EN" and, on earlier pages from several
      * sites, the domain; the download badge trails it all. While the download
      * runs the facts give way to what it fetches and "Downloading · 21%" (or
      * "Finishing…"), the way a Downloads row being backed up reads
@@ -427,30 +426,86 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         String label = kind == KIND_AUDIO ? context.getString(R.string.media_type_audio)
                 : FileUriHelper.getLongMimeText(context, entity.getMimeType());
         holder.setTextOrHide(holder.mimeText, label);
+        String word = label;
+        if (item.markOnly) {
+            label = "";
+            holder.mimeText.setText("");
+        }
+        holder.mimeText.setContentDescription(word);
         bindKindMark(holder, kind);
 
         boolean downloading = item.mark != null && item.mark.state == CaptureMark.PROGRESS;
         String facts = downloading
                 ? joinFacts(downloadingFacts(context, item.mark, entity), statusText(context, item.mark))
-                : tileFacts(context, item, entity);
-        boolean mimeShown = holder.mimeText.getVisibility() == View.VISIBLE;
-        String shown = TextUtils.isEmpty(facts) ? "" : (mimeShown ? " · " + facts : facts);
+                : tileFacts(context, item, entity, true);
         int badge = badgeFor(item.mark);
+        String full = facts;
+        // The line never ends in "…" over the fact that matters: what a tap
+        // saves, or how far a download is. On a narrow tile the word VIDEO
+        // goes first (its mark says it), then the duration; a running
+        // download drops "Downloading", which its bar says.
+        boolean mimeShown = holder.mimeText.getVisibility() == View.VISIBLE;
+        if (kind != KIND_NONE && mimeShown && label != null && !fits(holder, item, label, facts, badge)) {
+            if (downloading && !item.mark.indeterminate) {
+                facts = joinFacts(downloadingFacts(context, item.mark, entity), percent(item.mark));
+            } else if (!downloading) {
+                label = "";
+                holder.mimeText.setText("");
+                if (!fits(holder, item, label, facts, badge)) facts = tileFacts(context, item, entity, false);
+            }
+        }
+        String shown = TextUtils.isEmpty(facts) ? "" : (mimeShown && !TextUtils.isEmpty(label) ? " · " + facts : facts);
         if (badge != 0) {
             holder.meta.setText(mBadges.trailingBadge(holder.meta, shown, badge,
                     !shown.isEmpty() || mimeShown));
-            holder.meta.setContentDescription(joinFacts(facts, statusText(context, item.mark)));
+            holder.meta.setContentDescription(joinFacts(full, statusText(context, item.mark)));
             holder.meta.setVisibility(View.VISIBLE);
         } else {
             holder.meta.setText(shown);
-            holder.meta.setContentDescription(null);
+            holder.meta.setContentDescription(facts.equals(full) ? null : full);
             holder.meta.setVisibility(shown.isEmpty() ? View.GONE : View.VISIBLE);
         }
     }
 
+    /** Whether the line shows whole: the mark, the label, the facts, the
+     *  badge, in what the tile leaves between its paddings. */
+    private boolean fits(@NonNull TileHolder holder, @NonNull CaptureItem item, @NonNull String label,
+                         @Nullable String facts, int badge) {
+        if (mRecyclerView == null || mRecyclerView.getWidth() == 0 || TextUtils.isEmpty(facts)) return true;
+        int columns = isWide(item) ? 1 : mRecyclerView.getResources().getInteger(R.integer.capture_tile_columns);
+        int gap = mRecyclerView.getResources().getDimensionPixelSize(R.dimen.list_spacing);
+        float room = (mRecyclerView.getWidth() - mRecyclerView.getPaddingLeft() - mRecyclerView.getPaddingRight())
+                / (float) columns - gap - holder.bottomBlock.getPaddingLeft() - holder.bottomBlock.getPaddingRight();
+        float mark = holder.mimeText.getTextSize() * KIND_MARK_SCALE + KIND_MARK_GAP_DP * mDensity;
+        float text = holder.mimeText.getPaint().measureText(label.toUpperCase(Locale.getDefault()))
+                + holder.meta.getPaint().measureText(label.isEmpty() ? facts : " · " + facts);
+        return mark + text + (badge != 0 ? holder.meta.getTextSize() * 2 : 0) <= room;
+    }
+
+    @Nullable
+    private RecyclerView mRecyclerView;
+
+    @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onAttachedToRecyclerView(recyclerView);
+        mRecyclerView = recyclerView;
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onDetachedFromRecyclerView(recyclerView);
+        mRecyclerView = null;
+    }
+
+    /** "21%", as this language writes it. */
+    @NonNull
+    private static String percent(@NonNull CaptureMark mark) {
+        return java.text.NumberFormat.getPercentInstance().format(mark.percent / 100.0);
+    }
+
     @NonNull
     private static String tileFacts(@NonNull Context context, @NonNull CaptureItem item,
-                                     @NonNull BrowserDownloadEntity entity) {
+                                     @NonNull BrowserDownloadEntity entity, boolean duration) {
         String mime = entity.getMimeType();
         StringBuilder facts = new StringBuilder();
         if (FileUriHelper.isSubtitle(mime)) {
@@ -469,17 +524,20 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             // downloading). No size: on a video it is mostly bitrate x
             // duration, and the quality picker, where a size decides
             // something, shows each rendition's.
-            appendFact(facts, CaptureFacts.quality(entity, FFmpegUtils.FFmpegEntityComparator));
-            appendFact(facts, durationFact(entity));
+            // It is the one the sheet's standing choice picks (CaptureChoice);
+            // a tile with a download states that download's instead.
+            appendFact(facts, downloaded(item.mark) ? downloadingFacts(context, item.mark, entity)
+                    : CaptureFacts.quality(entity, item.choice.stream));
+            if (duration) appendFact(facts, durationFact(entity));
+            if (!downloaded(item.mark)) {
+                appendFact(facts, captionFact(context, item));
+            }
         } else if (CaptureSections.isAudioCapture(entity)) {
             appendFact(facts, sizeText(context, CaptureFacts.size(entity, FFmpegUtils.FFmpegEntityComparator)));
             appendFact(facts, durationFact(entity));
         } else {
             appendFact(facts, primaryFact(entity));
             appendFact(facts, sizeText(context, CaptureFacts.size(entity, FFmpegUtils.FFmpegEntityComparator)));
-        }
-        if (item.captionCount > 0) {
-            appendFact(facts, context.getString(R.string.caption_count_badge, item.captionCount));
         }
         if (item.showDomain) {
             appendFact(facts, domainOf(entity));
@@ -511,6 +569,41 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             return CaptureFacts.quality(entity, FFmpegUtils.FFmpegEntityComparator);
         }
         return CaptureFacts.qualityOfResolution(mark.resolution);
+    }
+
+    /** The tile has a file, or one queued: its facts are that file's. */
+    private static boolean downloaded(@Nullable CaptureMark mark) {
+        return mark != null && (mark.state == CaptureMark.SAVED || mark.state == CaptureMark.PENDING);
+    }
+
+    /** "CC EN": the captions a tap saves with the video ("CC English" on the
+     *  wide tile); "no CC" when they are on and it has none to add. */
+    @Nullable
+    private static String captionFact(@NonNull Context context, @NonNull CaptureItem item) {
+        if (item.choice.captionMissing) return context.getString(R.string.capture_no_captions);
+        String tag = item.choice.caption != null
+                ? CaptureChoice.languageTag(item.choice.caption.getFileName()) : null;
+        if (tag == null) return null;
+        Locale language = Locale.forLanguageTag(CaptureChoice.baseTag(tag));
+        String name = item.onlyVideo ? language.getDisplayLanguage() : null;
+        return context.getString(R.string.capture_caption_language, !TextUtils.isEmpty(name) ? name
+                : language.getLanguage().toUpperCase(Locale.ROOT));
+    }
+
+    /** Long-press then Options, in one step for a screen reader. */
+    private void bindOptionsAction(@NonNull TileHolder holder, @NonNull CaptureItem item) {
+        if (holder.optionsAction != View.NO_ID) {
+            ViewCompat.removeAccessibilityAction(holder.item, holder.optionsAction);
+            holder.optionsAction = View.NO_ID;
+        }
+        if (!item.choice.options) return;
+        holder.optionsAction = ViewCompat.addAccessibilityAction(holder.item,
+                holder.itemView.getContext().getString(R.string.capture_options_title), (view, args) -> {
+                    int position = holder.getBindingAdapterPosition();
+                    if (mActionMode || position == RecyclerView.NO_POSITION) return false;
+                    mOnItemClickListener.onItemClick(position, R.id.item_download_more);
+                    return true;
+                });
     }
 
     /** The capture's rendition whose frame size is {@code resolution}. */
@@ -599,8 +692,6 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         holder.meta.setShadowLayer(radius, 0f, 1f, shadow);
         holder.meta.setTextColor(photo ? holder.photoMetaInk : inks.meta);
         holder.statusText.setTextColor(inks.status);
-        androidx.core.widget.ImageViewCompat.setImageTintList(holder.more,
-                photo ? ColorStateList.valueOf(Color.WHITE) : inks.action);
         if (holder.progress.getVisibility() == View.VISIBLE) {
             holder.progress.setTrackColor(photo ? PHOTO_TRACK : mProgressTrack);
         }
@@ -901,7 +992,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
 
     /**
      * Selection chrome, matching the Downloads grid: the 2dp stroke on the
-     * card plus the corner check, a tile's ⋮ hidden while selecting. Ink is
+     * card plus the corner check. Ink is
      * brandInk (SelectionStyling), resolved off the holder's own context: in
      * a private tab the sheet inflates under the incognito overlay, whose
      * brandInk is its own.
@@ -921,8 +1012,6 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             tile.item.setCardBackgroundColor(selected
                     ? SelectionStyling.selectedCardWashOver(context, ground)
                     : MaterialColors.getColor(context, ground, Color.TRANSPARENT));
-            tile.more.setVisibility(mActionMode ? View.INVISIBLE
-                    : (tile.hasVariants ? View.VISIBLE : View.GONE));
         }
     }
 
@@ -1204,9 +1293,6 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         final TextView mimeText;
         final TextView meta;
         final TextView statusText;
-        // An image button since the Downloads tile dropped its MaterialButton
-        // (this sheet inflates the same fragment_download_item_grid).
-        final android.widget.ImageView more;
         /** The layout's own photo inks, restored on a holder that last showed
          *  a placeholder: read once here, never written down twice. */
         final int photoTitleInk;
@@ -1217,7 +1303,8 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         final int mediaInk;
         /** The picture shows a real frame or poster (vs the mime placeholder). */
         boolean photo = true;
-        boolean hasVariants;
+        /** The screen reader's "Download options" on this tile, or none. */
+        int optionsAction = View.NO_ID;
         /** The bound capture's media kind, and the kind whose mark the label
          *  carries now (-1: none built yet). */
         int kind = KIND_NONE;
@@ -1230,16 +1317,17 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             mimeText = view.findViewById(R.id.mime_text);
             meta = view.findViewById(R.id.mime_duration);
             statusText = view.findViewById(R.id.status_text);
-            more = view.findViewById(R.id.item_download_action);
+            // The Downloads tile's ⋮: this sheet has none. Its one line
+            // above the list says how everything downloads, and one video's
+            // options are Change after the tap, or long-press before it.
+            view.findViewById(R.id.item_download_action).setVisibility(View.GONE);
             photoTitleInk = fileName.getCurrentTextColor();
             photoLabelInk = mimeText.getCurrentTextColor();
             photoMetaInk = meta.getCurrentTextColor();
             mediaInk = MaterialColors.getColor(view, R.attr.brandInk);
             progress = addProgressBar((ConstraintLayout) bottomBlock.getParent());
             image.setClipToOutline(true);
-            more.setOnClickListener(this);
             checkedView.setOnClickListener(this);
-            Utils.expandTouchArea(more);
         }
 
         /** The bar along the tile's bottom edge, over the caption's scrim.
@@ -1259,15 +1347,10 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
 
         @Override
         public void onClick(View v) {
-            // The layout's ids are Downloads': the ⋮ reports as the sheet's
-            // own action-slot id, the check as a tap on the tile.
+            // The check is a tap on the tile.
             int position = getBindingAdapterPosition();
             if (listener == null || position == RecyclerView.NO_POSITION) return;
-            if (v == more) {
-                listener.onItemClick(position, R.id.item_download_more);
-            } else {
-                listener.onItemClick(position, R.id.item);
-            }
+            listener.onItemClick(position, R.id.item);
         }
     }
 

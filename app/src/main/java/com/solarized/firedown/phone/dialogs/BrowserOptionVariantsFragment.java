@@ -29,7 +29,10 @@ import com.solarized.firedown.ui.adapters.BrowserOptionAudioTrackAdapter;
 import com.solarized.firedown.ui.adapters.BrowserOptionCaptionAdapter;
 import com.solarized.firedown.ui.adapters.BrowserOptionVariantAdapter;
 import com.solarized.firedown.ui.OnItemClickListener;
+import com.google.android.material.button.MaterialButton;
 import com.solarized.firedown.IntentActions;
+import com.solarized.firedown.ffmpegutils.FFmpegUtils;
+import com.solarized.firedown.data.capture.CaptureChoice;
 import com.solarized.firedown.Keys;
 import com.solarized.firedown.utils.FragmentArgs;
 
@@ -91,18 +94,31 @@ public class BrowserOptionVariantsFragment extends BaseFocusFragment implements 
         toolbar.setNavigationOnClickListener(v -> dispatchCancel());
         // No toolbar actions on purpose. A Copy URL icon sat here (issue
         // #302) and was REMOVED: it copied the ROOT manifest / page URL,
-        // never the highlighted tile, which on a sheet titled "Download
-        // quality" read as "copy this rendition" — and on YouTube (SABR
+        // never the highlighted tile, which on a sheet of
+        // qualities read as "copy this rendition" — and on YouTube (SABR
         // variants carry no stream URL) it copied the watch-page link
         // already sitting in the address bar above the sheet. The
         // multi-variant row's copy door is long-press → Copy URL (the
         // multi-select toolbar), same as the grid tiles have always used.
 
         view.findViewById(R.id.cancel_button).setOnClickListener(this);
-        view.findViewById(R.id.button).setOnClickListener(this);
+        MaterialButton button = view.findViewById(R.id.button);
+        button.setOnClickListener(this);
+        // Opened from Change, it stops the running download: it says so.
+        if (BrowserOptionHolderSheetDialogFragment.replacesIn(getArguments()) != null) {
+            button.setText(R.string.capture_replace);
+        }
 
-        mAdapter = new BrowserOptionVariantAdapter(mEntity.getStreams(), mEntity.getDurationTime(), this);
+        ArrayList<FFmpegEntity> streams = mEntity.getStreams() != null ? mEntity.getStreams() : new ArrayList<>();
+        mAdapter = new BrowserOptionVariantAdapter(streams, mEntity.getDurationTime(), this);
+        mAdapter.preselect(CaptureChoice.stream(mEntity,
+                new ViewModelProvider(mActivity).get(BrowserDownloadViewModel.class).getSetting().maxQuality,
+                FFmpegUtils.FFmpegEntityComparator));
         recyclerView.setAdapter(mAdapter);
+        // One quality is no choice: the page is then its captions.
+        boolean ladder = streams.size() > 1;
+        view.findViewById(R.id.quality_header).setVisibility(ladder ? View.VISIBLE : View.GONE);
+        recyclerView.setVisibility(ladder ? View.VISIBLE : View.GONE);
 
         bindAudioTrackSection(view);
         bindCaptionsSection(view);
@@ -203,10 +219,10 @@ public class BrowserOptionVariantsFragment extends BaseFocusFragment implements 
     }
 
     private void dispatchDownload() {
-        FFmpegEntity selectedStream = mAdapter.getSelectedStream();
-
         // Build an immutable DownloadRequest from the entity + selected stream
-        DownloadRequest request = DownloadRequest.from(mEntity, selectedStream);
+        DownloadRequest request = mAdapter.getItemCount() > 0
+                ? DownloadRequest.from(mEntity, mAdapter.getSelectedStream())
+                : DownloadRequest.from(mEntity);
 
         // Apply a non-default audio track choice on top. Every variant carries
         // the ORIGINAL track's audio (background.js selectDefaultAudio), so
@@ -238,6 +254,7 @@ public class BrowserOptionVariantsFragment extends BaseFocusFragment implements 
         // pre-filled name without rehydrating from the request alone.
         optionEntity.setBrowserDownloadEntity(mEntity);
         optionEntity.setAction(IntentActions.DOWNLOAD_START);
+        optionEntity.setReplaces(BrowserOptionHolderSheetDialogFragment.replacesIn(getArguments()));
 
         // Selected captions ride alongside via the existing downloadRequests
         // batch field. The holder fragment fires these as a batch after the

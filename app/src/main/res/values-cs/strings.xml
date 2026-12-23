@@ -244,7 +244,6 @@
     <string name="download">Stažení</string>
     <string name="download_finished">Stahování dokončeno</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Kvalita stahování</string>
     <string name="download_queued">Čekající…</string>
     <string name="download_rename_error">Název souboru se již používá.</string>
     <string name="download_saving_gif">Vytvářím GIF, prosím čekejte…</string>
@@ -972,7 +971,18 @@
         <item quantity="one">Adresa URL zkopírována</item>
         <item quantity="other">Zkopírováno %d adres URL</item>
     </plurals>
-    <string name="capture_show_variants">Vybrat kvalitu</string>
+    <string name="capture_quality_line">Kvalita: %1$s</string>
+    <string name="capture_captions_line">Titulky: %1$s</string>
+    <string name="capture_quality_best">Nejlepší</string>
+    <string name="capture_quality_up_to">do %1$s</string>
+    <string name="capture_captions_off">Ne</string>
+    <string name="capture_captions_mine_named">Můj jazyk (%1$s)</string>
+    <string name="capture_no_captions">bez CC</string>
+    <string name="capture_downloading_in">Stahuje se v %1$s</string>
+    <string name="capture_change">Změnit</string>
+    <string name="capture_replace">Nahradit</string>
+    <string name="capture_options">Možnosti</string>
+    <string name="capture_options_title">Možnosti stahování</string>
     <string name="settings_translations">Překlady</string>
     <string name="settings_translations_summary">Překládat stránky v tomto zařízení</string>
     <string name="settings_translations_notice">Jazykové soubory se stahují od Mozilly</string>
@@ -994,7 +1004,6 @@
     <string name="browser_menu_show_original">Zobrazit originál</string>
     <string name="browser_snapshot_unsupported">Tuto stránku nelze uložit jako snímek</string>
     <string name="caption_auto_label">automaticky generované</string>
-    <string name="caption_count_badge">CC %1$d</string>
     <string name="captions_section_title">Titulky</string>
     <string name="translate_from">Z</string>
     <string name="translate_to">Do</string>

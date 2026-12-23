@@ -62,7 +62,6 @@
     <string name="download">تحميل</string>
     <string name="download_finished">انتهى التنزيل</string>
     <string name="download_ongoing_notification">النار أسفل</string>
-    <string name="download_quality">جودة التنزيل</string>
     <string name="download_queued">قيد الانتظار…</string>
     <string name="download_rename_error">اسم الملف قيد الاستخدام بالفعل.</string>
     <string name="download_saving_gif">جارٍ إنشاء GIF، يرجى الانتظار…</string>

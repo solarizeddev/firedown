@@ -68,7 +68,6 @@
     <string name="download">הורד</string>
     <string name="download_finished">ההורדה הסתיימה</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">איכות הורדה</string>
     <string name="download_queued">ממתין ל…</string>
     <string name="download_rename_error">שם הקובץ כבר בשימוש.</string>
     <string name="download_saving_gif">יוצר GIF, אנא המתן…</string>

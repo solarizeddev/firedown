@@ -244,7 +244,6 @@
     <string name="download">Завантажити</string>
     <string name="download_finished">Завантаження завершено</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Якість завантаження</string>
     <string name="download_queued">Очікує…</string>
     <string name="download_rename_error">Назва файлу вже використовується.</string>
     <string name="downloading">Завантаження…</string>
@@ -943,7 +942,18 @@
         <item quantity="one">URL скопійовано</item>
         <item quantity="other">Скопійовано URL: %d</item>
     </plurals>
-    <string name="capture_show_variants">Вибрати якість</string>
+    <string name="capture_quality_line">Якість: %1$s</string>
+    <string name="capture_captions_line">Субтитри: %1$s</string>
+    <string name="capture_quality_best">Найкраща</string>
+    <string name="capture_quality_up_to">до %1$s</string>
+    <string name="capture_captions_off">Ні</string>
+    <string name="capture_captions_mine_named">Моя мова (%1$s)</string>
+    <string name="capture_no_captions">без CC</string>
+    <string name="capture_downloading_in">Завантаження у %1$s</string>
+    <string name="capture_change">Змінити</string>
+    <string name="capture_replace">Замінити</string>
+    <string name="capture_options">Параметри</string>
+    <string name="capture_options_title">Параметри завантаження</string>
     <string name="settings_translations">Переклади</string>
     <string name="settings_translations_summary">Перекладати сторінки на цьому пристрої</string>
     <string name="settings_translations_notice">Мовні файли завантажуються від Mozilla</string>
@@ -965,7 +975,6 @@
     <string name="browser_menu_show_original">Показати оригінал</string>
     <string name="browser_snapshot_unsupported">Цю сторінку не можна зберегти як знімок</string>
     <string name="caption_auto_label">автоматичні</string>
-    <string name="caption_count_badge">CC %1$d</string>
     <string name="captions_section_title">Субтитри</string>
     <string name="translate_from">З</string>
     <string name="translate_to">На</string>
