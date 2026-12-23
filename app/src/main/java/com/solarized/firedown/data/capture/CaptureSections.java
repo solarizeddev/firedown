@@ -126,7 +126,7 @@ public final class CaptureSections {
             if (e == null || isSquare(e) || !earlier.open && !isCurrent.test(e)) continue;
             CaptureChoice c = choice.apply(e);
             choices.put(e.getUid(), c);
-            markOnly |= c.caption != null || c.captionMissing;
+            markOnly |= c.options || c.caption != null || c.captionMissing;
         }
         boolean foldAdded = false;
         int group = -1;

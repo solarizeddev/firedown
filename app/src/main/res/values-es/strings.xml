@@ -1093,17 +1093,17 @@
         <item quantity="one">URL copiada</item>
         <item quantity="other">%d URL copiadas</item>
     </plurals>
-    <string name="capture_quality_line">Calidad: %1$s</string>
-    <string name="capture_captions_line">Subtítulos: %1$s</string>
+    <string name="capture_tap_downloads">Tocar descarga: %1$s</string>
+    <string name="capture_tap_best">la mejor calidad</string>
+    <string name="capture_tap_video">el vídeo</string>
+    <string name="capture_tap_no_captions">sin subtítulos</string>
     <string name="capture_quality_best">Mejor</string>
     <string name="capture_quality_up_to">hasta %1$s</string>
     <string name="capture_captions_off">No</string>
     <string name="capture_captions_mine_named">Mi idioma (%1$s)</string>
     <string name="capture_no_captions">sin CC</string>
     <string name="capture_downloading_in">Descargando en %1$s</string>
-    <string name="capture_change">Cambiar</string>
     <string name="capture_replace">Reemplazar</string>
-    <string name="capture_options">Opciones</string>
     <string name="capture_options_title">Opciones de descarga</string>
     <string name="settings_translations">Traducciones</string>
     <string name="settings_translations_summary">Traduce páginas en este dispositivo</string>

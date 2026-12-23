@@ -971,17 +971,17 @@
         <item quantity="one">Adresa URL zkopírována</item>
         <item quantity="other">Zkopírováno %d adres URL</item>
     </plurals>
-    <string name="capture_quality_line">Kvalita: %1$s</string>
-    <string name="capture_captions_line">Titulky: %1$s</string>
+    <string name="capture_tap_downloads">Klepnutí stáhne: %1$s</string>
+    <string name="capture_tap_best">nejlepší kvalitu</string>
+    <string name="capture_tap_video">video</string>
+    <string name="capture_tap_no_captions">bez titulků</string>
     <string name="capture_quality_best">Nejlepší</string>
     <string name="capture_quality_up_to">do %1$s</string>
     <string name="capture_captions_off">Ne</string>
     <string name="capture_captions_mine_named">Můj jazyk (%1$s)</string>
     <string name="capture_no_captions">bez CC</string>
     <string name="capture_downloading_in">Stahuje se v %1$s</string>
-    <string name="capture_change">Změnit</string>
     <string name="capture_replace">Nahradit</string>
-    <string name="capture_options">Možnosti</string>
     <string name="capture_options_title">Možnosti stahování</string>
     <string name="settings_translations">Překlady</string>
     <string name="settings_translations_summary">Překládat stránky v tomto zařízení</string>

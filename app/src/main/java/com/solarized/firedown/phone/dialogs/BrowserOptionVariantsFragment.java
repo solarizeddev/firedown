@@ -102,7 +102,7 @@ public class BrowserOptionVariantsFragment extends BaseFocusFragment implements 
         view.findViewById(R.id.cancel_button).setOnClickListener(this);
         MaterialButton button = view.findViewById(R.id.button);
         button.setOnClickListener(this);
-        // Opened from Change, it stops the running download: it says so.
+        // Opened while this capture downloads, it stops that one: it says so.
         if (BrowserOptionHolderSheetDialogFragment.replacesIn(getArguments()) != null) {
             button.setText(R.string.capture_replace);
         }

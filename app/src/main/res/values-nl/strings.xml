@@ -997,17 +997,17 @@
         <item quantity="one">URL gekopieerd</item>
         <item quantity="other">%d URL\'s gekopieerd</item>
     </plurals>
-    <string name="capture_quality_line">Kwaliteit: %1$s</string>
-    <string name="capture_captions_line">Ondertiteling: %1$s</string>
+    <string name="capture_tap_downloads">Tikken downloadt: %1$s</string>
+    <string name="capture_tap_best">beste kwaliteit</string>
+    <string name="capture_tap_video">video</string>
+    <string name="capture_tap_no_captions">zonder ondertiteling</string>
     <string name="capture_quality_best">Beste</string>
     <string name="capture_quality_up_to">tot %1$s</string>
     <string name="capture_captions_off">Uit</string>
     <string name="capture_captions_mine_named">Mijn taal (%1$s)</string>
     <string name="capture_no_captions">geen CC</string>
     <string name="capture_downloading_in">Downloaden in %1$s</string>
-    <string name="capture_change">Wijzigen</string>
     <string name="capture_replace">Vervangen</string>
-    <string name="capture_options">Opties</string>
     <string name="capture_options_title">Downloadopties</string>
     <string name="settings_translations">Vertalingen</string>
     <string name="settings_translations_summary">Vertaal pagina\'s op dit apparaat</string>

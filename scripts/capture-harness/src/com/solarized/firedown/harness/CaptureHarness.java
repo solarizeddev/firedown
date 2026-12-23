@@ -663,7 +663,9 @@ public class CaptureHarness {
     items = CaptureSections.build(shownJ, t -> true, 1, 0, CaptureSections.Earlier.NONE, Map.of(), choices(tabJ, new CaptureChoice.Setting(0, true, EN)));
     check("labels: captions stated, the mark alone on all: " + shape(items), shape(items).equals("T1c13 H0:1 S5 T41m T42m T48"));
     items = CaptureSections.build(shownJ, t -> true, 1, 0, CaptureSections.Earlier.NONE, Map.of(), choices(tabJ, CaptureChoice.DEFAULT));
-    check("labels: none stated, the word on all: " + shape(items), shape(items).equals("T1v H0:1 S5 T41v T42v T48"));
+    check("labels: options on one, the mark alone on all: " + shape(items), shape(items).equals("T1 H0:1 S5 T41 T42 T48"));
+    items = CaptureSections.build(List.of(q1, q2), t -> true, 0, 0, CaptureSections.Earlier.NONE, Map.of(), choices(List.of(q1, q2), CaptureChoice.DEFAULT));
+    check("labels: nothing to choose, the word on all: " + shape(items), shape(items).equals("T41v T42v"));
     LABELS = false;
 
     // diff: a mark-only change is a payload; a presentation change is not
@@ -758,6 +760,14 @@ public class CaptureHarness {
     check("mark: resolution is part of its value", !pm.equals(CaptureMark.fromRow(Download.PROGRESS, 40, false, 0))
         && pm.equals(CaptureMark.fromRow(Download.PROGRESS, 40, false, 0, "1280x720"))
         && CaptureMark.fromRow(Download.PROGRESS, 40, false, 0, "").resolution == null);
+
+    CaptureMark zero = CaptureMark.fromRow(Download.PROGRESS, 0, false, 0), some = CaptureMark.fromRow(Download.PROGRESS, 3, false, 0),
+        queued = CaptureMark.fromRow(Download.QUEUED, 0, false, 0), liveMark = CaptureMark.fromRow(Download.PROGRESS, 0, true, 0),
+        muxing = CaptureMark.fromRow(Download.PROGRESS, Download.PROCESSING_PROGRESS, false, 0), done = CaptureMark.fromRow(Download.FINISHED, 100, false, 0);
+    check("replace: stopped only once it says how far it is", CaptureMark.canBeReplaced(some) && CaptureMark.canBeReplaced(queued) && !CaptureMark.canBeReplaced(zero));
+    check("replace: offered from the start", CaptureMark.mayBeReplaced(zero) && CaptureMark.mayBeReplaced(some) && CaptureMark.mayBeReplaced(queued));
+    check("replace: never a live stream, one finishing, or none", !CaptureMark.canBeReplaced(liveMark) && !CaptureMark.mayBeReplaced(liveMark)
+        && !CaptureMark.canBeReplaced(muxing) && !CaptureMark.mayBeReplaced(muxing) && !CaptureMark.mayBeReplaced(done) && !CaptureMark.mayBeReplaced(null) && !CaptureMark.canBeReplaced(null));
 
     renditions(byHeight);
     pageNames();

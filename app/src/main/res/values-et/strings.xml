@@ -897,17 +897,17 @@
         <item quantity="one">URL kopeeritud</item>
         <item quantity="other">%d URL-i kopeeritud</item>
     </plurals>
-    <string name="capture_quality_line">Kvaliteet: %1$s</string>
-    <string name="capture_captions_line">Subtiitrid: %1$s</string>
+    <string name="capture_tap_downloads">Puudutus laadib alla: %1$s</string>
+    <string name="capture_tap_best">parim kvaliteet</string>
+    <string name="capture_tap_video">video</string>
+    <string name="capture_tap_no_captions">ilma subtiitriteta</string>
     <string name="capture_quality_best">Parim</string>
     <string name="capture_quality_up_to">kuni %1$s</string>
     <string name="capture_captions_off">Ei</string>
     <string name="capture_captions_mine_named">Minu keel (%1$s)</string>
     <string name="capture_no_captions">CC-d pole</string>
     <string name="capture_downloading_in">Allalaadimine: %1$s</string>
-    <string name="capture_change">Muuda</string>
     <string name="capture_replace">Asenda</string>
-    <string name="capture_options">Valikud</string>
     <string name="capture_options_title">Allalaadimise valikud</string>
     <string name="settings_translations">Tõlked</string>
     <string name="settings_translations_summary">Tõlgi lehti selles seadmes</string>

@@ -997,17 +997,17 @@
         <item quantity="one">URL kopyalandı</item>
         <item quantity="other">%d URL kopyalandı</item>
     </plurals>
-    <string name="capture_quality_line">Kalite: %1$s</string>
-    <string name="capture_captions_line">Altyazılar: %1$s</string>
+    <string name="capture_tap_downloads">Dokununca iner: %1$s</string>
+    <string name="capture_tap_best">en iyi kalite</string>
+    <string name="capture_tap_video">video</string>
+    <string name="capture_tap_no_captions">altyazısız</string>
     <string name="capture_quality_best">En iyi</string>
     <string name="capture_quality_up_to">en çok %1$s</string>
     <string name="capture_captions_off">Kapalı</string>
     <string name="capture_captions_mine_named">Benim dilim (%1$s)</string>
     <string name="capture_no_captions">CC yok</string>
     <string name="capture_downloading_in">%1$s olarak indiriliyor</string>
-    <string name="capture_change">Değiştir</string>
     <string name="capture_replace">Yenisiyle değiştir</string>
-    <string name="capture_options">Seçenekler</string>
     <string name="capture_options_title">İndirme seçenekleri</string>
     <string name="settings_translations">Çeviriler</string>
     <string name="settings_translations_summary">Sayfaları bu cihazda çevir</string>

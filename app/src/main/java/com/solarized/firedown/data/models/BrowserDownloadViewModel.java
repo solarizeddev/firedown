@@ -98,11 +98,7 @@ public class BrowserDownloadViewModel extends ViewModel {
     private final SharedPreferences mPreferences;
     private final LiveProgressStore mLiveProgress;
 
-    private final MutableLiveData<Started> mStarted = new MutableLiveData<>();
-    /** The download the last tap started. */
-    @Nullable private Tap mTap;
-    /** The rows behind the marks, and the pages they were asked for; null
-     *  until the current query has answered. */
+    /** The rows behind the marks; null until the current query has answered. */
     @Nullable private List<CaptureDownloadState> mRows;
 
     /** Sites the fold row lists at most; the line ellipsizes long before. */
@@ -190,16 +186,13 @@ public class BrowserDownloadViewModel extends ViewModel {
                 }
             }
         }
-        if (!mBatch.isEmpty()) {
-            mTap = null;   // the batch's card takes the place
-        }
         updateMarksQuery();
         rebuild();
     }
 
     // ── The standing choice ──────────────────────────────────────────────
 
-    /** "Quality: 1080p · Captions: My language", remembered. */
+    /** "Tap downloads: up to 1080p + CC English", remembered. */
     @NonNull
     public CaptureChoice.Setting getSetting() {
         Locale locale = Locale.getDefault();
@@ -219,61 +212,50 @@ public class BrowserDownloadViewModel extends ViewModel {
         rebuild();
     }
 
-    // ── The download a tap just started ──────────────────────────────────
-
-    /** The card "Downloading in 1080p · Change", or null for none. */
-    public LiveData<Started> getStarted() {
-        return mStarted;
-    }
+    // ── A capture's running download ─────────────────────────────────────
 
     /**
-     * A tap is about to start {@code request} for this capture: its card.
-     * Call BEFORE the start, so the row it adds can be told from the rows of
-     * earlier downloads of the same video.
-     *
-     * @return false when it gets no card: nothing about it can be changed, or
-     *         a batch is still counting down there
+     * The one download of this capture that may give way to other options, or
+     * null: none runs, it may not be stopped (CaptureMark#mayBeReplaced), two
+     * run and nothing tells which one is meant, or the rows aren't known (the
+     * list isn't on screen). Ask when the user asks: the page then says
+     * "Replace", and names this very row.
      */
-    public boolean trackStarted(@NonNull BrowserDownloadEntity capture, @NonNull DownloadRequest request,
-                                @NonNull List<DownloadRequest> captions) {
-        Snapshot snapshot = mSnapshot;
-        if (snapshot == null || !choiceOf(snapshot).apply(capture).options) {
-            return false;
-        }
-        BatchSummary batch = mBatchSummary.getValue();
-        if (batch != null && !batch.isDone()) {
-            return false;
-        }
-        mBatch.clear();
-        mBatchSeen.clear();
-        // Rows nobody is watching (the options page covers the list) or not
-        // answered yet can't tell the new one apart: no Change then.
-        Set<Integer> known = null;
-        MarksQuery query = mMarksQuery.getValue();
-        if (mRows != null && query != null && query.origins.contains(capture.getFileOrigin())
-                && mItems.hasActiveObservers()) {
-            known = new HashSet<>();
-            for (CaptureDownloadState row : mRows) {
-                if (request.getUrl().equals(row.url)) known.add(row.uid);
+    @Nullable
+    public OptionEntity.Replaced runningDownload(@NonNull BrowserDownloadEntity capture) {
+        if (mRows == null || !mItems.hasActiveObservers()) return null;
+        Set<String> urls = new HashSet<>();
+        urls.add(capture.getFileUrl());
+        if (capture.getStreams() != null) {
+            for (FFmpegEntity stream : capture.getStreams()) {
+                if (stream != null && stream.getStreamUrl() != null) urls.add(stream.getStreamUrl());
             }
         }
-        mTap = new Tap(capture, request.getUrl(), qualityOf(capture, request), known, captions);
-        updateBatchSummary();
-        updateStarted();
-        return true;
+        CaptureDownloadState running = null;
+        for (CaptureDownloadState row : mRows) {
+            if (row == null || !urls.contains(row.url)) continue;
+            CaptureMark mark = CaptureSections.marksByUrl(List.of(row), mLiveProgress).get(row.url);
+            if (mark == null || !mark.isActive()) continue;
+            if (running != null || !CaptureMark.mayBeReplaced(mark)) return null;
+            running = row;
+        }
+        return running != null ? new OptionEntity.Replaced(running.uid, running.url) : null;
     }
 
-    /** The captions the last tap already saved with this capture: Change
-     *  must not save them a second time. */
-    public boolean alreadySaved(@NonNull BrowserDownloadEntity capture, @NonNull DownloadRequest caption) {
-        return mTap != null && mTap.capture.getUid() == capture.getUid()
-                && mTap.captions.contains(caption.getUrl());
+    /** This track is saved or on its way: a replacement must not save it again. */
+    public boolean alreadySaved(@NonNull DownloadRequest caption) {
+        if (mRows == null) return false;
+        for (CaptureDownloadState row : mRows) {
+            if (row != null && caption.getUrl().equals(row.url)
+                    && row.status != com.solarized.firedown.data.Download.ERROR) return true;
+        }
+        return false;
     }
 
     /** The quality a request fetches: its frame size, else the label of the
      *  rendition it names. Null for sound alone, and when nothing says. */
     @Nullable
-    private static String qualityOf(@NonNull BrowserDownloadEntity capture, @NonNull DownloadRequest request) {
+    public static String qualityOf(@NonNull BrowserDownloadEntity capture, @NonNull DownloadRequest request) {
         String quality = CaptureFacts.qualityOfResolution(request.getResolution());
         if (quality != null || !CaptureSections.isVideo(capture)) return quality;
         List<FFmpegEntity> streams = capture.getStreams();
@@ -286,90 +268,6 @@ public class BrowserDownloadViewModel extends ViewModel {
             }
         }
         return null;
-    }
-
-    private void updateStarted() {
-        Tap tap = mTap;
-        if (tap == null) {
-            if (mStarted.getValue() != null) mStarted.setValue(null);
-            return;
-        }
-        List<CaptureDownloadState> rows = new ArrayList<>();
-        if (mRows != null) {
-            for (CaptureDownloadState r : mRows) {
-                if (tap.url.equals(r.url) && (tap.known == null || !tap.known.contains(r.uid))) {
-                    rows.add(r);
-                }
-            }
-        }
-        CaptureMark mark = CaptureSections.marksByUrl(rows, mLiveProgress).get(tap.url);
-        // Only a row known to be this tap's may be replaced: not with two new
-        // ones (two quick taps on one video), nor when the earlier rows of
-        // this video weren't known.
-        boolean own = tap.known != null && rows.size() == 1;
-        if (rows.isEmpty() && tap.seen) {
-            // Deleted from Downloads: nothing left to say about it.
-            mTap = null;
-            mStarted.setValue(null);
-            return;
-        }
-        tap.seen |= !rows.isEmpty();
-        Started started = new Started(tap.capture, tap.quality, mark,
-                own && CaptureMark.canBeReplaced(mark)
-                        ? new OptionEntity.Replaced(rows.get(0).uid, tap.url) : null);
-        if (!started.equals(mStarted.getValue())) {
-            mStarted.setValue(started);
-        }
-    }
-
-    /** One tap's download, as the card tells it. */
-    public static final class Started {
-        @NonNull public final BrowserDownloadEntity capture;
-        /** "1080p", or null when nothing says. */
-        @Nullable public final String quality;
-        /** What its row says; null before there is one. */
-        @Nullable public final CaptureMark mark;
-        /** What Change replaces; null when it may not (CaptureMark#canBeReplaced). */
-        @Nullable public final OptionEntity.Replaced replaceable;
-
-        Started(@NonNull BrowserDownloadEntity capture, @Nullable String quality,
-                @Nullable CaptureMark mark, @Nullable OptionEntity.Replaced replaceable) {
-            this.capture = capture;
-            this.quality = quality;
-            this.mark = mark;
-            this.replaceable = replaceable;
-        }
-
-        @Override
-        public boolean equals(Object o) {
-            return o instanceof Started s && s.capture.getUid() == capture.getUid()
-                    && Objects.equals(s.replaceable, replaceable) && Objects.equals(s.quality, quality)
-                    && Objects.equals(s.mark, mark);
-        }
-
-        @Override
-        public int hashCode() {
-            return Objects.hash(capture.getUid(), quality, mark, replaceable);
-        }
-    }
-
-    private static final class Tap {
-        final BrowserDownloadEntity capture;
-        final String url;
-        final String quality;
-        /** The rows this URL had before the tap; null when unknown. */
-        final Set<Integer> known;
-        final Set<String> captions = new HashSet<>();
-        boolean seen;
-
-        Tap(BrowserDownloadEntity capture, String url, String quality, Set<Integer> known,
-            List<DownloadRequest> captions) {
-            for (DownloadRequest caption : captions) this.captions.add(caption.getUrl());
-            this.capture = capture;
-            this.url = url;
-            this.quality = quality;
-            this.known = known;
-        }
     }
 
     /** Open the fold if it's closed, close it if it's open. */
@@ -424,7 +322,6 @@ public class BrowserDownloadViewModel extends ViewModel {
                 snapshot.currentImages, snapshot.earlierImages,
                 earlier, marks, choiceOf(snapshot)));
         updateBatchSummary();
-        updateStarted();
     }
 
     @NonNull

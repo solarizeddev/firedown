@@ -63,21 +63,22 @@
         <item quantity="one">URL copied</item>
         <item quantity="other">%d URLs copied</item>
     </plurals>
-    <!-- The Captured sheet's standing choice, one line above the list
-         ("Quality: up to 1080p", "Captions: English"), and what a tap then
-         saves: "no CC" on a tile means the video has captions but none is
-         saved with it. -->
-    <string name="capture_quality_line">Quality: %1$s</string>
-    <string name="capture_captions_line">Captions: %1$s</string>
+    <!-- The sentence above the Captured sheet's list: what a tap on a video
+         saves, "Tap downloads: best quality", "up to 1080p + CC English", or,
+         when no video has a choice of quality, "video, no captions". A
+         sentence, not "Quality: Best": that read as a filter. "no CC" on a
+         tile: the video has captions but none is saved with it. -->
+    <string name="capture_tap_downloads">Tap downloads: %1$s</string>
+    <string name="capture_tap_best">best quality</string>
+    <string name="capture_tap_video">video</string>
+    <string name="capture_tap_no_captions">no captions</string>
     <string name="capture_quality_best">Best</string>
     <string name="capture_quality_up_to">up to %1$s</string>
     <string name="capture_captions_off">Off</string>
     <string name="capture_captions_mine_named">My language (%1$s)</string>
     <string name="capture_no_captions">no CC</string>
     <string name="capture_downloading_in">Downloading in %1$s</string>
-    <string name="capture_change">Change</string>
     <string name="capture_replace">Replace</string>
-    <string name="capture_options">Options</string>
     <string name="capture_options_title">Download options</string>
     <!-- Captured sheet: the fold row that holds earlier pages' captures, the
          per-capture download status, and the batch card. -->

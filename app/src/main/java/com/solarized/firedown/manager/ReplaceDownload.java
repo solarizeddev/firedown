@@ -53,18 +53,29 @@ public final class ReplaceDownload {
         }, "replace-download").start();
     }
 
+    /** The most a download that has only just started is waited for, to say
+     *  whether it is a live stream (YouTube takes up to ten seconds). */
+    static final long MAX_UNDECIDED_MS = 20_000;
+
     private static void remove(Context app, DownloadDataRepository downloads, TaskRepository tasks, OptionEntity.Replaced replaced) {
         int uid = replaced.row();
-        DownloadEntity row = downloads.findByIdSync(uid);
-        // The very download the card was about, not another under its number.
-        if (row == null || !replaced.url().equals(row.getFileUrl())) return;
-        LiveProgressStore.Live live = downloads.liveProgress().get(uid);
-        DownloadEntity now = LiveProgressStore.effective(row, live);
-        CaptureMark mark = CaptureMark.fromRow(now.getFileStatus(), now.getFileProgress(),
-                now.getFileIsLive(), 0);
-        // A finished live recording can't be had again: the row keeps the flag.
-        boolean saved = mark != null && mark.state == CaptureMark.SAVED && !row.getFileIsLive();
-        if (!saved && !CaptureMark.canBeReplaced(mark)) return;
+        long decideBy = SystemClock.uptimeMillis() + MAX_UNDECIDED_MS;
+        DownloadEntity row;
+        while (true) {
+            row = downloads.findByIdSync(uid);
+            // The very download the page was about, not another under its number.
+            if (row == null || !replaced.url().equals(row.getFileUrl())) return;
+            DownloadEntity now = LiveProgressStore.effective(row, downloads.liveProgress().get(uid));
+            CaptureMark mark = CaptureMark.fromRow(now.getFileStatus(), now.getFileProgress(),
+                    now.getFileIsLive(), 0);
+            // A finished live recording can't be had again: the row keeps the flag.
+            boolean saved = mark != null && mark.state == CaptureMark.SAVED && !row.getFileIsLive();
+            if (saved || CaptureMark.canBeReplaced(mark)) break;
+            // It can't say yet what it is; a live stream, one finishing or a
+            // failed one never will be replaceable.
+            if (!CaptureMark.mayBeReplaced(mark) || SystemClock.uptimeMillis() > decideBy) return;
+            SystemClock.sleep(POLL_MS);
+        }
         ArrayList<DownloadEntity> gone = new ArrayList<>();
         gone.add(row);
         if (!tasks.requestDelete(app, gone, true)) return;

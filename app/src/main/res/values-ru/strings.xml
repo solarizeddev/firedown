@@ -1013,17 +1013,17 @@
         <item quantity="one">URL скопирован</item>
         <item quantity="other">Скопировано URL: %d</item>
     </plurals>
-    <string name="capture_quality_line">Качество: %1$s</string>
-    <string name="capture_captions_line">Субтитры: %1$s</string>
+    <string name="capture_tap_downloads">Нажатие скачает: %1$s</string>
+    <string name="capture_tap_best">лучшее качество</string>
+    <string name="capture_tap_video">видео</string>
+    <string name="capture_tap_no_captions">без субтитров</string>
     <string name="capture_quality_best">Лучшее</string>
     <string name="capture_quality_up_to">до %1$s</string>
     <string name="capture_captions_off">Нет</string>
     <string name="capture_captions_mine_named">Мой язык (%1$s)</string>
     <string name="capture_no_captions">без CC</string>
     <string name="capture_downloading_in">Загрузка в %1$s</string>
-    <string name="capture_change">Изменить</string>
     <string name="capture_replace">Заменить</string>
-    <string name="capture_options">Параметры</string>
     <string name="capture_options_title">Параметры загрузки</string>
     <string name="settings_translations">Переводы</string>
     <string name="settings_translations_summary">Переводить страницы на этом устройстве</string>

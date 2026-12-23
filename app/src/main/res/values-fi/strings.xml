@@ -955,17 +955,17 @@
         <item quantity="one">URL-osoite kopioitu</item>
         <item quantity="other">%d URL-osoitetta kopioitu</item>
     </plurals>
-    <string name="capture_quality_line">Laatu: %1$s</string>
-    <string name="capture_captions_line">Tekstitykset: %1$s</string>
+    <string name="capture_tap_downloads">Napautus lataa: %1$s</string>
+    <string name="capture_tap_best">paras laatu</string>
+    <string name="capture_tap_video">video</string>
+    <string name="capture_tap_no_captions">ilman tekstityksiä</string>
     <string name="capture_quality_best">Paras</string>
     <string name="capture_quality_up_to">enintään %1$s</string>
     <string name="capture_captions_off">Ei</string>
     <string name="capture_captions_mine_named">Oma kieleni (%1$s)</string>
     <string name="capture_no_captions">ei CC</string>
     <string name="capture_downloading_in">Ladataan laadulla %1$s</string>
-    <string name="capture_change">Vaihda</string>
     <string name="capture_replace">Korvaa</string>
-    <string name="capture_options">Valinnat</string>
     <string name="capture_options_title">Latausvalinnat</string>
     <string name="settings_translations">Käännökset</string>
     <string name="settings_translations_summary">Käännä sivuja tällä laitteella</string>

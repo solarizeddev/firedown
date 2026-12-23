@@ -52,9 +52,9 @@ public final class CaptureItem {
     public final boolean onlyVideo;
     /** A header's count, or the fold's: the earlier group's captures. */
     public final int count;
-    /** A video's label is its play mark alone: some video of the list states
-     *  its captions and needs the room the word takes, and a page's videos
-     *  are labelled alike. */
+    /** A video's label is its play mark alone: some video of the list has
+     *  options or states its captions and needs the room the word takes, and
+     *  a page's videos are labelled alike. */
     public final boolean markOnly;
     /** What a tap on the capture saves, and whether it has options. */
     @NonNull public final CaptureChoice choice;

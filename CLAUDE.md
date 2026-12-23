@@ -4083,18 +4083,22 @@ type, not a mode.
   title and stays. A subtitle tile is titled by its LANGUAGE when the parser
   named one, and then carries the file's name in its meta row so two
   "English" tracks of two videos stay told apart.
-- **The standing choice: one line decides what every tap saves, and no tile
-  has a ⋮** (2026-12, canvas "Captured sheet alternatives", idea 3, reviewed
-  with Fable). The tile's ⋮ sat under the toolbar's and read as the same
-  button twice; it also hid captions and audio languages behind something
-  that said "quality". Now "Quality: up to 1080p · Captions: English" sits
-  under the title (`capture_choices`), remembered
-  (`Preferences.CAPTURE_MAX_QUALITY`, `CAPTURE_CAPTIONS`; default Best and
-  Off, what a tap did before). Tried and turned down by the maintainer: a
-  sliders icon on the tile (heavy with many videos), the ⋮ in the caption
-  line, no toolbar ⋮, a "video on top" page (two taps per download).
+- **The standing choice is a sentence, and each video has a caret** (2026-12;
+  canvas "Captured sheet alternatives", then two blind comparisons by
+  reviewers who did not know which design was which: this one came first with
+  all three, 1.2.16's tile ⋮ last). "Tap downloads: up to 1080p + CC EN"
+  under the title (`capture_choice`, one popup with Quality and Captions),
+  remembered (`Preferences.CAPTURE_MAX_QUALITY`, `CAPTURE_CAPTIONS`; default
+  Best and Off, what a tap always did). The caret on a tile
+  (`capture_tile_options.xml`) opens that video's own options.
+  Built or drawn, and turned down: the tile's ⋮ (white on the picture it
+  vanished on a pale one, and read as the toolbar's button twice), a sliders
+  icon (heavy with many videos), "Quality: Best · Captions: Off" (two
+  dropdowns under a title read as FILTERS), a card "Downloading · Change"
+  above the list (it moved every tile down under the next tap, and only knew
+  the last download), options behind a long-press (nobody finds it).
   - **`CaptureChoice` is the one place that decides**, pure, and the tile's
-    facts, the tap, the batch and the options page's first tick all read it.
+    facts, the tap, the batch and the options page's first ticks all read it.
     A tile that states one thing while the tap saves another is the bug this
     cannot have; don't compute either side anywhere else.
   - **Quality is a MAXIMUM on the frame's short side** (+16 rows, 1088 is
@@ -4109,38 +4113,43 @@ type, not a mode.
     plain site's `.vtt`; YouTube, X and TikTok name it), it keeps its tile.
     The tile says "CC EN" for what is saved, "no CC" when captions are on and
     it has none to add, nothing when they are off.
-  - **Each menu shows only while it changes something in the list**, so an
-    images page has no line. While selecting it stays, dimmed: leaving would
-    move the tile under the finger.
-  - **One video's own options**: "Change" on the card after the tap, or
-    long-press → Options (one capture selected), or a screen reader's action
-    on the tile. All open `BrowserOptionVariantsFragment`.
-  - **The card (`capture_started_card`)** takes the "Downloading…" message's
-    place for a capture with options, names the video (several may run), and
-    stays until the sheet closes, for the same reason: tiles must not move
-    under the next tap. Never beside the batch card.
-  - **Change deletes a running download, so it proves which one**: rows of
-    that URL known before the tap are subtracted and exactly one new one must
-    remain (`trackStarted`/`updateStarted`); it travels as
-    `OptionEntity.Replaced` (row AND url, null by default; never a position
-    or an id with a default of 0), and `ReplaceDownload` checks both again,
-    and that it may still be stopped (`CaptureMark.canBeReplaced`: queued, or
-    a real percentage; NEVER a live stream, whose beginning would be lost).
-    One that FINISHED while the user was choosing goes too: the button says
-    Replace, and on a fast connection keeping it left two files (seen on
-    YouTube). The new download starts in every case. The deletion is `Keys.QUIET`: its
-    "deleted" message would show later in Downloads.
+  - **The sentence and its menu's parts show only while they change something
+    in the list.** While selecting it stays, dimmed: leaving would move the
+    tile under the finger.
+  - **The caret is a small target inside a large one whose tap costs a
+    download**: 48dp, at the bottom end, where the scrim is darkest, and it
+    takes the touch. It must not vanish while a user could aim at it: hidden
+    at 0% (YouTube, up to ten seconds) a tap on its place started a second
+    download. It is hidden only with nothing to choose, on a live recording,
+    while "Finishing…", and while selecting. (`aTouchOnTheCaretNeverDownloads`,
+    real touches; `replacedBeforeItSaysHowFarItIs`.)
+  - **While its video downloads, the caret REPLACES that download** (the
+    page's button says so). `runningDownload` names the one active row whose
+    URL is the capture's or a rendition's, two give none; it travels as
+    `OptionEntity.Replaced` (row AND url, null by default; never an id whose
+    default is 0). `ReplaceDownload` checks both again and waits for the row
+    to say what it is (`CaptureMark.mayBeReplaced` offers, `canBeReplaced`
+    decides): never a live stream, recording or recorded, whose beginning
+    can't be had again. One that finished meanwhile goes too: keeping it left
+    two files (seen on YouTube). The new download starts in every case, up to
+    20 s after the press when the first one says nothing; still undecided
+    then, both run (the safe side). The
+    deletion is `Keys.QUIET`: its "deleted" message would show later in
+    Downloads. Captions already saved are not saved again; one unticked in
+    the replacement stays.
   - **Nothing on a tile may end in "…"** (`BrowserOptionAdapter.fits`): the
     captions were behind it on every half-width tile while the test, which
-    read the text, passed. The word VIDEO goes first (its mark stays), then
-    the duration; when any video states captions, all of a page's videos wear
-    the mark alone (`CaptureItem.markOnly`).
-  - Text size: a Galaxy A53's FACTORY font scale is 1.15. The line must fit
-    on one row there; check new wording with `everyLanguageFits`.
+    read the text, passed. When any capture has options or states captions,
+    all of the list's half-width videos wear the play mark without the word
+    VIDEO (`CaptureItem.markOnly`), so they look alike; then the duration
+    goes.
+  - Text size: a Galaxy A53's FACTORY font scale is 1.15. Check new wording
+    with `everyLanguageFits`; the sentence may take a second line there.
   - Verify: `sh scripts/capture-harness/run.sh` and, on an unlocked phone,
-    `CaptureChoiceDeviceTest` (rows against tiles, Change, live, selecting,
-    16dp gutters, 20 languages, right to left; screenshots in the app's
-    `files/capture-choice`).
+    `CaptureChoiceDeviceTest` (rows against tiles, touches, Replace, live,
+    batch, gutters, 20 languages, right to left; screenshots in the app's
+    `files/capture-choice`). LOOK at the screenshots: cut facts, a message
+    over the buttons and a card with no name all passed first.
 - **Earlier pages are FOLDED, not divided.** F ended the current page with a
   full-width line and a TitleMedium "Earlier in this tab N" heading, then
   every earlier capture; on-device it read as a seam in the list, not as a
@@ -4443,10 +4452,10 @@ type, not a mode.
   tracks was the generic catcher capturing the player's own caption fetch;
   it is parser-block-listed now (see the YouTube section).
 
-### Captured tile — no action slot; Copy is multi-select; Share/Open DECIDED AGAINST
+### Captured tile — one caret, no action slot; Copy is multi-select; Share/Open DECIDED AGAINST
 
-The Captured tile has NO button (it had the quality ⋮ until 2026-12; see "The
-standing choice" in the Captured sheet section). The options page's toolbar
+The Captured tile's one button is the caret to its options (the quality ⋮
+until 2026-12; see "The standing choice" in the Captured sheet section). The options page's toolbar
 carries NO actions — a Copy URL icon lived there and was REMOVED: it copied
 the root/page URL, never the highlighted tile, which read as "copy this
 rendition", and on YouTube it copied the watch-page link already in the

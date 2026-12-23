@@ -1080,17 +1080,17 @@
         <item quantity="one">已复制网址</item>
         <item quantity="other">已复制 %d 个 URL</item>
     </plurals>
-    <string name="capture_quality_line">画质：%1$s</string>
-    <string name="capture_captions_line">字幕：%1$s</string>
+    <string name="capture_tap_downloads">点按下载：%1$s</string>
+    <string name="capture_tap_best">最佳画质</string>
+    <string name="capture_tap_video">视频</string>
+    <string name="capture_tap_no_captions">无字幕</string>
     <string name="capture_quality_best">最佳</string>
     <string name="capture_quality_up_to">最高 %1$s</string>
     <string name="capture_captions_off">无</string>
     <string name="capture_captions_mine_named">我的语言（%1$s）</string>
     <string name="capture_no_captions">无 CC</string>
     <string name="capture_downloading_in">正在以 %1$s 下载</string>
-    <string name="capture_change">更改</string>
     <string name="capture_replace">替换</string>
-    <string name="capture_options">选项</string>
     <string name="capture_options_title">下载选项</string>
     <string name="settings_translations">翻译</string>
     <string name="settings_translations_summary">在本设备上翻译网页。</string>

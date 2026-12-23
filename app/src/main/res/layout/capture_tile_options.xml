@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  A Captured TILE's options: the caret of the sentence above the list, at the
+  bottom end of the caption, for this one capture (BrowserOptionFragment). In
+  the corner the scrim is darkest, so it reads on any picture; the ⋮ it stands
+  in for sat on the picture itself and vanished on a pale one. 48dp to tap, a
+  near miss starts a download; the glyph's centre is 18dp from the end and
+  level with the facts line. Added in code by BrowserOptionAdapter, like
+  capture_tile_progress: the Downloads grid has no use for it.
+-->
+<androidx.appcompat.widget.AppCompatImageButton xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/tile_options"
+    android:layout_width="48dp"
+    android:layout_height="48dp"
+    android:background="?attr/selectableItemBackgroundBorderless"
+    android:paddingStart="12dp"
+    android:paddingTop="17dp"
+    android:paddingEnd="0dp"
+    android:paddingBottom="0dp"
+    android:scaleType="center"
+    android:visibility="gone"
+    app:srcCompat="@drawable/expand_more_24" />

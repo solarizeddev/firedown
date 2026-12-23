@@ -32,6 +32,7 @@ import com.solarized.firedown.Preferences;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.entity.OptionEntity;
+import com.solarized.firedown.data.models.BrowserDownloadViewModel;
 import com.solarized.firedown.data.models.FragmentsOptionsViewModel;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
 import com.solarized.firedown.data.repository.TaskRepository;
@@ -278,8 +279,8 @@ public class BrowserOptionHolderSheetDialogFragment extends BaseBottomSheetDialo
 
     /**
      * Starts one capture's download with the captions that go with it, in
-     * place of a running one when the option names its row. The list's card
-     * says so when it can be changed there, else the usual message.
+     * place of a running one when the option names its row, and says so in
+     * which quality.
      */
     private void startCapture(@NonNull OptionEntity option, @NonNull DownloadRequest request) {
         if (mActivity == null) return;
@@ -288,10 +289,10 @@ public class BrowserOptionHolderSheetDialogFragment extends BaseBottomSheetDialo
             captions.addAll(option.getDownloadRequests());
         }
         boolean replaces = option.getReplaces() != null;
-        BrowserDownloadEntity entity = option.getBrowserDownloadEntity();
         Fragment list = getChildFragmentManager().findFragmentByTag(BrowserOptionFragment.class.getSimpleName());
-        boolean card = entity != null && list instanceof BrowserOptionFragment sheet
-                && sheet.onDownloadStarting(entity, request, captions, replaces);
+        if (replaces && list instanceof BrowserOptionFragment sheet) {
+            sheet.dropSavedCaptions(captions);
+        }
         ArrayList<DownloadRequest> requests = new ArrayList<>();
         requests.add(request);
         requests.addAll(captions);
@@ -300,9 +301,10 @@ public class BrowserOptionHolderSheetDialogFragment extends BaseBottomSheetDialo
         } else {
             DownloadIntents.start(mActivity, requests);
         }
-        if (!card) {
-            showDownloadSnackbar(mAnchorView, request.isSaveToVault());
-        }
+        BrowserDownloadEntity entity = option.getBrowserDownloadEntity();
+        String quality = entity != null ? BrowserDownloadViewModel.qualityOf(entity, request) : null;
+        showDownloadSnackbar(mAnchorView, request.isSaveToVault(), quality != null
+                ? getString(R.string.capture_downloading_in, quality) : getString(R.string.downloading));
     }
 
     @Override
@@ -339,7 +341,8 @@ public class BrowserOptionHolderSheetDialogFragment extends BaseBottomSheetDialo
             int id = optionEntity.getId();
 
             if (id == R.id.item_download_more) {
-                // A capture's options (Change, or Options while selecting)
+                dismissDownloadSnackbar();
+                // A capture's options (the caret on its tile)
                 // as an IN-SHEET page; never a second bottom sheet stacked on
                 // this one (sheets don't stack — Material guidance and the
                 // Downloads sheet's own in-place Media-tools precedent).

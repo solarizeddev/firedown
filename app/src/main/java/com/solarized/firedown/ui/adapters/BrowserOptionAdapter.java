@@ -114,6 +114,8 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
     /** The kind mark's size against the label's text size, and its gap. */
     private static final float KIND_MARK_SCALE = 1.1f;
     private static final int KIND_MARK_GAP_DP = 3;
+    /** What the facts line leaves free for the caret at its end. */
+    private static final int CARET_ROOM_DP = 26;
     /** The media label's halo on a picture (see applyTileGround). */
     private static final float MEDIA_SHADOW_RADIUS_DP = 3f;
     private static final int MEDIA_SHADOW = 0xD9000000;
@@ -375,7 +377,6 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
 
         final int boundUid = entity.getUid();
         holder.boundUid = boundUid;
-        bindOptionsAction(holder, item);
 
         holder.setTextOrHide(holder.fileName, tileTitle(context, entity));
         holder.bottomBlock.setVisibility(View.VISIBLE);
@@ -419,6 +420,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
     private void bindTileFacts(@NonNull TileHolder holder, @NonNull CaptureItem item) {
         BrowserDownloadEntity entity = item.entity;
         if (entity == null) return;
+        bindOptions(holder, item);
         Context context = holder.itemView.getContext();
         int kind = mediaKind(entity);
         // An audio-flagged mp4 is audio: its label says so (the mime alone
@@ -475,7 +477,8 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         int columns = isWide(item) ? 1 : mRecyclerView.getResources().getInteger(R.integer.capture_tile_columns);
         int gap = mRecyclerView.getResources().getDimensionPixelSize(R.dimen.list_spacing);
         float room = (mRecyclerView.getWidth() - mRecyclerView.getPaddingLeft() - mRecyclerView.getPaddingRight())
-                / (float) columns - gap - holder.bottomBlock.getPaddingLeft() - holder.bottomBlock.getPaddingRight();
+                / (float) columns - gap - holder.bottomBlock.getPaddingLeft() - holder.bottomBlock.getPaddingRight()
+                - (hasCaret(item) ? CARET_ROOM_DP * mDensity : 0);
         float mark = holder.mimeText.getTextSize() * KIND_MARK_SCALE + KIND_MARK_GAP_DP * mDensity;
         float text = holder.mimeText.getPaint().measureText(label.toUpperCase(Locale.getDefault()))
                 + holder.meta.getPaint().measureText(label.isEmpty() ? facts : " · " + facts);
@@ -590,20 +593,31 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
                 : language.getLanguage().toUpperCase(Locale.ROOT));
     }
 
-    /** Long-press then Options, in one step for a screen reader. */
-    private void bindOptionsAction(@NonNull TileHolder holder, @NonNull CaptureItem item) {
-        if (holder.optionsAction != View.NO_ID) {
-            ViewCompat.removeAccessibilityAction(holder.item, holder.optionsAction);
-            holder.optionsAction = View.NO_ID;
+    /**
+     * The tile's caret: shown for a capture with options, unless its download
+     * can't be changed now (a live recording, one still finishing). While selecting, the tile is only to tick.
+     */
+    private void bindOptions(@NonNull TileHolder holder, @NonNull CaptureItem item) {
+        boolean shown = offersOptions(item);
+        holder.options.setVisibility(shown ? View.VISIBLE : View.GONE);
+        holder.factsRow.setPaddingRelative(0, 0,
+                hasCaret(item) ? Math.round(CARET_ROOM_DP * mDensity) : 0, 0);
+        if (shown) {
+            Context context = holder.itemView.getContext();
+            holder.options.setContentDescription(joinFacts(
+                    context.getString(R.string.capture_options_title), tileTitle(context, item.entity)));
         }
-        if (!item.choice.options) return;
-        holder.optionsAction = ViewCompat.addAccessibilityAction(holder.item,
-                holder.itemView.getContext().getString(R.string.capture_options_title), (view, args) -> {
-                    int position = holder.getBindingAdapterPosition();
-                    if (mActionMode || position == RecyclerView.NO_POSITION) return false;
-                    mOnItemClickListener.onItemClick(position, R.id.item_download_more);
-                    return true;
-                });
+    }
+
+    /** The facts keep clear of the caret's place whether or not it shows this
+     *  moment, so a download starting or ending never re-cuts the line. */
+    private static boolean hasCaret(@NonNull CaptureItem item) {
+        return item.entity != null && item.choice.options;
+    }
+
+    private boolean offersOptions(@NonNull CaptureItem item) {
+        return !mActionMode && hasCaret(item)
+                && (item.mark == null || !item.mark.isActive() || CaptureMark.mayBeReplaced(item.mark));
     }
 
     /** The capture's rendition whose frame size is {@code resolution}. */
@@ -692,6 +706,8 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         holder.meta.setShadowLayer(radius, 0f, 1f, shadow);
         holder.meta.setTextColor(photo ? holder.photoMetaInk : inks.meta);
         holder.statusText.setTextColor(inks.status);
+        androidx.core.widget.ImageViewCompat.setImageTintList(holder.options,
+                photo ? ColorStateList.valueOf(Color.WHITE) : inks.action);
         if (holder.progress.getVisibility() == View.VISIBLE) {
             holder.progress.setTrackColor(photo ? PHOTO_TRACK : mProgressTrack);
         }
@@ -1012,6 +1028,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             tile.item.setCardBackgroundColor(selected
                     ? SelectionStyling.selectedCardWashOver(context, ground)
                     : MaterialColors.getColor(context, ground, Color.TRANSPARENT));
+            bindOptions(tile, item);
         }
     }
 
@@ -1293,6 +1310,9 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         final TextView mimeText;
         final TextView meta;
         final TextView statusText;
+        final View factsRow;
+        /** The caret that opens this capture's options. */
+        final androidx.appcompat.widget.AppCompatImageButton options;
         /** The layout's own photo inks, restored on a holder that last showed
          *  a placeholder: read once here, never written down twice. */
         final int photoTitleInk;
@@ -1303,8 +1323,6 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         final int mediaInk;
         /** The picture shows a real frame or poster (vs the mime placeholder). */
         boolean photo = true;
-        /** The screen reader's "Download options" on this tile, or none. */
-        int optionsAction = View.NO_ID;
         /** The bound capture's media kind, and the kind whose mark the label
          *  carries now (-1: none built yet). */
         int kind = KIND_NONE;
@@ -1317,15 +1335,18 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             mimeText = view.findViewById(R.id.mime_text);
             meta = view.findViewById(R.id.mime_duration);
             statusText = view.findViewById(R.id.status_text);
-            // The Downloads tile's ⋮: this sheet has none. Its one line
-            // above the list says how everything downloads, and one video's
-            // options are Change after the tap, or long-press before it.
+            factsRow = view.findViewById(R.id.row_mime);
+            // The Downloads tile's ⋮: this sheet has none. The sentence above
+            // the list says what a tap saves; one video's own options are
+            // behind the caret on its facts line.
             view.findViewById(R.id.item_download_action).setVisibility(View.GONE);
             photoTitleInk = fileName.getCurrentTextColor();
             photoLabelInk = mimeText.getCurrentTextColor();
             photoMetaInk = meta.getCurrentTextColor();
             mediaInk = MaterialColors.getColor(view, R.attr.brandInk);
             progress = addProgressBar((ConstraintLayout) bottomBlock.getParent());
+            options = addOptions((ConstraintLayout) bottomBlock.getParent());
+            options.setOnClickListener(this);
             image.setClipToOutline(true);
             checkedView.setOnClickListener(this);
         }
@@ -1345,12 +1366,23 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             return bar;
         }
 
+        private static androidx.appcompat.widget.AppCompatImageButton addOptions(@NonNull ConstraintLayout content) {
+            androidx.appcompat.widget.AppCompatImageButton button =
+                    (androidx.appcompat.widget.AppCompatImageButton) LayoutInflater.from(content.getContext())
+                            .inflate(R.layout.capture_tile_options, content, false);
+            ConstraintLayout.LayoutParams params = (ConstraintLayout.LayoutParams) button.getLayoutParams();
+            params.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID;
+            params.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID;
+            content.addView(button, params);
+            return button;
+        }
+
         @Override
         public void onClick(View v) {
             // The check is a tap on the tile.
             int position = getBindingAdapterPosition();
             if (listener == null || position == RecyclerView.NO_POSITION) return;
-            listener.onItemClick(position, R.id.item);
+            listener.onItemClick(position, v == options ? R.id.item_download_more : R.id.item);
         }
     }
 

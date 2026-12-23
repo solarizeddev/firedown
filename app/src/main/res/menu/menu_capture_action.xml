@@ -3,14 +3,6 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
 
-    <!-- One capture selected that has any: its quality, audio language and
-         captions, before the download (BrowserOptionFragment). -->
-    <item
-        android:id="@+id/action_options"
-        app:showAsAction="always"
-        android:visible="false"
-        android:title="@string/capture_options"/>
-
     <item
         android:id="@+id/action_download"
         android:icon="@drawable/ic_baseline_download_24"

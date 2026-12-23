@@ -19,7 +19,9 @@ import android.graphics.Paint;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.InputDevice;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -86,8 +88,9 @@ import dagger.hilt.android.EntryPointAccessors;
 /**
  * The Captured sheet's standing choice in the real sheet, over a loopback
  * page: what each tile states is what its tap downloads (the rows' URLs), the
- * line shows only what applies, Change replaces the running download, never a
- * live one, Options while selecting, and the sheet's margins. Captures are
+ * sentence says it too, a tile's caret opens its options, and while it
+ * downloads replaces that download, never a live one; real touches around the
+ * caret; and the sheet's margins. Captures are
  * put in the repository as the pipeline puts them; the downloads are real.
  *
  * <p>Needs the phone unlocked. Opens one tab and closes it; deletes what it
@@ -163,7 +166,9 @@ public class CaptureChoiceDeviceTest {
         assertEquals("2160p · 0:40", facts("City"));
         assertEquals("1080p · 0:40 · " + mApp().getString(R.string.capture_no_captions), facts("Orbit"));
         assertEquals("0:40", facts("Unknown"));
-        assertTrue(shown(R.id.capture_quality) && shown(R.id.capture_captions));
+        assertEquals("the sentence", sentence("1080p", true), text(R.id.capture_choice));
+        assertTrue("a caret where there is a choice", caret("Snow") && caret("Forest") && caret("Orbit"));
+        assertFalse("and nowhere else", caret("City") || caret("Unknown"));
         margins("mixed");
         shot("1-mixed");
 
@@ -176,14 +181,51 @@ public class CaptureChoiceDeviceTest {
         waitFor("with its captions", () -> rows("snow-cc-" + mLang).size() == 1);
         SystemClock.sleep(1000);
         assertEquals("nothing else was saved", 4, rows("").size());
-        waitFor("the card", () -> shown(R.id.capture_started_card));
-        assertEquals(mApp().getString(R.string.capture_downloading_in, "1080p"), text(R.id.capture_started_text));
-        assertEquals("the card names the last one tapped", "Snow", text(R.id.capture_started_name));
-        waitFor("Change", () -> shown(R.id.capture_started_change));
-        SystemClock.sleep(600);
-        margins("card");
         assertTrue("how far it is", facts("Forest").matches("720p · .*\\d+.?%.*"));
-        shot("2-card");
+        waitFor("each may still be changed", () -> caret("Forest") && caret("Orbit") && caret("Snow"));
+        shot("2-downloading");
+    }
+
+    /** Two run: each caret replaces its own, whichever was tapped last. */
+    @Test
+    public void eachRunningDownloadIsReplacedByItsOwnCaret() {
+        choose(1080, false);
+        openPage();
+        seedMixed();
+        openSheet();
+        tap("Orbit");
+        tap("Snow");
+        waitFor("both run", () -> runs("Orbit") && runs("Snow"));
+        openCaret("Orbit");
+        assertEquals("it says it replaces", mApp().getString(R.string.capture_replace), button());
+        onMain(() -> pickQuality("720p"));
+        press();
+        waitFor("its 720p", () -> rows("orbit-720p").size() == 1);
+        assertEquals("its 1080p is gone", 0, rows("orbit-1080p").size());
+        assertEquals("the other one runs on", 1, rows("snow-1080p").size());
+    }
+
+    /** Fingers: 48dp around the caret open the options, a touch beside it
+     *  downloads, and none does both. */
+    @Test
+    public void aTouchOnTheCaretNeverDownloads() {
+        choose(720, false);
+        openPage();
+        seedMixed();
+        openSheet();
+        float d = mApp.getResources().getDisplayMetrics().density;
+        for (float[] at : new float[][]{{18, 18}, {44, 18}, {18, 44}, {44, 44}, {5, 5}}) {
+            touch("Snow", at[0] * d, at[1] * d);
+            waitFor("the options at " + at[0] + "," + at[1], () -> options() != null && options().getView() != null);
+            assertEquals("nothing runs: Download", mApp().getString(R.string.download), button());
+            onMain(() -> options().requireView().findViewById(R.id.cancel_button).performClick());
+            waitFor("back", () -> options() == null);
+            SystemClock.sleep(700);
+        }
+        assertEquals("no download from the caret", 0, rows("").size());
+        touch("Snow", 60 * d, 60 * d);
+        waitFor("the tile's own tap", () -> rows("snow-720p").size() == 1);
+        assertTrue("and no options", options() == null);
     }
 
     /** The menus: picked in the sheet, stated at once, kept. */
@@ -196,7 +238,8 @@ public class CaptureChoiceDeviceTest {
         margins("best");
         assertEquals("best, no captions: as before", "2160p · 0:40", facts("Snow"));
         assertEquals("1080p · 0:40", facts("Orbit"));
-        onMain(() -> sheet().requireView().findViewById(R.id.capture_quality).performClick());
+        assertEquals(sentence(null, false), text(R.id.capture_choice));
+        onMain(() -> sheet().requireView().findViewById(R.id.capture_choice).performClick());
         SystemClock.sleep(700);
         shot("3-menu");
         String entry = mApp().getString(R.string.capture_quality_up_to, "480p");
@@ -218,13 +261,15 @@ public class CaptureChoiceDeviceTest {
         margins("one");
         shot("4-one");
         tap("Snow");
-        waitFor("Change", () -> shown(R.id.capture_started_change));
-        shot("5-one-card");
+        waitFor("it runs", () -> runs("Snow"));
+        shot("5-one-downloading");
         String first = new File(rows("snow-1080p").get(0).getFilePath()).getName();
-        onMain(() -> sheet().requireView().findViewById(R.id.capture_started_change).performClick());
-        waitFor("the options page", () -> options() != null && options().getView() != null);
+        openCaret("Snow");
         SystemClock.sleep(900);
         shot("6-options");
+        AtomicReference<View> message = new AtomicReference<>();
+        onMain(() -> message.set(mOptions.requireView().getRootView().findViewById(com.google.android.material.R.id.snackbar_text)));
+        assertTrue("the message stands over the buttons", message.get() == null || !message.get().isShown());
         onMain(() -> assertEquals("it says it replaces", mApp().getString(R.string.capture_replace),
                 ((TextView) mOptions.requireView().findViewById(R.id.button)).getText().toString()));
         onMain(() -> pickQuality("480p"));
@@ -237,8 +282,6 @@ public class CaptureChoiceDeviceTest {
         assertEquals("captions once", 1, rows("snow-cc-" + mLang).size());
         waitFor("the file's name", () -> rows("snow-480p").get(0).getFilePath() != null);
         assertEquals("under the same name", first, new File(rows("snow-480p").get(0).getFilePath()).getName());
-        waitFor("the card says so", () -> mApp().getString(R.string.capture_downloading_in, "480p")
-                .equals(text(R.id.capture_started_text)));
     }
 
     /** A fast connection: the first one is done before "Replace" is pressed.
@@ -255,9 +298,8 @@ public class CaptureChoiceDeviceTest {
         openSheet();
         assertTrue(facts("Snow"), facts("Snow").contains(" · CC "));
         tap("Snow");
-        waitFor("Change", () -> shown(R.id.capture_started_change));
-        onMain(() -> sheet().requireView().findViewById(R.id.capture_started_change).performClick());
-        waitFor("the options page", () -> options() != null && options().getView() != null);
+        waitFor("it runs", () -> runs("Snow"));
+        openCaret("Snow");
         onMain(() -> assertTrue("the captions a tap saves are ticked", ((Chip) ((ViewGroup) mOptions.requireView()
                 .findViewById(R.id.captions_chips)).getChildAt(0)).isChecked()));
         waitFor("it finished", () -> rows("snow-1080p").get(0).getFileStatus() == Download.FINISHED);
@@ -270,6 +312,32 @@ public class CaptureChoiceDeviceTest {
         assertEquals("the first one is gone", 0, rows("snow-1080p").size());
         assertEquals("captions once", 1, rows("snow-cc-").size());
         waitFor("its name is free for the new one", () -> first.equals(rows("snow-480p").get(0).getFilePath()));
+    }
+
+    /** Changed at once, before it has said a percentage: the caret is there
+     *  from the start, a finger on it never starts a second download, and the
+     *  first one still goes. */
+    @Test
+    public void replacedBeforeItSaysHowFarItIs() {
+        mServer.silence = 6_000;
+        choose(1080, false);
+        openPage();
+        seedMixed();
+        openSheet();
+        float d = mApp.getResources().getDisplayMetrics().density;
+        tap("Snow");
+        waitFor("its row", () -> rows("snow-1080p").size() == 1);
+        SystemClock.sleep(700);
+        assertFalse("nothing known yet", facts("Snow").matches(".*[1-9]\\d*.?%.*"));
+        assertTrue("the caret stays", caret("Snow"));
+        touch("Snow", 18 * d, 16 * d);
+        waitFor("the options page", () -> options() != null && options().getView() != null);
+        assertEquals(mApp().getString(R.string.capture_replace), button());
+        assertEquals("the touch started nothing", 1, rows("").size());
+        onMain(() -> pickQuality("480p"));
+        press();
+        waitFor("the 480p file", () -> rows("snow-480p").size() == 1);
+        assertEquals("the first one is gone", 0, rows("snow-1080p").size());
     }
 
     /** A live recording finished while its options were open is the only copy
@@ -321,7 +389,7 @@ public class CaptureChoiceDeviceTest {
         waitFor("it records", () -> rows("live-1080p").size() == 1 && rows("live-1080p").get(0).getFileIsLive());
         long until = SystemClock.uptimeMillis() + 6_000;
         while (SystemClock.uptimeMillis() < until) {
-            assertFalse("Change on a live stream", shown(R.id.capture_started_change));
+            assertFalse("options on a live recording", caret("Live"));
             SystemClock.sleep(100);
         }
         shot("7-live");
@@ -350,9 +418,9 @@ public class CaptureChoiceDeviceTest {
         });
     }
 
-    /** Options is there for one capture that has any, and only then. */
+    /** While selecting, a tile is only to tick: no caret, and it stays put. */
     @Test
-    public void optionsWhileSelectingOne() {
+    public void selectingHidesTheCarets() {
         choose(720, false);
         openPage();
         seedMixed();
@@ -361,22 +429,10 @@ public class CaptureChoiceDeviceTest {
         onMain(() -> tile("Snow").itemView.findViewById(R.id.item).performLongClick());
         SystemClock.sleep(600);
         assertEquals("the tile stays under the finger", top, topOf("Snow"));
-        assertTrue(menuShows(R.id.action_options));
+        assertFalse(caret("Snow") || caret("Forest"));
         shot("8-select");
-        onMain(() -> tile("Forest").itemView.findViewById(R.id.item).performClick());
-        assertFalse("two selected", menuShows(R.id.action_options));
-        onMain(() -> tile("Snow").itemView.findViewById(R.id.item).performClick());
-        assertTrue(menuShows(R.id.action_options));
-        onMain(() -> tile("Forest").itemView.findViewById(R.id.item).performClick());
-        onMain(() -> tile("Unknown").itemView.findViewById(R.id.item).performClick());
-        assertFalse("nothing to choose", menuShows(R.id.action_options));
-        onMain(() -> tile("Unknown").itemView.findViewById(R.id.item).performClick());
-        onMain(() -> tile("Snow").itemView.findViewById(R.id.item).performClick());
-        onMain(() -> toolbar().getMenu().performIdentifierAction(R.id.action_options, 0));
-        waitFor("the options page", () -> options() != null && options().getView() != null);
-        SystemClock.sleep(600);
-        assertEquals("opens on what a tap saves", "720p", pickedQuality());
-        assertEquals("nothing started by itself", 0, rows("").size());
+        onMain(() -> toolbar().getMenu().performIdentifierAction(R.id.action_download, 0));
+        waitFor("a batch saves by the same rule", () -> rows("snow-720p").size() == 1);
     }
 
     /** The real layout in every language the app is translated to, and one
@@ -390,7 +446,7 @@ public class CaptureChoiceDeviceTest {
         BrowserMainActivity a = browser();
         onMain(() -> {
             float d = a.getResources().getDisplayMetrics().density;
-            int cell = Math.round(411 * d), high = Math.round(170 * d);
+            int cell = Math.round(411 * d), high = Math.round(130 * d);
             Bitmap all = Bitmap.createBitmap(cell * 4, high * 5, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(all);
             canvas.drawColor(MaterialColors.getColor(a, com.google.android.material.R.attr.colorSurfaceContainerHigh, Color.WHITE));
@@ -406,30 +462,23 @@ public class CaptureChoiceDeviceTest {
                     View root = LayoutInflater.from(context).inflate(R.layout.fragment_dialog_browser_options, null, false);
                     root.setLayoutDirection(config.getLayoutDirection());
                     boolean longest = c[2] == 1;
-                    MaterialButton quality = root.findViewById(R.id.capture_quality), captions = root.findViewById(R.id.capture_captions);
-                    quality.setText(context.getString(R.string.capture_quality_line, longest
-                            ? context.getString(R.string.capture_quality_up_to, "1080p") : context.getString(R.string.capture_quality_best)));
-                    captions.setText(context.getString(R.string.capture_captions_line,
-                            longest ? locale.getDisplayLanguage(locale) : context.getString(R.string.capture_captions_off)));
+                    MaterialButton choice = root.findViewById(R.id.capture_choice);
+                    choice.setText(context.getString(R.string.capture_tap_downloads, longest
+                            ? context.getString(R.string.capture_quality_up_to, "1080p") + " + "
+                                    + context.getString(R.string.capture_caption_language, locale.getLanguage().toUpperCase(Locale.ROOT))
+                            : context.getString(R.string.capture_tap_best)));
                     ((Toolbar) root.findViewById(R.id.toolbar)).setContentInsetsRelative(Math.round(16 * d), 0);
-                    root.findViewById(R.id.capture_choices).setVisibility(View.VISIBLE);
-                    root.findViewById(R.id.capture_started_card).setVisibility(View.VISIBLE);
-                    ((TextView) root.findViewById(R.id.capture_started_name)).setText("A walk in the forest");
-                    TextView said = root.findViewById(R.id.capture_started_text);
-                    said.setText(context.getString(R.string.capture_downloading_in, "1080p"));
-                    root.findViewById(R.id.capture_started_change).setVisibility(View.VISIBLE);
+                    choice.setVisibility(View.VISIBLE);
                     int width = Math.round(c[0] * d);
-                    for (int pass = 0; pass < 2; pass++) {   // Flow settles on the second
+                    for (int pass = 0; pass < 2; pass++) {
                         root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                                 View.MeasureSpec.makeMeasureSpec(high, View.MeasureSpec.EXACTLY));
                         root.layout(0, 0, width, high);
                     }
-                    int rows = quality.getTop() == captions.getTop() ? 1 : 2;
-                    lines.append(rows).append(said.getLineCount()).append(' ');
-                    for (TextView t : new TextView[]{quality, captions, said}) {
-                        for (int l = 0; t.getLayout() != null && l < t.getLineCount(); l++) {
-                            if (t.getLayout().getEllipsisCount(l) > 0) cut.append(tags[i]).append(' ').append(t.getText()).append("; ");
-                        }
+                    int rows = choice.getLineCount();
+                    lines.append(rows).append(' ');
+                    for (int l = 0; choice.getLayout() != null && l < rows; l++) {
+                        if (choice.getLayout().getEllipsisCount(l) > 0) cut.append(tags[i]).append(' ').append(choice.getText()).append("; ");
                     }
                     if (!longest && rows > 1) cut.append(tags[i]).append(" default on two lines; ");
                     if (c[0] == 411) {
@@ -439,7 +488,7 @@ public class CaptureChoiceDeviceTest {
                         canvas.restore();
                     }
                 }
-                Log.i(TAG, "language " + tags[i] + ": rows of menus, of card text (411, 360, 360 default, 360 large, 384 at 1.15) " + lines);
+                Log.i(TAG, "language " + tags[i] + ": lines of the sentence (411, 360, 360 default, 360 large, 384 at 1.15) " + lines);
             }
             save(all, "9-languages");
             assertEquals("cut or wrapped", "", cut.toString());
@@ -664,6 +713,62 @@ public class CaptureChoiceDeviceTest {
         onMain(() -> h.itemView.findViewById(R.id.item).performClick());
     }
 
+    /** The tile shows its caret. */
+    private boolean caret(String name) {
+        RecyclerView.ViewHolder h = tile(name);
+        AtomicReference<Boolean> out = new AtomicReference<>(false);
+        if (h != null) onMain(() -> out.set(h.itemView.findViewById(R.id.tile_options).isShown()));
+        return out.get();
+    }
+
+    /** Some of it is here, and its caret with it. */
+    private boolean runs(String name) {
+        return facts(name).matches(".*[1-9]\\d*.?%.*") && caret(name);
+    }
+
+    private void openCaret(String name) {
+        assertTrue("a finger could reach it", caret(name));
+        RecyclerView.ViewHolder h = tile(name);
+        onMain(() -> h.itemView.findViewById(R.id.tile_options).performClick());
+        waitFor("the options page", () -> options() != null && options().getView() != null);
+    }
+
+    /** What the options page's button says. */
+    private String button() {
+        options();
+        AtomicReference<String> out = new AtomicReference<>();
+        onMain(() -> out.set(((TextView) mOptions.requireView().findViewById(R.id.button)).getText().toString()));
+        return out.get();
+    }
+
+    private void press() {
+        options();
+        onMain(() -> mOptions.requireView().findViewById(R.id.button).performClick());
+    }
+
+    /** A finger, this far from the tile's bottom end corner. */
+    private void touch(String name, float fromEnd, float fromBottom) {
+        View card = tile(name).itemView.findViewById(R.id.item);
+        int[] at = new int[2];
+        card.getLocationOnScreen(at);
+        float x = at[0] + card.getWidth() - fromEnd, y = at[1] + card.getHeight() - fromBottom;
+        long down = SystemClock.uptimeMillis();
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            MotionEvent e = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0);
+            e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            assertTrue(InstrumentationRegistry.getInstrumentation().getUiAutomation().injectInputEvent(e, true));
+            e.recycle();
+            SystemClock.sleep(60);
+        }
+    }
+
+    private String sentence(String max, boolean captions) {
+        Context c = mApp();
+        return c.getString(R.string.capture_tap_downloads, (max == null ? c.getString(R.string.capture_tap_best)
+                : c.getString(R.string.capture_quality_up_to, max)) + (captions ? " + " + c.getString(
+                        R.string.capture_caption_language, Locale.getDefault().getLanguage().toUpperCase(Locale.ROOT)) : ""));
+    }
+
     private int topOf(String name) {
         int[] at = new int[2];
         tile(name).itemView.getLocationOnScreen(at);
@@ -721,8 +826,8 @@ public class CaptureChoiceDeviceTest {
         return out.get();
     }
 
-    /** The sheet's 16dp gutter: the words of the line, the card and the first
-     *  tile start on it, the card and the tile end on it, 16dp under the card. */
+    /** The sheet's 16dp gutter: the title, the sentence and the first tile
+     *  start on it, and the sentence is one line. */
     private void margins(String what) {
         sheet();
         onMain(() -> {
@@ -739,32 +844,17 @@ public class CaptureChoiceDeviceTest {
             for (int i = 0; i < bar.getChildCount(); i++) {
                 if (bar.getChildAt(i) instanceof TextView t && t.getText().length() > 0 && title == 0) title = t.getLeft() / d;
             }
-            TextView quality = root.findViewById(R.id.capture_quality);
-            quality.getLocationOnScreen(at);
-            float words = (at[0] - sheet[0] + quality.getPaddingStart()) / d;
-            float lineBottom = (at[1] + quality.getHeight()) / d;
-            View card = root.findViewById(R.id.capture_started_card);
-            boolean cardShown = card.isShown();
-            card.getLocationOnScreen(at);
-            float cardX = (at[0] - sheet[0]) / d, cardTop = at[1] / d, cardBottom = (at[1] + card.getHeight()) / d;
-            float cardEnd = (root.getWidth() - (at[0] - sheet[0]) - card.getWidth()) / d;
-                Log.i(TAG, "menus: " + quality.getWidth() / d + " + " + root.findViewById(R.id.capture_captions).getWidth() / d
-                    + " of " + root.getWidth() / d + "dp, font " + root.getResources().getConfiguration().fontScale);
-            Log.i(TAG, String.format(Locale.ROOT, "margins %s: title %.1f, words %.1f, tile %.1f, line->next %.1f%s", what, title, words, tileX,
-                    (cardShown ? cardTop : tileY) - lineBottom,
-                    cardShown ? String.format(Locale.ROOT, ", card %.1f/%.1f high %.1f, card->tile %.1f", cardX, cardEnd, cardBottom - cardTop, tileY - cardBottom) : ""));
+            TextView choice = root.findViewById(R.id.capture_choice);
+            choice.getLocationOnScreen(at);
+            float words = (at[0] - sheet[0] + choice.getPaddingStart()) / d;
+            float lineBottom = (at[1] + choice.getHeight()) / d;
+            Log.i(TAG, String.format(Locale.ROOT, "margins %s: title %.1f, words %.1f, tile %.1f, line->next %.1f, sentence %.1f wide, %d line(s), font %.2f",
+                    what, title, words, tileX, tileY - lineBottom, choice.getWidth() / d, choice.getLineCount(),
+                    root.getResources().getConfiguration().fontScale));
             assertEquals("the title starts on the gutter", 16, title, 0.6);
             assertEquals("the words start on the gutter", 16, words, 0.6);
-            View captions = root.findViewById(R.id.capture_captions);
-            if (quality.isShown() && captions.isShown()) {
-                assertEquals("both menus on one line", quality.getTop(), captions.getTop());
-            }
+            assertEquals("the sentence on one line", 1, choice.getLineCount());
             assertEquals("the tile starts on the gutter", 16, tileX, 0.6);
-            if (cardShown) {
-                assertEquals("the card starts on the gutter", 16, cardX, 0.6);
-                assertEquals("the card ends on the gutter", 16, cardEnd, 0.6);
-                assertEquals("16dp under the card", 16, tileY - cardBottom, 0.6);
-            }
         });
     }
 
@@ -844,6 +934,8 @@ public class CaptureChoiceDeviceTest {
         volatile boolean pageServed;
         /** Times the ordinary 300 KB/s. */
         volatile int rate = 1;
+        /** How long a file says nothing after its headers. */
+        volatile long silence;
         private final ServerSocket mSocket = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
         private volatile boolean mStopped;
 
@@ -884,6 +976,8 @@ public class CaptureChoiceDeviceTest {
                     int size = 9 << 20;
                     out.write(("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nConnection: close\r\n"
                             + (live ? "" : "Content-Length: " + size + "\r\n") + "\r\n").getBytes());
+                    out.flush();
+                    SystemClock.sleep(silence);
                     byte[] chunk = new byte[30 << 10];
                     for (int sent = 0; !mStopped && (live || sent < size); sent += chunk.length) {
                         out.write(chunk, 0, live ? chunk.length : Math.min(chunk.length, size - sent));

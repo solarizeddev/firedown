@@ -317,22 +317,39 @@ public class BaseBottomSheetDialogFragment extends BottomSheetDialogFragment {
     // Shared snackbar
     // ========================================================================
 
-    private void showDownloadSnackbar(View anchorView) {
+    @Nullable private Snackbar mDownloadSnackbar;
+
+    /** Takes the message away: a page that opens over the list has its buttons
+     *  where the message stands. */
+    protected void dismissDownloadSnackbar() {
+        if (mDownloadSnackbar != null) {
+            mDownloadSnackbar.dismiss();
+            mDownloadSnackbar = null;
+        }
+    }
+
+    private void showDownloadSnackbar(View anchorView, CharSequence text) {
         if (anchorView == null) return;
 
-        Snackbar snackbar = Snackbar.make(anchorView.getRootView(), R.string.downloading, Snackbar.LENGTH_LONG);
+        Snackbar snackbar = Snackbar.make(anchorView.getRootView(), text, Snackbar.LENGTH_LONG);
         snackbar.setAnchorView(anchorView);
         snackbar.setAction(R.string.file_view, view -> {
             Intent downloadsIntent = new Intent(mActivity, DownloadsActivity.class);
             mStartForResult.launch(downloadsIntent);
         });
+        mDownloadSnackbar = snackbar;
         snackbar.show();
     }
 
     protected void showDownloadSnackbar(View anchorView, boolean vault) {
+        showDownloadSnackbar(anchorView, vault, getString(R.string.downloading));
+    }
+
+    /** @param text what a download outside the Safe Folder says */
+    protected void showDownloadSnackbar(View anchorView, boolean vault, CharSequence text) {
         if (anchorView == null) return;
         if (vault) {
-            Snackbar.make(anchorView.getRootView(), R.string.download_saved_to_vault, Snackbar.LENGTH_LONG)
+            mDownloadSnackbar = Snackbar.make(anchorView.getRootView(), R.string.download_saved_to_vault, Snackbar.LENGTH_LONG)
                     .setAnchorView(anchorView)
                     .setTextColor(IncognitoColors.getOnSurface(mActivity, vault))
                     .setBackgroundTint(IncognitoColors.getSurface(mActivity, vault))
@@ -340,10 +357,10 @@ public class BaseBottomSheetDialogFragment extends BottomSheetDialogFragment {
                     .setAction(R.string.open, v -> {
                         Intent safeIntent = new Intent(mActivity, VaultActivity.class);
                         mActivity.startActivity(safeIntent);
-                    })
-                    .show();
+                    });
+            mDownloadSnackbar.show();
         } else {
-            showDownloadSnackbar(anchorView);
+            showDownloadSnackbar(anchorView, text);
         }
     }
 

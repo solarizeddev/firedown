@@ -1080,17 +1080,17 @@
         <item quantity="one">URLをコピーしました</item>
         <item quantity="other">%d 件の URL をコピーしました</item>
     </plurals>
-    <string name="capture_quality_line">画質: %1$s</string>
-    <string name="capture_captions_line">字幕: %1$s</string>
+    <string name="capture_tap_downloads">タップでダウンロード: %1$s</string>
+    <string name="capture_tap_best">最高画質</string>
+    <string name="capture_tap_video">動画</string>
+    <string name="capture_tap_no_captions">字幕なし</string>
     <string name="capture_quality_best">最高</string>
     <string name="capture_quality_up_to">最大 %1$s</string>
     <string name="capture_captions_off">なし</string>
     <string name="capture_captions_mine_named">自分の言語（%1$s）</string>
     <string name="capture_no_captions">CC なし</string>
     <string name="capture_downloading_in">%1$s でダウンロード中</string>
-    <string name="capture_change">変更</string>
     <string name="capture_replace">置き換える</string>
-    <string name="capture_options">オプション</string>
     <string name="capture_options_title">ダウンロード オプション</string>
     <string name="settings_translations">翻訳</string>
     <string name="settings_translations_summary">このデバイス上でページを翻訳します。</string>
