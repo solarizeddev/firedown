@@ -96,16 +96,21 @@ grep -v 'Picked up' "$OUT/run.log"
 # only when the real code passes, or a broken fixture would kill them all).
 if [ "${MUTANTS:-1}" = 1 ] && [ $status = 0 ]; then
     mutate() {
-        name=$1 file=$2 from=$3 to=$4
+        # name file from to [from2 to2]: a second pair for a defense in two parts.
+        name=$1 file=$2
+        shift 2
         rm -rf "$OUT/mut" && mkdir -p "$OUT/mut/src" "$OUT/mut/cls"
         cp "$APP"/hls/*.java "$OUT/mut/src/"
-        python3 - "$OUT/mut/src/$file" "$from" "$to" <<'PY' || { echo "mutant $name: pattern not found" >&2; return 1; }
+        python3 - "$OUT/mut/src/$file" "$@" <<'PY' || { echo "mutant $name: pattern not found" >&2; status=1; return 1; }
 import sys
-p, a, b = sys.argv[1:4]
+p = sys.argv[1]
+pairs = sys.argv[2:]
 s = open(p).read()
-if a not in s:
-    sys.exit(1)
-open(p, "w").write(s.replace(a, b, 1))
+for a, b in zip(pairs[0::2], pairs[1::2]):
+    if a not in s:
+        sys.exit(1)
+    s = s.replace(a, b, 1)
+open(p, "w").write(s)
 PY
         javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/mut/cls" \
             "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" \
@@ -136,6 +141,35 @@ PY
         'offset = uri.equals(lastRangeUri) ? nextImplicitOffset : 0;' 'offset = 0;'
     mutate "Range ignored by server not sliced" HlsDownloader.java \
         'bytes = slice(bytes, offset, length);' 'bytes = bytes;'
+    mutate "an ad in another audio format written into the track" HlsRemuxer.java \
+        'return first.sampleRate == next.sampleRate' 'return true || first.sampleRate == next.sampleRate'
+    mutate "no in-band parameter sets after an init change" HlsRemuxer.java \
+        'if (sets != null && (target.parameterSetsChanged || !sameInitData(before, format))) {' 'if (false) {'
+    mutate "in-band sets only when they differ from the first" HlsRemuxer.java \
+        'if (sets != null && (target.parameterSetsChanged || !sameInitData(before, format))) {' 'if (sets != null && !sameInitData(before, format)) {'
+    mutate "EXT-X-GAP segments fetched" HlsDownloader.java \
+        'if (seg.gap) {' 'if (false) {'
+    mutate "a segment cut mid-packet accepted" SegmentBytes.java \
+        'return media.length % TS_PACKET != 0;' 'return false;'
+    mutate "an fMP4 segment cut mid-box accepted" SegmentBytes.java \
+        'return boxesCut(media);' 'return false;'
+    mutate "a stable odd-length segment refetched every time" HlsDownloader.java \
+        'raw.length != lastLength && ' ''
+    mutate "Finish: interruptible output, interrupt kept" HlsDownloader.java \
+        'Thread.interrupted();' 'Thread.currentThread();' \
+        'new FileMuxerOutput(output)' 'androidx.media3.muxer.SeekableMuxerOutput.of(output.getAbsolutePath())'
+    mutate "frames before a sequence's keyframe written" HlsRemuxer.java \
+        'if ((flags & C.BUFFER_FLAG_KEY_FRAME) == 0) {' 'if (false) {'
+    mutate "no fallback for a first segment with no keyframe" HlsRemuxer.java \
+        'if (!anySequenceAnchored && video.muxerId >= 0 && !video.keyframeInSequence) {' 'if (false) {'
+    mutate "video with no parameter sets dropped silently" HlsRemuxer.java \
+        'if (!anySequenceAnchored && video.muxerId < 0 && !tsVideoPids.isEmpty()) {' 'if (false) {'
+    mutate "undeclared timestamp jumps written as they are" HlsRemuxer.java \
+        'long end = endUs();' 'long end = timeUs;'
+    mutate "init decrypted with the segment's key" HlsDownloader.java \
+        'HlsMediaPlaylist.Key key = init.isEncrypted() ? init.key : null;' 'HlsMediaPlaylist.Key key = null;'
+    mutate "a segment over the cap fails instead of falling back" HlsDownloader.java \
+        'throw new HlsUnsupportedException(e.getMessage());' 'throw e;'
     mutate "first segment written before codecs are checked" HlsRemuxer.java \
         '            if (!anchored) {' '            if (false) {'
 fi

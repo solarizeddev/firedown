@@ -63,6 +63,58 @@ final class SegmentBytes {
         return false;
     }
 
+    /**
+     * Whether a segment was cut short by a dropped connection that the
+     * server's framing did not flag (a chunked answer whose connection closed
+     * cleanly). Real segments end on a boundary: MPEG-TS on a whole packet,
+     * fragmented MP4 on a whole box.
+     */
+    static boolean truncated(byte[] data) {
+        byte[] media = unwrap(data);
+        if (media.length == 0) {
+            return false;
+        }
+        if (media[0] == 0x47) {
+            return media.length % TS_PACKET != 0;
+        }
+        if (startsWithMedia(media, 0)) {
+            return boxesCut(media);
+        }
+        return false;
+    }
+
+    /** Whether the top-level ISO-BMFF boxes run past the end of the bytes. */
+    static boolean boxesCut(byte[] b) {
+        long p = 0;
+        while (p < b.length) {
+            if (b.length - p < 8) {
+                return true;
+            }
+            int i = (int) p;
+            long size = ((b[i] & 0xFFL) << 24) | ((b[i + 1] & 0xFFL) << 16)
+                    | ((b[i + 2] & 0xFFL) << 8) | (b[i + 3] & 0xFFL);
+            if (size == 0) {
+                // The box runs to the end of the file.
+                return false;
+            }
+            if (size == 1) {
+                if (b.length - p < 16) {
+                    return true;
+                }
+                size = 0;
+                for (int k = 8; k < 16; k++) {
+                    size = (size << 8) | (b[i + k] & 0xFFL);
+                }
+            }
+            if (size < 8) {
+                // Not a box: whatever this is, it is not a cut we can judge.
+                return false;
+            }
+            p += size;
+        }
+        return p > b.length;
+    }
+
     /** The offset just after a leading PNG (with or without its signature), or -1. */
     static int afterPng(byte[] b) {
         int p;

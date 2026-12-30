@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -27,6 +28,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -46,6 +51,13 @@ public final class HlsHarness {
     static final Set<String> fail503Once = ConcurrentHashMap.newKeySet();
     static final Set<String> notFound = ConcurrentHashMap.newKeySet();
     static volatile boolean ignoreRange;
+    /** Send half the body under the full Content-Length, then close: a dropped connection. */
+    static final Set<String> dropOnce = ConcurrentHashMap.newKeySet();
+    static final Set<String> dropAlways = ConcurrentHashMap.newKeySet();
+    /** Chunked answer cut mid-packet, closed cleanly: a truncation nothing flags. */
+    static final Set<String> truncOnce = ConcurrentHashMap.newKeySet();
+    /** Headers, then nothing for 30 s. */
+    static final Set<String> stall = ConcurrentHashMap.newKeySet();
     static final Map<String, AtomicInteger> hits = new ConcurrentHashMap<>();
 
     public static void main(String[] args) throws Exception {
@@ -165,6 +177,149 @@ public final class HlsHarness {
         }
         Files.writeString(work.resolve("obf/fmp4-stream.txt"), fpl.toString());
 
+        // Twitch-style ad breaks: content, an ad at another resolution, frame
+        // rate AND sample rate, content, an ad with no audio at all, content.
+        ff("content", av + " -t 6 " + h264.replace("320x240", "") + " " + aac + " -f hls -hls_time 3 -hls_playlist_type vod -hls_segment_filename content/c%d.ts content/index.m3u8");
+        ff("ad48", "-f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i sine=frequency=1000:sample_rate=48000 -t 4 " + h264 + " " + aac + " -output_ts_offset 7000 -f hls -hls_time 2 -hls_playlist_type vod -hls_segment_filename ad48/a%d.ts ad48/index.m3u8");
+        ff("admute", "-f lavfi -i testsrc=size=640x360:rate=30 -t 4 " + h264 + " -output_ts_offset 300 -f hls -hls_time 2 -hls_playlist_type vod -hls_segment_filename admute/m%d.ts admute/index.m3u8");
+        splice("ads", List.of("content", "ad48", "content", "admute", "content"));
+        String adsText = Files.readString(work.resolve("ads/index.m3u8"));
+        Files.writeString(work.resolve("ads/twitch.m3u8"), adsText
+                .replace("#EXT-X-PLAYLIST-TYPE:VOD\n", "#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TWITCH-ELAPSED-SECS:0.000\n#EXT-X-PROGRAM-DATE-TIME:2026-12-30T10:00:00.000Z\n")
+                .replace("#EXT-X-DISCONTINUITY\n", "#EXT-X-DISCONTINUITY\n#EXT-X-DATERANGE:ID=\"stitched-ad-1\",CLASS=\"twitch-stitched-ad\",START-DATE=\"2026-12-30T10:00:06.000Z\",DURATION=4.000\n#EXT-X-CUE-OUT:4.000\n")
+                .replace("#EXT-X-ENDLIST", "#EXT-X-TWITCH-PREFETCH:https://example.invalid/next.ts\n#EXT-X-ENDLIST"));
+
+        // Key rotation: a different key per segment, explicit and implicit IVs mixed.
+        Files.createDirectories(work.resolve("rot"));
+        StringBuilder rot = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:40\n#EXT-X-PLAYLIST-TYPE:VOD\n");
+        int segNo = 0;
+        for (String line : Files.readAllLines(work.resolve("basic/index.m3u8"))) {
+            if (line.startsWith("#EXTINF")) {
+                rot.append(line).append('\n');
+            } else if (!line.startsWith("#") && !line.isBlank()) {
+                byte[] k = new byte[16];
+                Arrays.fill(k, (byte) (17 + segNo));
+                Files.write(work.resolve("rot/k" + segNo + ".bin"), k);
+                byte[] iv = new byte[16];
+                String ivAttr = "";
+                if (segNo % 2 == 0) {
+                    iv[15] = (byte) (40 + segNo);
+                } else {
+                    Arrays.fill(iv, (byte) (0x5A + segNo));
+                    ivAttr = ",IV=0x" + HexFormat.of().formatHex(iv);
+                }
+                Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");
+                c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(k, "AES"), new IvParameterSpec(iv));
+                Files.write(work.resolve("rot/s" + segNo + ".ts"), c.doFinal(Files.readAllBytes(work.resolve("basic/" + line))));
+                rot.append("#EXT-X-KEY:METHOD=AES-128,URI=\"k").append(segNo).append(".bin\"").append(ivAttr).append('\n');
+                rot.append("s").append(segNo).append(".ts\n");
+                segNo++;
+            }
+        }
+        rot.append("#EXT-X-ENDLIST\n");
+        // EXTINF must come right before its URI: move each KEY line above its EXTINF.
+        Files.writeString(work.resolve("rot/index.m3u8"), rot.toString().replaceAll("(#EXTINF:[^\n]*\n)(#EXT-X-KEY:[^\n]*\n)", "$2$1"));
+
+        // fMP4 with a new init section at each discontinuity.
+        ff("fmpB", "-f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=880:sample_rate=44100 -t 6 " + h264 + " " + aac + " -f hls -hls_time 3 -hls_playlist_type vod -hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 -hls_segment_filename fmpB/s%d.m4s fmpB/index.m3u8");
+        StringBuilder fsp = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n");
+        boolean firstPart = true;
+        for (String part : new String[]{"fmp4", "fmpB", "fmp4"}) {
+            if (!firstPart) fsp.append("#EXT-X-DISCONTINUITY\n");
+            firstPart = false;
+            for (String line : Files.readAllLines(work.resolve(part + "/index.m3u8"))) {
+                if (line.startsWith("#EXT-X-MAP:URI=\"")) {
+                    fsp.append("#EXT-X-MAP:URI=\"../").append(part).append('/').append(line.substring(16)).append('\n');
+                } else if (line.startsWith("#EXTINF")) {
+                    fsp.append(line).append('\n');
+                } else if (!line.startsWith("#") && !line.isBlank()) {
+                    fsp.append("../").append(part).append('/').append(line).append('\n');
+                }
+            }
+        }
+        fsp.append("#EXT-X-ENDLIST\n");
+        Files.createDirectories(work.resolve("fsplice"));
+        Files.writeString(work.resolve("fsplice/index.m3u8"), fsp.toString());
+
+        // EXT-X-GAP: the marked segment does not exist and must not be asked for.
+        Files.writeString(work.resolve("basic/gap.m3u8"), basicText.replace("#EXTINF:4.000000,\ns1.ts", "#EXT-X-GAP\n#EXTINF:4.000000,\nmissing.ts"));
+
+        // A long GOP cut by time: the later segments start between keyframes.
+        ff("gop", av + " -t 8 -c:v libx264 -g 75 -keyint_min 75 -sc_threshold 0 -bf 2 -pix_fmt yuv420p -preset ultrafast " + aac + " -f hls -hls_time 2 -hls_flags split_by_time -hls_playlist_type vod -hls_segment_filename gop/g%d.ts gop/index.m3u8");
+        // One keyframe at the start; the later segments carry the parameter
+        // sets (repeat-headers) but no keyframe, or (nosps) neither.
+        ff("nokey", av + " -t 8 -c:v libx264 -x264-params repeat-headers=1 -g 1000 -keyint_min 1000 -sc_threshold 0 -bf 2 -pix_fmt yuv420p -preset ultrafast " + aac + " -f hls -hls_time 2 -hls_flags split_by_time -hls_playlist_type vod -hls_segment_filename nokey/n%d.ts nokey/index.m3u8");
+        ff("nosps", av + " -t 8 -c:v libx264 -g 1000 -keyint_min 1000 -sc_threshold 0 -bf 2 -pix_fmt yuv420p -preset ultrafast " + aac + " -f hls -hls_time 2 -hls_flags split_by_time -hls_playlist_type vod -hls_segment_filename nosps/n%d.ts nosps/index.m3u8");
+        List<String> gopSegs = segmentLines("gop/index.m3u8");
+        StringBuilder midGop = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n");
+        for (String l : segmentLines("partA/index.m3u8")) midGop.append("#EXTINF:3.0,\n../partA/").append(l).append('\n');
+        midGop.append("#EXT-X-DISCONTINUITY\n");
+        for (String l : gopSegs.subList(1, gopSegs.size())) midGop.append("#EXTINF:2.0,\n../gop/").append(l).append('\n');
+        midGop.append("#EXT-X-ENDLIST\n");
+        Files.createDirectories(work.resolve("midgop"));
+        Files.writeString(work.resolve("midgop/index.m3u8"), midGop.toString());
+        List<String> nokeySegs = segmentLines("nokey/index.m3u8");
+        StringBuilder nk = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n");
+        for (String l : nokeySegs.subList(1, nokeySegs.size())) nk.append("#EXTINF:2.0,\n").append(l).append('\n');
+        nk.append("#EXT-X-ENDLIST\n");
+        Files.writeString(work.resolve("nokey/late.m3u8"), nk.toString());
+        Files.writeString(work.resolve("nosps/late.m3u8"), nk.toString());
+
+        // Splices with no EXT-X-DISCONTINUITY: the timestamps leap forward
+        // (A then B, B starts 5000 s later) or back (B then A).
+        Files.writeString(work.resolve("discont/untagged.m3u8"), Files.readString(work.resolve("discont/index.m3u8")).replace("#EXT-X-DISCONTINUITY\n", ""));
+        splice("discontBA", List.of("partB", "partA"));
+        Files.writeString(work.resolve("discontBA/untagged.m3u8"), Files.readString(work.resolve("discontBA/index.m3u8")).replace("#EXT-X-DISCONTINUITY\n", ""));
+
+        // AES-128 fMP4 (ffmpeg cannot write it): the init section encrypted with
+        // the key in force at EXT-X-MAP, the segments with another; and a clear
+        // init followed by encrypted segments.
+        Files.createDirectories(work.resolve("fenc"));
+        byte[] k0 = new byte[16];
+        byte[] k1 = new byte[16];
+        Arrays.fill(k0, (byte) 0x31);
+        Arrays.fill(k1, (byte) 0x72);
+        byte[] iv0 = new byte[16];
+        iv0[15] = 9;
+        byte[] iv1 = new byte[16];
+        Arrays.fill(iv1, (byte) 0x44);
+        Files.write(work.resolve("fenc/k0.bin"), k0);
+        Files.write(work.resolve("fenc/k1.bin"), k1);
+        Files.write(work.resolve("fenc/init.enc"), aes(k0, iv0, Files.readAllBytes(work.resolve("fmp4/init.mp4"))));
+        StringBuilder fencA = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n");
+        StringBuilder fencB = new StringBuilder(fencA);
+        fencA.append("#EXT-X-KEY:METHOD=AES-128,URI=\"k0.bin\",IV=0x").append(HexFormat.of().formatHex(iv0)).append("\n#EXT-X-MAP:URI=\"init.enc\"\n");
+        fencB.append("#EXT-X-MAP:URI=\"../fmp4/init.mp4\"\n");
+        String segKey = "#EXT-X-KEY:METHOD=AES-128,URI=\"k1.bin\",IV=0x" + HexFormat.of().formatHex(iv1) + "\n";
+        fencA.append(segKey);
+        fencB.append(segKey);
+        for (String l : segmentLines("fmp4/index.m3u8")) {
+            Files.write(work.resolve("fenc/" + l), aes(k1, iv1, Files.readAllBytes(work.resolve("fmp4/" + l))));
+            fencA.append("#EXTINF:4.0,\n").append(l).append('\n');
+            fencB.append("#EXTINF:4.0,\n").append(l).append('\n');
+        }
+        fencA.append("#EXT-X-ENDLIST\n");
+        fencB.append("#EXT-X-ENDLIST\n");
+        Files.writeString(work.resolve("fenc/encinit.m3u8"), fencA.toString());
+        Files.writeString(work.resolve("fenc/clearinit.m3u8"), fencB.toString());
+
+        // A segment whose length is not whole packets, the same on every fetch.
+        Files.createDirectories(work.resolve("odd"));
+        StringBuilder odd = new StringBuilder();
+        for (String line : Files.readAllLines(work.resolve("basic/index.m3u8"))) {
+            if (line.equals("s1.ts")) {
+                byte[] b = Files.readAllBytes(work.resolve("basic/s1.ts"));
+                Files.write(work.resolve("odd/s1.ts"), Arrays.copyOf(b, b.length + 100));
+                odd.append("s1.ts\n");
+            } else if (!line.startsWith("#") && !line.isBlank()) {
+                odd.append("../basic/").append(line).append('\n');
+            } else {
+                odd.append(line).append('\n');
+            }
+        }
+        Files.writeString(work.resolve("odd/index.m3u8"), odd.toString());
+        Files.writeString(work.resolve("basic/iframes.m3u8"), basicText.replace("#EXT-X-PLAYLIST-TYPE:VOD\n", "#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-I-FRAMES-ONLY\n"));
+
         // ---- cases --------------------------------------------------------
         section("parse");
         parseChecks();
@@ -238,7 +393,157 @@ public final class HlsHarness {
         check("discont A+C+A: every audio frame kept (" + frames(d3, "a") + " / " + wantA + ")", frames(d3, "a") == wantA);
         avSync("discont A+C+A", d3);
 
+        section("ad breaks (Twitch-style)");
+        Path ads = download("ads/twitch.m3u8", "ads.mp4");
+        int contentV = frames(work.resolve("content/index.m3u8"), "v");
+        int contentA = frames(work.resolve("content/index.m3u8"), "a");
+        int adV = frames(work.resolve("ad48/index.m3u8"), "v") + frames(work.resolve("admute/index.m3u8"), "v");
+        check("ads: every video frame kept, ads included (" + frames(ads, "v") + " / " + (3 * contentV + adV) + ")", frames(ads, "v") == 3 * contentV + adV);
+        check("ads: content audio kept, the 48 kHz ad's audio dropped (" + frames(ads, "a") + " / " + (3 * contentA) + ")", frames(ads, "a") == 3 * contentA);
+        continuous("ads", ads, 3 * 6 + 4 + 4);
+        avSync("ads", ads);
+        String rate = probe(ads, "a", "stream=sample_rate").trim();
+        check("ads: the audio track stays 44.1 kHz (" + rate + ")", rate.startsWith("44100"));
+        check("ads: the Twitch tags are ignored, the prefetch not fetched", !hits.containsKey("/next.ts"));
+
+        section("key rotation");
+        sameAs("a key per segment, IVs explicit and implicit", "rot/index.m3u8", "basic/index.m3u8");
+
+        section("fMP4 init change at a discontinuity");
+        Path fs = download("fsplice/index.m3u8", "fsplice.mp4");
+        int fv = 2 * frames(work.resolve("fmp4/index.m3u8"), "v") + frames(work.resolve("fmpB/index.m3u8"), "v");
+        check("fMP4 splice: every video frame kept (" + frames(fs, "v") + " / " + fv + ")", frames(fs, "v") == fv);
+        continuous("fMP4 splice", fs, 30.0);
+        avSync("fMP4 splice", fs);
+
+        section("gap");
+        hits.clear();
+        Path gap = download("basic/gap.m3u8", "gap.mp4");
+        check("EXT-X-GAP: the gap segment is not asked for", !hits.containsKey("/basic/missing.ts"));
+        check("EXT-X-GAP: the other segments are kept (" + frames(gap, "v") + ")", frames(gap, "v") == 200);
+        check("EXT-X-GAP: decodes cleanly", decodeErrors(gap).isEmpty());
+
+        section("connection drops");
+        dropOnce.add("/basic/s1.ts");
+        Path drop = download("basic/index.m3u8", "drop.mp4");
+        check("a connection dropped mid-segment is retried, nothing lost (" + frames(drop, "v") + ")", frames(drop, "v") == 300 && dropOnce.isEmpty());
+        truncOnce.add("/basic/s2.ts");
+        Path trunc = download("basic/index.m3u8", "trunc.mp4");
+        check("a segment cut mid-packet with no error is fetched again (" + frames(trunc, "v") + ")", frames(trunc, "v") == 300 && truncOnce.isEmpty());
+        dropAlways.add("/basic/s1.ts");
+        Path always = work.resolve("always.mp4");
+        try {
+            download("basic/index.m3u8", "always.mp4");
+            bad("a segment that always drops must fail the download");
+        } catch (HlsUnsupportedException e) {
+            bad("a segment that always drops is an error, not a fallback: " + e.getMessage());
+        } catch (IOException e) {
+            ok("a segment that always drops fails the download (" + e.getClass().getSimpleName() + ")");
+        }
+        dropAlways.clear();
+
+        section("stop while stalled");
+        stall.add("/basic/s1.ts");
+        HlsDownloader stallDl = downloader();
+        HlsMediaPlaylist spl = stallDl.load(base + "basic/index.m3u8");
+        File stalled = work.resolve("stalled.mp4").toFile();
+        Thread stopper = new Thread(() -> {
+            try {
+                Thread.sleep(1500);
+            } catch (InterruptedException ignored) {
+            }
+            stallDl.stop();
+        });
+        long t0 = System.nanoTime();
+        stopper.start();
+        HlsDownloader.Result sr;
+        try {
+            sr = stallDl.download(spl, stalled, null);
+        } catch (IOException e) {
+            sr = null;
+        }
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        stall.clear();
+        check("stop during a stalled read returns at once (" + ms + " ms)", ms < 4000);
+        check("stop during a stalled read keeps what was written (" + (sr != null ? sr.samples : -1) + " samples)", sr != null && sr.stopped && sr.samples > 0 && decodeErrors(stalled.toPath()).isEmpty());
+
+        section("finish (stop + thread interrupt)");
+        stall.add("/basic/s1.ts");
+        HlsDownloader finDl = downloader();
+        HlsMediaPlaylist fpl2 = finDl.load(base + "basic/index.m3u8");
+        File finished = work.resolve("finished.mp4").toFile();
+        Thread worker = Thread.currentThread();
+        Thread finisher = new Thread(() -> {
+            try {
+                Thread.sleep(1500);
+            } catch (InterruptedException ignored) {
+            }
+            // The engine's Finish: the stop flag, then an interrupt to unblock the read.
+            finDl.stop();
+            worker.interrupt();
+        });
+        finisher.start();
+        HlsDownloader.Result fr;
+        try {
+            fr = finDl.download(fpl2, finished, null);
+        } catch (IOException e) {
+            fr = null;
+            System.out.println("     finish threw " + e);
+        }
+        Thread.interrupted();
+        finisher.join();
+        stall.clear();
+        check("finish: the download returns stopped (" + (fr != null ? fr.samples : -1) + " samples)", fr != null && fr.stopped && fr.samples > 0);
+        double fd = finished.length() > 0 ? safeDuration(finished.toPath()) : -1;
+        check("finish: the file has its index and plays (" + fd + " s)", fd > 3 && decodeErrorsOrNull(finished.toPath()) != null && decodeErrorsOrNull(finished.toPath()).isEmpty());
+
+        section("keyframes");
+        Path mg = download("midgop/index.m3u8", "midgop.mp4");
+        int wantMg = 150 + (frames(work.resolve("gop/index.m3u8"), "v") - 75);
+        check("a sequence starting mid-GOP: frames before its keyframe left out (" + frames(mg, "v") + " / " + wantMg + ")", frames(mg, "v") == wantMg);
+        check("a sequence starting mid-GOP: decodes cleanly " + decodeErrors(mg), decodeErrors(mg).isEmpty());
+        unsupported("no keyframe in the first segment", "nokey/late.m3u8");
+        unsupported("video with no parameter sets in the first segment", "nosps/late.m3u8");
+
+        section("undeclared splice");
+        Path ua = download("discont/untagged.m3u8", "untaggedAB.mp4");
+        continuous("timestamps leap forward, no tag", ua, 12.0);
+        check("leap forward: every frame kept (" + frames(ua, "v") + ")", frames(ua, "v") == 300);
+        avSync("leap forward", ua);
+        Path ub = download("discontBA/untagged.m3u8", "untaggedBA.mp4");
+        continuous("timestamps go back, no tag", ub, 12.0);
+        check("go back: every frame kept (" + frames(ub, "v") + ")", frames(ub, "v") == 300);
+        avSync("go back", ub);
+
+        section("aes-128 fMP4");
+        sameAs("init encrypted with the key at EXT-X-MAP, segments with another", "fenc/encinit.m3u8", "fmp4/index.m3u8");
+        sameAs("clear init, encrypted segments", "fenc/clearinit.m3u8", "fmp4/index.m3u8");
+
+        section("cut segments");
+        truncOnce.add("/fmp4/s1.m4s");
+        Path tf = download("fmp4/index.m3u8", "truncf.mp4");
+        check("an fMP4 segment cut mid-box is fetched again (" + frames(tf, "v") + ")", frames(tf, "v") == 300 && truncOnce.isEmpty());
+        hits.clear();
+        Path oddOut = download("odd/index.m3u8", "odd.mp4");
+        int oddHits = hits.get("/odd/s1.ts").get();
+        check("a segment that is not whole packets on every fetch is taken after one refetch (" + oddHits + " fetches)", oddHits == 2 && frames(oddOut, "v") == 300);
+
+        section("size cap");
+        setMaxSegment(100_000);
+        File big = work.resolve("big.mp4").toFile();
+        try {
+            HlsDownloader bd = downloader();
+            bd.download(bd.load(base + "basic/index.m3u8"), big, null);
+            bad("a segment over the cap should hand over to FFmpeg");
+        } catch (HlsUnsupportedException e) {
+            ok("a segment over the cap before anything is written: unsupported (" + e.getMessage().replaceAll(": http.*", "") + ")");
+            check("size cap: nothing left on disk", !big.exists());
+        } finally {
+            setMaxSegment(64L * 1024 * 1024);
+        }
+
         section("fallback");
+        unsupported("I-frame playlist", "basic/iframes.m3u8");
         unsupported("master playlist", "master.m3u8");
         unsupported("live playlist", "basic/live.m3u8");
         unsupported("SAMPLE-AES", "basic/sampleaes.m3u8");
@@ -417,7 +722,7 @@ public final class HlsHarness {
     // ---- plumbing ---------------------------------------------------------
 
     static HlsDownloader downloader() {
-        OkHttpClient c = new OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build();
+        OkHttpClient c = new OkHttpClient.Builder().readTimeout(5, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build();
         return new HlsDownloader(c, new HashMap<>(Map.of("User-Agent", "harness")));
     }
 
@@ -521,6 +826,30 @@ public final class HlsHarness {
             return;
         }
         byte[] b = Files.readAllBytes(f);
+        if (dropAlways.contains(path) || dropOnce.remove(path)) {
+            ex.sendResponseHeaders(200, b.length);
+            ex.getResponseBody().write(b, 0, b.length / 2);
+            ex.getResponseBody().flush();
+            ex.getHttpContext().getServer(); // keep the exchange referenced
+            ((java.io.Closeable) ex.getResponseBody()).close();
+            return;
+        }
+        if (truncOnce.remove(path)) {
+            ex.sendResponseHeaders(200, 0);
+            ex.getResponseBody().write(b, 0, (b.length / 2 / 188) * 188 + 100);
+            ex.close();
+            return;
+        }
+        if (stall.contains(path)) {
+            ex.sendResponseHeaders(200, b.length);
+            ex.getResponseBody().flush();
+            try {
+                Thread.sleep(30_000);
+            } catch (InterruptedException ignored) {
+            }
+            ex.close();
+            return;
+        }
         String range = ex.getRequestHeaders().getFirst("Range");
         if (range != null && !ignoreRange && range.startsWith("bytes=")) {
             String[] r = range.substring(6).split("-", -1);
@@ -535,6 +864,42 @@ public final class HlsHarness {
             ex.getResponseBody().write(b);
         }
         ex.close();
+    }
+
+    static void setMaxSegment(long bytes) throws Exception {
+        Field f = HlsDownloader.class.getDeclaredField("maxSegmentBytes");
+        f.setAccessible(true);
+        f.setLong(null, bytes);
+    }
+
+    static byte[] aes(byte[] key, byte[] iv, byte[] data) throws Exception {
+        Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");
+        c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new IvParameterSpec(iv));
+        return c.doFinal(data);
+    }
+
+    static List<String> segmentLines(String playlist) throws IOException {
+        List<String> out = new ArrayList<>();
+        for (String l : Files.readAllLines(work.resolve(playlist))) {
+            if (!l.startsWith("#") && !l.isBlank()) out.add(l.trim());
+        }
+        return out;
+    }
+
+    static double safeDuration(Path f) {
+        try {
+            return duration(f);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    static List<String> decodeErrorsOrNull(Path f) {
+        try {
+            return decodeErrors(f);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     static void setBackoff(long ms) throws Exception {

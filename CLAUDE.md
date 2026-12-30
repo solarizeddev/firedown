@@ -12748,14 +12748,49 @@ each pinned by `sh scripts/hls-harness/run.sh`:
 - **The AES key of a URI is fetched once per download**, so a single-use key
   (niconico) needs no cache patch. A wrong IV in CBC spoils only 16 bytes (a
   TS PAT the muxer repeats), so the IV derivation is pinned by a unit check,
-  not by a download.
+  not by a download. An EXT-X-MAP is decrypted with the key in force at the
+  MAP tag (RFC 8216 4.3.2.5, `InitSection.key`), never with the key of the
+  segment using it; a clear init before an encrypted segment's KEY stays clear.
+- **An ad in another format is left out of that track, not written into it**
+  (`LogicalTrack.setFormat` / `compatible`): one sample description per
+  track, so audio at another codec, sample rate or channel count (a 48 kHz
+  ad in 44.1 kHz content) would play at the wrong speed; that sequence's audio
+  is dropped and the ad plays silent (video in another codec likewise holds
+  the last frame). The count is `Result.droppedSequences`, logged. A video
+  sequence whose init section brings other SPS/PPS gets its own parameter
+  sets in front of each keyframe, and so does every later sequence once one
+  has (`parameterSetsChanged`: the decoder keeps the last sets it saw).
+- **Video starts at a keyframe, per sequence**: frames before a sequence's
+  first keyframe reference pictures the file does not have and are dropped
+  (`leadingFramesDropped`). A first segment with video and no keyframe, or a
+  PMT naming video with no SPS in the first segment (written now, the file
+  would be audio only), goes to FFmpeg.
+- **A splice with no EXT-X-DISCONTINUITY** (timestamps going back more than
+  2 s, or forward more than 30 s, inside one sequence) continues where the
+  track ends (`jumpOffsetUs`), per track; the first sample of each sequence is
+  exempt (its anchor may legitimately move it, after an ad another track
+  dropped).
+- **A cut body is fetched again** (`SegmentBytes.truncated`: TS not whole
+  packets, fMP4 boxes running past the end; a 206 shorter than the range its
+  Content-Range promises), and so is a segment whose AES padding fails; a
+  refetch of the same length is the segment as the server has it. EXT-X-GAP
+  segments are never fetched; EXT-X-I-FRAMES-ONLY goes to FFmpeg. A server
+  that ignores Range keeps the whole resource for the next ranges of it.
+- **Memory**: a segment is held whole, capped at 64 MB
+  (`maxSegmentBytes`); over it before the first sample goes to FFmpeg,
+  after it is an error. An `OutOfMemoryError` reading or writing a segment is
+  an error, not a crash.
+- **Finish keeps a playable file.** The engine's Finish sets the stop flag
+  and interrupts the download thread; a `FileChannel` closes on an interrupt,
+  which lost the index. The MP4 is written through `FileMuxerOutput`
+  (RandomAccessFile reads and writes, never its channel), the interrupt is
+  cleared once the stop is seen, and the strategy keeps the file when a stop
+  surfaced as an IOException. A server or network end deletes the partial
+  file (the SABR rule): there is no resume, a retry starts over.
 
 Output: a classic MP4 (`Mp4Muxer`, moov at the front when it fits:
 `setAttemptStreamableOutputEnabled`), not fragmented, so a process death
-mid-download leaves no playable file (FFmpeg's path is the same). A
-sample-rate or resolution change at a discontinuity keeps the FIRST sample
-description (one per track, as FFmpeg); in-band SPS/PPS carry a video change,
-a sample-rate change is NOT handled (same limit as FFmpeg).
+mid-download leaves no playable file (FFmpeg's path is the same).
 
 **Verify**: `sh scripts/hls-harness/run.sh` compiles Media3's common,
 container, decoder, extractor and muxer sources (cloned from
@@ -12768,10 +12803,15 @@ each output to ffmpeg's own remux (frames per track, duration, A/V start
 offset, clean decode): TS, fMP4, byte ranges (also with Range ignored), HEVC,
 audio-only, AAC Main in TS and fMP4, AES-128 (explicit and sequence IV), a
 PTS wrap, discontinuities (incl. a 640x360 30 fps part between 25 fps ones),
-obfuscated playlists and segments, the fallbacks, 503 retry and 404, stop.
-112 checks; 10 mutants must fail it. ~3 min; KEEP=1 keeps the files. Not
-covered: a device, live, real CDNs, DASH (still FFmpeg), separate audio
-renditions (still `FFmpegMergeStrategy`).
+obfuscated playlists and segments, Twitch-style ad breaks (another
+resolution, frame rate and sample rate; a mute ad), key rotation, fMP4 init
+changes, AES-128 fMP4 with an encrypted init, EXT-X-GAP, splices with no
+discontinuity tag (forward and back), sequences starting mid-GOP, connection
+drops and cut bodies (TS and fMP4), Finish (stop + interrupt), the size cap,
+the fallbacks, 503 retry and 404, stop. 173 checks; 24 mutants must fail it.
+~10 min with mutants (`MUTANTS=0`: ~5); KEEP=1 keeps the files. Not covered:
+live, real CDNs, DASH (still FFmpeg), separate audio renditions (still
+`FFmpegMergeStrategy`).
 
 ### Per-site request quirks live in the parser, never the transport
 

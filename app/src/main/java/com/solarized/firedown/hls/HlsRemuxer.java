@@ -74,6 +74,12 @@ public final class HlsRemuxer implements Closeable {
     /** A segment's container, from its first bytes. */
     static final int CONTAINER_TS = 1;
     static final int CONTAINER_FMP4 = 2;
+    /**
+     * A sample this far before what its track already holds, or this far
+     * after, is a timestamp jump, not B-frame reordering or a short gap.
+     */
+    static final long JUMP_BACK_US = 2_000_000;
+    static final long JUMP_FORWARD_US = 30_000_000;
 
     private final Mp4Muxer muxer;
     private final LogicalTrack video = new LogicalTrack(C.TRACK_TYPE_VIDEO);
@@ -100,6 +106,16 @@ public final class HlsRemuxer implements Closeable {
     /** Samples written so far, on every track. */
     public long samplesWritten() {
         return video.samples + audio.samples;
+    }
+
+    /** Sequences whose audio or video was dropped for a format the track cannot carry. */
+    public int droppedSequences() {
+        return video.droppedSequences + audio.droppedSequences;
+    }
+
+    /** Video frames dropped because their sequence had not reached a keyframe. */
+    public long leadingFramesDropped() {
+        return video.leadingDropped;
     }
 
     /** End of the media written so far, in microseconds (the later of the two tracks). */
@@ -191,6 +207,8 @@ public final class HlsRemuxer implements Closeable {
         TimestampAdjuster adjuster = new TimestampAdjuster(0);
         anchored = false;
         held.clear();
+        video.startSequence();
+        audio.startSequence();
         Extractor e;
         if (container == CONTAINER_TS) {
             e = new TsExtractor(
@@ -304,8 +322,22 @@ public final class HlsRemuxer implements Closeable {
      * Places the held samples of the current sequence on the timeline and
      * writes them; later samples of the sequence are written as they come.
      */
-    private void anchor() {
-        if (anchored || held.isEmpty()) {
+    private void anchor() throws HlsUnsupportedException {
+        if (anchored) {
+            return;
+        }
+        if (!anySequenceAnchored && video.muxerId >= 0 && !video.keyframeInSequence) {
+            // A first segment with video but no keyframe Media3 recognizes (a
+            // stream of recovery-point I-frames, no IDR): every frame would
+            // be dropped as undecodable. FFmpeg writes such streams as they are.
+            throw new HlsUnsupportedException("no video keyframe in the first segment");
+        }
+        if (!anySequenceAnchored && video.muxerId < 0 && !tsVideoPids.isEmpty()) {
+            // The PMT names a video stream, and the first segment has no SPS
+            // to make a track of: written now, the file would be audio only.
+            throw new HlsUnsupportedException("video without parameter sets in the first segment");
+        }
+        if (held.isEmpty()) {
             return;
         }
         long earliest = Long.MAX_VALUE;
@@ -336,6 +368,52 @@ public final class HlsRemuxer implements Closeable {
         }
     }
 
+    /**
+     * A format's H.264/H.265 parameter sets as Annex B, or null for another
+     * codec. Media3 gives them as NAL units with start codes (the samples are
+     * Annex B too; the muxer writes both length-prefixed).
+     */
+    @Nullable
+    static byte[] parameterSets(Format f) {
+        String mime = f.sampleMimeType;
+        if (!MimeTypes.VIDEO_H264.equals(mime) && !MimeTypes.VIDEO_H265.equals(mime)
+                || f.initializationData.isEmpty()) {
+            return null;
+        }
+        int total = 0;
+        for (byte[] b : f.initializationData) {
+            total += b.length + (startsWithStartCode(b) ? 0 : 4);
+        }
+        byte[] out = new byte[total];
+        int p = 0;
+        for (byte[] b : f.initializationData) {
+            if (!startsWithStartCode(b)) {
+                out[p + 3] = 1;
+                p += 4;
+            }
+            System.arraycopy(b, 0, out, p, b.length);
+            p += b.length;
+        }
+        return out;
+    }
+
+    private static boolean sameInitData(Format a, Format b) {
+        if (a.initializationData.size() != b.initializationData.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.initializationData.size(); i++) {
+            if (!Arrays.equals(a.initializationData.get(i), b.initializationData.get(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean startsWithStartCode(byte[] b) {
+        return (b.length >= 4 && b[0] == 0 && b[1] == 0 && b[2] == 0 && b[3] == 1)
+                || (b.length >= 3 && b[0] == 0 && b[1] == 0 && b[2] == 1);
+    }
+
     /** An unchecked carrier: TrackOutput.format cannot throw a checked exception. */
     private static final class UnsupportedRuntime extends RuntimeException {
         final HlsUnsupportedException reason;
@@ -352,6 +430,10 @@ public final class HlsRemuxer implements Closeable {
         int muxerId = -1;
         @Nullable Format format;
         long samples;
+        /** Sequences whose samples were dropped for a format the track cannot carry. */
+        int droppedSequences;
+        /** A sequence has carried parameter sets other than the sample description's. */
+        boolean parameterSetsChanged;
         long lastUs = C.TIME_UNSET;
         /** The current sequence's edit-list offset (fMP4 only). */
         long editOffsetUs;
@@ -359,9 +441,30 @@ public final class HlsRemuxer implements Closeable {
         long frameUs = Long.MAX_VALUE;
         /** Highest presentation time written (B-frames arrive out of order). */
         long maxUs = C.TIME_UNSET;
+        /** The current sequence has delivered a keyframe on this track. */
+        boolean keyframeInSequence;
+        /** Leading frames dropped because their sequence had not reached a keyframe yet. */
+        long leadingDropped;
+        /**
+         * The correction for a timestamp jump inside a sequence (a splice the
+         * playlist did not mark with EXT-X-DISCONTINUITY), on this track.
+         */
+        long jumpOffsetUs;
+        /**
+         * No sample of the current sequence written yet: the first is placed
+         * by the anchor, which may move it well past the track's end (the
+         * other track carried an ad this one dropped), and is not a jump.
+         */
+        boolean firstOfSequence;
 
         LogicalTrack(int type) {
             this.type = type;
+        }
+
+        void startSequence() {
+            keyframeInSequence = false;
+            jumpOffsetUs = 0;
+            firstOfSequence = true;
         }
 
         long endUs() {
@@ -371,11 +474,20 @@ public final class HlsRemuxer implements Closeable {
             return maxUs + (frameUs == Long.MAX_VALUE ? 1 : frameUs);
         }
 
-        void setFormat(Format f) {
+        /**
+         * The first format a track sees becomes its sample description. A later
+         * sequence (an ad break) may carry another: the same codec with in-band
+         * parameter changes (a new resolution in the SPS) is written as is, but
+         * audio at another codec, sample rate or channel count would decode at
+         * the wrong speed or as noise under the first description, and video in
+         * another codec would not decode at all. Such a sequence's samples on
+         * that track are dropped: the ad plays silent, or holds the last frame.
+         *
+         * @return whether the sequence's samples on this track are written
+         */
+        boolean setFormat(Format f) {
             if (muxerId >= 0) {
-                // Later sequences keep the first format: one sample description
-                // per track. In-band SPS/PPS (left in the samples) carry any change.
-                return;
+                return compatible(format, f);
             }
             String mime = f.sampleMimeType;
             List<String> allowed = type == C.TRACK_TYPE_VIDEO
@@ -392,6 +504,19 @@ public final class HlsRemuxer implements Closeable {
                 throw new UnsupportedRuntime(new HlsUnsupportedException(
                         "MP4 writer refused the " + mime + " track: " + e.getMessage()));
             }
+            return true;
+        }
+
+        private boolean compatible(@Nullable Format first, Format next) {
+            if (first == null || first.sampleMimeType == null
+                    || !first.sampleMimeType.equals(next.sampleMimeType)) {
+                return false;
+            }
+            if (type == C.TRACK_TYPE_AUDIO) {
+                return first.sampleRate == next.sampleRate
+                        && first.channelCount == next.channelCount;
+            }
+            return true;
         }
 
         /** A sample from the extractor, on the sequence's own clock. */
@@ -400,6 +525,15 @@ public final class HlsRemuxer implements Closeable {
                 return;
             }
             timeUs += editOffsetUs;
+            if (type == C.TRACK_TYPE_VIDEO && !keyframeInSequence) {
+                if ((flags & C.BUFFER_FLAG_KEY_FRAME) == 0) {
+                    // Frames before a sequence's first keyframe refer to
+                    // pictures this file does not have.
+                    leadingDropped++;
+                    return;
+                }
+                keyframeInSequence = true;
+            }
             if (!anchored) {
                 held.add(new Held(this, Arrays.copyOfRange(buf, offset, offset + size),
                         timeUs, flags));
@@ -410,6 +544,17 @@ public final class HlsRemuxer implements Closeable {
 
         /** A sample on the output timeline. */
         void writeNow(byte[] buf, int offset, int size, long timeUs, int flags) {
+            timeUs += jumpOffsetUs;
+            if (maxUs != C.TIME_UNSET && !firstOfSequence
+                    && (timeUs < maxUs - JUMP_BACK_US || timeUs > maxUs + JUMP_FORWARD_US)) {
+                // Timestamps reset or leapt with no EXT-X-DISCONTINUITY (an
+                // ad spliced into the same sequence): continue where the
+                // track ends, as a marked discontinuity would.
+                long end = endUs();
+                jumpOffsetUs += end - timeUs;
+                timeUs = end;
+            }
+            firstOfSequence = false;
             if (lastUs != C.TIME_UNSET) {
                 long delta = timeUs - lastUs;
                 if (delta > 0 && delta < frameUs) {
@@ -446,6 +591,17 @@ public final class HlsRemuxer implements Closeable {
         @Nullable final LogicalTrack target;
         byte[] data = new byte[64 * 1024];
         int length;
+        /** This sequence's format does not fit the track's: its samples are dropped. */
+        boolean dropped;
+        private boolean dropCounted;
+        /**
+         * Parameter sets (SPS/PPS, VPS for H.265) put in front of each keyframe:
+         * a later sequence whose codec configuration differs from the track's
+         * (an fMP4 ad with its own init section) would otherwise be decoded with
+         * the first sequence's, which only the in-band copy a TS stream carries
+         * overrides.
+         */
+        @Nullable byte[] inbandPrefix;
 
         SegmentTrack(@Nullable LogicalTrack target) {
             this.target = target;
@@ -454,7 +610,23 @@ public final class HlsRemuxer implements Closeable {
         @Override
         public void format(Format format) {
             if (target != null) {
-                target.setFormat(format);
+                Format before = target.format;
+                dropped = !target.setFormat(format);
+                if (dropped && !dropCounted) {
+                    dropCounted = true;
+                    target.droppedSequences++;
+                }
+                inbandPrefix = null;
+                if (!dropped && before != null) {
+                    // Once one sequence has carried its own parameter sets, the
+                    // decoder holds those: every later sequence carries its own
+                    // too, the first sequence's included.
+                    byte[] sets = parameterSets(format);
+                    if (sets != null && (target.parameterSetsChanged || !sameInitData(before, format))) {
+                        target.parameterSetsChanged = true;
+                        inbandPrefix = sets;
+                    }
+                }
             }
         }
 
@@ -490,8 +662,15 @@ public final class HlsRemuxer implements Closeable {
             if (cryptoData != null || (flags & C.BUFFER_FLAG_ENCRYPTED) != 0) {
                 throw new UnsupportedRuntime(new HlsUnsupportedException("encrypted samples"));
             }
-            if (target != null) {
-                target.write(data, start, size, timeUs, flags);
+            if (target != null && !dropped) {
+                if (inbandPrefix != null && (flags & C.BUFFER_FLAG_KEY_FRAME) != 0) {
+                    byte[] withSets = new byte[inbandPrefix.length + size];
+                    System.arraycopy(inbandPrefix, 0, withSets, 0, inbandPrefix.length);
+                    System.arraycopy(data, start, withSets, inbandPrefix.length, size);
+                    target.write(withSets, 0, withSets.length, timeUs, flags);
+                } else {
+                    target.write(data, start, size, timeUs, flags);
+                }
             }
             // Keep the bytes after this sample (the next one's start).
             System.arraycopy(data, start + size, data, 0, offset);

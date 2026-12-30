@@ -4,12 +4,10 @@ import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.muxer.Mp4Muxer;
-import androidx.media3.muxer.SeekableMuxerOutput;
 
 import com.solarized.firedown.okhttp.SafeHeaders;
 
 import java.io.File;
-import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
@@ -65,17 +63,25 @@ public final class HlsDownloader {
         public final boolean stopped;
         public final long durationUs;
         public final long samples;
+        /** Sequences whose audio or video was left out (another codec or sample rate). */
+        public final int droppedSequences;
 
-        Result(boolean stopped, long durationUs, long samples) {
+        Result(boolean stopped, long durationUs, long samples, int droppedSequences) {
             this.stopped = stopped;
             this.durationUs = durationUs;
             this.samples = samples;
+            this.droppedSequences = droppedSequences;
         }
     }
 
     static final int MAX_ATTEMPTS = 4;
-    /** A segment larger than this is not an HLS segment worth holding in memory. */
-    static final long MAX_SEGMENT_BYTES = 256L * 1024 * 1024;
+    /**
+     * A segment is held in memory whole (and copied once or twice on the way):
+     * past this it is not an HLS segment this path should hold. Before the
+     * first sample is written such a stream goes to FFmpeg, which streams.
+     * Mutable for the harness.
+     */
+    static long maxSegmentBytes = 64L * 1024 * 1024;
     static final long MAX_PLAYLIST_BYTES = 16L * 1024 * 1024;
     /** Backoff before retry n (1-based), ms. Mutable for the harness. */
     static long backoffBaseMs = 1000;
@@ -85,6 +91,9 @@ public final class HlsDownloader {
     private final Map<String, byte[]> keys = new HashMap<>();
     @Nullable private String lastInitKey;
     @Nullable private byte[] lastInit;
+    /** A resource a server answered whole to a ranged request: the next ranges are cut from it. */
+    @Nullable private String wholeUri;
+    @Nullable private byte[] wholeBytes;
 
     private volatile boolean stopped;
     @Nullable private volatile Call currentCall;
@@ -126,6 +135,9 @@ public final class HlsDownloader {
         if (!playlist.isFinished()) {
             throw new HlsUnsupportedException("live playlist");
         }
+        if (playlist.iFramesOnly) {
+            throw new HlsUnsupportedException("I-frame playlist");
+        }
         if (playlist.segments.isEmpty()) {
             throw new HlsUnsupportedException("no segments");
         }
@@ -142,14 +154,9 @@ public final class HlsDownloader {
      */
     public Result download(HlsMediaPlaylist playlist, File output, @Nullable Listener listener)
             throws IOException, HlsUnsupportedException {
-        Mp4Muxer muxer;
-        try {
-            muxer = new Mp4Muxer.Builder(SeekableMuxerOutput.of(output.getAbsolutePath()))
-                    .setAttemptStreamableOutputEnabled(true)
-                    .build();
-        } catch (FileNotFoundException e) {
-            throw new IOException("cannot open " + output, e);
-        }
+        Mp4Muxer muxer = new Mp4Muxer.Builder(new FileMuxerOutput(output))
+                .setAttemptStreamableOutputEnabled(true)
+                .build();
         HlsRemuxer remuxer = new HlsRemuxer(muxer);
         long bytes = 0;
         boolean ok = false;
@@ -158,26 +165,27 @@ public final class HlsDownloader {
                 if (stopped) {
                     break;
                 }
-                byte[] init = null;
-                if (seg.init != null) {
-                    init = initSection(seg);
+                if (seg.gap) {
+                    // RFC 8216 4.4.4.7: a gap segment must not be loaded.
+                    continue;
                 }
-                HttpUrl url = HttpUrl.parse(seg.uri);
-                if (url == null) {
-                    throw new IOException("bad segment URL");
-                }
-                Fetched f;
+                byte[] init;
+                byte[] data;
                 try {
-                    f = fetch(url, seg.byteOffset, seg.byteLength, MAX_SEGMENT_BYTES);
+                    init = seg.init != null ? initSection(seg.init) : null;
+                    data = segment(seg);
+                } catch (TooLargeException e) {
+                    if (remuxer.samplesWritten() == 0) {
+                        throw new HlsUnsupportedException(e.getMessage());
+                    }
+                    throw e;
                 } catch (IOException e) {
                     if (stopped) {
                         break;
                     }
                     throw e;
-                }
-                byte[] data = f.bytes;
-                if (seg.isEncrypted()) {
-                    data = decrypt(data, seg);
+                } catch (OutOfMemoryError e) {
+                    throw new IOException("out of memory reading a segment", e);
                 }
                 bytes += data.length;
                 try {
@@ -189,17 +197,25 @@ public final class HlsDownloader {
                         throw new IOException("unsupported after start: " + e.getMessage(), e);
                     }
                     throw e;
+                } catch (OutOfMemoryError e) {
+                    throw new IOException("out of memory writing a segment", e);
                 }
                 if (listener != null) {
                     listener.onProgress(seg.startUs + seg.durationUs, playlist.durationUs, bytes);
                 }
+            }
+            if (stopped) {
+                // The interrupt that came with the stop is ours; the index
+                // still has to be written.
+                Thread.interrupted();
             }
             if (remuxer.samplesWritten() == 0 && !stopped) {
                 throw new HlsUnsupportedException("no audio or video track");
             }
             remuxer.close();
             ok = true;
-            return new Result(stopped, remuxer.writtenEndUs(), remuxer.samplesWritten());
+            return new Result(stopped, remuxer.writtenEndUs(), remuxer.samplesWritten(),
+                    remuxer.droppedSequences());
         } catch (HlsUnsupportedException e) {
             closeQuietly(remuxer);
             ok = true;
@@ -214,6 +230,55 @@ public final class HlsDownloader {
         }
     }
 
+    /** Whether {@link #stop()} was called. */
+    public boolean isStopped() {
+        return stopped;
+    }
+
+    /**
+     * A segment's bytes, decrypted. Fetched again when the AES padding does
+     * not check out or the bytes end inside a packet or a box (a body cut
+     * short with no error); a refetch of the same length is taken as the
+     * segment as the server has it.
+     */
+    private byte[] segment(HlsMediaPlaylist.Segment seg) throws IOException {
+        HttpUrl url = HttpUrl.parse(seg.uri);
+        if (url == null) {
+            throw new IOException("bad segment URL");
+        }
+        int lastLength = -1;
+        for (int attempt = 1; ; attempt++) {
+            byte[] raw = fetch(url, seg.byteOffset, seg.byteLength, maxSegmentBytes).bytes;
+            byte[] data = raw;
+            if (seg.isEncrypted()) {
+                try {
+                    data = decrypt(raw, seg.key, seg.mediaSequence);
+                } catch (DecryptException e) {
+                    if (attempt >= MAX_ATTEMPTS) {
+                        throw e;
+                    }
+                    forgetWhole(seg.uri);
+                    sleepBackoff(attempt);
+                    continue;
+                }
+            }
+            if (attempt < MAX_ATTEMPTS && raw.length != lastLength && SegmentBytes.truncated(data)) {
+                lastLength = raw.length;
+                forgetWhole(seg.uri);
+                sleepBackoff(attempt);
+                continue;
+            }
+            return data;
+        }
+    }
+
+    private void forgetWhole(String uri) {
+        if (uri.equals(wholeUri)) {
+            wholeUri = null;
+            wholeBytes = null;
+        }
+    }
+
     private static void closeQuietly(HlsRemuxer remuxer) {
         try {
             remuxer.close();
@@ -222,10 +287,12 @@ public final class HlsDownloader {
         }
     }
 
-    private byte[] initSection(HlsMediaPlaylist.Segment seg) throws IOException {
-        HlsMediaPlaylist.InitSection init = seg.init;
-        String id = init.uri + "@" + init.offset + ":" + init.length
-                + (seg.isEncrypted() ? "#" + seg.key.uri + "#" + seg.mediaSequence : "");
+    private byte[] initSection(HlsMediaPlaylist.InitSection init) throws IOException {
+        HlsMediaPlaylist.Key key = init.isEncrypted() ? init.key : null;
+        String id = init.uri + "@" + init.offset + ":" + init.length;
+        if (key != null) {
+            id += "#" + key.uri + "#" + (key.iv != null ? Arrays.toString(key.iv) : init.sequence);
+        }
         if (id.equals(lastInitKey) && lastInit != null) {
             return lastInit;
         }
@@ -234,17 +301,19 @@ public final class HlsDownloader {
             throw new IOException("bad init URL");
         }
         long offset = init.length >= 0 ? init.offset : (init.offset > 0 ? init.offset : -1);
-        byte[] data = fetch(url, offset, init.length, MAX_SEGMENT_BYTES).bytes;
-        if (seg.isEncrypted()) {
-            data = decrypt(data, seg);
+        byte[] data = fetch(url, offset, init.length, maxSegmentBytes).bytes;
+        if (key != null) {
+            // RFC 8216 4.3.2.5: the key in force at the EXT-X-MAP tag; its
+            // IV is required there, the sequence number is only a fallback.
+            data = decrypt(data, key, init.sequence);
         }
         lastInitKey = id;
         lastInit = data;
         return data;
     }
 
-    private byte[] decrypt(byte[] data, HlsMediaPlaylist.Segment seg) throws IOException {
-        HlsMediaPlaylist.Key key = seg.key;
+    private byte[] decrypt(byte[] data, @Nullable HlsMediaPlaylist.Key key, long sequence)
+            throws IOException {
         if (key == null || key.uri == null) {
             throw new IOException("AES-128 segment without a key URI");
         }
@@ -260,13 +329,13 @@ public final class HlsDownloader {
             }
             keys.put(key.uri, k);
         }
-        byte[] iv = key.iv != null ? key.iv : sequenceIv(seg.mediaSequence);
+        byte[] iv = key.iv != null ? key.iv : sequenceIv(sequence);
         try {
             Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");
             c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(k, "AES"), new IvParameterSpec(iv));
             return c.doFinal(data);
         } catch (GeneralSecurityException e) {
-            throw new IOException("AES-128 decrypt failed", e);
+            throw new DecryptException(e);
         }
     }
 
@@ -291,6 +360,9 @@ public final class HlsDownloader {
      * to the end.
      */
     private Fetched fetch(HttpUrl url, long offset, long length, long max) throws IOException {
+        if (offset >= 0 && wholeBytes != null && url.toString().equals(wholeUri)) {
+            return new Fetched(slice(wholeBytes, offset, length), url);
+        }
         IOException last = null;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             if (stopped) {
@@ -303,6 +375,10 @@ public final class HlsDownloader {
             }
             Call call = client.newCall(rb.build());
             currentCall = call;
+            if (stopped) {
+                // stop() may have read currentCall before it was set.
+                call.cancel();
+            }
             try (Response r = call.execute()) {
                 int code = r.code();
                 if (code == 429 || code >= 500) {
@@ -313,26 +389,43 @@ public final class HlsDownloader {
                     ResponseBody body = r.body();
                     long declared = body.contentLength();
                     if (declared > max) {
-                        throw new IOException("response too large: " + declared);
+                        throw new TooLargeException(declared, url);
                     }
-                    byte[] bytes = readCapped(body, max);
+                    byte[] bytes = readCapped(body, max, url);
                     if (offset >= 0 && code == 200) {
-                        // Range ignored: cut the slice out of the whole resource.
+                        // Range ignored: cut the slice out of the whole
+                        // resource, and keep it for the next ranges.
+                        wholeUri = url.toString();
+                        wholeBytes = bytes;
                         bytes = slice(bytes, offset, length);
                     } else if (offset >= 0 && code == 206 && rangeStart(r) != offset) {
                         throw new IOException("206 for another range: " + r.header("Content-Range"));
                     } else if (offset >= 0 && length >= 0 && bytes.length > length) {
                         bytes = Arrays.copyOf(bytes, (int) length);
+                    } else if (offset >= 0 && length >= 0 && bytes.length < length
+                            && rangeEnd(r) >= offset + length - 1) {
+                        // The server promised the whole range and sent less.
+                        throw new IOException("206 short: " + bytes.length + " of " + length);
                     }
                     return new Fetched(bytes, r.request().url());
                 }
-            } catch (HttpStatusException e) {
+            } catch (HttpStatusException | TooLargeException e) {
                 throw e;
             } catch (IOException e) {
                 if (stopped) {
                     throw new InterruptedIOException("stopped");
                 }
                 last = e;
+            } catch (RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                // OkHttp is Kotlin: an InterruptedException reaches here undeclared.
+                if (stopped) {
+                    throw new InterruptedIOException("stopped");
+                }
+                InterruptedIOException i = new InterruptedIOException("interrupted");
+                i.initCause(e);
+                throw i;
             } finally {
                 currentCall = null;
             }
@@ -358,15 +451,33 @@ public final class HlsDownloader {
         }
     }
 
-    private static byte[] readCapped(ResponseBody body, long max) throws IOException {
+    private static byte[] readCapped(ResponseBody body, long max, HttpUrl url) throws IOException {
         BufferedSource src = body.source();
         Buffer buf = new Buffer();
         while (src.read(buf, 64 * 1024) != -1) {
             if (buf.size() > max) {
-                throw new IOException("response over " + max + " bytes");
+                throw new TooLargeException(buf.size(), url);
             }
         }
         return buf.readByteArray();
+    }
+
+    /** The last byte of a 206's Content-Range, or -1. */
+    static long rangeEnd(Response r) {
+        String cr = r.header("Content-Range");
+        if (cr == null) {
+            return -1;
+        }
+        int dash = cr.indexOf('-');
+        int slash = cr.indexOf('/');
+        if (dash < 0 || slash < dash) {
+            return -1;
+        }
+        try {
+            return Long.parseLong(cr.substring(dash + 1, slash).trim());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
     }
 
     /** The first byte of a 206's Content-Range, or -1. */
@@ -394,6 +505,20 @@ public final class HlsDownloader {
         int from = (int) offset;
         int to = length >= 0 ? (int) Math.min(all.length, offset + length) : all.length;
         return Arrays.copyOfRange(all, from, to);
+    }
+
+    /** A response over the segment cap. */
+    static final class TooLargeException extends IOException {
+        TooLargeException(long size, HttpUrl url) {
+            super("segment over " + maxSegmentBytes + " bytes (" + size + "): " + url);
+        }
+    }
+
+    /** The AES padding did not check out: a wrong key, or bytes damaged on the way. */
+    static final class DecryptException extends IOException {
+        DecryptException(Throwable cause) {
+            super("AES-128 decrypt failed", cause);
+        }
     }
 
     /** A refused request that a retry would not change. */

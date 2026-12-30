@@ -48,11 +48,24 @@ public final class HlsMediaPlaylist {
         public final long offset;
         /** Bytes to read, or -1 for the whole resource. */
         public final long length;
+        /**
+         * The key in force at the EXT-X-MAP tag (RFC 8216 4.3.2.5), which
+         * encrypts the section, or null. Not the key of the segment using it.
+         */
+        @Nullable public final Key key;
+        /** The media sequence number of the first segment after the tag (an IV fallback). */
+        public final long sequence;
 
-        InitSection(String uri, long offset, long length) {
+        InitSection(String uri, long offset, long length, @Nullable Key key, long sequence) {
             this.uri = uri;
             this.offset = offset;
             this.length = length;
+            this.key = key;
+            this.sequence = sequence;
+        }
+
+        public boolean isEncrypted() {
+            return key != null && !key.isNone();
         }
 
         boolean sameAs(@Nullable InitSection o) {
@@ -72,10 +85,12 @@ public final class HlsMediaPlaylist {
         public final long byteLength;
         @Nullable public final Key key;
         @Nullable public final InitSection init;
+        /** EXT-X-GAP: the segment is missing; a client must not load it. */
+        public final boolean gap;
 
         Segment(String uri, long durationUs, long startUs, long mediaSequence,
                 int discontinuitySequence, long byteOffset, long byteLength,
-                @Nullable Key key, @Nullable InitSection init) {
+                @Nullable Key key, @Nullable InitSection init, boolean gap) {
             this.uri = uri;
             this.durationUs = durationUs;
             this.startUs = startUs;
@@ -85,6 +100,7 @@ public final class HlsMediaPlaylist {
             this.byteLength = byteLength;
             this.key = key;
             this.init = init;
+            this.gap = gap;
         }
 
         public boolean isEncrypted() {
@@ -95,15 +111,18 @@ public final class HlsMediaPlaylist {
     public final List<Segment> segments;
     public final boolean master;
     public final boolean endList;
+    /** EXT-X-I-FRAMES-ONLY: each segment is one keyframe, not playable media. */
+    public final boolean iFramesOnly;
     /** EXT-X-PLAYLIST-TYPE, or null. */
     @Nullable public final String playlistType;
     public final long durationUs;
 
     private HlsMediaPlaylist(List<Segment> segments, boolean master, boolean endList,
-                             @Nullable String playlistType, long durationUs) {
+                             boolean iFramesOnly, @Nullable String playlistType, long durationUs) {
         this.segments = Collections.unmodifiableList(segments);
         this.master = master;
         this.endList = endList;
+        this.iFramesOnly = iFramesOnly;
         this.playlistType = playlistType;
         this.durationUs = durationUs;
     }
@@ -148,6 +167,7 @@ public final class HlsMediaPlaylist {
         List<Segment> segments = new ArrayList<>();
         boolean master = false;
         boolean endList = false;
+        boolean iFramesOnly = false;
         String playlistType = null;
         long mediaSequence = 0;
         int discontinuitySequence = 0;
@@ -161,6 +181,7 @@ public final class HlsMediaPlaylist {
         Key key = null;
         InitSection init = null;
         long sequence = -1;
+        boolean pendingGap = false;
 
         for (i = i + 1; i < lines.length; i++) {
             String line = lines[i].trim();
@@ -181,6 +202,10 @@ public final class HlsMediaPlaylist {
                     discontinuitySequence = (int) parseLong(line.substring(30), 0);
                 } else if (line.equals("#EXT-X-DISCONTINUITY")) {
                     discontinuitySequence++;
+                } else if (line.equals("#EXT-X-GAP")) {
+                    pendingGap = true;
+                } else if (line.equals("#EXT-X-I-FRAMES-ONLY")) {
+                    iFramesOnly = true;
                 } else if (line.equals("#EXT-X-ENDLIST")) {
                     endList = true;
                 } else if (line.startsWith("#EXT-X-PLAYLIST-TYPE:")) {
@@ -193,7 +218,8 @@ public final class HlsMediaPlaylist {
                 } else if (line.startsWith("#EXT-X-KEY:")) {
                     key = parseKey(line.substring(11), baseUrl);
                 } else if (line.startsWith("#EXT-X-MAP:")) {
-                    init = parseMap(line.substring(11), baseUrl);
+                    init = parseMap(line.substring(11), baseUrl, key,
+                            sequence < 0 ? mediaSequence : sequence);
                 }
                 continue;
             }
@@ -225,14 +251,15 @@ public final class HlsMediaPlaylist {
             }
             long dur = Math.max(0, pendingDurationUs);
             segments.add(new Segment(uri, dur, timeUs, sequence, discontinuitySequence,
-                    offset, length, key, init));
+                    offset, length, key, init, pendingGap));
             timeUs += dur;
             sequence++;
             pendingDurationUs = -1;
             pendingOffset = -1;
             pendingLength = -1;
+            pendingGap = false;
         }
-        return new HlsMediaPlaylist(segments, master, endList, playlistType, timeUs);
+        return new HlsMediaPlaylist(segments, master, endList, iFramesOnly, playlistType, timeUs);
     }
 
     private static Key parseKey(String attrs, HttpUrl base) {
@@ -261,7 +288,8 @@ public final class HlsMediaPlaylist {
         return new Key(method, resolved, iv);
     }
 
-    private static InitSection parseMap(String attrs, HttpUrl base) {
+    private static InitSection parseMap(String attrs, HttpUrl base, @Nullable Key key,
+                                        long sequence) {
         String uri = attr(attrs, "URI");
         if (uri == null) {
             throw new IllegalArgumentException("EXT-X-MAP without URI");
@@ -278,7 +306,7 @@ public final class HlsMediaPlaylist {
             length = parseLong(at >= 0 ? range.substring(0, at) : range, -1);
             offset = at >= 0 ? parseLong(range.substring(at + 1), 0) : 0;
         }
-        return new InitSection(u.toString(), offset, length);
+        return new InitSection(u.toString(), offset, length, key, sequence);
     }
 
     /** One attribute's value from an attribute list, quotes removed. */

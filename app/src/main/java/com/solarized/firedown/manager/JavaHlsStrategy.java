@@ -95,19 +95,23 @@ public class JavaHlsStrategy implements DownloadStrategy {
             deleteQuietly(file);
             runFallback("segments: " + e.getMessage(), request, context, callback);
             return;
-        } catch (HlsDownloader.HttpStatusException e) {
-            deleteQuietly(file);
-            if (!stopped) {
-                callback.onError(e.code);
-            }
-            return;
         } catch (IOException | RuntimeException e) {
             if (BuildConfig.DEBUG) {
                 Log.w(TAG, "download failed", e);
             }
+            if (userStopped(context) && !context.isDeleted() && file.length() > 0) {
+                // A Stop or Finish that surfaced as an error (the interrupt
+                // landed in a read): the file was closed with its index and
+                // holds what was downloaded, which is what Finish keeps.
+                callback.onImgResolved(file.getAbsolutePath());
+                callback.onFileSizeKnown(file.length());
+                return;
+            }
+            // A server or network end: no resume here, so nothing to keep
+            // (the SABR rule; a retry starts over).
             deleteQuietly(file);
-            if (!stopped && !context.isInterrupted()) {
-                callback.onError(MessageHelper.IOEXCEPTION);
+            if (!userStopped(context)) {
+                callback.onError(errorCode(e));
             }
             return;
         } finally {
@@ -122,6 +126,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
         }
         if (BuildConfig.DEBUG) {
             Log.d(TAG, "done: samples=" + result.samples + " durationUs=" + result.durationUs
+                    + " droppedSequences=" + result.droppedSequences
                     + " stopped=" + result.stopped + " -> " + file);
         }
         callback.onImgResolved(file.getAbsolutePath());
@@ -145,6 +150,24 @@ public class JavaHlsStrategy implements DownloadStrategy {
         if (f != null) {
             f.stop();
         }
+    }
+
+    /** A Stop, Finish or Delete the user asked for (not a stray thread interrupt). */
+    private boolean userStopped(DownloadContext context) {
+        return stopped || context.isStopped() || context.isDeleted();
+    }
+
+    private static int errorCode(Throwable e) {
+        if (e instanceof HlsDownloader.HttpStatusException) {
+            return ((HlsDownloader.HttpStatusException) e).code;
+        }
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String m = t.getMessage();
+            if (m != null && (m.contains("ENOSPC") || m.contains("No space left"))) {
+                return MessageHelper.EXTERNAL_STORAGE;
+            }
+        }
+        return MessageHelper.IOEXCEPTION;
     }
 
     private void runFallback(String why, DownloadRequest request, DownloadContext context,
