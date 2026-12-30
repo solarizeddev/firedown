@@ -20,9 +20,7 @@ import androidx.media3.extractor.mp4.FragmentedMp4Extractor;
 import androidx.media3.extractor.text.SubtitleParser;
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
 import androidx.media3.extractor.ts.TsExtractor;
-import androidx.media3.muxer.BufferInfo;
 import androidx.media3.muxer.Mp4Muxer;
-import androidx.media3.muxer.MuxerException;
 
 import com.google.common.collect.ImmutableList;
 
@@ -30,7 +28,6 @@ import java.io.Closeable;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -42,7 +39,7 @@ import java.util.Map;
  * Turns HLS segments into one MP4, with no FFmpeg: each segment is read by
  * Media3's own extractor (MPEG-TS, or fragmented MP4 after its EXT-X-MAP init
  * section), the way ExoPlayer reads it for playback, and every sample is handed
- * to Media3's pure-Java {@link Mp4Muxer}.
+ * to {@link Mp4FileWriter}, whose memory does not grow with the file.
  *
  * <p><b>Timestamps.</b> One extractor per discontinuity sequence, as
  * {@code HlsMediaChunk} does, each with its own {@link TimestampAdjuster}
@@ -75,13 +72,20 @@ public final class HlsRemuxer implements Closeable {
     static final int CONTAINER_TS = 1;
     static final int CONTAINER_FMP4 = 2;
     /**
-     * A sample this far before what its track already holds, or this far
-     * after, is a timestamp jump, not B-frame reordering or a short gap.
+     * A segment whose every track starts this far before where the track
+     * ends, or this far after, was spliced in without EXT-X-DISCONTINUITY.
+     * A track continuing a segment starts within a frame of its end.
      */
-    static final long JUMP_BACK_US = 2_000_000;
+    static final long JUMP_BACK_US = 500_000;
     static final long JUMP_FORWARD_US = 30_000_000;
+    /**
+     * Frames held while a sequence waits for its first keyframe: past this
+     * the stream has none Media3 flags (recovery-point I-frames) and its
+     * frames are written from the first one held.
+     */
+    static final int MAX_LEADING_FRAMES = 250;
 
-    private final Mp4Muxer muxer;
+    private final Mp4FileWriter muxer;
     private final LogicalTrack video = new LogicalTrack(C.TRACK_TYPE_VIDEO);
     private final LogicalTrack audio = new LogicalTrack(C.TRACK_TYPE_AUDIO);
 
@@ -98,8 +102,9 @@ public final class HlsRemuxer implements Closeable {
     private boolean anchored;
     private long sequenceOffsetUs;
     private boolean anySequenceAnchored;
+    private int implicitSplices;
 
-    public HlsRemuxer(Mp4Muxer muxer) {
+    HlsRemuxer(Mp4FileWriter muxer) {
         this.muxer = muxer;
     }
 
@@ -116,6 +121,11 @@ public final class HlsRemuxer implements Closeable {
     /** Video frames dropped because their sequence had not reached a keyframe. */
     public long leadingFramesDropped() {
         return video.leadingDropped;
+    }
+
+    /** Segments re-anchored for a timestamp jump with no EXT-X-DISCONTINUITY. */
+    public int implicitSplices() {
+        return implicitSplices;
     }
 
     /** End of the media written so far, in microseconds (the later of the two tracks). */
@@ -157,7 +167,12 @@ public final class HlsRemuxer implements Closeable {
         if (container == CONTAINER_TS && tsVideoPids.isEmpty()) {
             tsVideoPids = TsTail.videoPids(data);
         }
+        // In TS the previous segment's last frame is completed only when this
+        // segment's first one starts: it is the first video sample this run
+        // emits, and it belongs to the previous segment's clock.
+        video.carryOver = !newExtractor && container == CONTAINER_TS && video.samplesInSequence > 0;
         run(data);
+        video.carryOver = false;
         anchor();
     }
 
@@ -171,17 +186,36 @@ public final class HlsRemuxer implements Closeable {
             return;
         }
         closed = true;
+        boolean ok = false;
         try {
             finishSequence();
+            ok = true;
         } catch (HlsUnsupportedException e) {
             throw new IOException(e.getMessage(), e);
         } finally {
-            try {
+            if (ok) {
                 muxer.close();
-            } catch (MuxerException e) {
-                throw new IOException("MP4 close failed", e);
+            } else {
+                // The index is still written: what was downloaded plays.
+                try {
+                    muxer.close();
+                } catch (IOException | RuntimeException ignored) {
+                    // The error being thrown wins.
+                }
             }
         }
+    }
+
+    /** Drops everything: the output is deleted by the caller, the scratch files here. */
+    void abandon() {
+        closed = true;
+        Extractor e = extractor;
+        if (e != null) {
+            e.release();
+            extractor = null;
+        }
+        held.clear();
+        muxer.abandon();
     }
 
     /** Completes the current sequence's last video frame and releases its extractor. */
@@ -319,39 +353,79 @@ public final class HlsRemuxer implements Closeable {
     }
 
     /**
-     * Places the held samples of the current sequence on the timeline and
-     * writes them; later samples of the sequence are written as they come.
+     * Writes the samples held for the segment just read. The first segment of
+     * a sequence anchors it: its earliest sample, on any track, goes where
+     * the media written so far ends (time zero for the first sequence). A
+     * later segment keeps the sequence's offset, unless every track in it
+     * starts far from where that track ends: then it was spliced in without
+     * EXT-X-DISCONTINUITY, and it is anchored afresh. A single track
+     * resuming late (video back after a pause while the audio ran on) is not
+     * a splice and keeps its time.
      */
     private void anchor() throws HlsUnsupportedException {
-        if (anchored) {
-            return;
+        if (!anchored) {
+            if (!anySequenceAnchored && video.muxerId >= 0 && !video.keyframeInSequence) {
+                // A first segment with video but no keyframe Media3 recognizes:
+                // FFmpeg writes such streams as they are.
+                throw new HlsUnsupportedException("no video keyframe in the first segment");
+            }
+            if (!anySequenceAnchored && video.muxerId < 0 && !tsVideoPids.isEmpty()) {
+                // The PMT names a video stream, and the first segment has no SPS
+                // to make a track of: written now, the file would be audio only.
+                throw new HlsUnsupportedException("video without parameter sets in the first segment");
+            }
+            if (held.isEmpty()) {
+                return;
+            }
+            long target = anySequenceAnchored ? writtenEndUs() : 0;
+            sequenceOffsetUs = target - earliestHeld();
+            anchored = true;
+            anySequenceAnchored = true;
+        } else if (!held.isEmpty() && segmentJumped()) {
+            sequenceOffsetUs = writtenEndUs() - earliestHeld();
+            implicitSplices++;
         }
-        if (!anySequenceAnchored && video.muxerId >= 0 && !video.keyframeInSequence) {
-            // A first segment with video but no keyframe Media3 recognizes (a
-            // stream of recovery-point I-frames, no IDR): every frame would
-            // be dropped as undecodable. FFmpeg writes such streams as they are.
-            throw new HlsUnsupportedException("no video keyframe in the first segment");
+        // Track by track: each track's samples of the segment are one chunk.
+        for (LogicalTrack t : new LogicalTrack[] {video, audio}) {
+            for (Held h : held) {
+                if (h.track == t) {
+                    t.writeNow(h.data, 0, h.data.length, h.timeUs + sequenceOffsetUs, h.flags);
+                }
+            }
         }
-        if (!anySequenceAnchored && video.muxerId < 0 && !tsVideoPids.isEmpty()) {
-            // The PMT names a video stream, and the first segment has no SPS
-            // to make a track of: written now, the file would be audio only.
-            throw new HlsUnsupportedException("video without parameter sets in the first segment");
-        }
-        if (held.isEmpty()) {
-            return;
-        }
+        held.clear();
+    }
+
+    private long earliestHeld() {
         long earliest = Long.MAX_VALUE;
         for (Held h : held) {
             earliest = Math.min(earliest, h.timeUs);
         }
-        long target = anySequenceAnchored ? writtenEndUs() : 0;
-        sequenceOffsetUs = target - earliest;
-        anchored = true;
-        anySequenceAnchored = true;
-        for (Held h : held) {
-            h.track.writeNow(h.data, 0, h.data.length, h.timeUs + sequenceOffsetUs, h.flags);
+        return earliest;
+    }
+
+    private boolean segmentJumped() {
+        int jumped = 0;
+        for (LogicalTrack t : new LogicalTrack[] {video, audio}) {
+            if (t.maxUs == C.TIME_UNSET) {
+                continue;
+            }
+            long first = Long.MAX_VALUE;
+            for (Held h : held) {
+                if (h.track == t) {
+                    first = Math.min(first, h.timeUs);
+                }
+            }
+            if (first == Long.MAX_VALUE) {
+                continue;
+            }
+            long delta = first + sequenceOffsetUs - t.endUs();
+            if (delta >= -JUMP_BACK_US && delta <= JUMP_FORWARD_US) {
+                return false;
+            }
+            jumped++;
         }
-        held.clear();
+        return jumped > 0;
     }
 
     private static final class Held {
@@ -445,17 +519,18 @@ public final class HlsRemuxer implements Closeable {
         boolean keyframeInSequence;
         /** Leading frames dropped because their sequence had not reached a keyframe yet. */
         long leadingDropped;
+        /** The next sample is the previous segment's last frame (TS): written on its clock. */
+        boolean carryOver;
+        /** Samples of the current sequence passed to the writer or held. */
+        long samplesInSequence;
+        /** Frames of the current sequence held until its first keyframe. */
+        final List<Held> leading = new ArrayList<>();
         /**
-         * The correction for a timestamp jump inside a sequence (a splice the
-         * playlist did not mark with EXT-X-DISCONTINUITY), on this track.
+         * Presentation time of the sequence's first keyframe: a frame shown
+         * before it (an open GOP's leading B-frames) refers to the GOP before,
+         * which this sequence does not have.
          */
-        long jumpOffsetUs;
-        /**
-         * No sample of the current sequence written yet: the first is placed
-         * by the anchor, which may move it well past the track's end (the
-         * other track carried an ad this one dropped), and is not a jump.
-         */
-        boolean firstOfSequence;
+        long sequenceKeyUs = C.TIME_UNSET;
 
         LogicalTrack(int type) {
             this.type = type;
@@ -463,8 +538,11 @@ public final class HlsRemuxer implements Closeable {
 
         void startSequence() {
             keyframeInSequence = false;
-            jumpOffsetUs = 0;
-            firstOfSequence = true;
+            sequenceKeyUs = C.TIME_UNSET;
+            samplesInSequence = 0;
+            carryOver = false;
+            leadingDropped += leading.size();
+            leading.clear();
         }
 
         long endUs() {
@@ -497,13 +575,16 @@ public final class HlsRemuxer implements Closeable {
                 throw new UnsupportedRuntime(new HlsUnsupportedException(
                         "codec the MP4 writer does not take: " + mime));
             }
-            format = type == C.TRACK_TYPE_AUDIO ? fixAacMain(f) : f;
+            Format chosen = type == C.TRACK_TYPE_AUDIO ? fixAacMain(f) : f;
             try {
-                muxerId = muxer.addTrack(type == C.TRACK_TYPE_VIDEO ? 0 : 1, format);
-            } catch (MuxerException e) {
+                muxerId = muxer.addTrack(chosen);
+            } catch (IllegalArgumentException e) {
                 throw new UnsupportedRuntime(new HlsUnsupportedException(
                         "MP4 writer refused the " + mime + " track: " + e.getMessage()));
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
             }
+            format = chosen;
             return true;
         }
 
@@ -525,36 +606,51 @@ public final class HlsRemuxer implements Closeable {
                 return;
             }
             timeUs += editOffsetUs;
+            if (carryOver) {
+                carryOver = false;
+                if (anchored && keyframeInSequence) {
+                    samplesInSequence++;
+                    writeNow(buf, offset, size, timeUs + sequenceOffsetUs, flags);
+                    return;
+                }
+            }
+            samplesInSequence++;
+            Held sample = new Held(this, Arrays.copyOfRange(buf, offset, offset + size),
+                    timeUs, flags);
             if (type == C.TRACK_TYPE_VIDEO && !keyframeInSequence) {
                 if ((flags & C.BUFFER_FLAG_KEY_FRAME) == 0) {
                     // Frames before a sequence's first keyframe refer to
-                    // pictures this file does not have.
-                    leadingDropped++;
+                    // pictures this file does not have: held, and dropped
+                    // when the keyframe comes.
+                    leading.add(sample);
+                    if (leading.size() > MAX_LEADING_FRAMES) {
+                        // No keyframe Media3 flags (recovery-point I-frames):
+                        // the frames decode from here, the first is the sync point.
+                        keyframeInSequence = true;
+                        Held first = leading.get(0);
+                        sequenceKeyUs = first.timeUs;
+                        leading.set(0, new Held(this, first.data, first.timeUs,
+                                first.flags | C.BUFFER_FLAG_KEY_FRAME));
+                        held.addAll(leading);
+                        leading.clear();
+                    }
                     return;
                 }
                 keyframeInSequence = true;
-            }
-            if (!anchored) {
-                held.add(new Held(this, Arrays.copyOfRange(buf, offset, offset + size),
-                        timeUs, flags));
+                sequenceKeyUs = timeUs;
+                leadingDropped += leading.size();
+                leading.clear();
+            } else if (type == C.TRACK_TYPE_VIDEO && sequenceKeyUs != C.TIME_UNSET
+                    && timeUs < sequenceKeyUs && samplesInSequence < 64) {
+                leadingDropped++;
                 return;
             }
-            writeNow(buf, offset, size, timeUs + sequenceOffsetUs, flags);
+            // Every sample waits for its segment's end (anchor()).
+            held.add(sample);
         }
 
         /** A sample on the output timeline. */
         void writeNow(byte[] buf, int offset, int size, long timeUs, int flags) {
-            timeUs += jumpOffsetUs;
-            if (maxUs != C.TIME_UNSET && !firstOfSequence
-                    && (timeUs < maxUs - JUMP_BACK_US || timeUs > maxUs + JUMP_FORWARD_US)) {
-                // Timestamps reset or leapt with no EXT-X-DISCONTINUITY (an
-                // ad spliced into the same sequence): continue where the
-                // track ends, as a marked discontinuity would.
-                long end = endUs();
-                jumpOffsetUs += end - timeUs;
-                timeUs = end;
-            }
-            firstOfSequence = false;
             if (lastUs != C.TIME_UNSET) {
                 long delta = timeUs - lastUs;
                 if (delta > 0 && delta < frameUs) {
@@ -570,17 +666,11 @@ public final class HlsRemuxer implements Closeable {
             if (maxUs == C.TIME_UNSET || timeUs > maxUs) {
                 maxUs = timeUs;
             }
-            int muxFlags = 0;
-            if ((flags & C.BUFFER_FLAG_KEY_FRAME) != 0) {
-                muxFlags |= C.BUFFER_FLAG_KEY_FRAME;
-            }
-            ByteBuffer bb = ByteBuffer.allocateDirect(size);
-            bb.put(buf, offset, size);
-            bb.flip();
             try {
-                muxer.writeSampleData(muxerId, bb, new BufferInfo(timeUs, size, muxFlags));
-            } catch (MuxerException e) {
-                throw new UncheckedIOException(new IOException("MP4 write failed", e));
+                muxer.writeSample(muxerId, buf, offset, size, timeUs,
+                        (flags & C.BUFFER_FLAG_KEY_FRAME) != 0);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
             }
             samples++;
         }

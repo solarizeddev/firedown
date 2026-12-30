@@ -12762,24 +12762,28 @@ each pinned by `sh scripts/hls-harness/run.sh`:
   has (`parameterSetsChanged`: the decoder keeps the last sets it saw).
 - **Video starts at a keyframe, per sequence**: frames before a sequence's
   first keyframe reference pictures the file does not have and are dropped
-  (`leadingFramesDropped`). A first segment with video and no keyframe, or a
+  (`leadingFramesDropped`), and so are an open GOP's leading B-frames (shown
+  before that keyframe). Past 250 frames with no keyframe Media3 flags
+  (recovery-point I-frames) they are written from the first. A first segment with video and no keyframe, or a
   PMT naming video with no SPS in the first segment (written now, the file
   would be audio only), goes to FFmpeg.
-- **A splice with no EXT-X-DISCONTINUITY** (timestamps going back more than
-  2 s, or forward more than 30 s, inside one sequence) continues where the
-  track ends (`jumpOffsetUs`), per track; the first sample of each sequence is
-  exempt (its anchor may legitimately move it, after an ad another track
-  dropped).
+- **A splice with no EXT-X-DISCONTINUITY** is a segment whose EVERY track
+  starts more than 0.5 s before, or 30 s after, where that track ends: it is
+  anchored afresh, like a sequence. One track resuming late (video back
+  after a pause while the audio ran on) is not a splice and keeps its time.
 - **A cut body is fetched again** (`SegmentBytes.truncated`: TS not whole
   packets, fMP4 boxes running past the end; a 206 shorter than the range its
   Content-Range promises), and so is a segment whose AES padding fails; a
   refetch of the same length is the segment as the server has it. EXT-X-GAP
   segments are never fetched; EXT-X-I-FRAMES-ONLY goes to FFmpeg. A server
   that ignores Range keeps the whole resource for the next ranges of it.
-- **Memory**: a segment is held whole, capped at 64 MB
-  (`maxSegmentBytes`); over it before the first sample goes to FFmpeg,
-  after it is an error. An `OutOfMemoryError` reading or writing a segment is
-  an error, not a crash.
+- **Memory**: a segment is held whole (about three copies at the peak),
+  capped at a tenth of the heap, 16 to 64 MB (`maxSegmentBytes`). A
+  BYTERANGE larger than that is refused when the playlist loads; any other
+  segment over it, an `OutOfMemoryError` or a codec box Media3 cannot build
+  goes to FFmpeg before the first sample and is an error after it (a
+  mid-stream oversize segment is the one case FFmpeg would finish and this
+  path does not).
 - **Finish keeps a playable file.** The engine's Finish sets the stop flag
   and interrupts the download thread; a `FileChannel` closes on an interrupt,
   which lost the index. The MP4 is written through `FileMuxerOutput`
@@ -12788,9 +12792,34 @@ each pinned by `sh scripts/hls-harness/run.sh`:
   surfaced as an IOException. A server or network end deletes the partial
   file (the SABR rule): there is no resume, a retry starts over.
 
-Output: a classic MP4 (`Mp4Muxer`, moov at the front when it fits:
-`setAttemptStreamableOutputEnabled`), not fragmented, so a process death
-mid-download leaves no playable file (FFmpeg's path is the same).
+- **The MP4 writer is our own, `hls/Mp4FileWriter`, and its memory does
+  not grow with the file.** Media3's `Mp4Muxer` keeps an object per sample
+  until close and builds the tables in memory (and with streamable output
+  rewrote the whole moov every second of media), so a 4 to 12 h VOD ran
+  out of Java heap; FFmpeg keeps its table in native memory, outside that
+  limit. Ours spills each sample's size, time and keyframe flag to an
+  index file that is unlinked as soon as it is open (a kill leaves
+  nothing, a cache purge cannot take it) and builds the tables at close
+  by streaming over it. Layout: `ftyp`, a `free` reserve (1000 B per
+  expected second, at most 48 MB: 12 h at 60 fps), `mdat` (64-bit size),
+  and the `moov` in the reserve when it fits, else after `mdat`. The moov
+  is written as `free`, its size checked, then renamed: a failed close
+  leaves no half index. Video decode times are the presentation times
+  sorted in a 256-sample window, version-0 `ctts` shifted by the delay and
+  an edit list (`media_time` = delay, an empty edit up to a track's first
+  frame), as FFmpeg writes it; audio is not reordered. The codec boxes
+  (avcC, hvcC, esds, dOps...) are still Media3's, reached through
+  `androidx/media3/muxer/FiredownBoxes.java`, a bridge in Media3's package
+  (its `Boxes` is package-private). Reviewed and agreed with Fable.
+- **Each segment's samples are held until the segment ends**, then written
+  track by track (one chunk per track per segment). In TS a segment's last
+  frame is completed only when the next segment starts: the first video
+  sample a segment's run emits is written on the previous segment's clock
+  (`carryOver`). A synthetic AUD at every segment end was tried and gave an
+  HEVC stream with no AUDs a keyframe with no timestamp.
+
+Output is classic, not fragmented MP4, so a process death mid-download
+leaves no playable file (FFmpeg's path is the same).
 
 **Verify**: `sh scripts/hls-harness/run.sh` compiles Media3's common,
 container, decoder, extractor and muxer sources (cloned from
@@ -12808,7 +12837,9 @@ resolution, frame rate and sample rate; a mute ad), key rotation, fMP4 init
 changes, AES-128 fMP4 with an encrypted init, EXT-X-GAP, splices with no
 discontinuity tag (forward and back), sequences starting mid-GOP, connection
 drops and cut bodies (TS and fMP4), Finish (stop + interrupt), the size cap,
-the fallbacks, 503 retry and 404, stop. 173 checks; 24 mutants must fail it.
+a 3 h VOD in a JVM with a 40 MB heap (2700 untagged splices, every frame,
+moov at the front, clean decode), the fallbacks, 503 retry and 404, stop.
+179 checks; every fix has a mutant that must fail it.
 ~10 min with mutants (`MUTANTS=0`: ~5); KEEP=1 keeps the files. Not covered:
 live, real CDNs, DASH (still FFmpeg), separate audio renditions (still
 `FFmpegMergeStrategy`).

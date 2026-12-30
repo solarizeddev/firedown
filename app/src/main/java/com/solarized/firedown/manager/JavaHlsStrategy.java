@@ -52,6 +52,10 @@ public class JavaHlsStrategy implements DownloadStrategy {
             return;
         }
         HlsDownloader d = new HlsDownloader(context.getOkHttpClient(), context.getHeaders());
+        if (context.getContext() != null) {
+            // The MP4 writer's sample index: scratch, never beside a public download.
+            d.setScratchDir(context.getContext().getCacheDir());
+        }
         downloader = d;
 
         HlsMediaPlaylist playlist;
@@ -82,12 +86,22 @@ public class JavaHlsStrategy implements DownloadStrategy {
 
         HlsDownloader.Result result;
         try {
-            result = d.download(playlist, file, (doneUs, totalUs, bytes) -> {
-                long now = System.currentTimeMillis();
-                if (now - lastProgress >= PROGRESS_EVERY_MS || doneUs >= totalUs) {
-                    lastProgress = now;
-                    int percent = totalUs > 0 ? (int) Math.min(100, doneUs * 100 / totalUs) : 0;
-                    callback.onProgress(percent, doneUs, totalUs);
+            result = d.download(playlist, file, new HlsDownloader.Listener() {
+                @Override
+                public void onProgress(long doneUs, long totalUs, long bytes) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastProgress >= PROGRESS_EVERY_MS || doneUs >= totalUs) {
+                        lastProgress = now;
+                        int percent = totalUs > 0 ? (int) Math.min(100, doneUs * 100 / totalUs) : 0;
+                        callback.onProgress(percent, doneUs, totalUs);
+                    }
+                }
+
+                @Override
+                public void onFinishing() {
+                    if (!userStopped(context)) {
+                        callback.onProcessing();
+                    }
                 }
             });
         } catch (HlsUnsupportedException e) {
@@ -99,7 +113,8 @@ public class JavaHlsStrategy implements DownloadStrategy {
             if (BuildConfig.DEBUG) {
                 Log.w(TAG, "download failed", e);
             }
-            if (userStopped(context) && !context.isDeleted() && file.length() > 0) {
+            if (userStopped(context) && !context.isDeleted() && d.indexWritten()
+                    && file.length() > 0) {
                 // A Stop or Finish that surfaced as an error (the interrupt
                 // landed in a read): the file was closed with its index and
                 // holds what was downloaded, which is what Finish keeps.

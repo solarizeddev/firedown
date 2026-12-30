@@ -3,7 +3,6 @@ package com.solarized.firedown.hls;
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.media3.common.util.UnstableApi;
-import androidx.media3.muxer.Mp4Muxer;
 
 import com.solarized.firedown.okhttp.SafeHeaders;
 
@@ -56,6 +55,10 @@ public final class HlsDownloader {
     /** Progress: media time downloaded against the playlist's duration. */
     public interface Listener {
         void onProgress(long doneUs, long totalUs, long bytes);
+
+        /** Every segment is in; the index is being written (seconds on a long VOD). */
+        default void onFinishing() {
+        }
     }
 
     /** How the download ended. */
@@ -81,7 +84,13 @@ public final class HlsDownloader {
      * first sample is written such a stream goes to FFmpeg, which streams.
      * Mutable for the harness.
      */
-    static long maxSegmentBytes = 64L * 1024 * 1024;
+    static long maxSegmentBytes = defaultMaxSegmentBytes();
+
+    /** A tenth of the heap (a segment is held about three times over), 16 to 64 MB. */
+    static long defaultMaxSegmentBytes() {
+        long tenth = Runtime.getRuntime().maxMemory() / 10;
+        return Math.max(16L << 20, Math.min(64L << 20, tenth));
+    }
     static final long MAX_PLAYLIST_BYTES = 16L * 1024 * 1024;
     /** Backoff before retry n (1-based), ms. Mutable for the harness. */
     static long backoffBaseMs = 1000;
@@ -95,12 +104,27 @@ public final class HlsDownloader {
     @Nullable private String wholeUri;
     @Nullable private byte[] wholeBytes;
 
+    @Nullable private File scratchDir;
+    /** The stream's TS segments are not whole packets on the server: no refetch for that. */
+    private boolean oddLengthStream;
+    private boolean indexWritten;
+
     private volatile boolean stopped;
     @Nullable private volatile Call currentCall;
 
     public HlsDownloader(OkHttpClient client, Map<String, String> headers) {
         this.client = client;
         this.headers = headers;
+    }
+
+    /** Where the MP4 writer spills its sample index (an app cache dir); default the output's dir. */
+    public void setScratchDir(@Nullable File dir) {
+        scratchDir = dir;
+    }
+
+    /** Whether the last download closed its file with the index written (it plays). */
+    public boolean indexWritten() {
+        return indexWritten;
     }
 
     /** Stops the download: the current request is cancelled, and what was written is kept. */
@@ -141,6 +165,12 @@ public final class HlsDownloader {
         if (playlist.segments.isEmpty()) {
             throw new HlsUnsupportedException("no segments");
         }
+        for (HlsMediaPlaylist.Segment seg : playlist.segments) {
+            if (seg.byteLength > maxSegmentBytes) {
+                // Known now, not three hours in.
+                throw new HlsUnsupportedException("byte range of " + seg.byteLength + " bytes");
+            }
+        }
         String method = playlist.unsupportedKeyMethod();
         if (method != null) {
             throw new HlsUnsupportedException("key method " + method);
@@ -154,10 +184,9 @@ public final class HlsDownloader {
      */
     public Result download(HlsMediaPlaylist playlist, File output, @Nullable Listener listener)
             throws IOException, HlsUnsupportedException {
-        Mp4Muxer muxer = new Mp4Muxer.Builder(new FileMuxerOutput(output))
-                .setAttemptStreamableOutputEnabled(true)
-                .build();
-        HlsRemuxer remuxer = new HlsRemuxer(muxer);
+        indexWritten = false;
+        File scratch = scratchDir != null ? scratchDir : output.getAbsoluteFile().getParentFile();
+        HlsRemuxer remuxer = new HlsRemuxer(new Mp4FileWriter(output, scratch, playlist.durationUs));
         long bytes = 0;
         boolean ok = false;
         try {
@@ -185,6 +214,9 @@ public final class HlsDownloader {
                     }
                     throw e;
                 } catch (OutOfMemoryError e) {
+                    if (remuxer.samplesWritten() == 0) {
+                        throw new HlsUnsupportedException("out of memory reading a segment");
+                    }
                     throw new IOException("out of memory reading a segment", e);
                 }
                 bytes += data.length;
@@ -197,8 +229,13 @@ public final class HlsDownloader {
                         throw new IOException("unsupported after start: " + e.getMessage(), e);
                     }
                     throw e;
-                } catch (OutOfMemoryError e) {
-                    throw new IOException("out of memory writing a segment", e);
+                } catch (OutOfMemoryError | RuntimeException e) {
+                    // A codec box Media3 cannot build, or memory: before the
+                    // first sample FFmpeg takes it, after it the download fails.
+                    if (remuxer.samplesWritten() == 0) {
+                        throw new HlsUnsupportedException("MP4 writer: " + e);
+                    }
+                    throw new IOException("MP4 writer: " + e, e);
                 }
                 if (listener != null) {
                     listener.onProgress(seg.startUs + seg.durationUs, playlist.durationUs, bytes);
@@ -212,12 +249,16 @@ public final class HlsDownloader {
             if (remuxer.samplesWritten() == 0 && !stopped) {
                 throw new HlsUnsupportedException("no audio or video track");
             }
+            if (listener != null) {
+                listener.onFinishing();
+            }
             remuxer.close();
+            indexWritten = true;
             ok = true;
             return new Result(stopped, remuxer.writtenEndUs(), remuxer.samplesWritten(),
                     remuxer.droppedSequences());
         } catch (HlsUnsupportedException e) {
-            closeQuietly(remuxer);
+            remuxer.abandon();
             ok = true;
             if (!output.delete() && output.exists()) {
                 throw new IOException("cannot delete " + output, e);
@@ -227,6 +268,11 @@ public final class HlsDownloader {
             if (!ok) {
                 closeQuietly(remuxer);
             }
+            // Nothing of this download stays in memory with the object.
+            wholeUri = null;
+            wholeBytes = null;
+            lastInit = null;
+            lastInitKey = null;
         }
     }
 
@@ -262,11 +308,17 @@ public final class HlsDownloader {
                     continue;
                 }
             }
-            if (attempt < MAX_ATTEMPTS && raw.length != lastLength && SegmentBytes.truncated(data)) {
+            if (attempt < MAX_ATTEMPTS && !oddLengthStream && raw.length != lastLength
+                    && SegmentBytes.truncated(data)) {
                 lastLength = raw.length;
                 forgetWhole(seg.uri);
                 sleepBackoff(attempt);
                 continue;
+            }
+            if (attempt > 1 && raw.length == lastLength) {
+                // The same length again: that is the segment as the server
+                // has it, and the stream's other segments are likely alike.
+                oddLengthStream = true;
             }
             return data;
         }
@@ -279,9 +331,10 @@ public final class HlsDownloader {
         }
     }
 
-    private static void closeQuietly(HlsRemuxer remuxer) {
+    private void closeQuietly(HlsRemuxer remuxer) {
         try {
             remuxer.close();
+            indexWritten = true;
         } catch (IOException | RuntimeException ignored) {
             // The output is being thrown away, or the error being thrown wins.
         }
@@ -360,7 +413,8 @@ public final class HlsDownloader {
      * to the end.
      */
     private Fetched fetch(HttpUrl url, long offset, long length, long max) throws IOException {
-        if (offset >= 0 && wholeBytes != null && url.toString().equals(wholeUri)) {
+        if (offset >= 0 && wholeBytes != null && url.toString().equals(wholeUri)
+                && (length < 0 || offset + length <= wholeBytes.length)) {
             return new Fetched(slice(wholeBytes, offset, length), url);
         }
         IOException last = null;
@@ -395,10 +449,14 @@ public final class HlsDownloader {
                     if (offset >= 0 && code == 200) {
                         // Range ignored: cut the slice out of the whole
                         // resource, and keep it for the next ranges.
+                        if (length >= 0 && offset + length > bytes.length) {
+                            throw new IOException("resource shorter than its byte range");
+                        }
                         wholeUri = url.toString();
                         wholeBytes = bytes;
                         bytes = slice(bytes, offset, length);
-                    } else if (offset >= 0 && code == 206 && rangeStart(r) != offset) {
+                    } else if (offset >= 0 && code == 206 && rangeStart(r) >= 0
+                            && rangeStart(r) != offset) {
                         throw new IOException("206 for another range: " + r.header("Content-Range"));
                     } else if (offset >= 0 && length >= 0 && bytes.length > length) {
                         bytes = Arrays.copyOf(bytes, (int) length);

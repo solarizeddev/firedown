@@ -1,0 +1,1098 @@
+package com.solarized.firedown.hls;
+
+import androidx.annotation.OptIn;
+import androidx.media3.common.Format;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.muxer.FiredownBoxes;
+
+import java.io.Closeable;
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * A classic (non-fragmented) MP4 writer whose memory does not grow with the
+ * file: what the index needs about each sample (size, time, keyframe) is
+ * spilled to a scratch file as the sample is written, and the sample tables
+ * are built at close by streaming over it twice. Media3's Mp4Muxer keeps an
+ * object per sample until close and then builds the tables in memory, which a
+ * many-hour VOD does not fit in a phone's Java heap (FFmpeg's mov muxer keeps
+ * its table too, but in native memory, outside that limit).
+ *
+ * <p>Layout: {@code ftyp}, a {@code free} box reserved for the index, then
+ * {@code mdat}. At close the {@code moov} goes into the reserved space when it
+ * fits (the file starts playing before it is all read, as FFmpeg's
+ * {@code faststart} does), else after {@code mdat}. The codec boxes (avcC,
+ * hvcC, esds...) are Media3's ({@link FiredownBoxes}).
+ *
+ * <p>Timestamps come in presentation order per track's decode order (B-frames
+ * reorder video). Decode times are the presentation times sorted, found with a
+ * window over the stream ({@link #REORDER_WINDOW} samples), and the
+ * composition offsets are written so none is negative; an edit list puts each
+ * track's first presented sample at its presentation time.
+ *
+ * <p>Writes go through {@link RandomAccessFile}, never a {@code FileChannel}: an interrupt of the writing thread (Finish)
+ * must not close the file under the index.
+ *
+ * <p>Single-threaded.
+ */
+@OptIn(markerClass = UnstableApi.class)
+final class Mp4FileWriter implements Closeable {
+
+    static final int VIDEO_TIMESCALE = 90_000;
+    static final int MOVIE_TIMESCALE = 1000;
+    /** Samples kept to sort presentation times into decode times: far past any GOP's reordering. */
+    static final int REORDER_WINDOW = 256;
+    private static final int RECORD_BYTES = 4 + 8 + 1;
+    private static final int OUT_BUFFER = 256 * 1024;
+    /** Index bytes reserved per second of expected media (~900 needed at 60 fps + AAC). */
+    private static final long RESERVE_PER_SECOND = 1000;
+    /** 12 h at 60 fps still gets its index at the front. */
+    private static final long RESERVE_MAX = 48L * 1024 * 1024;
+
+    private final RandomAccessFile file;
+    private final File scratchDir;
+    private final List<TrackState> tracks = new ArrayList<>();
+    private final byte[] out = new byte[OUT_BUFFER];
+    private int outLength;
+    private long position;
+    private final long reserveStart;
+    private final long reserveSize;
+    private final long mdatStart;
+    private int lastTrack = -1;
+    private boolean closed;
+    private long samples;
+
+    /**
+     * @param output the file, created or replaced
+     * @param scratchDir where the sample index is spilled (deleted on close)
+     * @param expectedDurationUs the media's expected length, to size the reserved
+     *     index space; 0 when unknown
+     */
+    Mp4FileWriter(File output, File scratchDir, long expectedDurationUs) throws IOException {
+        this.scratchDir = scratchDir;
+        file = new RandomAccessFile(output, "rw");
+        file.setLength(0);
+        writeBytes(ftyp());
+        reserveStart = position;
+        long seconds = Math.max(0, expectedDurationUs) / 1_000_000;
+        reserveSize = Math.min(RESERVE_MAX, 64 * 1024 + seconds * RESERVE_PER_SECOND);
+        // A free box over the whole reserve, rewritten at close.
+        byte[] reserve = new byte[(int) Math.min(reserveSize, 1 << 20)];
+        putInt(reserve, 0, (int) reserveSize);
+        putFourcc(reserve, 4, "free");
+        writeBytes(reserve, 0, reserve.length);
+        for (long left = reserveSize - reserve.length; left > 0; ) {
+            int n = (int) Math.min(left, 1 << 20);
+            Arrays.fill(reserve, (byte) 0);
+            writeBytes(reserve, 0, n);
+            left -= n;
+        }
+        mdatStart = position;
+        // mdat with a 64-bit size, patched at close.
+        byte[] mdat = new byte[16];
+        putInt(mdat, 0, 1);
+        putFourcc(mdat, 4, "mdat");
+        writeBytes(mdat, 0, 16);
+    }
+
+    long samplesWritten() {
+        return samples;
+    }
+
+    /**
+     * Adds a track. Throws {@link IllegalArgumentException} when the format
+     * cannot be written (no codec configuration, an unsupported codec): the
+     * sample entry is built now, not at close, so that refusal comes before
+     * any sample is written.
+     */
+    int addTrack(Format format) throws IOException {
+        if (closed) {
+            throw new IllegalStateException("closed");
+        }
+        ByteBuffer entry;
+        try {
+            entry = FiredownBoxes.sampleEntry(format);
+        } catch (IllegalStateException | NullPointerException | IndexOutOfBoundsException e) {
+            throw new IllegalArgumentException(e.getMessage(), e);
+        }
+        byte[] entryBytes = new byte[entry.remaining()];
+        entry.get(entryBytes);
+        TrackState t = new TrackState(tracks.size() + 1, format, entryBytes,
+                new IndexFile(scratchDir));
+        tracks.add(t);
+        return tracks.size() - 1;
+    }
+
+    /** Writes one sample (Annex B for H.264/H.265; the bytes are not kept). */
+    void writeSample(int trackIndex, byte[] data, int offset, int length, long presentationUs,
+                     boolean keyframe) throws IOException {
+        TrackState t = tracks.get(trackIndex);
+        byte[] bytes = data;
+        int off = offset;
+        int len = length;
+        if (t.annexB) {
+            ByteBuffer avcc = FiredownBoxes.toAvcc(ByteBuffer.wrap(data, offset, length).slice());
+            bytes = new byte[avcc.remaining()];
+            avcc.get(bytes);
+            off = 0;
+            len = bytes.length;
+        }
+        if (trackIndex != lastTrack) {
+            t.startChunk(position);
+            lastTrack = trackIndex;
+        }
+        writeBytes(bytes, off, len);
+        t.addSample(len, presentationUs, keyframe);
+        samples++;
+    }
+
+    /** Stops writing and deletes the scratch files; the output is left as it is. */
+    void abandon() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        for (TrackState t : tracks) {
+            t.discard();
+        }
+        try {
+            file.close();
+        } catch (IOException ignored) {
+            // Being thrown away.
+        }
+    }
+
+    /** Writes the index and closes the file. With no sample written, the file is left empty. */
+    @Override
+    public void close() throws IOException {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        try {
+            flush();
+            if (samples == 0) {
+                file.setLength(0);
+                return;
+            }
+            long mdatEnd = position;
+            file.seek(mdatStart + 8);
+            file.writeLong(mdatEnd - mdatStart);
+            List<TrackTables> tables = new ArrayList<>();
+            for (TrackState t : tracks) {
+                t.finishIndex();
+                if (t.count > 0) {
+                    tables.add(new TrackTables(t));
+                }
+            }
+            boolean co64 = mdatEnd > 0xFFFFFFFFL;
+            long moovSize = moovSize(tables, co64);
+            long moovAt;
+            if (moovSize + 8 <= reserveSize) {
+                // Into the reserve, before mdat; the rest stays a free box.
+                moovAt = reserveStart;
+                file.seek(moovAt);
+                writeMoov(tables, co64, moovSize);
+                checkMoovSize(moovAt, moovSize);
+                byte[] free = new byte[8];
+                putInt(free, 0, (int) (reserveSize - moovSize));
+                putFourcc(free, 4, "free");
+                writeRaw(free, 0, 8);
+            } else {
+                moovAt = mdatEnd;
+                file.seek(moovAt);
+                writeMoov(tables, co64, moovSize);
+                checkMoovSize(moovAt, moovSize);
+            }
+            flushRaw();
+            // Written as a free box, named moov last: a close that fails
+            // halfway leaves no half index for a player to read.
+            file.seek(moovAt + 4);
+            byte[] name = new byte[4];
+            putFourcc(name, 0, "moov");
+            file.write(name);
+        } finally {
+            for (TrackState t : tracks) {
+                t.discard();
+            }
+            file.close();
+        }
+    }
+
+    private void checkMoovSize(long moovAt, long moovSize) throws IOException {
+        flushRaw();
+        if (moovAt + moovSize != file.getFilePointer()) {
+            throw new IOException("moov is " + (file.getFilePointer() - moovAt)
+                    + " bytes, sized " + moovSize);
+        }
+    }
+
+    // ---- sample data ------------------------------------------------------
+
+    private void writeBytes(byte[] b) throws IOException {
+        writeBytes(b, 0, b.length);
+    }
+
+    private void writeBytes(byte[] b, int off, int len) throws IOException {
+        if (len > out.length - outLength) {
+            flush();
+        }
+        if (len >= out.length) {
+            file.write(b, off, len);
+        } else {
+            System.arraycopy(b, off, out, outLength, len);
+            outLength += len;
+        }
+        position += len;
+    }
+
+    private void flush() throws IOException {
+        if (outLength > 0) {
+            file.write(out, 0, outLength);
+            outLength = 0;
+        }
+    }
+
+    // ---- the index --------------------------------------------------------
+
+    /** Writes raw bytes at the file pointer (close only, after the data is flushed). */
+    private void writeRaw(byte[] b, int off, int len) throws IOException {
+        if (len > out.length - outLength) {
+            flushRaw();
+        }
+        if (len >= out.length) {
+            file.write(b, off, len);
+        } else {
+            System.arraycopy(b, off, out, outLength, len);
+            outLength += len;
+        }
+    }
+
+    private void flushRaw() throws IOException {
+        flush();
+    }
+
+    private final Box box = new Box();
+
+    /** A writer of big-endian fields into the output buffer. */
+    private final class Box {
+        private final byte[] scratch = new byte[8];
+
+        void u8(int v) throws IOException {
+            scratch[0] = (byte) v;
+            writeRaw(scratch, 0, 1);
+        }
+
+        void u16(int v) throws IOException {
+            scratch[0] = (byte) (v >> 8);
+            scratch[1] = (byte) v;
+            writeRaw(scratch, 0, 2);
+        }
+
+        void u32(long v) throws IOException {
+            putInt(scratch, 0, (int) v);
+            writeRaw(scratch, 0, 4);
+        }
+
+        void u64(long v) throws IOException {
+            putInt(scratch, 0, (int) (v >>> 32));
+            putInt(scratch, 4, (int) v);
+            writeRaw(scratch, 0, 8);
+        }
+
+        void header(long size, String type) throws IOException {
+            u32(size);
+            fourcc(type);
+        }
+
+        void fullHeader(long size, String type, int version, int flags) throws IOException {
+            header(size, type);
+            u32(((long) version << 24) | (flags & 0xFFFFFF));
+        }
+
+        void fourcc(String s) throws IOException {
+            byte[] b = s.getBytes(StandardCharsets.ISO_8859_1);
+            writeRaw(b, 0, 4);
+        }
+
+        void bytes(byte[] b) throws IOException {
+            writeRaw(b, 0, b.length);
+        }
+
+        void zeros(int n) throws IOException {
+            for (int i = 0; i < n; i++) {
+                u8(0);
+            }
+        }
+
+        void matrix() throws IOException {
+            u32(0x00010000);
+            u32(0);
+            u32(0);
+            u32(0);
+            u32(0x00010000);
+            u32(0);
+            u32(0);
+            u32(0);
+            u32(0x40000000);
+        }
+    }
+
+    /** What the tables of one track need, computed in a first pass over its index. */
+    private static final class TrackTables {
+        final TrackState t;
+        final int timescale;
+        final boolean video;
+        int sttsEntries;
+        int cttsEntries;
+        int syncCount;
+        /** The shift that keeps composition offsets non-negative (B-frames). */
+        long delayTicks;
+        long minPtsTicks;
+        /** Decode time of the first sample: the decode timeline starts there. */
+        long firstDtsTicks;
+        long mediaDurationTicks;
+        long presentedDurationTicks;
+        final int stscEntries;
+
+        TrackTables(TrackState t) throws IOException {
+            this.t = t;
+            video = MimeTypes.isVideo(t.format.sampleMimeType);
+            int rate = t.format.sampleRate;
+            timescale = video ? VIDEO_TIMESCALE : (rate > 0 ? rate : VIDEO_TIMESCALE);
+            stscEntries = t.stscEntries();
+            Pass p = new Pass(this);
+            long prevDelta = Long.MIN_VALUE;
+            long prevCtts = Long.MIN_VALUE;
+            long maxEnd = Long.MIN_VALUE;
+            minPtsTicks = Long.MAX_VALUE;
+            long count = 0;
+            long lastDelta = 0;
+            long firstDts = 0;
+            long lastDts = 0;
+            Sample s;
+            while ((s = p.next()) != null) {
+                if (count == 0) {
+                    firstDts = s.dtsTicks;
+                }
+                lastDts = s.dtsTicks;
+                if (s.key) {
+                    syncCount++;
+                }
+                minPtsTicks = Math.min(minPtsTicks, s.ptsTicks);
+                delayTicks = Math.max(delayTicks, s.dtsTicks - s.ptsTicks);
+                if (s.durationTicks != prevDelta) {
+                    sttsEntries++;
+                    prevDelta = s.durationTicks;
+                }
+                lastDelta = s.durationTicks;
+                maxEnd = Math.max(maxEnd, s.ptsTicks + s.durationTicks);
+                count++;
+            }
+            firstDtsTicks = firstDts;
+            mediaDurationTicks = lastDts - firstDts + lastDelta;
+            presentedDurationTicks = maxEnd - minPtsTicks;
+            if (!video) {
+                // Audio is not reordered: decode time is presentation time
+                // (kept increasing), no composition offsets.
+                delayTicks = 0;
+                minPtsTicks = firstDts;
+                presentedDurationTicks = mediaDurationTicks;
+            }
+            // Composition offsets, with the delay known: a second pass.
+            if (video) {
+                Pass q = new Pass(this);
+                while ((s = q.next()) != null) {
+                    long ctts = s.ptsTicks - s.dtsTicks + delayTicks;
+                    if (ctts != prevCtts) {
+                        cttsEntries++;
+                        prevCtts = ctts;
+                    }
+                }
+                if (cttsEntries == 1 && prevCtts == 0) {
+                    cttsEntries = 0;
+                }
+            }
+        }
+
+        long ticks(long us) {
+            return Math.round(us * (double) timescale / 1_000_000.0);
+        }
+
+        boolean allSync() {
+            return syncCount == t.count;
+        }
+    }
+
+    private static final class Sample {
+        int size;
+        boolean key;
+        long ptsTicks;
+        long dtsTicks;
+        long durationTicks;
+    }
+
+    /**
+     * One pass over a track's index, in decode order, yielding each sample's
+     * presentation time, its decode time and its duration (to the next
+     * decode time). Video decode times are the presentation times sorted,
+     * with a bounded window (B-frames); audio is not reordered, its decode
+     * time is its presentation time, kept increasing. The returned sample is
+     * reused by the next call.
+     */
+    private static final class Pass {
+        private final TrackTables tt;
+        private final IndexFile.Reader in;
+        private final long[] heap = new long[REORDER_WINDOW + 2];
+        private int heapSize;
+        private final long[] ringPts = new long[REORDER_WINDOW + 2];
+        private final int[] ringSize = new int[REORDER_WINDOW + 2];
+        private final boolean[] ringKey = new boolean[REORDER_WINDOW + 2];
+        private final Sample sample = new Sample();
+        private long read;
+        private long emitted;
+        private long sortedTaken;
+        private long lastSorted = Long.MIN_VALUE;
+        private long pendingDts = Long.MIN_VALUE;
+        private boolean pending;
+        private long lastDuration;
+
+        Pass(TrackTables tt) throws IOException {
+            this.tt = tt;
+            in = tt.t.index.reader();
+        }
+
+        /** The next sample, or null at the end. */
+        Sample next() throws IOException {
+            // Fill the window so that the smallest time in it is the next decode time.
+            while (read - emitted <= REORDER_WINDOW && read < tt.t.count) {
+                if (!in.next()) {
+                    throw new IOException("sample index ends early");
+                }
+                long ticks = tt.ticks(in.ptsUs);
+                int slot = (int) (read % ringPts.length);
+                ringPts[slot] = ticks;
+                ringSize[slot] = in.size;
+                ringKey[slot] = in.key;
+                if (tt.video) {
+                    push(ticks);
+                }
+                read++;
+            }
+            if (!pending) {
+                if (sortedTaken >= read) {
+                    return null;
+                }
+                pendingDts = sorted();
+                pending = true;
+            }
+            Sample s = sample;
+            int slot = (int) (emitted % ringPts.length);
+            s.size = ringSize[slot];
+            s.key = ringKey[slot];
+            s.ptsTicks = ringPts[slot];
+            s.dtsTicks = pendingDts;
+            emitted++;
+            if (sortedTaken < read) {
+                long next = sorted();
+                s.durationTicks = Math.max(1, next - pendingDts);
+                pendingDts = next;
+            } else {
+                s.durationTicks = lastDuration > 0 ? lastDuration : defaultDuration();
+                pending = false;
+            }
+            lastDuration = s.durationTicks;
+            return s;
+        }
+
+        private long sorted() {
+            long v = tt.video ? pop() : ringPts[(int) (sortedTaken % ringPts.length)];
+            sortedTaken++;
+            if (v <= lastSorted) {
+                // Reordered deeper than the window, or audio stepping back:
+                // keep decode times increasing.
+                v = lastSorted + 1;
+            }
+            lastSorted = v;
+            return v;
+        }
+
+        private void push(long v) {
+            int i = heapSize++;
+            heap[i] = v;
+            while (i > 0) {
+                int parent = (i - 1) / 2;
+                if (heap[parent] <= heap[i]) {
+                    break;
+                }
+                long tmp = heap[parent];
+                heap[parent] = heap[i];
+                heap[i] = tmp;
+                i = parent;
+            }
+        }
+
+        private long pop() {
+            long top = heap[0];
+            heap[0] = heap[--heapSize];
+            int i = 0;
+            while (true) {
+                int l = 2 * i + 1;
+                int r = l + 1;
+                int m = i;
+                if (l < heapSize && heap[l] < heap[m]) {
+                    m = l;
+                }
+                if (r < heapSize && heap[r] < heap[m]) {
+                    m = r;
+                }
+                if (m == i) {
+                    break;
+                }
+                long tmp = heap[m];
+                heap[m] = heap[i];
+                heap[i] = tmp;
+                i = m;
+            }
+            return top;
+        }
+
+        private long defaultDuration() {
+            return tt.video ? tt.timescale / 30 : 1024;
+        }
+    }
+
+    private long moovSize(List<TrackTables> tables, boolean co64) {
+        long size = 8 + mvhdSize(tables);
+        for (TrackTables tt : tables) {
+            size += trakSize(tt, co64);
+        }
+        return size;
+    }
+
+    private static boolean wide(long v) {
+        return v > 0xFFFFFFFFL;
+    }
+
+    private long movieDuration(List<TrackTables> tables) {
+        long d = 0;
+        for (TrackTables tt : tables) {
+            d = Math.max(d, editDurationMovie(tt) + emptyEditMovie(tt));
+        }
+        return d;
+    }
+
+    private static long toMovie(long ticks, int timescale) {
+        return Math.round(ticks * (double) MOVIE_TIMESCALE / timescale);
+    }
+
+    private static long editDurationMovie(TrackTables tt) {
+        return toMovie(tt.presentedDurationTicks, tt.timescale);
+    }
+
+    private static long emptyEditMovie(TrackTables tt) {
+        return toMovie(tt.minPtsTicks, tt.timescale);
+    }
+
+    private int mvhdSize(List<TrackTables> tables) {
+        return wide(movieDuration(tables)) ? 120 : 108;
+    }
+
+    private long trakSize(TrackTables tt, boolean co64) {
+        long size = 8;
+        size += tkhdSize(tt);
+        size += edtsSize(tt);
+        size += mdiaSize(tt, co64);
+        return size;
+    }
+
+    private int tkhdSize(TrackTables tt) {
+        return wide(emptyEditMovie(tt) + editDurationMovie(tt)) ? 104 : 92;
+    }
+
+    private int elstEntries(TrackTables tt) {
+        return emptyEditMovie(tt) > 0 ? 2 : 1;
+    }
+
+    private boolean elstWide(TrackTables tt) {
+        return wide(editDurationMovie(tt)) || wide(emptyEditMovie(tt))
+                || wide(tt.minPtsTicks + tt.delayTicks - tt.firstDtsTicks);
+    }
+
+    private int edtsSize(TrackTables tt) {
+        int entry = elstWide(tt) ? 20 : 12;
+        return 8 + 16 + elstEntries(tt) * entry;
+    }
+
+    private long mdiaSize(TrackTables tt, boolean co64) {
+        return 8 + mdhdSize(tt) + hdlrSize(tt) + minfSize(tt, co64);
+    }
+
+    private int mdhdSize(TrackTables tt) {
+        return wide(tt.mediaDurationTicks) ? 44 : 32;
+    }
+
+    private static String handlerName(TrackTables tt) {
+        return tt.video ? "VideoHandler" : "SoundHandler";
+    }
+
+    private int hdlrSize(TrackTables tt) {
+        return 32 + handlerName(tt).length() + 1;
+    }
+
+    private long minfSize(TrackTables tt, boolean co64) {
+        int mhd = tt.video ? 20 : 16;
+        int dinf = 8 + 16 + 12;
+        return 8 + mhd + dinf + stblSize(tt, co64);
+    }
+
+    private long stblSize(TrackTables tt, boolean co64) {
+        long size = 8;
+        size += 16 + tt.t.entry.length;                       // stsd
+        size += 16 + 8L * tt.sttsEntries;                     // stts
+        if (tt.cttsEntries > 0) {
+            size += 16 + 8L * tt.cttsEntries;                 // ctts
+        }
+        if (!tt.allSync()) {
+            size += 16 + 4L * tt.syncCount;                   // stss
+        }
+        size += 16 + 12L * tt.stscEntries;                    // stsc
+        size += 20 + 4L * tt.t.count;                         // stsz
+        size += 16 + (co64 ? 8L : 4L) * tt.t.chunkCount;      // stco / co64
+        return size;
+    }
+
+    private void writeMoov(List<TrackTables> tables, boolean co64, long moovSize) throws IOException {
+        Box b = box;
+        b.header(moovSize, "free");
+        long dur = movieDuration(tables);
+        boolean v1 = wide(dur);
+        b.fullHeader(mvhdSize(tables), "mvhd", v1 ? 1 : 0, 0);
+        if (v1) {
+            b.u64(0);
+            b.u64(0);
+            b.u32(MOVIE_TIMESCALE);
+            b.u64(dur);
+        } else {
+            b.u32(0);
+            b.u32(0);
+            b.u32(MOVIE_TIMESCALE);
+            b.u32(dur);
+        }
+        b.u32(0x00010000); // rate
+        b.u16(0x0100);     // volume
+        b.zeros(10);
+        b.matrix();
+        b.zeros(24);
+        b.u32(tables.size() + 1L);
+        for (TrackTables tt : tables) {
+            writeTrak(tt, co64);
+        }
+    }
+
+    private void writeTrak(TrackTables tt, boolean co64) throws IOException {
+        Box b = box;
+        b.header(trakSize(tt, co64), "trak");
+        long tkDur = emptyEditMovie(tt) + editDurationMovie(tt);
+        boolean v1 = wide(tkDur);
+        b.fullHeader(tkhdSize(tt), "tkhd", v1 ? 1 : 0, 3);
+        if (v1) {
+            b.u64(0);
+            b.u64(0);
+            b.u32(tt.t.id);
+            b.u32(0);
+            b.u64(tkDur);
+        } else {
+            b.u32(0);
+            b.u32(0);
+            b.u32(tt.t.id);
+            b.u32(0);
+            b.u32(tkDur);
+        }
+        b.zeros(8);
+        b.u16(0); // layer
+        b.u16(0); // alternate group
+        b.u16(tt.video ? 0 : 0x0100);
+        b.u16(0);
+        b.matrix();
+        Format f = tt.t.format;
+        int width = tt.video && f.width > 0 ? f.width : 0;
+        int height = tt.video && f.height > 0 ? f.height : 0;
+        if (tt.video && f.pixelWidthHeightRatio > 0 && f.pixelWidthHeightRatio != 1f) {
+            width = Math.round(width * f.pixelWidthHeightRatio);
+        }
+        b.u32((long) width << 16);
+        b.u32((long) height << 16);
+
+        // edts / elst: an empty edit up to the first presented sample, then the media.
+        boolean ew = elstWide(tt);
+        b.header(edtsSize(tt), "edts");
+        b.fullHeader(edtsSize(tt) - 8L, "elst", ew ? 1 : 0, 0);
+        b.u32(elstEntries(tt));
+        if (emptyEditMovie(tt) > 0) {
+            edit(ew, emptyEditMovie(tt), -1);
+        }
+        edit(ew, editDurationMovie(tt), tt.minPtsTicks + tt.delayTicks - tt.firstDtsTicks);
+
+        b.header(mdiaSize(tt, co64), "mdia");
+        boolean mv1 = wide(tt.mediaDurationTicks);
+        b.fullHeader(mdhdSize(tt), "mdhd", mv1 ? 1 : 0, 0);
+        if (mv1) {
+            b.u64(0);
+            b.u64(0);
+            b.u32(tt.timescale);
+            b.u64(tt.mediaDurationTicks);
+        } else {
+            b.u32(0);
+            b.u32(0);
+            b.u32(tt.timescale);
+            b.u32(tt.mediaDurationTicks);
+        }
+        b.u16(0x55C4); // "und"
+        b.u16(0);
+        String name = handlerName(tt);
+        b.fullHeader(hdlrSize(tt), "hdlr", 0, 0);
+        b.u32(0);
+        b.fourcc(tt.video ? "vide" : "soun");
+        b.zeros(12);
+        b.bytes(name.getBytes(StandardCharsets.ISO_8859_1));
+        b.u8(0);
+
+        b.header(minfSize(tt, co64), "minf");
+        if (tt.video) {
+            b.fullHeader(20, "vmhd", 0, 1);
+            b.zeros(8);
+        } else {
+            b.fullHeader(16, "smhd", 0, 0);
+            b.zeros(4);
+        }
+        b.header(36, "dinf");
+        b.fullHeader(28, "dref", 0, 0);
+        b.u32(1);
+        b.fullHeader(12, "url ", 0, 1);
+
+        b.header(stblSize(tt, co64), "stbl");
+        b.fullHeader(16L + tt.t.entry.length, "stsd", 0, 0);
+        b.u32(1);
+        b.bytes(tt.t.entry);
+        writeTimeTables(tt);
+        writeStsc(tt);
+        writeStsz(tt);
+        writeChunkOffsets(tt, co64);
+    }
+
+    private void edit(boolean wide, long durationMovie, long mediaTime) throws IOException {
+        if (wide) {
+            box.u64(durationMovie);
+            box.u64(mediaTime);
+        } else {
+            box.u32(durationMovie);
+            box.u32(mediaTime);
+        }
+        box.u16(1);
+        box.u16(0);
+    }
+
+    private void writeTimeTables(TrackTables tt) throws IOException {
+        Box b = box;
+        b.fullHeader(16 + 8L * tt.sttsEntries, "stts", 0, 0);
+        b.u32(tt.sttsEntries);
+        Pass p = new Pass(tt);
+        Sample s;
+        long run = 0;
+        long value = Long.MIN_VALUE;
+        while ((s = p.next()) != null) {
+            if (s.durationTicks != value) {
+                if (run > 0) {
+                    b.u32(run);
+                    b.u32(value);
+                }
+                value = s.durationTicks;
+                run = 0;
+            }
+            run++;
+        }
+        if (run > 0) {
+            b.u32(run);
+            b.u32(value);
+        }
+        if (tt.cttsEntries > 0) {
+            b.fullHeader(16 + 8L * tt.cttsEntries, "ctts", 0, 0);
+            b.u32(tt.cttsEntries);
+            p = new Pass(tt);
+            run = 0;
+            value = Long.MIN_VALUE;
+            while ((s = p.next()) != null) {
+                long ctts = s.ptsTicks - s.dtsTicks + tt.delayTicks;
+                if (ctts != value) {
+                    if (run > 0) {
+                        b.u32(run);
+                        b.u32(value);
+                    }
+                    value = ctts;
+                    run = 0;
+                }
+                run++;
+            }
+            if (run > 0) {
+                b.u32(run);
+                b.u32(value);
+            }
+        }
+        if (!tt.allSync()) {
+            b.fullHeader(16 + 4L * tt.syncCount, "stss", 0, 0);
+            b.u32(tt.syncCount);
+            p = new Pass(tt);
+            long n = 1;
+            while ((s = p.next()) != null) {
+                if (s.key) {
+                    b.u32(n);
+                }
+                n++;
+            }
+        }
+    }
+
+    private void writeStsc(TrackTables tt) throws IOException {
+        Box b = box;
+        TrackState t = tt.t;
+        b.fullHeader(16 + 12L * tt.stscEntries, "stsc", 0, 0);
+        b.u32(tt.stscEntries);
+        int prev = -1;
+        for (int i = 0; i < t.chunkCount; i++) {
+            if (t.chunkSamples[i] != prev) {
+                b.u32(i + 1L);
+                b.u32(t.chunkSamples[i]);
+                b.u32(1);
+                prev = t.chunkSamples[i];
+            }
+        }
+    }
+
+    private void writeStsz(TrackTables tt) throws IOException {
+        Box b = box;
+        b.fullHeader(20 + 4L * tt.t.count, "stsz", 0, 0);
+        b.u32(0);
+        b.u32(tt.t.count);
+        // Sizes in decode order: straight from the index.
+        IndexFile.Reader in = tt.t.index.reader();
+        for (long i = 0; i < tt.t.count; i++) {
+            if (!in.next()) {
+                throw new IOException("sample index ends early");
+            }
+            b.u32(in.size);
+        }
+    }
+
+    private void writeChunkOffsets(TrackTables tt, boolean co64) throws IOException {
+        Box b = box;
+        TrackState t = tt.t;
+        b.fullHeader(16 + (co64 ? 8L : 4L) * t.chunkCount, co64 ? "co64" : "stco", 0, 0);
+        b.u32(t.chunkCount);
+        for (int i = 0; i < t.chunkCount; i++) {
+            if (co64) {
+                b.u64(t.chunkOffsets[i]);
+            } else {
+                b.u32(t.chunkOffsets[i]);
+            }
+        }
+    }
+
+    // ---- per track --------------------------------------------------------
+
+    private static final class TrackState {
+        final int id;
+        final Format format;
+        final byte[] entry;
+        final boolean annexB;
+        final IndexFile index;
+        long count;
+        long[] chunkOffsets = new long[256];
+        int[] chunkSamples = new int[256];
+        int chunkCount;
+
+        TrackState(int id, Format format, byte[] entry, IndexFile index) {
+            this.id = id;
+            this.format = format;
+            this.entry = entry;
+            this.annexB = format.sampleMimeType != null
+                    && (format.sampleMimeType.equals(MimeTypes.VIDEO_H264)
+                    || format.sampleMimeType.equals(MimeTypes.VIDEO_H265))
+                    && FiredownBoxes.isAnnexB(format);
+            this.index = index;
+        }
+
+        void startChunk(long offset) {
+            if (chunkCount == chunkOffsets.length) {
+                chunkOffsets = Arrays.copyOf(chunkOffsets, chunkCount * 2);
+                chunkSamples = Arrays.copyOf(chunkSamples, chunkCount * 2);
+            }
+            chunkOffsets[chunkCount] = offset;
+            chunkSamples[chunkCount] = 0;
+            chunkCount++;
+        }
+
+        void addSample(int size, long ptsUs, boolean key) throws IOException {
+            index.append(size, ptsUs, key);
+            chunkSamples[chunkCount - 1]++;
+            count++;
+        }
+
+        int stscEntries() {
+            int n = 0;
+            int prev = -1;
+            for (int i = 0; i < chunkCount; i++) {
+                if (chunkSamples[i] != prev) {
+                    n++;
+                    prev = chunkSamples[i];
+                }
+            }
+            return n;
+        }
+
+        void finishIndex() throws IOException {
+            index.flush();
+            if (index.length() != count * RECORD_BYTES) {
+                throw new IOException("sample index is " + index.length() + " bytes, not "
+                        + count * RECORD_BYTES);
+            }
+        }
+
+        void discard() {
+            index.close();
+        }
+    }
+
+    /**
+     * A track's sample records in a scratch file that is unlinked as soon as
+     * it is open: nothing is left behind by a process kill, and nothing (a
+     * cache purge hours into a download) can remove it under the writer.
+     * Read back through the same descriptor.
+     */
+    private static final class IndexFile {
+        private final RandomAccessFile raf;
+        private final byte[] buf = new byte[RECORD_BYTES * 4096];
+        private int len;
+        private long end;
+
+        IndexFile(File dir) throws IOException {
+            File f = File.createTempFile(".fdmp4", ".idx", dir);
+            raf = new RandomAccessFile(f, "rw");
+            if (!f.delete()) {
+                f.deleteOnExit();
+            }
+        }
+
+        void append(int size, long ptsUs, boolean key) throws IOException {
+            if (len + RECORD_BYTES > buf.length) {
+                flush();
+            }
+            putInt(buf, len, size);
+            putInt(buf, len + 4, (int) (ptsUs >>> 32));
+            putInt(buf, len + 8, (int) ptsUs);
+            buf[len + 12] = (byte) (key ? 1 : 0);
+            len += RECORD_BYTES;
+        }
+
+        void flush() throws IOException {
+            if (len > 0) {
+                raf.seek(end);
+                raf.write(buf, 0, len);
+                end += len;
+                len = 0;
+            }
+        }
+
+        long length() {
+            return end + len;
+        }
+
+        Reader reader() throws IOException {
+            flush();
+            return new Reader();
+        }
+
+        void close() {
+            try {
+                raf.close();
+            } catch (IOException ignored) {
+                // Unlinked already: the space goes with the descriptor.
+            }
+        }
+
+        /** Sequential reads from the start; each reader keeps its own position. */
+        final class Reader {
+            private final byte[] rbuf = new byte[RECORD_BYTES * 4096];
+            private int rlen;
+            private int rpos;
+            private long filePos;
+            int size;
+            long ptsUs;
+            boolean key;
+
+            boolean next() throws IOException {
+                if (rpos + RECORD_BYTES > rlen) {
+                    int keep = rlen - rpos;
+                    System.arraycopy(rbuf, rpos, rbuf, 0, keep);
+                    rlen = keep;
+                    rpos = 0;
+                    raf.seek(filePos);
+                    int want = (int) Math.min(rbuf.length - rlen, end - filePos);
+                    if (want > 0) {
+                        raf.readFully(rbuf, rlen, want);
+                        filePos += want;
+                        rlen += want;
+                    }
+                    if (rlen < RECORD_BYTES) {
+                        return false;
+                    }
+                }
+                size = getInt(rbuf, rpos);
+                ptsUs = ((long) getInt(rbuf, rpos + 4) << 32) | (getInt(rbuf, rpos + 8) & 0xFFFFFFFFL);
+                key = rbuf[rpos + 12] != 0;
+                rpos += RECORD_BYTES;
+                return true;
+            }
+        }
+    }
+
+    // ---- helpers ----------------------------------------------------------
+
+    private static byte[] ftyp() {
+        byte[] b = new byte[32];
+        putInt(b, 0, 32);
+        putFourcc(b, 4, "ftyp");
+        putFourcc(b, 8, "isom");
+        putInt(b, 12, 0x200);
+        putFourcc(b, 16, "isom");
+        putFourcc(b, 20, "iso2");
+        putFourcc(b, 24, "avc1");
+        putFourcc(b, 28, "mp41");
+        return b;
+    }
+
+    private static void putInt(byte[] b, int at, int v) {
+        b[at] = (byte) (v >>> 24);
+        b[at + 1] = (byte) (v >>> 16);
+        b[at + 2] = (byte) (v >>> 8);
+        b[at + 3] = (byte) v;
+    }
+
+    private static int getInt(byte[] b, int at) {
+        return ((b[at] & 0xFF) << 24) | ((b[at + 1] & 0xFF) << 16)
+                | ((b[at + 2] & 0xFF) << 8) | (b[at + 3] & 0xFF);
+    }
+
+    private static void putFourcc(byte[] b, int at, String s) {
+        for (int i = 0; i < 4; i++) {
+            b[at + i] = (byte) s.charAt(i);
+        }
+    }
+}

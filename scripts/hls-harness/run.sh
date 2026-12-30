@@ -82,7 +82,7 @@ mkdir -p "$OUT/rt" "$OUT/cls"
 javac -nowarn -d "$OUT/rt" $(find "$HERE/stub/runtime" -name '*.java') -cp "$CP" \
     2>&1 | grep -v 'Picked up' || true
 javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/cls" \
-    "$APP"/hls/*.java "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" \
+    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" \
     2>&1 | grep -v 'Picked up\|^Note:' || true
 [ -f "$OUT/cls/HlsHarness.class" ] || { echo "harness compile failed" >&2; exit 1; }
 
@@ -102,18 +102,28 @@ if [ "${MUTANTS:-1}" = 1 ] && [ $status = 0 ]; then
         rm -rf "$OUT/mut" && mkdir -p "$OUT/mut/src" "$OUT/mut/cls"
         cp "$APP"/hls/*.java "$OUT/mut/src/"
         python3 - "$OUT/mut/src/$file" "$@" <<'PY' || { echo "mutant $name: pattern not found" >&2; status=1; return 1; }
-import sys
+import os, sys
+# Pairs of from/to; an argument "@Other.java" moves to another file.
 p = sys.argv[1]
-pairs = sys.argv[2:]
-s = open(p).read()
-for a, b in zip(pairs[0::2], pairs[1::2]):
+args = sys.argv[2:]
+files = {}
+i = 0
+while i < len(args):
+    if args[i].startswith("@"):
+        p = os.path.join(os.path.dirname(p), args[i][1:])
+        i += 1
+        continue
+    a, b = args[i], args[i + 1]
+    s = files.get(p) or open(p).read()
     if a not in s:
         sys.exit(1)
-    s = s.replace(a, b, 1)
-open(p, "w").write(s)
+    files[p] = s.replace(a, b, 1)
+    i += 2
+for p, s in files.items():
+    open(p, "w").write(s)
 PY
         javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/mut/cls" \
-            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" \
+            "$OUT"/mut/src/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" \
             2>&1 | grep -v 'Picked up\|^Note:' || true
         rm -rf "$OUT/mutwork" && mkdir -p "$OUT/mutwork"
         if java -cp "$OUT/rt:$OUT/mut/cls:$M3CLS:$CP" HlsHarness "$OUT/mutwork" >"$OUT/mut.log" 2>&1; then
@@ -125,6 +135,8 @@ PY
     }
     mutate "no closing packet (last frame lost)" HlsRemuxer.java \
         'if (extractorContainer == CONTAINER_TS && !tsVideoPids.isEmpty()) {' 'if (false) {'
+    mutate "a segment's last frame put on the next segment's clock" HlsRemuxer.java \
+        'video.carryOver = !newExtractor' 'video.carryOver = false && !newExtractor'
     mutate "fMP4 edit lists ignored" HlsRemuxer.java \
         'audio.editOffsetUs = edits != null ? edits.audioOffsetUs : 0;' 'audio.editOffsetUs = 0;'
     mutate "sequence not anchored (playlist time only)" HlsRemuxer.java \
@@ -157,7 +169,8 @@ PY
         'raw.length != lastLength && ' ''
     mutate "Finish: interruptible output, interrupt kept" HlsDownloader.java \
         'Thread.interrupted();' 'Thread.currentThread();' \
-        'new FileMuxerOutput(output)' 'androidx.media3.muxer.SeekableMuxerOutput.of(output.getAbsolutePath())'
+        @Mp4FileWriter.java \
+        'file.write(out, 0, outLength);' 'file.getChannel().write(ByteBuffer.wrap(out, 0, outLength));'
     mutate "frames before a sequence's keyframe written" HlsRemuxer.java \
         'if ((flags & C.BUFFER_FLAG_KEY_FRAME) == 0) {' 'if (false) {'
     mutate "no fallback for a first segment with no keyframe" HlsRemuxer.java \
@@ -165,12 +178,18 @@ PY
     mutate "video with no parameter sets dropped silently" HlsRemuxer.java \
         'if (!anySequenceAnchored && video.muxerId < 0 && !tsVideoPids.isEmpty()) {' 'if (false) {'
     mutate "undeclared timestamp jumps written as they are" HlsRemuxer.java \
-        'long end = endUs();' 'long end = timeUs;'
+        '} else if (!held.isEmpty() && segmentJumped()) {' '} else if (false) {'
+    mutate "a track resuming late taken for a splice" HlsRemuxer.java \
+        'if (delta >= -JUMP_BACK_US && delta <= JUMP_FORWARD_US) {
+                return false;' 'if (delta >= -JUMP_BACK_US && delta <= JUMP_FORWARD_US) {
+                continue;'
+    mutate "B-frame decode times unsorted" Mp4FileWriter.java \
+        'long v = tt.video ? pop() :' 'long v = tt.video ? ringPts[(int) (sortedTaken % ringPts.length)] + 0 * pop() :'
     mutate "init decrypted with the segment's key" HlsDownloader.java \
         'HlsMediaPlaylist.Key key = init.isEncrypted() ? init.key : null;' 'HlsMediaPlaylist.Key key = null;'
     mutate "a segment over the cap fails instead of falling back" HlsDownloader.java \
         'throw new HlsUnsupportedException(e.getMessage());' 'throw e;'
     mutate "first segment written before codecs are checked" HlsRemuxer.java \
-        '            if (!anchored) {' '            if (false) {'
+        '            held.add(sample);' '            writeNow(sample.data, 0, sample.data.length, timeUs + sequenceOffsetUs, flags);'
 fi
 exit $status

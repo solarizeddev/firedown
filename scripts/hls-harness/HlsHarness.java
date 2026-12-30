@@ -6,6 +6,7 @@ import com.sun.net.httpserver.HttpServer;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
@@ -61,6 +62,13 @@ public final class HlsHarness {
     static final Map<String, AtomicInteger> hits = new ConcurrentHashMap<>();
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 1 && args[1].equals("child")) {
+            // One download in a JVM with a small heap: work, "child", playlist URL, output.
+            HlsDownloader dl = downloader();
+            HlsDownloader.Result r = dl.download(dl.load(args[2]), new File(args[3]), null);
+            System.out.println("samples=" + r.samples + " heapMax=" + Runtime.getRuntime().maxMemory());
+            System.exit(0);
+        }
         work = Path.of(args[0]);
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", HlsHarness::serve);
@@ -320,6 +328,14 @@ public final class HlsHarness {
         Files.writeString(work.resolve("odd/index.m3u8"), odd.toString());
         Files.writeString(work.resolve("basic/iframes.m3u8"), basicText.replace("#EXT-X-PLAYLIST-TYPE:VOD\n", "#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-I-FRAMES-ONLY\n"));
 
+        // A 3-hour VOD: one 4 s segment, 2700 times, no discontinuity tags
+        // (each repeat steps its timestamps back: an undeclared splice).
+        ff("long", "-f lavfi -i testsrc2=size=64x64:rate=25 -f lavfi -i sine=frequency=440:sample_rate=44100 -t 4 -c:v libx264 -g 50 -bf 2 -pix_fmt yuv420p -preset ultrafast -b:v 40k -c:a aac -b:a 32k -f mpegts long/s.ts");
+        StringBuilder lp = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n");
+        for (int i = 0; i < LONG_REPEATS; i++) lp.append("#EXTINF:4.0,\ns.ts\n");
+        lp.append("#EXT-X-ENDLIST\n");
+        Files.writeString(work.resolve("long/index.m3u8"), lp.toString());
+
         // ---- cases --------------------------------------------------------
         section("parse");
         parseChecks();
@@ -529,7 +545,7 @@ public final class HlsHarness {
         check("a segment that is not whole packets on every fetch is taken after one refetch (" + oddHits + " fetches)", oddHits == 2 && frames(oddOut, "v") == 300);
 
         section("size cap");
-        setMaxSegment(100_000);
+        long capBefore = setMaxSegment(100_000);
         File big = work.resolve("big.mp4").toFile();
         try {
             HlsDownloader bd = downloader();
@@ -539,8 +555,11 @@ public final class HlsHarness {
             ok("a segment over the cap before anything is written: unsupported (" + e.getMessage().replaceAll(": http.*", "") + ")");
             check("size cap: nothing left on disk", !big.exists());
         } finally {
-            setMaxSegment(64L * 1024 * 1024);
+            setMaxSegment(capBefore);
         }
+
+        section("long VOD, small heap");
+        longVod();
 
         section("fallback");
         unsupported("I-frame playlist", "basic/iframes.m3u8");
@@ -866,10 +885,49 @@ public final class HlsHarness {
         ex.close();
     }
 
-    static void setMaxSegment(long bytes) throws Exception {
+    static final int LONG_REPEATS = 2700;
+
+    /** 3 h of media in a JVM whose heap a per-sample table in memory would not fit. */
+    static void longVod() throws Exception {
+        Path out = work.resolve("long.mp4");
+        int segV = frames(work.resolve("long/s.ts"), "v");
+        int segA = frames(work.resolve("long/s.ts"), "a");
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        ProcessBuilder pb = new ProcessBuilder(java, "-Xmx40m", "-cp", System.getProperty("java.class.path"),
+                "HlsHarness", work.toString(), "child", base + "long/index.m3u8", out.toString())
+                .redirectErrorStream(true);
+        long t0 = System.nanoTime();
+        Process p = pb.start();
+        String log = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        int code = p.waitFor();
+        long secs = (System.nanoTime() - t0) / 1_000_000_000L;
+        check("3 h VOD in a 40 MB heap completes (" + secs + " s): " + log.trim().replaceAll("\\s+", " ").substring(0, Math.min(200, log.trim().length())), code == 0);
+        if (code != 0) return;
+        double dur = duration(out);
+        // Each repeat starts where the longer track of the one before ends.
+        // Audio is contiguous across repeats: 1024 samples a frame at 44.1 kHz.
+        double want = LONG_REPEATS * Math.max(segV / 25.0, segA * 1024 / 44100.0);
+        check("3 h VOD: duration " + fmt(dur) + " ~ " + fmt(want), Math.abs(dur - want) < 5);
+        int v = frames(out, "v");
+        int a = frames(out, "a");
+        check("3 h VOD: every video frame (" + v + " / " + (segV * LONG_REPEATS) + ")", v == segV * LONG_REPEATS);
+        check("3 h VOD: every audio frame (" + a + " / " + (segA * LONG_REPEATS) + ")", a == segA * LONG_REPEATS);
+        byte[] head = new byte[64];
+        try (RandomAccessFile f = new RandomAccessFile(out.toFile(), "r")) {
+            f.readFully(head);
+        }
+        String second = new String(head, 36, 4, StandardCharsets.ISO_8859_1);
+        check("3 h VOD: the index is at the front (" + second + ")", second.equals("moov"));
+        List<String> errs = decodeErrors(out);
+        check("3 h VOD: decodes cleanly" + (errs.isEmpty() ? "" : " " + errs.subList(0, Math.min(3, errs.size()))), errs.isEmpty());
+    }
+
+    static long setMaxSegment(long bytes) throws Exception {
         Field f = HlsDownloader.class.getDeclaredField("maxSegmentBytes");
         f.setAccessible(true);
+        long before = f.getLong(null);
         f.setLong(null, bytes);
+        return before;
     }
 
     static byte[] aes(byte[] key, byte[] iv, byte[] data) throws Exception {
