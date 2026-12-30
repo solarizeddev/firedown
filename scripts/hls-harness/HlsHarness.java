@@ -343,6 +343,7 @@ public final class HlsHarness {
         section("ts");
         sameAsFfmpeg("basic", "basic/index.m3u8");
         lastFrameKept("basic");
+        seekable("basic", work.resolve("basic_index.m3u8.mp4"), 6.5);
 
         section("fmp4");
         sameAsFfmpeg("fmp4", "fmp4/index.m3u8");
@@ -559,7 +560,11 @@ public final class HlsHarness {
         }
 
         section("long VOD, small heap");
-        longVod();
+        if ("0".equals(System.getenv("HLS_LONG"))) {
+            System.out.println("     skipped (HLS_LONG=0)");
+        } else {
+            longVod();
+        }
 
         section("fallback");
         unsupported("I-frame playlist", "basic/iframes.m3u8");
@@ -918,8 +923,25 @@ public final class HlsHarness {
         }
         String second = new String(head, 36, 4, StandardCharsets.ISO_8859_1);
         check("3 h VOD: the index is at the front (" + second + ")", second.equals("moov"));
+        seekable("3 h VOD", out, 7200.5);
         List<String> errs = decodeErrors(out);
         check("3 h VOD: decodes cleanly" + (errs.isEmpty() ? "" : " " + errs.subList(0, Math.min(3, errs.size()))), errs.isEmpty());
+    }
+
+    /**
+     * The MP4 seeks: a read from {@code at} s starts at the keyframe before it
+     * (the sync-sample table), not at the start, and decodes from there.
+     */
+    static void seekable(String label, Path f, double at) throws Exception {
+        String s = exec("ffprobe", "-v", "error", "-select_streams", "v", "-read_intervals", at + "%+#1",
+                "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", f.toString()).trim();
+        String first = s.isEmpty() ? "" : s.split("\n")[0];
+        double pts = first.isEmpty() ? -1 : Double.parseDouble(first.split(",")[0]);
+        check(label + ": seeks to " + at + " s, lands on a keyframe at " + fmt(pts) + " (" + first + ")",
+                pts > at - 3 && pts <= at + 0.05 && first.contains("K"));
+        String errs = exec("ffmpeg", "-v", "error", "-ss", String.valueOf(at), "-i", f.toString(),
+                "-t", "1", "-f", "null", "-").trim();
+        check(label + ": decodes from the seek point cleanly" + (errs.isEmpty() ? "" : " " + errs), errs.isEmpty());
     }
 
     static long setMaxSegment(long bytes) throws Exception {

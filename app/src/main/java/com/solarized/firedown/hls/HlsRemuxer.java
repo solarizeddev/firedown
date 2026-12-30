@@ -84,6 +84,8 @@ public final class HlsRemuxer implements Closeable {
      * frames are written from the first one held.
      */
     static final int MAX_LEADING_FRAMES = 250;
+    /** Seeks one segment may ask for before it is taken as a loop. */
+    static final int MAX_SEEKS_PER_SEGMENT = 16;
 
     private final Mp4FileWriter muxer;
     private final LogicalTrack video = new LogicalTrack(C.TRACK_TYPE_VIDEO);
@@ -285,8 +287,9 @@ public final class HlsRemuxer implements Closeable {
         if (e == null) {
             throw new IllegalStateException("no extractor");
         }
-        ExtractorInput input = new DefaultExtractorInput(new BytesReader(data), 0, data.length);
+        ExtractorInput input = new DefaultExtractorInput(new BytesReader(data, 0), 0, data.length);
         PositionHolder seek = new PositionHolder();
+        int seeks = 0;
         try {
             while (true) {
                 int result = e.read(input, seek);
@@ -294,9 +297,13 @@ public final class HlsRemuxer implements Closeable {
                     break;
                 }
                 if (result == Extractor.RESULT_SEEK) {
-                    // Neither extractor seeks inside an HLS segment; one that
-                    // asks is reading something this path does not handle.
-                    throw new HlsUnsupportedException("extractor asked to seek");
+                    // The whole segment is in memory: a seek inside it (an
+                    // fMP4 sidx or mfra scan) is a new input at that offset.
+                    long to = seek.position;
+                    if (to < 0 || to > data.length || ++seeks > MAX_SEEKS_PER_SEGMENT) {
+                        throw new HlsUnsupportedException("extractor seek to " + to + " of " + data.length);
+                    }
+                    input = new DefaultExtractorInput(new BytesReader(data, (int) to), to, data.length);
                 }
             }
         } catch (UnsupportedRuntime u) {
@@ -812,13 +819,14 @@ public final class HlsRemuxer implements Closeable {
         }
     }
 
-    /** A {@link DataReader} over a byte array. */
+    /** A {@link DataReader} over a byte array, from an offset. */
     private static final class BytesReader implements DataReader {
         private final byte[] bytes;
         private int pos;
 
-        BytesReader(byte[] bytes) {
+        BytesReader(byte[] bytes, int from) {
             this.bytes = bytes;
+            this.pos = from;
         }
 
         @Override
