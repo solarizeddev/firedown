@@ -1,0 +1,142 @@
+#!/bin/sh
+# The Java HLS download path (app/.../hls/) on a JDK, with no phone.
+#
+# Compiles the REAL HlsMediaPlaylist / HlsRemuxer / HlsDownloader / TsTail
+# (and SafeHeaders) together with Media3's own sources (common, container,
+# decoder, extractor, muxer at the app's pinned version, cloned from
+# github.com/androidx/media: Google's Maven is not reachable from every
+# build box), against Robolectric's android-all for the framework classes,
+# then drives them against HLS streams ffmpeg makes, served by a local
+# server with fault switches. Outputs are checked with ffprobe, and against
+# ffmpeg's own remux where ffmpeg is a fair reference.
+#
+# Needs: a JDK 17+, git, ffmpeg + ffprobe (libx264, libx265, libmp3lame).
+# MEDIA3_SRC=<checkout of androidx/media at 1.11.1> skips the clone.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+MEDIA3_TAG=1.11.1
+CACHE=${FIREDOWN_HARNESS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/firedown-harness}
+MAVEN=$CACHE/maven
+mkdir -p "$MAVEN"
+OUT=$(mktemp -d)
+# KEEP=1 keeps the fixtures and outputs (printed at the end) for a look.
+if [ "${KEEP:-0}" = 1 ]; then
+    trap 'echo "kept: $OUT/work"' EXIT
+else
+    trap 'rm -rf "${OUT:?}"' EXIT
+fi
+
+for t in javac java git ffmpeg ffprobe; do
+    command -v "$t" >/dev/null 2>&1 || { echo "missing: $t" >&2; exit 2; }
+done
+
+fetch() {
+    g=$(echo "$1" | tr . /)
+    f="$2-$3.jar"
+    if [ ! -f "$MAVEN/$f" ]; then
+        n=0
+        until curl -fsS -o "$MAVEN/$f.part" "https://repo1.maven.org/maven2/$g/$2/$3/$f"; do
+            n=$((n + 1)); [ $n -ge 5 ] && { echo "download failed: $f" >&2; exit 1; }
+            sleep $((n * 3))
+        done
+        mv "$MAVEN/$f.part" "$MAVEN/$f"
+    fi
+    echo "$MAVEN/$f"
+}
+
+CP="$(fetch org.robolectric android-all 16-robolectric-13921718)"
+CP="$CP:$(fetch com.google.guava guava 33.3.1-android)"
+CP="$CP:$(fetch com.google.guava failureaccess 1.0.2)"
+CP="$CP:$(fetch org.checkerframework checker-qual 3.13.0)"
+CP="$CP:$(fetch com.google.errorprone error_prone_annotations 2.36.0)"
+CP="$CP:$(fetch com.squareup.okhttp3 okhttp-jvm 5.5.0)"
+CP="$CP:$(fetch com.squareup.okio okio-jvm 3.18.1)"
+CP="$CP:$(fetch org.jetbrains.kotlin kotlin-stdlib 2.1.21)"
+
+M3=${MEDIA3_SRC:-$CACHE/androidx-media-$MEDIA3_TAG}
+if [ ! -d "$M3/libraries/muxer" ]; then
+    echo "cloning androidx/media $MEDIA3_TAG ..."
+    rm -rf "$M3"
+    GIT_LFS_SKIP_SMUDGE=1 git clone -q --depth 1 --branch "$MEDIA3_TAG" \
+        https://github.com/androidx/media "$M3" || exit 1
+fi
+
+# Media3, compiled once per tag and cached.
+M3CLS=$CACHE/media3-classes-$MEDIA3_TAG
+if [ ! -f "$M3CLS/.done" ]; then
+    echo "compiling Media3 $MEDIA3_TAG ..."
+    rm -rf "$M3CLS" && mkdir -p "$M3CLS"
+    find "$HERE/stub/compile" "$M3/libraries/common/src/main/java" \
+        "$M3/libraries/container/src/main/java" "$M3/libraries/decoder/src/main/java" \
+        "$M3/libraries/extractor/src/main/java" "$M3/libraries/muxer/src/main/java" \
+        -name '*.java' > "$OUT/m3.txt"
+    javac -nowarn -proc:none -encoding UTF-8 -cp "$CP" -d "$M3CLS" @"$OUT/m3.txt" \
+        2>&1 | grep -v '^Note:\|Picked up' || true
+    [ -f "$M3CLS/androidx/media3/muxer/Mp4Muxer.class" ] || { echo "Media3 compile failed" >&2; exit 1; }
+    touch "$M3CLS/.done"
+fi
+
+APP=$ROOT/app/src/main/java/com/solarized/firedown
+mkdir -p "$OUT/rt" "$OUT/cls"
+javac -nowarn -d "$OUT/rt" $(find "$HERE/stub/runtime" -name '*.java') -cp "$CP" \
+    2>&1 | grep -v 'Picked up' || true
+javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/cls" \
+    "$APP"/hls/*.java "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" \
+    2>&1 | grep -v 'Picked up\|^Note:' || true
+[ -f "$OUT/cls/HlsHarness.class" ] || { echo "harness compile failed" >&2; exit 1; }
+
+mkdir -p "$OUT/work"
+# The runtime stubs come first: android-all's Build, Log and VMRuntime reach native code.
+java -cp "$OUT/rt:$OUT/cls:$M3CLS:$CP" HlsHarness "$OUT/work" >"$OUT/run.log" 2>&1
+status=$?
+grep -v 'Picked up' "$OUT/run.log"
+
+# Mutants: each must make the harness fail (MUTANTS=0 skips them; they run
+# only when the real code passes, or a broken fixture would kill them all).
+if [ "${MUTANTS:-1}" = 1 ] && [ $status = 0 ]; then
+    mutate() {
+        name=$1 file=$2 from=$3 to=$4
+        rm -rf "$OUT/mut" && mkdir -p "$OUT/mut/src" "$OUT/mut/cls"
+        cp "$APP"/hls/*.java "$OUT/mut/src/"
+        python3 - "$OUT/mut/src/$file" "$from" "$to" <<'PY' || { echo "mutant $name: pattern not found" >&2; return 1; }
+import sys
+p, a, b = sys.argv[1:4]
+s = open(p).read()
+if a not in s:
+    sys.exit(1)
+open(p, "w").write(s.replace(a, b, 1))
+PY
+        javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/mut/cls" \
+            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" \
+            2>&1 | grep -v 'Picked up\|^Note:' || true
+        rm -rf "$OUT/mutwork" && mkdir -p "$OUT/mutwork"
+        if java -cp "$OUT/rt:$OUT/mut/cls:$M3CLS:$CP" HlsHarness "$OUT/mutwork" >"$OUT/mut.log" 2>&1; then
+            echo "MUTANT SURVIVED: $name"
+            status=1
+        else
+            echo "mutant killed: $name ($(grep -c '^FAIL' "$OUT/mut.log") checks fail)"
+        fi
+    }
+    mutate "no closing packet (last frame lost)" HlsRemuxer.java \
+        'if (extractorContainer == CONTAINER_TS && !tsVideoPids.isEmpty()) {' 'if (false) {'
+    mutate "fMP4 edit lists ignored" HlsRemuxer.java \
+        'audio.editOffsetUs = edits != null ? edits.audioOffsetUs : 0;' 'audio.editOffsetUs = 0;'
+    mutate "sequence not anchored (playlist time only)" HlsRemuxer.java \
+        'long target = anySequenceAnchored ? writtenEndUs() : 0;' 'long target = 0;'
+    mutate "AAC Main not relabelled" HlsRemuxer.java \
+        'format = type == C.TRACK_TYPE_AUDIO ? fixAacMain(f) : f;' 'format = f;'
+    mutate "sequence IV little-endian" HlsDownloader.java \
+        'return ByteBuffer.allocate(16).putLong(0).putLong(sequence).array();' 'return ByteBuffer.allocate(16).putLong(Long.reverseBytes(sequence)).putLong(0).array();'
+    mutate "a whole PNG prefix not skipped" SegmentBytes.java \
+        'int afterPng = afterPng(data);' 'int afterPng = -1;'
+    mutate "no TS resync after a prefix" SegmentBytes.java \
+        'int ts = findTs(data, start);' 'int ts = -1;'
+    mutate "implicit byte-range offset from 0" HlsMediaPlaylist.java \
+        'offset = uri.equals(lastRangeUri) ? nextImplicitOffset : 0;' 'offset = 0;'
+    mutate "Range ignored by server not sliced" HlsDownloader.java \
+        'bytes = slice(bytes, offset, length);' 'bytes = bytes;'
+    mutate "first segment written before codecs are checked" HlsRemuxer.java \
+        '            if (!anchored) {' '            if (false) {'
+fi
+exit $status

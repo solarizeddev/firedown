@@ -12699,6 +12699,80 @@ first five bits name the profile on sight. Files downloaded BEFORE the fix
 keep their Main config (nothing rewrites finished files); re-download, or
 patch the one byte on a PC.
 
+### EXPERIMENTAL: HLS without FFmpeg (`hls/`, branch `claude/java-hls-experiment`)
+
+A finished (VOD) HLS media playlist can be downloaded with no FFmpeg at all:
+`manager/JavaHlsStrategy` (picked in `DownloadTask.selectStrategy` for every
+`usesFFmpeg()` type while `JavaHlsStrategy.ENABLED`, which is
+`BuildConfig.DEBUG` during the experiment) → `hls/HlsDownloader` (playlist and
+segments over the app's OkHttp client with the capture's headers, AES-128 by
+javax.crypto, retries) → `hls/HlsRemuxer` (each segment read by Media3's own
+`TsExtractor` / `FragmentedMp4Extractor`, the way ExoPlayer reads it, every
+sample written by Media3's pure-Java `Mp4Muxer`, `media3-muxer`). Anything it
+does not take goes to `FFmpegMuxStrategy` unchanged, BEFORE a byte is
+committed (`HlsUnsupportedException`): a master playlist, a live playlist, a
+key method other than NONE/AES-128, a codec `Mp4Muxer` does not write (MP3,
+AC-3 in TS), a segment that is neither TS nor fMP4, any error loading the
+playlist. So turning it on can only change the downloads it takes. The rules,
+each pinned by `sh scripts/hls-harness/run.sh`:
+
+- **Content decides, never names.** The playlist is parsed whatever its URL
+  or type says (`stream.txt` works); a segment is TS or fMP4 by its bytes,
+  whatever it is called. `hls/SegmentBytes` unwraps obfuscation first: a whole
+  PNG before the stream is skipped chunk by chunk (also when `TSInterceptor`
+  already cut its 8-byte signature, which is all it cuts, and only for an
+  `image/png` answer), and any other prefix before TS is dropped at the first
+  three sync bytes 188 apart (Media3 gives up in HLS mode after two packets
+  without sync).
+- **One extractor per discontinuity sequence, anchored by content, not by
+  EXTINF** (`HlsRemuxer.anchor`): each sequence's `TimestampAdjuster` only
+  unwraps the 33-bit PTS; the first segment's samples are held until it ends,
+  then the sequence's EARLIEST sample on any track goes exactly where the media
+  written so far ends. No jump, gap or overlap at an ad splice, every track
+  keeps its offset inside the sequence. Holding the first segment also means
+  no sample is written before every track's codec is known writable, which is
+  what keeps the FFmpeg fallback possible (an MP3 track is seen first in the
+  first segment).
+- **The last frame is completed by a synthetic packet** (`hls/TsTail`): in
+  `MODE_HLS` Media3 writes an H.264/H.265 frame only when the next access unit
+  starts and skips the end-of-input flush, so the last frame of every sequence
+  was lost (299 of 300). At a sequence's end one TS packet per video PID with
+  an access-unit delimiter is fed (MODE_HLS checks no continuity counter).
+- **fMP4 edit lists are applied here** (`hls/Mp4EditLists`, extractor flag
+  `FLAG_WORKAROUND_IGNORE_EDIT_LISTS`): Media3 applies only single-entry lists,
+  FFmpeg writes two (an empty edit, then the media start), and ignoring them
+  put audio 57 ms early.
+- **AAC Main is relabelled LC** in the track format (`fixAacMain`), as
+  `downloader.c` does; Media3's ADTS reader already does it for TS, so this is
+  for fMP4 init sections.
+- **The AES key of a URI is fetched once per download**, so a single-use key
+  (niconico) needs no cache patch. A wrong IV in CBC spoils only 16 bytes (a
+  TS PAT the muxer repeats), so the IV derivation is pinned by a unit check,
+  not by a download.
+
+Output: a classic MP4 (`Mp4Muxer`, moov at the front when it fits:
+`setAttemptStreamableOutputEnabled`), not fragmented, so a process death
+mid-download leaves no playable file (FFmpeg's path is the same). A
+sample-rate or resolution change at a discontinuity keeps the FIRST sample
+description (one per track, as FFmpeg); in-band SPS/PPS carry a video change,
+a sample-rate change is NOT handled (same limit as FFmpeg).
+
+**Verify**: `sh scripts/hls-harness/run.sh` compiles Media3's common,
+container, decoder, extractor and muxer sources (cloned from
+github.com/androidx/media at the pinned tag: Google's Maven is not reachable
+from every box; `MEDIA3_SRC=` points at a checkout) against Robolectric's
+android-all, with runtime stubs for the four framework classes that reach
+native code (`Build`, `Log`, `VMRuntime`, `ActivityManager`), then downloads
+ffmpeg-made streams from a local server with fault switches and compares
+each output to ffmpeg's own remux (frames per track, duration, A/V start
+offset, clean decode): TS, fMP4, byte ranges (also with Range ignored), HEVC,
+audio-only, AAC Main in TS and fMP4, AES-128 (explicit and sequence IV), a
+PTS wrap, discontinuities (incl. a 640x360 30 fps part between 25 fps ones),
+obfuscated playlists and segments, the fallbacks, 503 retry and 404, stop.
+112 checks; 10 mutants must fail it. ~3 min; KEEP=1 keeps the files. Not
+covered: a device, live, real CDNs, DASH (still FFmpeg), separate audio
+renditions (still `FFmpegMergeStrategy`).
+
 ### Per-site request quirks live in the parser, never the transport
 
 `FFmpegOkhttp` / the fork's `http.c` (the ffmpeg↔OkHttp bridge) is **generic**

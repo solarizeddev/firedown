@@ -1,0 +1,362 @@
+package com.solarized.firedown.hls;
+
+import androidx.annotation.Nullable;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+
+import okhttp3.HttpUrl;
+
+/**
+ * An HLS media playlist (RFC 8216 section 4.3.3), as much of it as a VOD
+ * download needs: the segments with their durations, discontinuity
+ * sequences, byte ranges, keys and init sections.
+ *
+ * <p>Pure Java (OkHttp's {@link HttpUrl} resolves the URIs), so the JDK
+ * harness runs the real parser. A tag it does not know is skipped, which is
+ * what the RFC asks of a client; a key method it cannot decrypt is kept and
+ * reported, so the caller can hand the stream to FFmpeg.
+ */
+public final class HlsMediaPlaylist {
+
+    public static final String METHOD_NONE = "NONE";
+    public static final String METHOD_AES_128 = "AES-128";
+
+    /** One EXT-X-KEY in effect for a segment. */
+    public static final class Key {
+        public final String method;
+        @Nullable public final String uri;
+        /** The explicit IV, or null to derive it from the media sequence number. */
+        @Nullable public final byte[] iv;
+
+        Key(String method, @Nullable String uri, @Nullable byte[] iv) {
+            this.method = method;
+            this.uri = uri;
+            this.iv = iv;
+        }
+
+        boolean isNone() {
+            return METHOD_NONE.equals(method);
+        }
+    }
+
+    /** An EXT-X-MAP media initialization section. */
+    public static final class InitSection {
+        public final String uri;
+        public final long offset;
+        /** Bytes to read, or -1 for the whole resource. */
+        public final long length;
+
+        InitSection(String uri, long offset, long length) {
+            this.uri = uri;
+            this.offset = offset;
+            this.length = length;
+        }
+
+        boolean sameAs(@Nullable InitSection o) {
+            return o != null && o.uri.equals(uri) && o.offset == offset && o.length == length;
+        }
+    }
+
+    public static final class Segment {
+        public final String uri;
+        public final long durationUs;
+        /** Start time on the playlist's timeline (the sum of the EXTINFs before it). */
+        public final long startUs;
+        public final long mediaSequence;
+        public final int discontinuitySequence;
+        public final long byteOffset;
+        /** Bytes to read, or -1 for the whole resource. */
+        public final long byteLength;
+        @Nullable public final Key key;
+        @Nullable public final InitSection init;
+
+        Segment(String uri, long durationUs, long startUs, long mediaSequence,
+                int discontinuitySequence, long byteOffset, long byteLength,
+                @Nullable Key key, @Nullable InitSection init) {
+            this.uri = uri;
+            this.durationUs = durationUs;
+            this.startUs = startUs;
+            this.mediaSequence = mediaSequence;
+            this.discontinuitySequence = discontinuitySequence;
+            this.byteOffset = byteOffset;
+            this.byteLength = byteLength;
+            this.key = key;
+            this.init = init;
+        }
+
+        public boolean isEncrypted() {
+            return key != null && !key.isNone();
+        }
+    }
+
+    public final List<Segment> segments;
+    public final boolean master;
+    public final boolean endList;
+    /** EXT-X-PLAYLIST-TYPE, or null. */
+    @Nullable public final String playlistType;
+    public final long durationUs;
+
+    private HlsMediaPlaylist(List<Segment> segments, boolean master, boolean endList,
+                             @Nullable String playlistType, long durationUs) {
+        this.segments = Collections.unmodifiableList(segments);
+        this.master = master;
+        this.endList = endList;
+        this.playlistType = playlistType;
+        this.durationUs = durationUs;
+    }
+
+    /** Whether the playlist will not change: ENDLIST, or PLAYLIST-TYPE:VOD. */
+    public boolean isFinished() {
+        return endList || "VOD".equals(playlistType);
+    }
+
+    /** The first key method other than NONE and AES-128, or null when every segment can be read. */
+    @Nullable
+    public String unsupportedKeyMethod() {
+        for (Segment s : segments) {
+            if (s.key != null && !s.key.isNone() && !METHOD_AES_128.equals(s.key.method)) {
+                return s.key.method;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Parses a playlist.
+     *
+     * @param text the playlist body
+     * @param baseUrl the URL that answered (after redirects): relative URIs resolve against it
+     * @throws IllegalArgumentException when the text is not an HLS playlist
+     */
+    public static HlsMediaPlaylist parse(String text, HttpUrl baseUrl) {
+        String[] lines = text.split("\r\n|\r|\n");
+        int i = 0;
+        while (i < lines.length && lines[i].trim().isEmpty()) {
+            i++;
+        }
+        String first = i < lines.length ? lines[i].trim() : "";
+        if (first.startsWith("\uFEFF")) {
+            first = first.substring(1);
+        }
+        if (!first.startsWith("#EXTM3U")) {
+            throw new IllegalArgumentException("not an HLS playlist");
+        }
+
+        List<Segment> segments = new ArrayList<>();
+        boolean master = false;
+        boolean endList = false;
+        String playlistType = null;
+        long mediaSequence = 0;
+        int discontinuitySequence = 0;
+        long timeUs = 0;
+
+        long pendingDurationUs = -1;
+        long pendingOffset = -1;
+        long pendingLength = -1;
+        long nextImplicitOffset = 0;
+        String lastRangeUri = null;
+        Key key = null;
+        InitSection init = null;
+        long sequence = -1;
+
+        for (i = i + 1; i < lines.length; i++) {
+            String line = lines[i].trim();
+            if (line.isEmpty()) {
+                continue;
+            }
+            if (line.startsWith("#")) {
+                if (!line.startsWith("#EXT")) {
+                    continue;
+                }
+                if (line.startsWith("#EXT-X-STREAM-INF") || line.startsWith("#EXT-X-I-FRAME-STREAM-INF")) {
+                    master = true;
+                } else if (line.startsWith("#EXTINF:")) {
+                    pendingDurationUs = parseDurationUs(line.substring(8));
+                } else if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+                    mediaSequence = parseLong(line.substring(22), 0);
+                } else if (line.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE:")) {
+                    discontinuitySequence = (int) parseLong(line.substring(30), 0);
+                } else if (line.equals("#EXT-X-DISCONTINUITY")) {
+                    discontinuitySequence++;
+                } else if (line.equals("#EXT-X-ENDLIST")) {
+                    endList = true;
+                } else if (line.startsWith("#EXT-X-PLAYLIST-TYPE:")) {
+                    playlistType = line.substring(21).trim().toUpperCase(Locale.ROOT);
+                } else if (line.startsWith("#EXT-X-BYTERANGE:")) {
+                    String v = line.substring(17).trim();
+                    int at = v.indexOf('@');
+                    pendingLength = parseLong(at >= 0 ? v.substring(0, at) : v, -1);
+                    pendingOffset = at >= 0 ? parseLong(v.substring(at + 1), -1) : -2;
+                } else if (line.startsWith("#EXT-X-KEY:")) {
+                    key = parseKey(line.substring(11), baseUrl);
+                } else if (line.startsWith("#EXT-X-MAP:")) {
+                    init = parseMap(line.substring(11), baseUrl);
+                }
+                continue;
+            }
+            // A URI line.
+            if (master) {
+                continue;
+            }
+            HttpUrl resolved = baseUrl.resolve(line);
+            if (resolved == null) {
+                throw new IllegalArgumentException("unresolvable segment URI");
+            }
+            String uri = resolved.toString();
+            if (sequence < 0) {
+                sequence = mediaSequence;
+            }
+            long offset = -1;
+            long length = -1;
+            if (pendingLength >= 0) {
+                length = pendingLength;
+                if (pendingOffset == -2) {
+                    // "If o is not present, the sub-range begins at the next byte
+                    // following the sub-range of the previous Media Segment."
+                    offset = uri.equals(lastRangeUri) ? nextImplicitOffset : 0;
+                } else {
+                    offset = Math.max(0, pendingOffset);
+                }
+                nextImplicitOffset = offset + length;
+                lastRangeUri = uri;
+            }
+            long dur = Math.max(0, pendingDurationUs);
+            segments.add(new Segment(uri, dur, timeUs, sequence, discontinuitySequence,
+                    offset, length, key, init));
+            timeUs += dur;
+            sequence++;
+            pendingDurationUs = -1;
+            pendingOffset = -1;
+            pendingLength = -1;
+        }
+        return new HlsMediaPlaylist(segments, master, endList, playlistType, timeUs);
+    }
+
+    private static Key parseKey(String attrs, HttpUrl base) {
+        String method = attr(attrs, "METHOD");
+        if (method == null) {
+            method = METHOD_NONE;
+        }
+        method = method.toUpperCase(Locale.ROOT);
+        String uri = attr(attrs, "URI");
+        String resolved = null;
+        if (uri != null) {
+            HttpUrl u = base.resolve(uri);
+            // A data: or skd: key URI is not fetchable over HTTP; keep the raw
+            // text so the caller sees a method/URI it cannot serve.
+            resolved = u != null ? u.toString() : uri;
+        }
+        byte[] iv = null;
+        String ivText = attr(attrs, "IV");
+        if (ivText != null) {
+            iv = parseIv(ivText);
+        }
+        if (attr(attrs, "KEYFORMAT") != null && !"identity".equalsIgnoreCase(attr(attrs, "KEYFORMAT"))) {
+            // A DRM key format: the key is not a plain AES key.
+            method = "KEYFORMAT:" + attr(attrs, "KEYFORMAT");
+        }
+        return new Key(method, resolved, iv);
+    }
+
+    private static InitSection parseMap(String attrs, HttpUrl base) {
+        String uri = attr(attrs, "URI");
+        if (uri == null) {
+            throw new IllegalArgumentException("EXT-X-MAP without URI");
+        }
+        HttpUrl u = base.resolve(uri);
+        if (u == null) {
+            throw new IllegalArgumentException("unresolvable EXT-X-MAP URI");
+        }
+        long offset = 0;
+        long length = -1;
+        String range = attr(attrs, "BYTERANGE");
+        if (range != null) {
+            int at = range.indexOf('@');
+            length = parseLong(at >= 0 ? range.substring(0, at) : range, -1);
+            offset = at >= 0 ? parseLong(range.substring(at + 1), 0) : 0;
+        }
+        return new InitSection(u.toString(), offset, length);
+    }
+
+    /** One attribute's value from an attribute list, quotes removed. */
+    @Nullable
+    static String attr(String attrs, String name) {
+        int i = 0;
+        int n = attrs.length();
+        while (i < n) {
+            int eq = attrs.indexOf('=', i);
+            if (eq < 0) {
+                return null;
+            }
+            String key = attrs.substring(i, eq).trim();
+            int v = eq + 1;
+            String value;
+            int next;
+            if (v < n && attrs.charAt(v) == '"') {
+                int close = attrs.indexOf('"', v + 1);
+                if (close < 0) {
+                    close = n;
+                }
+                value = attrs.substring(v + 1, close);
+                next = attrs.indexOf(',', close);
+            } else {
+                int comma = attrs.indexOf(',', v);
+                value = attrs.substring(v, comma < 0 ? n : comma).trim();
+                next = comma;
+            }
+            if (key.equalsIgnoreCase(name)) {
+                return value;
+            }
+            if (next < 0) {
+                return null;
+            }
+            i = next + 1;
+        }
+        return null;
+    }
+
+    private static long parseDurationUs(String extinf) {
+        int comma = extinf.indexOf(',');
+        String num = (comma >= 0 ? extinf.substring(0, comma) : extinf).trim();
+        try {
+            return Math.round(Double.parseDouble(num) * 1_000_000d);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static long parseLong(String s, long fallback) {
+        try {
+            return Long.parseLong(s.trim());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    @Nullable
+    private static byte[] parseIv(String text) {
+        String hex = text.trim();
+        if (hex.startsWith("0x") || hex.startsWith("0X")) {
+            hex = hex.substring(2);
+        }
+        if (hex.isEmpty() || hex.length() > 32) {
+            return null;
+        }
+        while (hex.length() < 32) {
+            hex = "0" + hex;
+        }
+        byte[] out = new byte[16];
+        for (int k = 0; k < 16; k++) {
+            int hi = Character.digit(hex.charAt(2 * k), 16);
+            int lo = Character.digit(hex.charAt(2 * k + 1), 16);
+            if (hi < 0 || lo < 0) {
+                return null;
+            }
+            out[k] = (byte) ((hi << 4) | lo);
+        }
+        return out;
+    }
+}

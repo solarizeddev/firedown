@@ -356,9 +356,10 @@ public class DownloadTask implements DownloadCallback {
             return new DeezerStrategy();
         }
 
-        // HLS, DASH, TS manifests
+        // HLS, DASH, TS manifests. The experimental Java HLS path takes the
+        // VOD HLS it can read and hands everything else to FFmpeg.
         if (type.usesFFmpeg()) {
-            return new FFmpegMuxStrategy();
+            return JavaHlsStrategy.ENABLED ? new JavaHlsStrategy() : new FFmpegMuxStrategy();
         }
 
         // GeckoView WebResponse body stream

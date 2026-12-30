@@ -1,0 +1,168 @@
+package com.solarized.firedown.manager;
+
+import android.text.TextUtils;
+import android.util.Log;
+
+import com.solarized.firedown.BuildConfig;
+import com.solarized.firedown.data.Download;
+import com.solarized.firedown.data.di.NetworkModule;
+import com.solarized.firedown.hls.HlsDownloader;
+import com.solarized.firedown.hls.HlsMediaPlaylist;
+import com.solarized.firedown.hls.HlsUnsupportedException;
+import com.solarized.firedown.utils.FileUriHelper;
+import com.solarized.firedown.utils.MessageHelper;
+import com.solarized.firedown.utils.WebUtils;
+
+import org.apache.commons.io.FilenameUtils;
+
+import java.io.File;
+import java.io.IOException;
+
+/**
+ * EXPERIMENTAL: an HLS download with no FFmpeg (see {@link HlsDownloader}).
+ *
+ * <p>It takes a finished media playlist of MPEG-TS or fragmented-MP4
+ * segments, clear or AES-128, H.264/H.265/AV1/VP9 video and AAC/Opus audio.
+ * Anything else (a master, a live playlist, SAMPLE-AES, MP3 or AC-3 audio, a
+ * DASH manifest, a progressive file, a network error on the playlist) goes to
+ * {@link FFmpegMuxStrategy}, exactly as before, so turning this on can only
+ * change the downloads it takes.
+ *
+ * <p>Off in release builds ({@link #ENABLED}).
+ */
+public class JavaHlsStrategy implements DownloadStrategy {
+
+    private static final String TAG = "JavaHls";
+    private static final long PROGRESS_EVERY_MS = 500;
+
+    /** Debug builds only while the experiment runs. */
+    public static volatile boolean ENABLED = BuildConfig.DEBUG;
+
+    private volatile boolean stopped;
+    private volatile HlsDownloader downloader;
+    private volatile DownloadStrategy fallback;
+    private long lastProgress;
+
+    @Override
+    public void execute(DownloadRequest request, DownloadContext context, DownloadCallback callback)
+            throws IOException {
+        String url = WebUtils.deParameterize(request.getUrl());
+        if (TextUtils.isEmpty(url)) {
+            callback.onError(MessageHelper.IOEXCEPTION);
+            return;
+        }
+        HlsDownloader d = new HlsDownloader(context.getOkHttpClient(), context.getHeaders());
+        downloader = d;
+
+        HlsMediaPlaylist playlist;
+        try {
+            playlist = d.load(url);
+        } catch (HlsUnsupportedException e) {
+            runFallback("playlist: " + e.getMessage(), request, context, callback);
+            return;
+        } catch (IOException e) {
+            if (stopped || context.isInterrupted()) {
+                return;
+            }
+            runFallback("playlist fetch: " + e.getMessage(), request, context, callback);
+            return;
+        }
+
+        String mime = FileUriHelper.MIMETYPE_MP4;
+        callback.onMimeResolved(mime);
+        if (TextUtils.isEmpty(request.getDescription())) {
+            callback.onDescriptionResolved(WebUtils.getTitle(request.getOrigin()));
+        }
+        File file = context.getOutputFile();
+        file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + ".mp4");
+        file = new File(callback.onFilePathResolved(file.getAbsolutePath()));
+        if (stopped || context.isInterrupted()) {
+            return;
+        }
+
+        HlsDownloader.Result result;
+        try {
+            result = d.download(playlist, file, (doneUs, totalUs, bytes) -> {
+                long now = System.currentTimeMillis();
+                if (now - lastProgress >= PROGRESS_EVERY_MS || doneUs >= totalUs) {
+                    lastProgress = now;
+                    int percent = totalUs > 0 ? (int) Math.min(100, doneUs * 100 / totalUs) : 0;
+                    callback.onProgress(percent, doneUs, totalUs);
+                }
+            });
+        } catch (HlsUnsupportedException e) {
+            // Nothing was written: FFmpeg takes it from the start.
+            deleteQuietly(file);
+            runFallback("segments: " + e.getMessage(), request, context, callback);
+            return;
+        } catch (HlsDownloader.HttpStatusException e) {
+            deleteQuietly(file);
+            if (!stopped) {
+                callback.onError(e.code);
+            }
+            return;
+        } catch (IOException | RuntimeException e) {
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "download failed", e);
+            }
+            deleteQuietly(file);
+            if (!stopped && !context.isInterrupted()) {
+                callback.onError(MessageHelper.IOEXCEPTION);
+            }
+            return;
+        } finally {
+            if (stopped || context.isInterrupted()) {
+                NetworkModule.evictIdleConnections();
+            }
+        }
+
+        if (context.isDeleted()) {
+            deleteQuietly(file);
+            return;
+        }
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "done: samples=" + result.samples + " durationUs=" + result.durationUs
+                    + " stopped=" + result.stopped + " -> " + file);
+        }
+        callback.onImgResolved(file.getAbsolutePath());
+        callback.onFileSizeKnown(file.length());
+        if (result.stopped || context.isInterrupted()) {
+            // A user Stop or Finish: the file is complete up to where it
+            // stopped, and the task has sealed its own status.
+            return;
+        }
+        callback.onStatusChanged(Download.FINISHED);
+    }
+
+    @Override
+    public void stop() {
+        stopped = true;
+        HlsDownloader d = downloader;
+        if (d != null) {
+            d.stop();
+        }
+        DownloadStrategy f = fallback;
+        if (f != null) {
+            f.stop();
+        }
+    }
+
+    private void runFallback(String why, DownloadRequest request, DownloadContext context,
+                             DownloadCallback callback) throws IOException {
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "to FFmpeg: " + why);
+        }
+        FFmpegMuxStrategy f = new FFmpegMuxStrategy();
+        fallback = f;
+        if (stopped || context.isInterrupted()) {
+            return;
+        }
+        f.execute(request, context, callback);
+    }
+
+    private static void deleteQuietly(File f) {
+        if (f.exists() && !f.delete() && BuildConfig.DEBUG) {
+            Log.w(TAG, "could not delete " + f);
+        }
+    }
+}

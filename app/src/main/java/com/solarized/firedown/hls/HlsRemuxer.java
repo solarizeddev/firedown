@@ -1,0 +1,569 @@
+package com.solarized.firedown.hls;
+
+import androidx.annotation.Nullable;
+import androidx.annotation.OptIn;
+import androidx.media3.common.C;
+import androidx.media3.common.DataReader;
+import androidx.media3.common.Format;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.util.ParsableByteArray;
+import androidx.media3.common.util.TimestampAdjuster;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.extractor.DefaultExtractorInput;
+import androidx.media3.extractor.Extractor;
+import androidx.media3.extractor.ExtractorInput;
+import androidx.media3.extractor.ExtractorOutput;
+import androidx.media3.extractor.PositionHolder;
+import androidx.media3.extractor.SeekMap;
+import androidx.media3.extractor.TrackOutput;
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor;
+import androidx.media3.extractor.text.SubtitleParser;
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
+import androidx.media3.extractor.ts.TsExtractor;
+import androidx.media3.muxer.BufferInfo;
+import androidx.media3.muxer.Mp4Muxer;
+import androidx.media3.muxer.MuxerException;
+
+import com.google.common.collect.ImmutableList;
+
+import java.io.Closeable;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Turns HLS segments into one MP4, with no FFmpeg: each segment is read by
+ * Media3's own extractor (MPEG-TS, or fragmented MP4 after its EXT-X-MAP init
+ * section), the way ExoPlayer reads it for playback, and every sample is handed
+ * to Media3's pure-Java {@link Mp4Muxer}.
+ *
+ * <p><b>Timestamps.</b> One extractor per discontinuity sequence, as
+ * {@code HlsMediaChunk} does, each with its own {@link TimestampAdjuster}
+ * (which follows the MPEG-TS 33-bit wrap inside the sequence). The samples of
+ * a sequence's first segment are held until it ends; then the sequence is
+ * anchored: its earliest sample, on any track, goes exactly where the media
+ * written so far ends (time zero for the first sequence), and every track
+ * keeps its offset to the others. So the timestamp reset at an ad splice
+ * continues the timeline with no jump, no gap and no overlap, whatever the
+ * EXTINFs say. Holding the first segment also means nothing is written before
+ * every track's codec is known to be writable, so an unsupported one still
+ * leaves the whole stream to FFmpeg.
+ *
+ * <p><b>Tracks.</b> At most one video and one audio track, matched across
+ * sequences by type; captions, ID3 and other metadata tracks are dropped. A
+ * codec the muxer cannot write (MP3, AC-3, E-AC-3, DTS in TS) throws
+ * {@link HlsUnsupportedException} before any of its samples is written, so the
+ * caller can hand the whole stream to FFmpeg.
+ *
+ * <p>The AAC "Main" mislabel some encoders write into ADTS headers is
+ * relabelled LC in the track format, for the same reason the native muxer does
+ * it: Android's AAC decoder cannot decode Main, and the streams are LC.
+ *
+ * <p>Single-threaded: one download thread feeds it.
+ */
+@OptIn(markerClass = UnstableApi.class)
+public final class HlsRemuxer implements Closeable {
+
+    /** A segment's container, from its first bytes. */
+    static final int CONTAINER_TS = 1;
+    static final int CONTAINER_FMP4 = 2;
+
+    private final Mp4Muxer muxer;
+    private final LogicalTrack video = new LogicalTrack(C.TRACK_TYPE_VIDEO);
+    private final LogicalTrack audio = new LogicalTrack(C.TRACK_TYPE_AUDIO);
+
+    @Nullable private Extractor extractor;
+    private int extractorDiscontinuity = Integer.MIN_VALUE;
+    private int extractorContainer;
+    @Nullable private byte[] extractorInit;
+    /** Video PIDs of the current TS sequence, for the closing packets (see {@link TsTail}). */
+    private Map<Integer, Integer> tsVideoPids = Collections.emptyMap();
+    private final List<SegmentTrack> segmentTracks = new ArrayList<>();
+    private boolean closed;
+    /** Samples of the current sequence held until it is anchored. */
+    private final List<Held> held = new ArrayList<>();
+    private boolean anchored;
+    private long sequenceOffsetUs;
+    private boolean anySequenceAnchored;
+
+    public HlsRemuxer(Mp4Muxer muxer) {
+        this.muxer = muxer;
+    }
+
+    /** Samples written so far, on every track. */
+    public long samplesWritten() {
+        return video.samples + audio.samples;
+    }
+
+    /** End of the media written so far, in microseconds (the later of the two tracks). */
+    public long writtenEndUs() {
+        return Math.max(video.endUs(), audio.endUs());
+    }
+
+    /**
+     * Reads one segment and writes its samples.
+     *
+     * @param data the segment's bytes, decrypted
+     * @param init the EXT-X-MAP section in effect, decrypted, or null
+     * @param discontinuitySequence the segment's discontinuity sequence number
+     * @param segmentStartUs the segment's start on the playlist's timeline
+     */
+    public void feed(byte[] data, @Nullable byte[] init, int discontinuitySequence,
+                     long segmentStartUs) throws IOException, HlsUnsupportedException {
+        if (closed) {
+            throw new IllegalStateException("closed");
+        }
+        data = SegmentBytes.unwrap(data);
+        if (init != null) {
+            init = SegmentBytes.unwrap(init);
+        }
+        int container = sniff(init != null ? init : data);
+        if (container == 0) {
+            container = sniff(data);
+        }
+        if (container == 0) {
+            throw new HlsUnsupportedException("segment is neither MPEG-TS nor fragmented MP4");
+        }
+        boolean newExtractor = extractor == null
+                || discontinuitySequence != extractorDiscontinuity
+                || container != extractorContainer
+                || !sameBytes(init, extractorInit);
+        if (newExtractor) {
+            startExtractor(container, init, discontinuitySequence, segmentStartUs);
+        }
+        if (container == CONTAINER_TS && tsVideoPids.isEmpty()) {
+            tsVideoPids = TsTail.videoPids(data);
+        }
+        run(data);
+        anchor();
+    }
+
+    /**
+     * Writes the MP4's index and closes the file. What was written so far is
+     * a complete file, so a download the user stopped keeps it.
+     */
+    @Override
+    public void close() throws IOException {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        try {
+            finishSequence();
+        } catch (HlsUnsupportedException e) {
+            throw new IOException(e.getMessage(), e);
+        } finally {
+            try {
+                muxer.close();
+            } catch (MuxerException e) {
+                throw new IOException("MP4 close failed", e);
+            }
+        }
+    }
+
+    /** Completes the current sequence's last video frame and releases its extractor. */
+    private void finishSequence() throws IOException, HlsUnsupportedException {
+        Extractor e = extractor;
+        if (e == null) {
+            return;
+        }
+        if (extractorContainer == CONTAINER_TS && !tsVideoPids.isEmpty()) {
+            run(TsTail.packets(tsVideoPids));
+        }
+        anchor();
+        e.release();
+        extractor = null;
+        tsVideoPids = Collections.emptyMap();
+    }
+
+    private void startExtractor(int container, @Nullable byte[] init, int discontinuitySequence,
+                                long segmentStartUs) throws IOException, HlsUnsupportedException {
+        finishSequence();
+        // The adjuster only unwraps the sequence's timestamps (its first
+        // sample reads 0); anchor() places the sequence on the timeline.
+        TimestampAdjuster adjuster = new TimestampAdjuster(0);
+        anchored = false;
+        held.clear();
+        Extractor e;
+        if (container == CONTAINER_TS) {
+            e = new TsExtractor(
+                    TsExtractor.MODE_HLS,
+                    TsExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA,
+                    SubtitleParser.Factory.UNSUPPORTED,
+                    adjuster,
+                    new DefaultTsPayloadReaderFactory(
+                            DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM,
+                            Collections.emptyList()),
+                    TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES);
+        } else {
+            // Edit lists are applied here (Mp4EditLists): the extractor
+            // handles only single-entry ones.
+            e = new FragmentedMp4Extractor(
+                    SubtitleParser.Factory.UNSUPPORTED,
+                    FragmentedMp4Extractor.FLAG_WORKAROUND_IGNORE_EDIT_LISTS
+                            | FragmentedMp4Extractor.FLAG_EMIT_RAW_SUBTITLE_DATA,
+                    adjuster,
+                    /* sideloadedTrack= */ null,
+                    /* closedCaptionFormats= */ ImmutableList.of(),
+                    /* additionalEmsgTrackOutput= */ null);
+        }
+        Mp4EditLists edits = container == CONTAINER_FMP4 && init != null ? Mp4EditLists.parse(init) : null;
+        video.editOffsetUs = edits != null ? edits.videoOffsetUs : 0;
+        audio.editOffsetUs = edits != null ? edits.audioOffsetUs : 0;
+        segmentTracks.clear();
+        e.init(new Output());
+        extractor = e;
+        extractorDiscontinuity = discontinuitySequence;
+        extractorContainer = container;
+        extractorInit = init;
+        if (container == CONTAINER_FMP4 && init != null) {
+            run(init);
+        }
+    }
+
+    private void run(byte[] data) throws IOException, HlsUnsupportedException {
+        Extractor e = extractor;
+        if (e == null) {
+            throw new IllegalStateException("no extractor");
+        }
+        ExtractorInput input = new DefaultExtractorInput(new BytesReader(data), 0, data.length);
+        PositionHolder seek = new PositionHolder();
+        try {
+            while (true) {
+                int result = e.read(input, seek);
+                if (result == Extractor.RESULT_END_OF_INPUT) {
+                    break;
+                }
+                if (result == Extractor.RESULT_SEEK) {
+                    // Neither extractor seeks inside an HLS segment; one that
+                    // asks is reading something this path does not handle.
+                    throw new HlsUnsupportedException("extractor asked to seek");
+                }
+            }
+        } catch (UnsupportedRuntime u) {
+            throw u.reason;
+        } catch (UncheckedIOException w) {
+            throw w.getCause();
+        } catch (EOFException eof) {
+            // A segment cut short: what was read stands.
+        }
+    }
+
+    private static int sniff(byte[] b) {
+        if (b.length >= 189 && b[0] == 0x47 && b[188] == 0x47) {
+            return CONTAINER_TS;
+        }
+        if (b.length >= 1 && b[0] == 0x47 && b.length < 189) {
+            return CONTAINER_TS;
+        }
+        if (b.length >= 8) {
+            String type = new String(b, 4, 4, StandardCharsets.ISO_8859_1);
+            if (type.equals("ftyp") || type.equals("styp") || type.equals("moov")
+                    || type.equals("moof") || type.equals("sidx") || type.equals("emsg")
+                    || type.equals("prft")) {
+                return CONTAINER_FMP4;
+            }
+        }
+        return 0;
+    }
+
+    private static boolean sameBytes(@Nullable byte[] a, @Nullable byte[] b) {
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null || a.length != b.length) {
+            return false;
+        }
+        return Arrays.equals(a, b);
+    }
+
+    /** Relabels an AAC Main (object type 1) AudioSpecificConfig as LC (2). */
+    static Format fixAacMain(Format format) {
+        if (!MimeTypes.AUDIO_AAC.equals(format.sampleMimeType) || format.initializationData.isEmpty()) {
+            return format;
+        }
+        byte[] asc = format.initializationData.get(0);
+        if (asc.length < 2 || ((asc[0] & 0xFF) >> 3) != 1) {
+            return format;
+        }
+        byte[] fixed = asc.clone();
+        fixed[0] = (byte) ((2 << 3) | (fixed[0] & 0x07));
+        List<byte[]> data = new ArrayList<>(format.initializationData);
+        data.set(0, fixed);
+        return format.buildUpon().setInitializationData(data).build();
+    }
+
+    /**
+     * Places the held samples of the current sequence on the timeline and
+     * writes them; later samples of the sequence are written as they come.
+     */
+    private void anchor() {
+        if (anchored || held.isEmpty()) {
+            return;
+        }
+        long earliest = Long.MAX_VALUE;
+        for (Held h : held) {
+            earliest = Math.min(earliest, h.timeUs);
+        }
+        long target = anySequenceAnchored ? writtenEndUs() : 0;
+        sequenceOffsetUs = target - earliest;
+        anchored = true;
+        anySequenceAnchored = true;
+        for (Held h : held) {
+            h.track.writeNow(h.data, 0, h.data.length, h.timeUs + sequenceOffsetUs, h.flags);
+        }
+        held.clear();
+    }
+
+    private static final class Held {
+        final LogicalTrack track;
+        final byte[] data;
+        final long timeUs;
+        final int flags;
+
+        Held(LogicalTrack track, byte[] data, long timeUs, int flags) {
+            this.track = track;
+            this.data = data;
+            this.timeUs = timeUs;
+            this.flags = flags;
+        }
+    }
+
+    /** An unchecked carrier: TrackOutput.format cannot throw a checked exception. */
+    private static final class UnsupportedRuntime extends RuntimeException {
+        final HlsUnsupportedException reason;
+
+        UnsupportedRuntime(HlsUnsupportedException reason) {
+            super(reason);
+            this.reason = reason;
+        }
+    }
+
+    /** One output track of the MP4, fed by the extractors of every sequence. */
+    private final class LogicalTrack {
+        final int type;
+        int muxerId = -1;
+        @Nullable Format format;
+        long samples;
+        long lastUs = C.TIME_UNSET;
+        /** The current sequence's edit-list offset (fMP4 only). */
+        long editOffsetUs;
+        /** The shortest step between consecutive samples: one frame, B-frames or not. */
+        long frameUs = Long.MAX_VALUE;
+        /** Highest presentation time written (B-frames arrive out of order). */
+        long maxUs = C.TIME_UNSET;
+
+        LogicalTrack(int type) {
+            this.type = type;
+        }
+
+        long endUs() {
+            if (maxUs == C.TIME_UNSET) {
+                return 0;
+            }
+            return maxUs + (frameUs == Long.MAX_VALUE ? 1 : frameUs);
+        }
+
+        void setFormat(Format f) {
+            if (muxerId >= 0) {
+                // Later sequences keep the first format: one sample description
+                // per track. In-band SPS/PPS (left in the samples) carry any change.
+                return;
+            }
+            String mime = f.sampleMimeType;
+            List<String> allowed = type == C.TRACK_TYPE_VIDEO
+                    ? Mp4Muxer.SUPPORTED_VIDEO_SAMPLE_MIME_TYPES
+                    : Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES;
+            if (mime == null || !allowed.contains(mime)) {
+                throw new UnsupportedRuntime(new HlsUnsupportedException(
+                        "codec the MP4 writer does not take: " + mime));
+            }
+            format = type == C.TRACK_TYPE_AUDIO ? fixAacMain(f) : f;
+            try {
+                muxerId = muxer.addTrack(type == C.TRACK_TYPE_VIDEO ? 0 : 1, format);
+            } catch (MuxerException e) {
+                throw new UnsupportedRuntime(new HlsUnsupportedException(
+                        "MP4 writer refused the " + mime + " track: " + e.getMessage()));
+            }
+        }
+
+        /** A sample from the extractor, on the sequence's own clock. */
+        void write(byte[] buf, int offset, int size, long timeUs, int flags) {
+            if (muxerId < 0 || timeUs == C.TIME_UNSET) {
+                return;
+            }
+            timeUs += editOffsetUs;
+            if (!anchored) {
+                held.add(new Held(this, Arrays.copyOfRange(buf, offset, offset + size),
+                        timeUs, flags));
+                return;
+            }
+            writeNow(buf, offset, size, timeUs + sequenceOffsetUs, flags);
+        }
+
+        /** A sample on the output timeline. */
+        void writeNow(byte[] buf, int offset, int size, long timeUs, int flags) {
+            if (lastUs != C.TIME_UNSET) {
+                long delta = timeUs - lastUs;
+                if (delta > 0 && delta < frameUs) {
+                    frameUs = delta;
+                }
+            }
+            if (type == C.TRACK_TYPE_AUDIO && lastUs != C.TIME_UNSET && timeUs <= lastUs) {
+                // Audio has no reordering: a sample at or before the previous
+                // one would make a negative duration. It goes right after it.
+                timeUs = lastUs + (frameUs == Long.MAX_VALUE ? 1 : frameUs);
+            }
+            lastUs = timeUs;
+            if (maxUs == C.TIME_UNSET || timeUs > maxUs) {
+                maxUs = timeUs;
+            }
+            int muxFlags = 0;
+            if ((flags & C.BUFFER_FLAG_KEY_FRAME) != 0) {
+                muxFlags |= C.BUFFER_FLAG_KEY_FRAME;
+            }
+            ByteBuffer bb = ByteBuffer.allocateDirect(size);
+            bb.put(buf, offset, size);
+            bb.flip();
+            try {
+                muxer.writeSampleData(muxerId, bb, new BufferInfo(timeUs, size, muxFlags));
+            } catch (MuxerException e) {
+                throw new UncheckedIOException(new IOException("MP4 write failed", e));
+            }
+            samples++;
+        }
+    }
+
+    /** The extractor's per-track output: buffers sample bytes until their metadata arrives. */
+    private final class SegmentTrack implements TrackOutput {
+        @Nullable final LogicalTrack target;
+        byte[] data = new byte[64 * 1024];
+        int length;
+
+        SegmentTrack(@Nullable LogicalTrack target) {
+            this.target = target;
+        }
+
+        @Override
+        public void format(Format format) {
+            if (target != null) {
+                target.setFormat(format);
+            }
+        }
+
+        @Override
+        public int sampleData(DataReader input, int len, boolean allowEndOfInput,
+                              int sampleDataPart) throws IOException {
+            ensure(len);
+            int read = input.read(data, length, len);
+            if (read == C.RESULT_END_OF_INPUT) {
+                if (allowEndOfInput) {
+                    return C.RESULT_END_OF_INPUT;
+                }
+                throw new EOFException();
+            }
+            length += read;
+            return read;
+        }
+
+        @Override
+        public void sampleData(ParsableByteArray src, int len, int sampleDataPart) {
+            ensure(len);
+            src.readBytes(data, length, len);
+            length += len;
+        }
+
+        @Override
+        public void sampleMetadata(long timeUs, int flags, int size, int offset,
+                                   @Nullable CryptoData cryptoData) {
+            int start = length - offset - size;
+            if (start < 0 || size < 0) {
+                throw new IllegalStateException("sample outside its data");
+            }
+            if (cryptoData != null || (flags & C.BUFFER_FLAG_ENCRYPTED) != 0) {
+                throw new UnsupportedRuntime(new HlsUnsupportedException("encrypted samples"));
+            }
+            if (target != null) {
+                target.write(data, start, size, timeUs, flags);
+            }
+            // Keep the bytes after this sample (the next one's start).
+            System.arraycopy(data, start + size, data, 0, offset);
+            length = offset;
+        }
+
+        private void ensure(int more) {
+            if (length + more > data.length) {
+                int size = data.length;
+                while (length + more > size) {
+                    size *= 2;
+                }
+                data = Arrays.copyOf(data, size);
+            }
+        }
+    }
+
+    private final class Output implements ExtractorOutput {
+        @Override
+        public TrackOutput track(int id, int type) {
+            LogicalTrack target = null;
+            if (type == C.TRACK_TYPE_VIDEO) {
+                target = claim(video);
+            } else if (type == C.TRACK_TYPE_AUDIO) {
+                target = claim(audio);
+            }
+            SegmentTrack t = new SegmentTrack(target);
+            segmentTracks.add(t);
+            return t;
+        }
+
+        /** The first extractor track of a type feeds the logical track; a second is dropped. */
+        @Nullable
+        private LogicalTrack claim(LogicalTrack track) {
+            for (SegmentTrack t : segmentTracks) {
+                if (t.target == track) {
+                    return null;
+                }
+            }
+            return track;
+        }
+
+        @Override
+        public void endTracks() {
+        }
+
+        @Override
+        public void seekMap(SeekMap seekMap) {
+        }
+    }
+
+    /** A {@link DataReader} over a byte array. */
+    private static final class BytesReader implements DataReader {
+        private final byte[] bytes;
+        private int pos;
+
+        BytesReader(byte[] bytes) {
+            this.bytes = bytes;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) {
+            if (length == 0) {
+                return 0;
+            }
+            if (pos >= bytes.length) {
+                return C.RESULT_END_OF_INPUT;
+            }
+            int n = Math.min(length, bytes.length - pos);
+            System.arraycopy(bytes, pos, buffer, offset, n);
+            pos += n;
+            return n;
+        }
+    }
+}

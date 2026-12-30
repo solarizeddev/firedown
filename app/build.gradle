@@ -252,6 +252,11 @@ dependencies {
     implementation 'androidx.media3:media3-exoplayer-hls:1.11.1'
 
     implementation 'androidx.media3:media3-ui:1.11.1'
+    // The experimental Java HLS download path (hls/HlsRemuxer): Media3's
+    // extractors read the segments, its pure-Java Mp4Muxer writes the file.
+    // Same version as the rest of the media3 set.
+    implementation 'androidx.media3:media3-extractor:1.11.1'
+    implementation 'androidx.media3:media3-muxer:1.11.1'
 
     implementation 'commons-io:commons-io:2.22.0'
 

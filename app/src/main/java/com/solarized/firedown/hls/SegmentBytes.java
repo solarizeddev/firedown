@@ -1,0 +1,117 @@
+package com.solarized.firedown.hls;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+
+/**
+ * Finds the media inside an obfuscated HLS segment, by content alone (the
+ * URL's extension and the Content-Type say nothing: segments are served as
+ * {@code .png}, {@code .jpg}, {@code .txt}, {@code image/png}...).
+ *
+ * <ul>
+ *   <li>A whole PNG image in front of the stream (signature, IHDR ... IEND):
+ *   skipped chunk by chunk. Also when the app's {@code TSInterceptor} has
+ *   already removed the 8-byte signature (it does that, and only that, for an
+ *   {@code image/png} answer), leaving the chunks.</li>
+ *   <li>Any other prefix before MPEG-TS: the stream starts at the first
+ *   offset where three sync bytes line up 188 bytes apart. Media3's reader
+ *   gives up in HLS mode after two packets of bytes without sync, so the
+ *   prefix has to go before it reads.</li>
+ * </ul>
+ * A segment already starting with TS or an ISO-BMFF box is returned as is.
+ */
+final class SegmentBytes {
+
+    private static final byte[] PNG_SIGNATURE = {
+            (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A
+    };
+    private static final int TS_PACKET = 188;
+    /** How far into a segment the TS start is looked for. */
+    static final int MAX_PREFIX = 256 * 1024;
+
+    private SegmentBytes() {}
+
+    static byte[] unwrap(byte[] data) {
+        if (startsWithMedia(data, 0)) {
+            return data;
+        }
+        int start = 0;
+        int afterPng = afterPng(data);
+        if (afterPng > 0) {
+            start = afterPng;
+            if (startsWithMedia(data, start)) {
+                return Arrays.copyOfRange(data, start, data.length);
+            }
+        }
+        int ts = findTs(data, start);
+        if (ts >= 0) {
+            return Arrays.copyOfRange(data, ts, data.length);
+        }
+        return start > 0 ? Arrays.copyOfRange(data, start, data.length) : data;
+    }
+
+    private static boolean startsWithMedia(byte[] b, int p) {
+        if (p < b.length && b[p] == 0x47
+                && (p + TS_PACKET >= b.length || b[p + TS_PACKET] == 0x47)) {
+            return true;
+        }
+        if (p + 8 <= b.length) {
+            String t = new String(b, p + 4, 4, StandardCharsets.ISO_8859_1);
+            return t.equals("ftyp") || t.equals("styp") || t.equals("moof") || t.equals("moov")
+                    || t.equals("sidx") || t.equals("emsg") || t.equals("prft");
+        }
+        return false;
+    }
+
+    /** The offset just after a leading PNG (with or without its signature), or -1. */
+    static int afterPng(byte[] b) {
+        int p;
+        if (b.length >= 8 && Arrays.equals(Arrays.copyOf(b, 8), PNG_SIGNATURE)) {
+            p = 8;
+        } else if (b.length >= 8 && new String(b, 4, 4, StandardCharsets.ISO_8859_1).equals("IHDR")) {
+            p = 0;
+        } else {
+            return -1;
+        }
+        // Chunks: length (4), type (4), data, CRC (4), up to and including IEND.
+        while (p + 12 <= b.length && p < MAX_PREFIX) {
+            long len = ((b[p] & 0xFFL) << 24) | ((b[p + 1] & 0xFFL) << 16)
+                    | ((b[p + 2] & 0xFFL) << 8) | (b[p + 3] & 0xFFL);
+            if (len > b.length) {
+                return -1;
+            }
+            String type = new String(b, p + 4, 4, StandardCharsets.ISO_8859_1);
+            long next = p + 12 + len;
+            if (next > b.length) {
+                return -1;
+            }
+            if (type.equals("IEND")) {
+                return (int) next;
+            }
+            p = (int) next;
+        }
+        return -1;
+    }
+
+    /** The first offset from {@code from} where three TS sync bytes line up, or -1. */
+    static int findTs(byte[] b, int from) {
+        int limit = Math.min(b.length, from + MAX_PREFIX);
+        for (int i = from; i < limit; i++) {
+            if (b[i] != 0x47) {
+                continue;
+            }
+            int aligned = 1;
+            for (int n = 1; n < 3 && i + n * TS_PACKET < b.length; n++) {
+                if (b[i + n * TS_PACKET] != 0x47) {
+                    aligned = 0;
+                    break;
+                }
+                aligned++;
+            }
+            if (aligned >= 3 || (aligned > 0 && i + TS_PACKET >= b.length)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+}
