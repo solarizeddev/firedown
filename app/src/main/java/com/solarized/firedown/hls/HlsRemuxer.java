@@ -53,6 +53,14 @@ import java.util.Map;
  * every track's codec is known to be writable, so an unsupported one still
  * leaves the whole stream to FFmpeg.
  *
+ * <p><b>A pair of renditions</b> (video and audio each in a playlist of its
+ * own, {@link #pair}) is read by two {@link Lane}s, one extractor each, onto
+ * one file. The two share a sequence's {@link TimestampAdjuster}, so their
+ * samples stay on one clock, and the sequence is anchored only when the first
+ * segment of BOTH is in, on the earliest sample of either: decided by the
+ * first lane alone, sound that starts before the picture would overlap the
+ * sequence before.
+ *
  * <p><b>Tracks.</b> At most one video and one audio track, matched across
  * sequences by type; captions, ID3 and other metadata tracks are dropped. A
  * codec the muxer cannot write (MP3, AC-3, E-AC-3, DTS in TS) throws
@@ -87,27 +95,88 @@ public final class HlsRemuxer implements Closeable {
     /** Seeks one segment may ask for before it is taken as a loop. */
     static final int MAX_SEEKS_PER_SEGMENT = 16;
 
+    /** The lanes of a pair, for {@link #feed(int, byte[], byte[], int)}. */
+    static final int VIDEO_LANE = 0;
+    static final int AUDIO_LANE = 1;
+    /**
+     * A pair's first samples of a sequence are expected on one clock. Further
+     * apart than this they are not, and each lane is placed by its own.
+     */
+    static final long MAX_PAIR_OFFSET_US = 10_000_000;
+    /**
+     * What a pair's shared adjuster reads for the first sample it sees: not 0,
+     * the other lane's first sample may lie before it.
+     */
+    private static final long PAIR_BASE_US = 60_000_000;
+
     private final Mp4FileWriter muxer;
     private final LogicalTrack video = new LogicalTrack(C.TRACK_TYPE_VIDEO);
     private final LogicalTrack audio = new LogicalTrack(C.TRACK_TYPE_AUDIO);
+    /** One lane with both tracks, or a pair's two with one each. */
+    private final Lane[] lanes;
+    /** A pair's current sequence: its discontinuity number and shared clock. */
+    private int pairDiscontinuity = Integer.MIN_VALUE;
+    @Nullable private TimestampAdjuster pairAdjuster;
 
-    @Nullable private Extractor extractor;
-    private int extractorDiscontinuity = Integer.MIN_VALUE;
-    private int extractorContainer;
-    @Nullable private byte[] extractorInit;
-    /** Video PIDs of the current TS sequence, for the closing packets (see {@link TsTail}). */
-    private Map<Integer, Integer> tsVideoPids = Collections.emptyMap();
-    private final List<SegmentTrack> segmentTracks = new ArrayList<>();
     private boolean closed;
-    /** Samples of the current sequence held until it is anchored. */
-    private final List<Held> held = new ArrayList<>();
-    private boolean anchored;
-    private long sequenceOffsetUs;
     private boolean anySequenceAnchored;
     private int implicitSplices;
+    private int pairJumps;
 
     HlsRemuxer(Mp4FileWriter muxer) {
+        this(muxer, false);
+    }
+
+    private HlsRemuxer(Mp4FileWriter muxer, boolean pair) {
         this.muxer = muxer;
+        lanes = pair ? new Lane[] {new Lane(video), new Lane(audio)}
+                : new Lane[] {new Lane(video, audio)};
+    }
+
+    /** A remuxer for a video rendition and an audio rendition. */
+    static HlsRemuxer pair(Mp4FileWriter muxer) {
+        return new HlsRemuxer(muxer, true);
+    }
+
+    /** One playlist's way in: its extractor and where its sequence stands. */
+    private static final class Lane {
+        final LogicalTrack[] tracks;
+        @Nullable Extractor extractor;
+        int extractorDiscontinuity = Integer.MIN_VALUE;
+        int extractorContainer;
+        @Nullable byte[] extractorInit;
+        /** Video PIDs of the current TS sequence, for the closing packets (see {@link TsTail}). */
+        Map<Integer, Integer> tsVideoPids = Collections.emptyMap();
+        final List<SegmentTrack> segmentTracks = new ArrayList<>();
+        /** Samples of the current sequence held until it is anchored. */
+        final List<Held> held = new ArrayList<>();
+        boolean anchored;
+        long sequenceOffsetUs;
+        /** A pair: the last sequence this lane's first segment is in of, or that it has none of. */
+        int readyDiscontinuity = Integer.MIN_VALUE;
+
+        Lane(LogicalTrack... tracks) {
+            this.tracks = tracks;
+            for (LogicalTrack t : tracks) {
+                t.lane = this;
+            }
+        }
+
+        boolean has(LogicalTrack t) {
+            return t.lane == this;
+        }
+
+        long earliestHeld() {
+            long earliest = Long.MAX_VALUE;
+            for (Held h : held) {
+                earliest = Math.min(earliest, h.timeUs);
+            }
+            return earliest;
+        }
+    }
+
+    private boolean isPair() {
+        return lanes.length == 2;
     }
 
     /** Samples written so far, on every track. */
@@ -130,6 +199,11 @@ public final class HlsRemuxer implements Closeable {
         return implicitSplices;
     }
 
+    /** A pair's segments that jumped with no EXT-X-DISCONTINUITY, written where they say. */
+    public int pairJumps() {
+        return pairJumps;
+    }
+
     /** End of the media written so far, in microseconds (the later of the two tracks). */
     public long writtenEndUs() {
         return Math.max(video.endUs(), audio.endUs());
@@ -145,6 +219,28 @@ public final class HlsRemuxer implements Closeable {
      */
     public void feed(byte[] data, @Nullable byte[] init, int discontinuitySequence,
                      long segmentStartUs) throws IOException, HlsUnsupportedException {
+        feed(lanes[0], data, init, discontinuitySequence);
+    }
+
+    /**
+     * Reads one segment of a pair. The caller keeps the lanes in step: a
+     * sequence is begun only when both lanes are done with the one before,
+     * and the first segments of both come before anything else of it.
+     *
+     * @param lane {@link #VIDEO_LANE} or {@link #AUDIO_LANE}
+     */
+    void feed(int lane, byte[] data, @Nullable byte[] init, int discontinuitySequence)
+            throws IOException, HlsUnsupportedException {
+        feed(lanes[lane], data, init, discontinuitySequence);
+    }
+
+    /** A pair: this lane has no segment in the sequence, the other must not wait for it. */
+    void absent(int lane, int discontinuitySequence) {
+        lanes[lane].readyDiscontinuity = discontinuitySequence;
+    }
+
+    private void feed(Lane l, byte[] data, @Nullable byte[] init, int discontinuitySequence)
+            throws IOException, HlsUnsupportedException {
         if (closed) {
             throw new IllegalStateException("closed");
         }
@@ -159,23 +255,25 @@ public final class HlsRemuxer implements Closeable {
         if (container == 0) {
             throw new HlsUnsupportedException("segment is neither MPEG-TS nor fragmented MP4");
         }
-        boolean newExtractor = extractor == null
-                || discontinuitySequence != extractorDiscontinuity
-                || container != extractorContainer
-                || !sameBytes(init, extractorInit);
+        boolean newExtractor = l.extractor == null
+                || discontinuitySequence != l.extractorDiscontinuity
+                || container != l.extractorContainer
+                || !sameBytes(init, l.extractorInit);
         if (newExtractor) {
-            startExtractor(container, init, discontinuitySequence, segmentStartUs);
+            startExtractor(l, container, init, discontinuitySequence);
         }
-        if (container == CONTAINER_TS && tsVideoPids.isEmpty()) {
-            tsVideoPids = TsTail.videoPids(data);
+        if (container == CONTAINER_TS && l.tsVideoPids.isEmpty() && l.has(video)) {
+            l.tsVideoPids = TsTail.videoPids(data);
         }
         // In TS the previous segment's last frame is completed only when this
         // segment's first one starts: it is the first video sample this run
         // emits, and it belongs to the previous segment's clock.
-        video.carryOver = !newExtractor && container == CONTAINER_TS && video.samplesInSequence > 0;
-        run(data);
+        video.carryOver = l.has(video) && !newExtractor && container == CONTAINER_TS
+                && video.samplesInSequence > 0;
+        run(l, data);
         video.carryOver = false;
-        anchor();
+        l.readyDiscontinuity = discontinuitySequence;
+        anchor(l);
     }
 
     /**
@@ -190,7 +288,9 @@ public final class HlsRemuxer implements Closeable {
         closed = true;
         boolean ok = false;
         try {
-            finishSequence();
+            for (Lane l : lanes) {
+                finishSequence(l);
+            }
             ok = true;
         } catch (HlsUnsupportedException e) {
             throw new IOException(e.getMessage(), e);
@@ -208,43 +308,66 @@ public final class HlsRemuxer implements Closeable {
         }
     }
 
+    /** Whether the closed file has its index (see {@link Mp4FileWriter#indexWritten}). */
+    boolean indexWritten() {
+        return muxer.indexWritten();
+    }
+
     /** Drops everything: the output is deleted by the caller, the scratch files here. */
     void abandon() {
         closed = true;
-        Extractor e = extractor;
-        if (e != null) {
-            e.release();
-            extractor = null;
+        for (Lane l : lanes) {
+            Extractor e = l.extractor;
+            if (e != null) {
+                e.release();
+                l.extractor = null;
+            }
+            l.held.clear();
         }
-        held.clear();
         muxer.abandon();
     }
 
     /** Completes the current sequence's last video frame and releases its extractor. */
-    private void finishSequence() throws IOException, HlsUnsupportedException {
-        Extractor e = extractor;
+    private void finishSequence(Lane l) throws IOException, HlsUnsupportedException {
+        Extractor e = l.extractor;
         if (e == null) {
             return;
         }
-        if (extractorContainer == CONTAINER_TS && !tsVideoPids.isEmpty()) {
-            run(TsTail.packets(tsVideoPids));
+        if (l.extractorContainer == CONTAINER_TS && !l.tsVideoPids.isEmpty()) {
+            run(l, TsTail.packets(l.tsVideoPids));
         }
-        anchor();
+        anchor(l);
         e.release();
-        extractor = null;
-        tsVideoPids = Collections.emptyMap();
+        l.extractor = null;
+        l.tsVideoPids = Collections.emptyMap();
     }
 
-    private void startExtractor(int container, @Nullable byte[] init, int discontinuitySequence,
-                                long segmentStartUs) throws IOException, HlsUnsupportedException {
-        finishSequence();
-        // The adjuster only unwraps the sequence's timestamps (its first
-        // sample reads 0); anchor() places the sequence on the timeline.
-        TimestampAdjuster adjuster = new TimestampAdjuster(0);
-        anchored = false;
-        held.clear();
-        video.startSequence();
-        audio.startSequence();
+    private void startExtractor(Lane l, int container, @Nullable byte[] init,
+                                int discontinuitySequence) throws IOException, HlsUnsupportedException {
+        finishSequence(l);
+        TimestampAdjuster adjuster;
+        boolean newSequence = true;
+        if (isPair()) {
+            // One clock for both lanes. A new init section inside a sequence
+            // stays on it, and keeps the place the sequence was given.
+            newSequence = discontinuitySequence != l.extractorDiscontinuity;
+            if (pairAdjuster == null || discontinuitySequence != pairDiscontinuity) {
+                pairDiscontinuity = discontinuitySequence;
+                pairAdjuster = new TimestampAdjuster(PAIR_BASE_US);
+            }
+            adjuster = pairAdjuster;
+        } else {
+            // The adjuster only unwraps the sequence's timestamps (its first
+            // sample reads 0); anchor() places the sequence on the timeline.
+            adjuster = new TimestampAdjuster(0);
+        }
+        if (newSequence) {
+            l.anchored = false;
+        }
+        l.held.clear();
+        for (LogicalTrack t : l.tracks) {
+            t.startSequence();
+        }
         Extractor e;
         if (container == CONTAINER_TS) {
             e = new TsExtractor(
@@ -269,21 +392,25 @@ public final class HlsRemuxer implements Closeable {
                     /* additionalEmsgTrackOutput= */ null);
         }
         Mp4EditLists edits = container == CONTAINER_FMP4 && init != null ? Mp4EditLists.parse(init) : null;
-        video.editOffsetUs = edits != null ? edits.videoOffsetUs : 0;
-        audio.editOffsetUs = edits != null ? edits.audioOffsetUs : 0;
-        segmentTracks.clear();
-        e.init(new Output());
-        extractor = e;
-        extractorDiscontinuity = discontinuitySequence;
-        extractorContainer = container;
-        extractorInit = init;
+        if (l.has(video)) {
+            video.editOffsetUs = edits != null ? edits.videoOffsetUs : 0;
+        }
+        if (l.has(audio)) {
+            audio.editOffsetUs = edits != null ? edits.audioOffsetUs : 0;
+        }
+        l.segmentTracks.clear();
+        e.init(new Output(l));
+        l.extractor = e;
+        l.extractorDiscontinuity = discontinuitySequence;
+        l.extractorContainer = container;
+        l.extractorInit = init;
         if (container == CONTAINER_FMP4 && init != null) {
-            run(init);
+            run(l, init);
         }
     }
 
-    private void run(byte[] data) throws IOException, HlsUnsupportedException {
-        Extractor e = extractor;
+    private void run(Lane l, byte[] data) throws IOException, HlsUnsupportedException {
+        Extractor e = l.extractor;
         if (e == null) {
             throw new IllegalStateException("no extractor");
         }
@@ -368,57 +495,106 @@ public final class HlsRemuxer implements Closeable {
      * EXT-X-DISCONTINUITY, and it is anchored afresh. A single track
      * resuming late (video back after a pause while the audio ran on) is not
      * a splice and keeps its time.
+     *
+     * <p>A pair waits for both lanes, and never re-anchors by itself: its
+     * segment boundaries do not align, so one lane's jump says nothing about
+     * the other's place.
      */
-    private void anchor() throws HlsUnsupportedException {
-        if (!anchored) {
-            if (!anySequenceAnchored && video.muxerId >= 0 && !video.keyframeInSequence) {
+    private void anchor(Lane l) throws HlsUnsupportedException {
+        if (!l.anchored) {
+            if (!anySequenceAnchored && l.has(video) && video.muxerId >= 0 && !video.keyframeInSequence) {
                 // A first segment with video but no keyframe Media3 recognizes:
                 // FFmpeg writes such streams as they are.
                 throw new HlsUnsupportedException("no video keyframe in the first segment");
             }
-            if (!anySequenceAnchored && video.muxerId < 0 && !tsVideoPids.isEmpty()) {
+            if (!anySequenceAnchored && l.has(video) && video.muxerId < 0 && !l.tsVideoPids.isEmpty()) {
                 // The PMT names a video stream, and the first segment has no SPS
                 // to make a track of: written now, the file would be audio only.
                 throw new HlsUnsupportedException("video without parameter sets in the first segment");
             }
-            if (held.isEmpty()) {
+            if (isPair()) {
+                anchorPair(l);
+                return;
+            }
+            if (l.held.isEmpty()) {
                 return;
             }
             long target = anySequenceAnchored ? writtenEndUs() : 0;
-            sequenceOffsetUs = target - earliestHeld();
-            anchored = true;
+            l.sequenceOffsetUs = target - l.earliestHeld();
+            l.anchored = true;
             anySequenceAnchored = true;
-        } else if (!held.isEmpty() && segmentJumped()) {
-            sequenceOffsetUs = writtenEndUs() - earliestHeld();
+        } else if (!isPair() && !l.held.isEmpty() && segmentJumped(l)) {
+            l.sequenceOffsetUs = writtenEndUs() - l.earliestHeld();
             implicitSplices++;
+        } else if (isPair() && !l.held.isEmpty() && segmentJumped(l)) {
+            pairJumps++;
         }
+        writeHeld(l);
+    }
+
+    /** Places a pair's sequence, once the first segment of both lanes is in. */
+    private void anchorPair(Lane l) throws HlsUnsupportedException {
+        Lane other = lanes[l == lanes[VIDEO_LANE] ? AUDIO_LANE : VIDEO_LANE];
+        if (other.readyDiscontinuity != l.extractorDiscontinuity) {
+            return;
+        }
+        boolean both = other.extractorDiscontinuity == l.extractorDiscontinuity;
+        if (both && other.anchored) {
+            // The other lane went on alone, this one had nothing until now.
+            l.sequenceOffsetUs = other.sequenceOffsetUs;
+            l.anchored = true;
+            writeHeld(l);
+            return;
+        }
+        long mine = l.earliestHeld();
+        long theirs = both ? other.earliestHeld() : Long.MAX_VALUE;
+        if (mine == Long.MAX_VALUE && theirs == Long.MAX_VALUE) {
+            return;
+        }
+        boolean oneClock = mine == Long.MAX_VALUE || theirs == Long.MAX_VALUE
+                || Math.abs(mine - theirs) <= MAX_PAIR_OFFSET_US;
+        if (!anySequenceAnchored) {
+            if (video.muxerId < 0 || audio.muxerId < 0) {
+                throw new HlsUnsupportedException(
+                        video.muxerId < 0 ? "no video in the video playlist" : "no audio in the audio playlist");
+            }
+            if (!oneClock) {
+                throw new HlsUnsupportedException("the two playlists are not on one clock");
+            }
+        }
+        long target = anySequenceAnchored ? writtenEndUs() : 0;
+        long earliest = Math.min(mine, theirs);
+        l.sequenceOffsetUs = target - (oneClock ? earliest : mine);
+        l.anchored = true;
+        anySequenceAnchored = true;
+        if (both) {
+            other.sequenceOffsetUs = target - (oneClock ? earliest : theirs);
+            other.anchored = true;
+            writeHeld(other);
+        }
+        writeHeld(l);
+    }
+
+    private void writeHeld(Lane l) {
         // Track by track: each track's samples of the segment are one chunk.
-        for (LogicalTrack t : new LogicalTrack[] {video, audio}) {
-            for (Held h : held) {
+        for (LogicalTrack t : l.tracks) {
+            for (Held h : l.held) {
                 if (h.track == t) {
-                    t.writeNow(h.data, 0, h.data.length, h.timeUs + sequenceOffsetUs, h.flags);
+                    t.writeNow(h.data, 0, h.data.length, h.timeUs + l.sequenceOffsetUs, h.flags);
                 }
             }
         }
-        held.clear();
+        l.held.clear();
     }
 
-    private long earliestHeld() {
-        long earliest = Long.MAX_VALUE;
-        for (Held h : held) {
-            earliest = Math.min(earliest, h.timeUs);
-        }
-        return earliest;
-    }
-
-    private boolean segmentJumped() {
+    private boolean segmentJumped(Lane l) {
         int jumped = 0;
-        for (LogicalTrack t : new LogicalTrack[] {video, audio}) {
+        for (LogicalTrack t : l.tracks) {
             if (t.maxUs == C.TIME_UNSET) {
                 continue;
             }
             long first = Long.MAX_VALUE;
-            for (Held h : held) {
+            for (Held h : l.held) {
                 if (h.track == t) {
                     first = Math.min(first, h.timeUs);
                 }
@@ -426,7 +602,7 @@ public final class HlsRemuxer implements Closeable {
             if (first == Long.MAX_VALUE) {
                 continue;
             }
-            long delta = first + sequenceOffsetUs - t.endUs();
+            long delta = first + l.sequenceOffsetUs - t.endUs();
             if (delta >= -JUMP_BACK_US && delta <= JUMP_FORWARD_US) {
                 return false;
             }
@@ -508,6 +684,8 @@ public final class HlsRemuxer implements Closeable {
     /** One output track of the MP4, fed by the extractors of every sequence. */
     private final class LogicalTrack {
         final int type;
+        /** The lane that feeds this track. */
+        Lane lane;
         int muxerId = -1;
         @Nullable Format format;
         long samples;
@@ -615,9 +793,9 @@ public final class HlsRemuxer implements Closeable {
             timeUs += editOffsetUs;
             if (carryOver) {
                 carryOver = false;
-                if (anchored && keyframeInSequence) {
+                if (lane.anchored && keyframeInSequence) {
                     samplesInSequence++;
-                    writeNow(buf, offset, size, timeUs + sequenceOffsetUs, flags);
+                    writeNow(buf, offset, size, timeUs + lane.sequenceOffsetUs, flags);
                     return;
                 }
             }
@@ -638,7 +816,7 @@ public final class HlsRemuxer implements Closeable {
                         sequenceKeyUs = first.timeUs;
                         leading.set(0, new Held(this, first.data, first.timeUs,
                                 first.flags | C.BUFFER_FLAG_KEY_FRAME));
-                        held.addAll(leading);
+                        lane.held.addAll(leading);
                         leading.clear();
                     }
                     return;
@@ -653,7 +831,7 @@ public final class HlsRemuxer implements Closeable {
                 return;
             }
             // Every sample waits for its segment's end (anchor()).
-            held.add(sample);
+            lane.held.add(sample);
         }
 
         /** A sample on the output timeline. */
@@ -786,6 +964,12 @@ public final class HlsRemuxer implements Closeable {
     }
 
     private final class Output implements ExtractorOutput {
+        private final Lane lane;
+
+        Output(Lane lane) {
+            this.lane = lane;
+        }
+
         @Override
         public TrackOutput track(int id, int type) {
             LogicalTrack target = null;
@@ -795,14 +979,21 @@ public final class HlsRemuxer implements Closeable {
                 target = claim(audio);
             }
             SegmentTrack t = new SegmentTrack(target);
-            segmentTracks.add(t);
+            lane.segmentTracks.add(t);
             return t;
         }
 
-        /** The first extractor track of a type feeds the logical track; a second is dropped. */
+        /**
+         * The first extractor track of a type feeds the logical track; a second
+         * is dropped, and so is one the lane does not carry (sound muxed into
+         * a pair's video rendition).
+         */
         @Nullable
         private LogicalTrack claim(LogicalTrack track) {
-            for (SegmentTrack t : segmentTracks) {
+            if (!lane.has(track)) {
+                return null;
+            }
+            for (SegmentTrack t : lane.segmentTracks) {
                 if (t.target == track) {
                     return null;
                 }

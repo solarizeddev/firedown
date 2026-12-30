@@ -68,6 +68,7 @@ final class Mp4FileWriter implements Closeable {
     private final long mdatStart;
     private int lastTrack = -1;
     private boolean closed;
+    private boolean indexWritten;
     private long samples;
     /** The moov's udta (title, author), empty for none. */
     private byte[] udta = new byte[0];
@@ -188,6 +189,11 @@ final class Mp4FileWriter implements Closeable {
         }
     }
 
+    /** Whether {@link #close} got as far as naming the index: only then does the file play. */
+    boolean indexWritten() {
+        return indexWritten;
+    }
+
     /** Writes the index and closes the file. With no sample written, the file is left empty. */
     @Override
     public void close() throws IOException {
@@ -237,6 +243,7 @@ final class Mp4FileWriter implements Closeable {
             byte[] name = new byte[4];
             putFourcc(name, 0, "moov");
             file.write(name);
+            indexWritten = true;
         } finally {
             for (TrackState t : tracks) {
                 t.discard();

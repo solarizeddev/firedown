@@ -13225,7 +13225,10 @@ each pinned by `sh scripts/hls-harness/run.sh`:
   `downloader.c` does; Media3's ADTS reader already does it for TS, so this is
   for fMP4 init sections.
 - **The AES key of a URI is fetched once per download**, so a single-use key
-  (niconico) needs no cache patch. A wrong IV in CBC spoils only 16 bytes (a
+  (niconico) needs no cache patch within the download. The capture's probe
+  has asked for it before, though, and this path gets the decoy: a segment
+  that does not decrypt before the first sample goes to FFmpeg, whose
+  key cache holds the real one. A wrong IV in CBC spoils only 16 bytes (a
   TS PAT the muxer repeats), so the IV derivation is pinned by a unit check,
   not by a download. An EXT-X-MAP is decrypted with the key in force at the
   MAP tag (RFC 8216 4.3.2.5, `InitSection.key`), never with the key of the
@@ -13268,8 +13271,9 @@ each pinned by `sh scripts/hls-harness/run.sh`:
   which lost the index. The MP4 is written through `FileMuxerOutput`
   (RandomAccessFile reads and writes, never its channel), the interrupt is
   cleared once the stop is seen, and the strategy keeps the file when a stop
-  surfaced as an IOException. A server or network end deletes the partial
-  file (the SABR rule): there is no resume, a retry starts over.
+  surfaced as an IOException. A server or network end keeps the file too,
+  under an ERROR row (see "An outage" below): there is no resume, a retry
+  starts over.
 
 - **The MP4 writer is our own, `hls/Mp4FileWriter`, and its memory does
   not grow with the file.** Media3's `Mp4Muxer` keeps an object per sample
@@ -13318,13 +13322,13 @@ discontinuity tag (forward and back), sequences starting mid-GOP, connection
 drops and cut bodies (TS and fMP4), Finish (stop + interrupt), the size cap,
 a 3 h VOD in a JVM with a 40 MB heap (2700 untagged splices, every frame,
 moov at the front, clean decode), the fallbacks, 503 retry and 404, stop.
-The merge cases below run in the same harness: 227 checks in all; every
+The merge cases below run in the same harness: 260 checks in all; every
 fix has a mutant that must fail it. ~15 min with mutants (`MUTANTS=0`:
-~5; `HLS_LONG=0` skips the 3 h VOD); KEEP=1 keeps the files. Never edit a
+~5; `HLS_LONG=0` skips the 3 h VOD; `MUTANT_ONLY=<regex>` runs only the
+mutants it names); KEEP=1 keeps the files. Never edit a
 source or `run.sh` while a mutant run is going: each mutant copies the
 current sources, and bash reads the script as it runs. Not covered: live,
-real CDNs, DASH manifests (still FFmpeg), an HLS audio rendition beside a
-video one (still `FFmpegMergeStrategy`).
+real CDNs, DASH manifests (still FFmpeg), niconico itself.
 
 **Separate video and audio TRACK FILES are merged in Java too**
 (`manager/JavaMergeStrategy` → `hls/TrackMerger`, picked for every
@@ -13371,12 +13375,33 @@ MP4):
   OutOfMemoryError included, deletes the partial file and hands the
   download to `FFmpegMergeStrategy`; after it, an error. A stop keeps a
   playable file (the index is written), or deletes an empty one.
-- Agreed with Fable, not built yet: the HLS pair (an audio rendition beside
-  the video playlist) as ONE remuxer with two extractor sets, a shared
-  `TimestampAdjuster` per discontinuity sequence, anchored on the earliest
-  sample of both, undeclared-splice re-anchoring off, and a fallback when
-  the two playlists' discontinuity counts differ. DASH manifests (MPD) are
-  later work.
+- **An HLS pair** (a video playlist and an audio playlist: Vimeo, Pluto TV)
+  goes to `HlsDownloader.downloadPair` when both URLs hold `.m3u8`
+  (`JavaMergeStrategy.mergeHls`, log "done: HLS pair"). ONE `HlsRemuxer` with
+  two `Lane`s, an extractor each, writes one file. Sequences are paired by
+  ORDER, never by EXT-X-DISCONTINUITY-SEQUENCE's number; a different count,
+  lengths more than 10 s and 2 % apart, or first samples more than 10 s apart
+  go to FFmpeg before anything is written. The lanes share a sequence's
+  `TimestampAdjuster` (base 60 s: the second lane may start earlier), and the
+  sequence is anchored when the first segment of BOTH is in, on the earliest
+  sample of either; anchored by the first lane alone, an ad whose sound leads
+  runs into the programme's. `Source.before` keeps them in step: the earlier
+  sequence first, then the source that has not begun it, then by time;
+  `absent` covers a sequence one playlist has only gaps for. A new init
+  section inside a sequence keeps its place. Undeclared splices are only
+  counted (`pairJumps`): segment boundaries do not align, so one lane's jump
+  says nothing about the other's place. Verified on an A42: Vimeo 2160p has
+  the frames and offset of FFmpeg's file; a Pluto TV film with its ads is
+  complete and within a frame of FFmpeg's sync (which left 34 s of one ad
+  break silent).
+- **An outage is waited out once a sample is written** (`hls/Patience`, HLS
+  and track files alike): up to 3 minutes without a byte, at most 8 s between
+  tries, on a network error, a 5xx or a 429. Before the first sample four
+  quick attempts, FFmpeg is waiting behind them. A 4xx, a segment over the
+  cap and a wrong byte range do not wait. Past that the row is ERROR and the
+  file is KEPT with its index (it plays up to there, as FFmpeg leaves it); a
+  Retry starts over.
+- DASH manifests (MPD) are later work.
 
 ### Per-site request quirks live in the parser, never the transport
 

@@ -134,6 +134,11 @@ final class TrackFileSource implements Closeable {
         extractor.init(new Output());
     }
 
+    /** From here on an outage is waited out ({@link Patience}). */
+    void waitOutages() {
+        reader.waitOutages();
+    }
+
     /** The wanted track's format once the extractor has seen it, else null. */
     @Nullable
     Format format() {

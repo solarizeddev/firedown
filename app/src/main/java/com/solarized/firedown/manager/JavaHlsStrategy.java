@@ -113,18 +113,16 @@ public class JavaHlsStrategy implements DownloadStrategy {
             if (BuildConfig.DEBUG) {
                 Log.w(TAG, "download failed", e);
             }
-            if (userStopped(context) && !context.isDeleted() && d.indexWritten()
-                    && file.length() > 0) {
-                // A Stop or Finish that surfaced as an error (the interrupt
-                // landed in a read): the file was closed with its index and
-                // holds what was downloaded, which is what Finish keeps.
+            if (!context.isDeleted() && d.indexWritten() && file.length() > 0) {
+                // The file was closed with its index and plays up to here. A
+                // Stop or Finish that surfaced as an error keeps it as the
+                // download; a server or network end keeps it under the ERROR
+                // row (as FFmpeg leaves it), and a Retry starts over.
                 callback.onImgResolved(file.getAbsolutePath());
                 callback.onFileSizeKnown(file.length());
-                return;
+            } else {
+                deleteQuietly(file);
             }
-            // A server or network end: no resume here, so nothing to keep
-            // (the SABR rule; a retry starts over).
-            deleteQuietly(file);
             if (!userStopped(context)) {
                 callback.onError(errorCode(e));
             }

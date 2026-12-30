@@ -98,6 +98,8 @@ if [ "${MUTANTS:-1}" = 1 ] && [ $status = 0 ]; then
     mutate() {
         # name file from to [from2 to2]: a second pair for a defense in two parts.
         name=$1 file=$2
+        # MUTANT_ONLY=<regex>: only the mutants whose name matches.
+        if [ -n "${MUTANT_ONLY:-}" ] && ! printf '%s' "$name" | grep -qiE -- "$MUTANT_ONLY"; then return 0; fi
         shift 2
         rm -rf "$OUT/mut" && mkdir -p "$OUT/mut/src" "$OUT/mut/cls"
         cp "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$OUT/mut/src/"
@@ -134,9 +136,9 @@ PY
         fi
     }
     mutate "no closing packet (last frame lost)" HlsRemuxer.java \
-        'if (extractorContainer == CONTAINER_TS && !tsVideoPids.isEmpty()) {' 'if (false) {'
+        'if (l.extractorContainer == CONTAINER_TS && !l.tsVideoPids.isEmpty()) {' 'if (false) {'
     mutate "a segment's last frame put on the next segment's clock" HlsRemuxer.java \
-        'video.carryOver = !newExtractor' 'video.carryOver = false && !newExtractor'
+        'video.carryOver = l.has(video) && !newExtractor' 'video.carryOver = false && !newExtractor'
     mutate "fMP4 edit lists ignored" HlsRemuxer.java \
         'audio.editOffsetUs = edits != null ? edits.audioOffsetUs : 0;' 'audio.editOffsetUs = 0;'
     mutate "sequence not anchored (playlist time only)" HlsRemuxer.java \
@@ -160,7 +162,7 @@ PY
     mutate "in-band sets only when they differ from the first" HlsRemuxer.java \
         'if (sets != null && (target.parameterSetsChanged || !sameInitData(before, format))) {' 'if (sets != null && !sameInitData(before, format)) {'
     mutate "EXT-X-GAP segments fetched" HlsDownloader.java \
-        'if (seg.gap) {' 'if (false) {'
+        'while (next < sequence.length && playlist.segments.get(next).gap) {' 'if (false) {'
     mutate "a segment cut mid-packet accepted" SegmentBytes.java \
         'return media.length % TS_PACKET != 0;' 'return false;'
     mutate "an fMP4 segment cut mid-box accepted" SegmentBytes.java \
@@ -174,11 +176,11 @@ PY
     mutate "frames before a sequence's keyframe written" HlsRemuxer.java \
         'if ((flags & C.BUFFER_FLAG_KEY_FRAME) == 0) {' 'if (false) {'
     mutate "no fallback for a first segment with no keyframe" HlsRemuxer.java \
-        'if (!anySequenceAnchored && video.muxerId >= 0 && !video.keyframeInSequence) {' 'if (false) {'
+        'if (!anySequenceAnchored && l.has(video) && video.muxerId >= 0 && !video.keyframeInSequence) {' 'if (false) {'
     mutate "video with no parameter sets dropped silently" HlsRemuxer.java \
-        'if (!anySequenceAnchored && video.muxerId < 0 && !tsVideoPids.isEmpty()) {' 'if (false) {'
+        'if (!anySequenceAnchored && l.has(video) && video.muxerId < 0 && !l.tsVideoPids.isEmpty()) {' 'if (false) {'
     mutate "undeclared timestamp jumps written as they are" HlsRemuxer.java \
-        '} else if (!held.isEmpty() && segmentJumped()) {' '} else if (false) {'
+        '} else if (!isPair() && !l.held.isEmpty() && segmentJumped(l)) {' '} else if (false) {'
     mutate "init decrypted with the segment's key" HlsDownloader.java \
         'HlsMediaPlaylist.Key key = init.isEncrypted() ? init.key : null;' 'HlsMediaPlaylist.Key key = null;'
     mutate "a segment over the cap fails instead of falling back" HlsDownloader.java \
@@ -187,8 +189,8 @@ PY
         'long origin = Math.min(v.peek().timeUs, a.peek().timeUs);' 'long origin = 0;'
     mutate "merge: a dropped connection not reopened" HttpReader.java \
         'closeBody();
-                if (++failures >= MAX_ATTEMPTS) {' 'closeBody();
-                if (++failures >= 1) {'
+                patience.failed(e);' 'closeBody();
+                throw e;'
     mutate "merge: an extractor seek ignored" TrackFileSource.java \
         'seekTo(seek.position);' 'ended = true;'
     mutate "Media3's little-endian dOps" FiredownBoxes.java \
@@ -202,6 +204,27 @@ PY
     mutate "merge: a file cut mid-box taken as its end" TrackFileSource.java \
         'throw new IOException("track file cut short at " + reader.position(), eof);' 'ended = true; break;'
     mutate "first segment written before codecs are checked" HlsRemuxer.java \
-        '            held.add(sample);' '            writeNow(sample.data, 0, sample.data.length, timeUs + sequenceOffsetUs, flags);'
+        '            lane.held.add(sample);' '            writeNow(sample.data, 0, sample.data.length, timeUs + lane.sequenceOffsetUs, flags);'
+    mutate "pair: the first lane anchors alone" HlsRemuxer.java \
+        'if (other.readyDiscontinuity != l.extractorDiscontinuity) {' 'if (false) {'
+    mutate "pair: each lane on its own clock" HlsRemuxer.java \
+        'if (pairAdjuster == null || discontinuitySequence != pairDiscontinuity) {' 'if (true) {'
+    mutate "pair: a missing sequence waited for" HlsDownloader.java \
+        'remuxer.absent(1 - lane, order);' ''
+    mutate "pair: discontinuity counts not compared" HlsDownloader.java \
+        'if (v.sequences != a.sequences) {' 'if (false) {'
+    mutate "an outage given up on after four attempts" Patience.java \
+        'boolean over = waitOutages' 'boolean over = false'
+    mutate "a dead first segment waited for" HlsDownloader.java \
+        'committed = remuxer.samplesWritten() > 0;' 'committed = true;'
+    mutate "a spent key fails instead of falling back" HlsDownloader.java \
+        'if (!stopped && remuxer.samplesWritten() == 0) {' 'if (false) {'
+    mutate "a failed index passes for a written one" Mp4FileWriter.java \
+        'file.write(name);
+            indexWritten = true;' 'file.write(name);
+        } finally {
+            indexWritten = true;
+        }
+        try {'
 fi
 exit $status

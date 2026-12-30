@@ -82,6 +82,7 @@ public final class HlsHarness {
         server.start();
         base = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
         setBackoff(5);
+        patience(1000);
         try {
             run();
         } catch (Throwable t) {
@@ -259,10 +260,11 @@ public final class HlsHarness {
         Files.writeString(work.resolve("basic/gap.m3u8"), basicText.replace("#EXTINF:4.000000,\ns1.ts", "#EXT-X-GAP\n#EXTINF:4.000000,\nmissing.ts"));
 
         // A long GOP cut by time: the later segments start between keyframes.
-        ff("gop", av + " -t 8 -c:v libx264 -g 75 -keyint_min 75 -sc_threshold 0 -bf 2 -pix_fmt yuv420p -preset ultrafast " + aac + " -f hls -hls_time 2 -hls_flags split_by_time -hls_playlist_type vod -hls_segment_filename gop/g%d.ts gop/index.m3u8");
+        ff("gop", av + " -t 8 -c:v libx264 -flags:v +global_header -bsf:v dump_extra=freq=all -g 75 -keyint_min 75 -sc_threshold 0 -bf 2 -pix_fmt yuv420p -preset ultrafast " + aac + " -f hls -hls_time 2 -hls_flags split_by_time -hls_playlist_type vod -hls_segment_filename gop/g%d.ts gop/index.m3u8");
         // One keyframe at the start; the later segments carry the parameter
-        // sets (repeat-headers) but no keyframe, or (nosps) neither.
-        ff("nokey", av + " -t 8 -c:v libx264 -x264-params repeat-headers=1 -g 1000 -keyint_min 1000 -sc_threshold 0 -bf 2 -pix_fmt yuv420p -preset ultrafast " + aac + " -f hls -hls_time 2 -hls_flags split_by_time -hls_playlist_type vod -hls_segment_filename nokey/n%d.ts nokey/index.m3u8");
+        // sets before every frame (dump_extra: x264's repeat-headers repeats
+        // them only at keyframes) but no keyframe, or (nosps) neither.
+        ff("nokey", av + " -t 8 -c:v libx264 -flags:v +global_header -bsf:v dump_extra=freq=all -g 1000 -keyint_min 1000 -sc_threshold 0 -bf 2 -pix_fmt yuv420p -preset ultrafast " + aac + " -f hls -hls_time 2 -hls_flags split_by_time -hls_playlist_type vod -hls_segment_filename nokey/n%d.ts nokey/index.m3u8");
         ff("nosps", av + " -t 8 -c:v libx264 -g 1000 -keyint_min 1000 -sc_threshold 0 -bf 2 -pix_fmt yuv420p -preset ultrafast " + aac + " -f hls -hls_time 2 -hls_flags split_by_time -hls_playlist_type vod -hls_segment_filename nosps/n%d.ts nosps/index.m3u8");
         List<String> gopSegs = segmentLines("gop/index.m3u8");
         StringBuilder midGop = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n");
@@ -321,10 +323,10 @@ public final class HlsHarness {
         Files.createDirectories(work.resolve("odd"));
         StringBuilder odd = new StringBuilder();
         for (String line : Files.readAllLines(work.resolve("basic/index.m3u8"))) {
-            if (line.equals("s1.ts")) {
-                byte[] b = Files.readAllBytes(work.resolve("basic/s1.ts"));
-                Files.write(work.resolve("odd/s1.ts"), Arrays.copyOf(b, b.length + 100));
-                odd.append("s1.ts\n");
+            if (line.equals("s1.ts") || line.equals("s2.ts")) {
+                byte[] b = Files.readAllBytes(work.resolve("basic/" + line));
+                Files.write(work.resolve("odd/" + line), Arrays.copyOf(b, b.length + 100));
+                odd.append(line).append('\n');
             } else if (!line.startsWith("#") && !line.isBlank()) {
                 odd.append("../basic/").append(line).append('\n');
             } else {
@@ -418,6 +420,14 @@ public final class HlsHarness {
         hits.clear();
         download("aes/seq.m3u8", "aes_once.mp4");
         check("the key is fetched once per download (" + hits.get("/aes/key.bin") + ")", hits.get("/aes/key.bin").get() == 1);
+
+        // A single-use key: the server's second answer is a decoy.
+        byte[] decoy = new byte[16];
+        Arrays.fill(decoy, (byte) 0x5C);
+        Files.write(work.resolve("aes/decoy.bin"), decoy);
+        Files.writeString(work.resolve("aes/decoy.m3u8"), Files.readString(work.resolve("aes/iv.m3u8")).replace("key.bin", "decoy.bin"));
+        unsupported("a key that decrypts nothing (single-use, spent)", "aes/decoy.m3u8");
+        check("a key that decrypts nothing: nothing left on disk", !Files.exists(work.resolve("u.mp4")));
 
         section("pts wrap");
         Path wrap = download("wrap/index.m3u8", "wrap.mp4");
@@ -568,6 +578,8 @@ public final class HlsHarness {
         Path oddOut = download("odd/index.m3u8", "odd.mp4");
         int oddHits = hits.get("/odd/s1.ts").get();
         check("a segment that is not whole packets on every fetch is taken after one refetch (" + oddHits + " fetches)", oddHits == 2 && frames(oddOut, "v") == 300);
+        int oddNext = hits.get("/odd/s2.ts").get();
+        check("the stream's next odd segment is taken at once (" + oddNext + " fetch)", oddNext == 1);
 
         section("size cap");
         long capBefore = setMaxSegment(100_000);
@@ -649,6 +661,12 @@ public final class HlsHarness {
         check("merge: a stop during a stalled read returns at once, stopped (" + mms + " ms)", st != null && st.stopped && mms < 4000);
         mergeUnsupported("an HLS playlist is left to FFmpeg", "basic/index.m3u8", "mg/a.m4a");
         mergeUnsupported("MP3 audio is left to FFmpeg", "mg/v_end.mp4", "mp3/s0.ts");
+
+        ff("audio", "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 40 -c:a aac -b:a 96k -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename audio/l%d.ts audio/long.m3u8");
+        pairs();
+
+        section("outages");
+        outages();
 
         section("long VOD, small heap");
         if ("0".equals(System.getenv("HLS_LONG"))) {
@@ -1168,6 +1186,242 @@ public final class HlsHarness {
             ok(label + " (" + e.getMessage() + ")");
             check(label + ": nothing left on disk", !out.exists());
         }
+    }
+
+    // ---- a video playlist and an audio playlist -----------------------------
+
+    /** One programme as a video-only and an audio-only playlist, on one clock; the sound may start early. */
+    static void rendition(String dir, String video, String audio, int seconds, double at, double early, boolean fmp4) throws Exception {
+        String type = fmp4 ? " -hls_segment_type fmp4 -hls_fmp4_init_filename %1$sinit.mp4" : " -muxdelay 0 -muxpreload 0";
+        String ext = fmp4 ? "m4s" : "ts";
+        ff(dir, "-f lavfi -i " + video + " -t " + seconds + " -c:v libx264 -g 25 -bf 2 -pix_fmt yuv420p -preset ultrafast -output_ts_offset " + at
+                + " -f hls -hls_time 3 -hls_playlist_type vod" + String.format(type, "v") + " -hls_segment_filename " + dir + "/v%d." + ext + " " + dir + "/v.m3u8");
+        ff(dir, "-f lavfi -i " + audio + " -t " + (seconds + early) + " -c:a aac -b:a 96k -output_ts_offset " + (at - early)
+                + " -f hls -hls_time 2 -hls_playlist_type vod" + String.format(type, "a") + " -hls_segment_filename " + dir + "/a%d." + ext + " " + dir + "/a.m3u8");
+    }
+
+    /** The parts' v.m3u8 or a.m3u8 one after the other, EXT-X-MAP included; a null part is one gap segment. */
+    static void spliceRendition(String out, String which, String... parts) throws IOException {
+        StringBuilder sb = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n");
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) sb.append("#EXT-X-DISCONTINUITY\n");
+            if (parts[i] == null) {
+                sb.append("#EXT-X-GAP\n#EXTINF:4.0,\nmissing.ts\n");
+                continue;
+            }
+            for (String line : Files.readAllLines(work.resolve(parts[i] + "/" + which + ".m3u8"))) {
+                if (line.startsWith("#EXT-X-MAP:URI=\"")) sb.append("#EXT-X-MAP:URI=\"../").append(parts[i]).append('/').append(line.substring(16)).append('\n');
+                else if (line.startsWith("#EXTINF")) sb.append(line).append('\n');
+                else if (!line.startsWith("#") && !line.isBlank()) sb.append("../").append(parts[i]).append('/').append(line).append('\n');
+            }
+        }
+        sb.append("#EXT-X-ENDLIST\n");
+        Files.createDirectories(work.resolve(out).getParent());
+        Files.writeString(work.resolve(out), sb.toString());
+    }
+
+    static Path pair(String v, String a, String name) throws Exception {
+        Path out = work.resolve(name);
+        HlsDownloader d = downloader();
+        d.downloadPair(d.load(base + v), d.load(base + a), out.toFile(), null);
+        return out;
+    }
+
+    static void pairRefused(String label, String v, String a, String why) throws Exception {
+        Path out = work.resolve("refused.mp4");
+        try {
+            pair(v, a, "refused.mp4");
+            bad(label + ": expected HlsUnsupportedException");
+        } catch (HlsUnsupportedException e) {
+            check(label + ": " + e.getMessage(), e.getMessage().contains(why));
+        }
+        check(label + ": nothing left on disk", !Files.exists(out));
+    }
+
+    /** How much later the audio frame at one index is presented than the video frame at another. */
+    static double offset(List<Double> v, int vi, List<Double> a, int ai) {
+        return a.get(ai) - v.get(vi);
+    }
+
+    static void pairs() throws Exception {
+        String red = "testsrc2=size=320x240:rate=25";
+        String blue = "testsrc=size=320x240:rate=25";
+        rendition("pA", red, "sine=frequency=440:sample_rate=44100", 6, 10, 0, false);
+        rendition("pAd", blue, "sine=frequency=880:sample_rate=44100", 6, 5000, 0.2, false);
+        rendition("pAd48", blue, "sine=frequency=880:sample_rate=48000", 6, 700, 0, false);
+        rendition("pC", red, "sine=frequency=660:sample_rate=44100", 6, 2, 0, false);
+        rendition("pF", red, "sine=frequency=440:sample_rate=44100", 9, 10, 0, true);
+        rendition("pLate", red, "sine=frequency=440:sample_rate=44100", 6, 400, 0, false);
+
+        section("HLS pair");
+        Path one = pair("pA/v.m3u8", "pA/a.m3u8", "pair-one.mp4");
+        int nA = frames(work.resolve("pA/a.m3u8"), "a");
+        List<Double> v = sorted(one, "v");
+        List<Double> a = sorted(one, "a");
+        check("TS pair: every frame kept (" + v.size() + ", " + a.size() + " / " + nA + ")", v.size() == 150 && a.size() == nA);
+        check("TS pair: one clock (" + fmt(offset(v, 0, a, 0)) + ")", Math.abs(offset(v, 0, a, 0)) < 0.03);
+        check("TS pair: decodes cleanly", decodeErrors(one).isEmpty());
+
+        Path frag = pair("pF/v.m3u8", "pF/a.m3u8", "pair-fmp4.mp4");
+        v = sorted(frag, "v");
+        a = sorted(frag, "a");
+        check("fMP4 pair: every frame kept (" + v.size() + ", " + a.size() + ")", v.size() == 225 && a.size() == frames(work.resolve("pF/a.m3u8"), "a"));
+        check("fMP4 pair: one clock (" + fmt(offset(v, 0, a, 0)) + ")", Math.abs(offset(v, 0, a, 0)) < 0.03);
+        check("fMP4 pair: decodes cleanly", decodeErrors(frag).isEmpty());
+
+        spliceRendition("pAds/v.m3u8", "v", "pA", "pAd", "pC");
+        spliceRendition("pAds/a.m3u8", "a", "pA", "pAd", "pC");
+        Path ads = pair("pAds/v.m3u8", "pAds/a.m3u8", "pair-ads.mp4");
+        int nAd = frames(work.resolve("pAd/a.m3u8"), "a");
+        int nC = frames(work.resolve("pC/a.m3u8"), "a");
+        v = sorted(ads, "v");
+        a = sorted(ads, "a");
+        check("pair with an ad: every frame kept (" + v.size() + ", " + a.size() + " / " + (nA + nAd + nC) + ")", v.size() == 450 && a.size() == nA + nAd + nC);
+        check("pair with an ad: in the ad the sound leads by 0.2 s (" + fmt(offset(v, 150, a, nA)) + ")", Math.abs(offset(v, 150, a, nA) + 0.2) < 0.03);
+        check("pair with an ad: after it the two are together (" + fmt(offset(v, 300, a, nA + nAd)) + ")", Math.abs(offset(v, 300, a, nA + nAd)) < 0.03);
+        check("pair with an ad: the ad's sound does not run into the programme's (" + fmt(a.get(nA) - a.get(nA - 1)) + ")", a.get(nA) - a.get(nA - 1) > 0.02);
+        check("pair with an ad: decodes cleanly", decodeErrors(ads).isEmpty());
+
+        spliceRendition("pAds48/v.m3u8", "v", "pA", "pAd48", "pC");
+        spliceRendition("pAds48/a.m3u8", "a", "pA", "pAd48", "pC");
+        Path mute = pair("pAds48/v.m3u8", "pAds48/a.m3u8", "pair-ads48.mp4");
+        v = sorted(mute, "v");
+        a = sorted(mute, "a");
+        check("an ad at another sample rate is silent (" + a.size() + " / " + (nA + nC) + ")", v.size() == 450 && a.size() == nA + nC);
+        check("after a silent ad the two are together (" + fmt(offset(v, 300, a, nA)) + ")", Math.abs(offset(v, 300, a, nA)) < 0.03);
+
+        spliceRendition("pGap/a.m3u8", "a", "pA", null, "pC");
+        Path gap = pair("pAds/v.m3u8", "pGap/a.m3u8", "pair-gap.mp4");
+        v = sorted(gap, "v");
+        a = sorted(gap, "a");
+        check("a sequence the audio has no segment of: the picture goes on (" + v.size() + ", " + a.size() + ")", v.size() == 450 && a.size() == nA + nC);
+        check("a sequence the audio has no segment of: together after it (" + fmt(offset(v, 300, a, nA)) + ")", Math.abs(offset(v, 300, a, nA)) < 0.03);
+
+        spliceRendition("pTwo/a.m3u8", "a", "pA", "pC");
+        pairRefused("other splices in the audio", "pAds/v.m3u8", "pTwo/a.m3u8", "discontinuities differ");
+        pairRefused("two clocks", "pA/v.m3u8", "pLate/a.m3u8", "not on one clock");
+        pairRefused("other lengths", "basic/index.m3u8", "audio/long.m3u8", "durations differ");
+        pairRefused("no audio in the audio playlist", "pA/v.m3u8", "pA/v.m3u8", "no audio");
+    }
+
+    static List<Double> sorted(Path f, String t) throws Exception {
+        List<Double> l = new ArrayList<>(ptsList(f, t));
+        Collections.sort(l);
+        return l;
+    }
+
+    // ---- outages ------------------------------------------------------------
+
+    static void patience(long outageMs) throws Exception {
+        Field f = Class.forName("com.solarized.firedown.hls.Patience").getDeclaredField("outageMs");
+        f.setAccessible(true);
+        f.setLong(null, outageMs);
+    }
+
+    /** The path is dead for {@code ms} from now on. */
+    static void deadFor(String path, long ms) {
+        dropAlways.add(path);
+        Thread t = new Thread(() -> {
+            try {
+                Thread.sleep(ms);
+            } catch (InterruptedException ignored) {
+            }
+            dropAlways.remove(path);
+        });
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** A close that cannot write its index (a full disk) must not pass for a file that plays. */
+    static void indexFailure() throws Exception {
+        Class<?> w = Class.forName("com.solarized.firedown.hls.Mp4FileWriter");
+        for (boolean broken : new boolean[]{false, true}) {
+            var make = w.getDeclaredConstructor(File.class, File.class, long.class);
+            make.setAccessible(true);
+            File out = work.resolve("index-" + broken + ".mp4").toFile();
+            Object writer = make.newInstance(out, work.toFile(), 1_000_000L);
+            Method add = w.getDeclaredMethod("addTrack", androidx.media3.common.Format.class);
+            add.setAccessible(true);
+            Object track = add.invoke(writer, new androidx.media3.common.Format.Builder().setSampleMimeType("audio/mp4a-latm")
+                    .setChannelCount(2).setSampleRate(44100).setInitializationData(List.of(new byte[]{0x12, 0x10})).build());
+            Method sample = w.getDeclaredMethod("writeSample", int.class, byte[].class, int.class, int.class, long.class, boolean.class);
+            sample.setAccessible(true);
+            for (int i = 0; i < 50; i++) sample.invoke(writer, track, new byte[100], 0, 100, i * 23220L, true);
+            if (broken) {
+                Field f = w.getDeclaredField("file");
+                f.setAccessible(true);
+                ((RandomAccessFile) f.get(writer)).close();
+            }
+            Method close = w.getDeclaredMethod("close");
+            close.setAccessible(true);
+            boolean threw = false;
+            try {
+                close.invoke(writer);
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                threw = true;
+            }
+            close.invoke(writer); // a second close says nothing new
+            Method written = w.getDeclaredMethod("indexWritten");
+            written.setAccessible(true);
+            boolean says = (Boolean) written.invoke(writer);
+            check(broken ? "an index that could not be written is not reported as written"
+                    : "a written index is reported", threw == broken && says == !broken);
+        }
+    }
+
+    static void outages() throws Exception {
+        indexFailure();
+        patience(4000);
+        deadFor("/basic/s1.ts", 1500);
+        Path out = download("basic/index.m3u8", "outage.mp4");
+        check("an outage of 1.5 s mid-download is waited out (" + frames(out, "v") + ")", frames(out, "v") == 300);
+        dropAlways.add("/basic/s0.ts");
+        long t0 = System.currentTimeMillis();
+        try {
+            download("basic/index.m3u8", "outage0.mp4");
+            bad("a dead first segment must fail");
+        } catch (IOException e) {
+            long ms = System.currentTimeMillis() - t0;
+            check("a dead first segment fails at once, nothing is lost yet (" + ms + " ms)", ms < 1500);
+        }
+        dropAlways.clear();
+        patience(600);
+        dropAlways.add("/basic/s1.ts");
+        t0 = System.currentTimeMillis();
+        HlsDownloader lost = downloader();
+        Path part = work.resolve("outage2.mp4");
+        try {
+            lost.download(lost.load(base + "basic/index.m3u8"), part.toFile(), null);
+            bad("an endless outage must fail");
+        } catch (IOException e) {
+            long ms = System.currentTimeMillis() - t0;
+            check("an endless outage ends the download when its time is up (" + ms + " ms)", ms >= 600 && ms < 4000);
+            check("what came before the outage plays (" + duration(part) + " s)",
+                    lost.indexWritten() && duration(part) > 3.5 && decodeErrors(part).isEmpty());
+        }
+        // A stop during the wait returns at once and keeps the file.
+        patience(60_000);
+        HlsDownloader d = downloader();
+        HlsMediaPlaylist p = d.load(base + "basic/index.m3u8");
+        File kept = work.resolve("outage-stop.mp4").toFile();
+        HlsDownloader.Result[] res = new HlsDownloader.Result[1];
+        Thread th = new Thread(() -> {
+            try {
+                res[0] = d.download(p, kept, null);
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        });
+        th.start();
+        Thread.sleep(700);
+        t0 = System.currentTimeMillis();
+        d.stop();
+        th.join(5000);
+        long ms = System.currentTimeMillis() - t0;
+        check("Finish during an outage returns at once (" + ms + " ms) and keeps the file",
+                !th.isAlive() && ms < 1500 && res[0] != null && res[0].stopped && duration(kept.toPath()) > 3);
+        dropAlways.clear();
+        patience(1000);
     }
 
     static void setBackoff(long ms) throws Exception {

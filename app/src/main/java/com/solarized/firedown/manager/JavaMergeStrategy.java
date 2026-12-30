@@ -7,6 +7,7 @@ import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.di.NetworkModule;
 import com.solarized.firedown.hls.HlsDownloader;
+import com.solarized.firedown.hls.HlsMediaPlaylist;
 import com.solarized.firedown.hls.HlsUnsupportedException;
 import com.solarized.firedown.hls.TrackMerger;
 import com.solarized.firedown.utils.FileUriHelper;
@@ -16,12 +17,14 @@ import org.apache.commons.io.FilenameUtils;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Locale;
 
 /**
  * EXPERIMENTAL: a separate video and audio track merged with no FFmpeg (see
- * {@link TrackMerger}): two whole-track files (MP4, fragmented MP4, WebM).
- * Anything else, an HLS pair included for now, goes to
- * {@link FFmpegMergeStrategy} before a byte of the output is written.
+ * {@link TrackMerger}): two whole-track files (MP4, fragmented MP4, WebM), or
+ * two HLS media playlists ({@link HlsDownloader#downloadPair}: Vimeo, Pluto
+ * TV). Anything else goes to {@link FFmpegMergeStrategy} before a byte of the
+ * output is written.
  *
  * <p>Off in release builds ({@link JavaHlsStrategy#ENABLED}).
  */
@@ -32,6 +35,7 @@ public class JavaMergeStrategy implements DownloadStrategy {
 
     private volatile boolean stopped;
     private volatile TrackMerger merger;
+    private volatile HlsDownloader hls;
     private volatile DownloadStrategy fallback;
     private long lastProgress;
 
@@ -42,6 +46,10 @@ public class JavaMergeStrategy implements DownloadStrategy {
         String audioUrl = request.getAudioUrl();
         if (TextUtils.isEmpty(videoUrl) || TextUtils.isEmpty(audioUrl)) {
             callback.onError(MessageHelper.IOEXCEPTION);
+            return;
+        }
+        if (isPlaylist(videoUrl) && isPlaylist(audioUrl)) {
+            mergeHls(request, videoUrl, audioUrl, context, callback);
             return;
         }
         TrackMerger m = new TrackMerger(context.getOkHttpClient(), context.getHeaders());
@@ -79,29 +87,13 @@ public class JavaMergeStrategy implements DownloadStrategy {
                 }
             });
         } catch (HlsUnsupportedException e) {
-            if (BuildConfig.DEBUG) {
-                Log.d(TAG, "to FFmpeg: " + e.getMessage());
-            }
-            FFmpegMergeStrategy f = new FFmpegMergeStrategy();
-            fallback = f;
-            if (userStopped(context)) {
-                return;
-            }
-            f.execute(request, context, callback);
+            runFallback(e.getMessage(), request, context, callback);
             return;
         } catch (IOException | RuntimeException e) {
             if (BuildConfig.DEBUG) {
                 Log.w(TAG, "merge failed", e);
             }
-            if (userStopped(context) && !context.isDeleted() && m.indexWritten() && file.length() > 0) {
-                callback.onImgResolved(file.getAbsolutePath());
-                callback.onFileSizeKnown(file.length());
-                return;
-            }
-            deleteQuietly(file);
-            if (!userStopped(context)) {
-                callback.onError(errorCode(e));
-            }
+            failed(e, m.indexWritten(), file, context, callback);
             return;
         } finally {
             if (userStopped(context)) {
@@ -109,20 +101,136 @@ public class JavaMergeStrategy implements DownloadStrategy {
             }
         }
 
+        if (BuildConfig.DEBUG && !context.isDeleted()) {
+            Log.d(TAG, "done: samples=" + result.samples + " durationUs=" + result.durationUs
+                    + " stopped=" + result.stopped + " -> " + file);
+        }
+        finished(result.stopped, file, context, callback);
+    }
+
+    /** A video playlist and an audio playlist, both finished (VOD). */
+    private void mergeHls(DownloadRequest request, String videoUrl, String audioUrl,
+                          DownloadContext context, DownloadCallback callback) throws IOException {
+        HlsDownloader d = new HlsDownloader(context.getOkHttpClient(), context.getHeaders());
+        if (context.getContext() != null) {
+            d.setScratchDir(context.getContext().getCacheDir());
+        }
+        hls = d;
+        if (stopped) {
+            d.stop();
+        }
+        HlsMediaPlaylist video;
+        HlsMediaPlaylist audio;
+        try {
+            video = d.load(videoUrl);
+            audio = d.load(audioUrl);
+            HlsDownloader.checkPair(video, audio);
+        } catch (HlsUnsupportedException | IOException | RuntimeException e) {
+            if (!userStopped(context)) {
+                runFallback("playlist: " + e.getMessage(), request, context, callback);
+            }
+            return;
+        }
+
+        callback.onMimeResolved(FileUriHelper.MIMETYPE_MP4);
+        File file = context.getOutputFile();
+        file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + ".mp4");
+        file = new File(callback.onFilePathResolved(file.getAbsolutePath()));
+        if (userStopped(context)) {
+            return;
+        }
+
+        HlsDownloader.Result result;
+        try {
+            result = d.downloadPair(video, audio, file, new HlsDownloader.Listener() {
+                @Override
+                public void onProgress(long doneUs, long totalUs, long bytes) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastProgress >= PROGRESS_EVERY_MS) {
+                        lastProgress = now;
+                        int percent = totalUs > 0 ? (int) Math.min(99, doneUs * 100 / totalUs) : 0;
+                        callback.onProgress(percent, doneUs, totalUs);
+                    }
+                }
+
+                @Override
+                public void onFinishing() {
+                    if (!userStopped(context)) {
+                        callback.onProcessing();
+                    }
+                }
+            });
+        } catch (HlsUnsupportedException e) {
+            runFallback("segments: " + e.getMessage(), request, context, callback);
+            return;
+        } catch (IOException | RuntimeException e) {
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "HLS merge failed", e);
+            }
+            failed(e, d.indexWritten(), file, context, callback);
+            return;
+        } finally {
+            if (userStopped(context)) {
+                NetworkModule.evictIdleConnections();
+            }
+        }
+        if (BuildConfig.DEBUG && !context.isDeleted()) {
+            Log.d(TAG, "done: HLS pair samples=" + result.samples + " durationUs=" + result.durationUs
+                    + " droppedSequences=" + result.droppedSequences
+                    + " pairJumps=" + result.pairJumps
+                    + " stopped=" + result.stopped + " -> " + file);
+        }
+        finished(result.stopped, file, context, callback);
+    }
+
+    /** By name only: a pair of whole files is not worth a request to find out. */
+    private static boolean isPlaylist(String url) {
+        return url.toLowerCase(Locale.ROOT).contains(".m3u8");
+    }
+
+    private void runFallback(String why, DownloadRequest request, DownloadContext context,
+                             DownloadCallback callback) throws IOException {
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "to FFmpeg: " + why);
+        }
+        FFmpegMergeStrategy f = new FFmpegMergeStrategy();
+        fallback = f;
+        if (userStopped(context)) {
+            return;
+        }
+        f.execute(request, context, callback);
+    }
+
+    /**
+     * An error, or a stop that surfaced as one. A file with its index plays up
+     * to there and is kept: after a stop as the download, after an error under
+     * an ERROR row, which Retry starts over (as FFmpeg leaves it).
+     */
+    private void failed(Throwable e, boolean indexWritten, File file, DownloadContext context,
+                        DownloadCallback callback) {
+        if (!context.isDeleted() && indexWritten && file.length() > 0) {
+            callback.onImgResolved(file.getAbsolutePath());
+            callback.onFileSizeKnown(file.length());
+        } else {
+            deleteQuietly(file);
+        }
+        if (!userStopped(context)) {
+            callback.onError(errorCode(e));
+        }
+    }
+
+    private void finished(boolean wasStopped, File file, DownloadContext context,
+                          DownloadCallback callback) {
         if (context.isDeleted()) {
             deleteQuietly(file);
             return;
-        }
-        if (BuildConfig.DEBUG) {
-            Log.d(TAG, "done: samples=" + result.samples + " durationUs=" + result.durationUs
-                    + " stopped=" + result.stopped + " -> " + file);
         }
         if (!file.exists() || file.length() == 0) {
             return;
         }
         callback.onImgResolved(file.getAbsolutePath());
         callback.onFileSizeKnown(file.length());
-        if (result.stopped || userStopped(context)) {
+        if (wasStopped || userStopped(context)) {
             return;
         }
         callback.onStatusChanged(Download.FINISHED);
@@ -134,6 +242,10 @@ public class JavaMergeStrategy implements DownloadStrategy {
         TrackMerger m = merger;
         if (m != null) {
             m.stop();
+        }
+        HlsDownloader d = hls;
+        if (d != null) {
+            d.stop();
         }
         DownloadStrategy f = fallback;
         if (f != null) {

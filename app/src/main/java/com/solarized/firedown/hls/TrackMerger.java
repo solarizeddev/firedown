@@ -161,7 +161,13 @@ public final class TrackMerger {
                         * 1_000_000L / af.sampleRate;
             }
             long total = Math.max(0, v.length()) + Math.max(0, a.length());
+            boolean committed = false;
             while (!stopped && !(vl.done() && al.done())) {
+                if (!committed && writer.samplesWritten() > 0) {
+                    committed = true;
+                    v.waitOutages();
+                    a.waitOutages();
+                }
                 Lane behind;
                 Lane other;
                 if (vl.done()) {
@@ -201,7 +207,6 @@ public final class TrackMerger {
             long samples = writer.samplesWritten();
             long end = Math.max(vl.lastUs, al.lastUs);
             writer.close();
-            indexWritten = true;
             ok = true;
             return new Result(stopped, samples, end);
         } catch (HlsUnsupportedException e) {
@@ -230,7 +235,6 @@ public final class TrackMerger {
                     return new Result(true, 0, 0);
                 }
                 writer.close();
-                indexWritten = true;
                 return new Result(true, samples, 0);
             }
             if (samples == 0) {
@@ -252,11 +256,11 @@ public final class TrackMerger {
                 try {
                     // The index is still written: what was merged plays.
                     writer.close();
-                    indexWritten = true;
                 } catch (IOException | RuntimeException ignored) {
                     // The error being thrown wins.
                 }
             }
+            indexWritten = writer != null && writer.indexWritten();
             v.close();
             a.close();
             video = null;

@@ -24,7 +24,7 @@ import okhttp3.ResponseBody;
  * A whole file over HTTP as a Media3 {@link DataReader}, streamed: the
  * extractor's seeks become Range requests at that offset, and a connection
  * that drops mid-body is opened again from the byte it stopped at (up to
- * {@link #MAX_ATTEMPTS} times in a row without progress, with backoff).
+ * what {@link Patience} allows without a byte of progress).
  *
  * <p>A server that answers a ranged request with a 200 is read from the start
  * and skipped up to the offset (a seek back then costs the bytes before it).
@@ -33,8 +33,6 @@ import okhttp3.ResponseBody;
  */
 @OptIn(markerClass = UnstableApi.class)
 final class HttpReader implements DataReader, Closeable {
-
-    static final int MAX_ATTEMPTS = 4;
 
     private final OkHttpClient client;
     private final Map<String, String> headers;
@@ -48,6 +46,7 @@ final class HttpReader implements DataReader, Closeable {
     private long length = C.LENGTH_UNSET;
     private long bytesRead;
     private volatile boolean stopped;
+    private volatile boolean waitOutages;
 
     HttpReader(OkHttpClient client, Map<String, String> headers, String url) {
         this.client = client;
@@ -55,12 +54,17 @@ final class HttpReader implements DataReader, Closeable {
         this.url = url;
     }
 
+    /** A sample has been written: giving up now costs the file (see {@link Patience}). */
+    void waitOutages() {
+        waitOutages = true;
+    }
+
     /** Opens at {@code offset}, retrying a failed connect with backoff. */
     void open(long offset) throws IOException {
         closeBody();
         position = offset;
-        IOException last = null;
-        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        Patience patience = new Patience(waitOutages, () -> stopped);
+        while (true) {
             if (stopped) {
                 throw new InterruptedIOException("stopped");
             }
@@ -73,13 +77,9 @@ final class HttpReader implements DataReader, Closeable {
                 if (stopped) {
                     throw new InterruptedIOException("stopped");
                 }
-                last = e;
-            }
-            if (attempt < MAX_ATTEMPTS) {
-                HlsDownloader.backoff(attempt, () -> stopped);
+                patience.failed(e);
             }
         }
-        throw last;
     }
 
     /** Positions the reader at {@code offset} (the end of the file) with no request. */
@@ -187,7 +187,7 @@ final class HttpReader implements DataReader, Closeable {
         if (length != C.LENGTH_UNSET && position >= length) {
             return C.RESULT_END_OF_INPUT;
         }
-        int failures = 0;
+        Patience patience = new Patience(waitOutages, () -> stopped);
         while (true) {
             if (stopped) {
                 throw new InterruptedIOException("stopped");
@@ -216,10 +216,7 @@ final class HttpReader implements DataReader, Closeable {
                     throw new InterruptedIOException("stopped");
                 }
                 closeBody();
-                if (++failures >= MAX_ATTEMPTS) {
-                    throw e;
-                }
-                HlsDownloader.backoff(failures, () -> stopped);
+                patience.failed(e);
             }
         }
     }
