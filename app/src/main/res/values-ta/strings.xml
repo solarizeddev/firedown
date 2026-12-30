@@ -55,7 +55,6 @@
     <string name="download">பதிவிறக்க Tamil</string>
     <string name="download_finished">பதிவிறக்கம் முடிந்தது</string>
     <string name="download_ongoing_notification">சுடுகாடு</string>
-    <string name="download_quality">தரவிறக்கம்</string>
     <string name="download_queued">நிலுவையில் உள்ளது…</string>
     <string name="download_rename_error">கோப்பு பெயர் ஏற்கனவே பயன்பாட்டில் உள்ளது.</string>
     <string name="downloading">பதிவிறக்குகிறது…</string>

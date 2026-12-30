@@ -29,7 +29,6 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.bumptech.glide.load.resource.bitmap.CenterCrop;
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
 import com.bumptech.glide.request.RequestOptions;
-import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
@@ -37,6 +36,7 @@ import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.GlideHelper;
 import com.solarized.firedown.GlideRequestOptions;
 import com.solarized.firedown.R;
+import com.solarized.firedown.data.capture.CaptureChoice;
 import com.solarized.firedown.data.capture.CaptureFacts;
 import com.solarized.firedown.data.capture.CaptureItem;
 import com.solarized.firedown.data.capture.CaptureMark;
@@ -95,6 +95,9 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
      *  a section heading, not a card. A view type of its own, outside
      *  CaptureItem's types. */
     private static final int VIEW_EARLIER_HEADING = 100;
+    /** The tile that spans the row (see {@link #isWide}). A type of its own,
+     *  so its larger caption is set once and no small tile inherits it. */
+    private static final int VIEW_WIDE_TILE = 101;
     /** The only tile count at which a page's only video spans the row (a
      *  phone in portrait). With three or more tile columns (landscape, a
      *  tablet) height is the short side and a full-width 16:10 tile would be
@@ -105,6 +108,11 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
      *  the row that would show at half its resolution. 16:10, twice over. */
     private static final int WIDE_THUMB_WIDTH = 1024;
     private static final int WIDE_THUMB_HEIGHT = 640;
+    /** The spanning tile's caption (see TileHolder.widen). */
+    private static final int WIDE_TITLE_SP = 14;
+    private static final int WIDE_FACTS_SP = 12;
+    private static final int WIDE_CAPTION_PADDING_DP = 12;
+    private static final int WIDE_CAPTION_FADE_DP = 32;
     private static final int FOLD_THUMB_STEP_DP = 13;
     /** A tile's media kind: its label is the brand ink with this mark
      *  before it (see {@link #bindTile}). */
@@ -114,6 +122,10 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
     /** The kind mark's size against the label's text size, and its gap. */
     private static final float KIND_MARK_SCALE = 1.1f;
     private static final int KIND_MARK_GAP_DP = 3;
+    /** What the facts line leaves free for the arrow at its end, and for the
+     *  arrow with its word on the wide tile (besides the word's own width). */
+    private static final int CARET_ROOM_DP = 18;
+    private static final int WORD_ROOM_DP = 24;
     /** The media label's halo on a picture (see applyTileGround). */
     private static final float MEDIA_SHADOW_RADIUS_DP = 3f;
     private static final int MEDIA_SHADOW = 0xD9000000;
@@ -230,6 +242,9 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         if (item.type == CaptureItem.TYPE_FOLD && !item.collapsible) {
             return VIEW_EARLIER_HEADING;
         }
+        if (item.type == CaptureItem.TYPE_TILE && isWide(item)) {
+            return VIEW_WIDE_TILE;
+        }
         return item.type;
     }
 
@@ -265,7 +280,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             // apart: a change to that layout is a change to both.
             default -> new TileHolder(
                     inflater.inflate(R.layout.fragment_download_item_grid, parent, false),
-                    mOnItemClickListener);
+                    mOnItemClickListener, viewType == VIEW_WIDE_TILE);
         };
     }
 
@@ -375,9 +390,6 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
 
         final int boundUid = entity.getUid();
         holder.boundUid = boundUid;
-        holder.hasVariants = entity.getHasVariants();
-        holder.more.setIconResource(R.drawable.ic_baseline_more_vert_24);
-        holder.more.setContentDescription(context.getString(R.string.capture_show_variants));
 
         holder.setTextOrHide(holder.fileName, tileTitle(context, entity));
         holder.bottomBlock.setVisibility(View.VISIBLE);
@@ -412,7 +424,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
 
     /**
      * "VIDEO" in the mime slot, then
-     * " · 1080p · 45 MB · 2:01:32 · CC 1" and, on earlier pages from several
+     * " · 1080p · 45 MB · 2:01:32 · CC EN" and, on earlier pages from several
      * sites, the domain; the download badge trails it all. While the download
      * runs the facts give way to what it fetches and "Downloading · 21%" (or
      * "Finishing…"), the way a Downloads row being backed up reads
@@ -428,30 +440,105 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         String label = kind == KIND_AUDIO ? context.getString(R.string.media_type_audio)
                 : FileUriHelper.getLongMimeText(context, entity.getMimeType());
         holder.setTextOrHide(holder.mimeText, label);
+        String word = label;
+        if (item.markOnly) {
+            label = "";
+            holder.mimeText.setText("");
+        }
+        holder.mimeText.setContentDescription(word);
         bindKindMark(holder, kind);
 
         boolean downloading = item.mark != null && item.mark.state == CaptureMark.PROGRESS;
         String facts = downloading
                 ? joinFacts(downloadingFacts(context, item.mark, entity), statusText(context, item.mark))
-                : tileFacts(context, item, entity);
-        boolean mimeShown = holder.mimeText.getVisibility() == View.VISIBLE;
-        String shown = TextUtils.isEmpty(facts) ? "" : (mimeShown ? " · " + facts : facts);
+                : tileFacts(context, item, entity, true);
         int badge = badgeFor(item.mark);
+        String full = facts;
+        // The line never ends in "…" over the fact that matters: what a tap
+        // saves, or how far a download is. On a narrow tile the word VIDEO
+        // goes first (its mark says it), then the duration; a running
+        // download drops "Downloading", which its bar says.
+        boolean mimeShown = holder.mimeText.getVisibility() == View.VISIBLE;
+        float arrow = hasCaret(item) ? CARET_ROOM_DP * mDensity : 0;
+        if (kind != KIND_NONE && mimeShown && label != null && !fits(holder, item, label, facts, badge, arrow)) {
+            if (downloading && !item.mark.indeterminate) {
+                facts = joinFacts(downloadingFacts(context, item.mark, entity), percent(item.mark));
+            } else if (!downloading) {
+                label = "";
+                holder.mimeText.setText("");
+                if (!fits(holder, item, label, facts, badge, arrow)) facts = tileFacts(context, item, entity, false);
+            }
+        }
+        // The wide tile's arrow has its word before it, where the facts leave
+        // room for it: the word goes first, never a fact.
+        holder.word = null;
+        if (holder.wide && hasCaret(item)) {
+            String options = context.getString(item.mark != null && item.mark.isActive()
+                    ? R.string.capture_change : R.string.capture_options);
+            float room = holder.options.getPaint().measureText(options) + WORD_ROOM_DP * mDensity;
+            if (fits(holder, item, label != null ? label : "", facts, badge, room)) {
+                holder.word = options;
+                arrow = room;
+            }
+        }
+        // Kept clear whether or not the arrow shows this moment, so a download
+        // starting or ending never re-cuts the line.
+        holder.factsRow.setPaddingRelative(0, 0, Math.round(arrow), 0);
+        bindOptions(holder, item);
+        String shown = TextUtils.isEmpty(facts) ? "" : (mimeShown && !TextUtils.isEmpty(label) ? " · " + facts : facts);
         if (badge != 0) {
             holder.meta.setText(mBadges.trailingBadge(holder.meta, shown, badge,
                     !shown.isEmpty() || mimeShown));
-            holder.meta.setContentDescription(joinFacts(facts, statusText(context, item.mark)));
+            holder.meta.setContentDescription(joinFacts(full, statusText(context, item.mark)));
             holder.meta.setVisibility(View.VISIBLE);
         } else {
             holder.meta.setText(shown);
-            holder.meta.setContentDescription(null);
+            holder.meta.setContentDescription(facts.equals(full) ? null : full);
             holder.meta.setVisibility(shown.isEmpty() ? View.GONE : View.VISIBLE);
         }
     }
 
+    /** Whether the line shows whole: the mark, the label, the facts, the
+     *  badge, in what the tile leaves between its paddings and before
+     *  {@code end}, what the arrow takes. */
+    private boolean fits(@NonNull TileHolder holder, @NonNull CaptureItem item, @NonNull String label,
+                         @Nullable String facts, int badge, float end) {
+        if (mRecyclerView == null || mRecyclerView.getWidth() == 0 || TextUtils.isEmpty(facts)) return true;
+        int columns = isWide(item) ? 1 : mRecyclerView.getResources().getInteger(R.integer.capture_tile_columns);
+        int gap = mRecyclerView.getResources().getDimensionPixelSize(R.dimen.list_spacing);
+        float room = (mRecyclerView.getWidth() - mRecyclerView.getPaddingLeft() - mRecyclerView.getPaddingRight())
+                / (float) columns - gap - holder.bottomBlock.getPaddingLeft() - holder.bottomBlock.getPaddingRight()
+                - end;
+        float mark = holder.mimeText.getTextSize() * KIND_MARK_SCALE + KIND_MARK_GAP_DP * mDensity;
+        float text = holder.mimeText.getPaint().measureText(label.toUpperCase(Locale.getDefault()))
+                + holder.meta.getPaint().measureText(label.isEmpty() ? facts : " · " + facts);
+        return mark + text + (badge != 0 ? holder.meta.getTextSize() * 2 : 0) <= room;
+    }
+
+    @Nullable
+    private RecyclerView mRecyclerView;
+
+    @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onAttachedToRecyclerView(recyclerView);
+        mRecyclerView = recyclerView;
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onDetachedFromRecyclerView(recyclerView);
+        mRecyclerView = null;
+    }
+
+    /** "21%", as this language writes it. */
+    @NonNull
+    private static String percent(@NonNull CaptureMark mark) {
+        return java.text.NumberFormat.getPercentInstance().format(mark.percent / 100.0);
+    }
+
     @NonNull
     private static String tileFacts(@NonNull Context context, @NonNull CaptureItem item,
-                                     @NonNull BrowserDownloadEntity entity) {
+                                     @NonNull BrowserDownloadEntity entity, boolean duration) {
         String mime = entity.getMimeType();
         StringBuilder facts = new StringBuilder();
         if (FileUriHelper.isSubtitle(mime)) {
@@ -470,17 +557,20 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             // downloading). No size: on a video it is mostly bitrate x
             // duration, and the quality picker, where a size decides
             // something, shows each rendition's.
-            appendFact(facts, CaptureFacts.quality(entity, FFmpegUtils.FFmpegEntityComparator));
-            appendFact(facts, durationFact(entity));
+            // It is the one the sheet's standing choice picks (CaptureChoice);
+            // a tile with a download states that download's instead.
+            appendFact(facts, downloaded(item.mark) ? downloadingFacts(context, item.mark, entity)
+                    : CaptureFacts.quality(entity, item.choice.stream));
+            if (duration) appendFact(facts, durationFact(entity));
+            if (!downloaded(item.mark)) {
+                appendFact(facts, captionFact(context, item));
+            }
         } else if (CaptureSections.isAudioCapture(entity)) {
             appendFact(facts, sizeText(context, CaptureFacts.size(entity, FFmpegUtils.FFmpegEntityComparator)));
             appendFact(facts, durationFact(entity));
         } else {
             appendFact(facts, primaryFact(entity));
             appendFact(facts, sizeText(context, CaptureFacts.size(entity, FFmpegUtils.FFmpegEntityComparator)));
-        }
-        if (item.captionCount > 0) {
-            appendFact(facts, context.getString(R.string.caption_count_badge, item.captionCount));
         }
         if (item.showDomain) {
             appendFact(facts, domainOf(entity));
@@ -512,6 +602,55 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             return CaptureFacts.quality(entity, FFmpegUtils.FFmpegEntityComparator);
         }
         return CaptureFacts.qualityOfResolution(mark.resolution);
+    }
+
+    /** The tile has a file, or one queued: its facts are that file's. */
+    private static boolean downloaded(@Nullable CaptureMark mark) {
+        return mark != null && (mark.state == CaptureMark.SAVED || mark.state == CaptureMark.PENDING);
+    }
+
+    /** "CC EN": the captions a tap saves with the video ("CC English" on the
+     *  wide tile); "no CC" when they are on and it has none to add. */
+    @Nullable
+    private static String captionFact(@NonNull Context context, @NonNull CaptureItem item) {
+        if (item.choice.captionMissing) return context.getString(R.string.capture_no_captions);
+        String tag = item.choice.caption != null
+                ? CaptureChoice.languageTag(item.choice.caption.getFileName()) : null;
+        if (tag == null) return null;
+        Locale language = Locale.forLanguageTag(CaptureChoice.baseTag(tag));
+        String name = item.onlyVideo ? language.getDisplayLanguage() : null;
+        return context.getString(R.string.capture_caption_language, !TextUtils.isEmpty(name) ? name
+                : language.getLanguage().toUpperCase(Locale.ROOT));
+    }
+
+    /**
+     * The tile's arrow, with its word on the wide one ("Options", or "Change"
+     * while its download runs): shown for a capture with options, unless its
+     * download can't be changed now (a live recording, one still finishing).
+     * While selecting, the tile is only to tick.
+     */
+    private void bindOptions(@NonNull TileHolder holder, @NonNull CaptureItem item) {
+        boolean shown = offersOptions(item);
+        holder.options.setVisibility(shown ? View.VISIBLE : View.GONE);
+        if (shown) {
+            Context context = holder.itemView.getContext();
+            if (!TextUtils.equals(holder.options.getText(), holder.word == null ? "" : holder.word)) {
+                holder.options.setText(holder.word);
+            }
+            // What is read aloud holds the word that is seen.
+            boolean change = item.mark != null && item.mark.isActive();
+            holder.options.setContentDescription(joinFacts(context.getString(change
+                    ? R.string.capture_change : R.string.capture_options_title), tileTitle(context, item.entity)));
+        }
+    }
+
+    private static boolean hasCaret(@NonNull CaptureItem item) {
+        return item.entity != null && item.choice.options;
+    }
+
+    private boolean offersOptions(@NonNull CaptureItem item) {
+        return !mActionMode && hasCaret(item)
+                && (item.mark == null || !item.mark.isActive() || CaptureMark.mayBeReplaced(item.mark));
     }
 
     /** The capture's rendition whose frame size is {@code resolution}. */
@@ -578,7 +717,8 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         if (inks == null) return;
         boolean photo = holder.photo;
         if (photo) {
-            holder.bottomBlock.setBackgroundResource(R.drawable.bottom_scrim);
+            holder.bottomBlock.setBackgroundResource(holder.wide
+                    ? R.drawable.capture_wide_scrim : R.drawable.bottom_scrim);
         } else {
             holder.bottomBlock.setBackground(null);
         }
@@ -600,7 +740,10 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         holder.meta.setShadowLayer(radius, 0f, 1f, shadow);
         holder.meta.setTextColor(photo ? holder.photoMetaInk : inks.meta);
         holder.statusText.setTextColor(inks.status);
-        holder.more.setIconTint(photo ? ColorStateList.valueOf(Color.WHITE) : inks.action);
+        ColorStateList action = photo ? ColorStateList.valueOf(Color.WHITE) : inks.action;
+        holder.options.setTextColor(action);
+        holder.options.setShadowLayer(radius, 0f, 1f, shadow);
+        TextViewCompat.setCompoundDrawableTintList(holder.options, action);
         if (holder.progress.getVisibility() == View.VISIBLE) {
             holder.progress.setTrackColor(photo ? PHOTO_TRACK : mProgressTrack);
         }
@@ -901,7 +1044,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
 
     /**
      * Selection chrome, matching the Downloads grid: the 2dp stroke on the
-     * card plus the corner check, a tile's ⋮ hidden while selecting. Ink is
+     * card plus the corner check. Ink is
      * brandInk (SelectionStyling), resolved off the holder's own context: in
      * a private tab the sheet inflates under the incognito overlay, whose
      * brandInk is its own.
@@ -921,8 +1064,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             tile.item.setCardBackgroundColor(selected
                     ? SelectionStyling.selectedCardWashOver(context, ground)
                     : MaterialColors.getColor(context, ground, Color.TRANSPARENT));
-            tile.more.setVisibility(mActionMode ? View.INVISIBLE
-                    : (tile.hasVariants ? View.VISIBLE : View.GONE));
+            bindOptions(tile, item);
         }
     }
 
@@ -1204,7 +1346,12 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         final TextView mimeText;
         final TextView meta;
         final TextView statusText;
-        final MaterialButton more;
+        final View factsRow;
+        /** The arrow that opens this capture's options. */
+        final TextView options;
+        /** This tile spans the row; the word its arrow has there, or null. */
+        final boolean wide;
+        @Nullable String word;
         /** The layout's own photo inks, restored on a holder that last showed
          *  a placeholder: read once here, never written down twice. */
         final int photoTitleInk;
@@ -1215,29 +1362,55 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         final int mediaInk;
         /** The picture shows a real frame or poster (vs the mime placeholder). */
         boolean photo = true;
-        boolean hasVariants;
         /** The bound capture's media kind, and the kind whose mark the label
          *  carries now (-1: none built yet). */
         int kind = KIND_NONE;
         int markKind = -1;
 
-        TileHolder(@NonNull View view, OnItemClickListener listener) {
+        TileHolder(@NonNull View view, OnItemClickListener listener, boolean wide) {
             super(view, listener, R.id.item_download_selected);
+            this.wide = wide;
             bottomBlock = view.findViewById(R.id.bottom_block);
             fileName = view.findViewById(R.id.file_name);
             mimeText = view.findViewById(R.id.mime_text);
             meta = view.findViewById(R.id.mime_duration);
             statusText = view.findViewById(R.id.status_text);
-            more = view.findViewById(R.id.item_download_action);
+            factsRow = view.findViewById(R.id.row_mime);
+            // The Downloads tile's ⋮: this sheet has none. The sentence above
+            // the list says what a tap saves; one video's own options are
+            // behind the arrow on its facts line.
+            view.findViewById(R.id.item_download_action).setVisibility(View.GONE);
             photoTitleInk = fileName.getCurrentTextColor();
             photoLabelInk = mimeText.getCurrentTextColor();
             photoMetaInk = meta.getCurrentTextColor();
             mediaInk = MaterialColors.getColor(view, R.attr.brandInk);
             progress = addProgressBar((ConstraintLayout) bottomBlock.getParent());
+            options = addOptions((ConstraintLayout) bottomBlock.getParent());
+            options.setOnClickListener(this);
+            // A text view for its word; a button to a screen reader.
+            ViewCompat.setAccessibilityDelegate(options, new androidx.core.view.AccessibilityDelegateCompat() {
+                @Override
+                public void onInitializeAccessibilityNodeInfo(@NonNull View host,
+                        @NonNull androidx.core.view.accessibility.AccessibilityNodeInfoCompat info) {
+                    super.onInitializeAccessibilityNodeInfo(host, info);
+                    info.setClassName(android.widget.Button.class.getName());
+                }
+            });
+            if (wide) widen();
             image.setClipToOutline(true);
-            more.setOnClickListener(this);
             checkedView.setOnClickListener(this);
-            Utils.expandTouchArea(more);
+        }
+
+        /** Runs on each layout of the caption's parent. The arrow is shown and
+         *  hidden with GONE, never INVISIBLE: that asks for the layout this
+         *  relies on. */
+        private void levelWord() {
+            if (meta.getVisibility() != View.VISIBLE || options.getVisibility() != View.VISIBLE) {
+                options.setTranslationY(0);
+                return;
+            }
+            int facts = bottomBlock.getTop() + factsRow.getTop() + meta.getTop() + meta.getBaseline();
+            options.setTranslationY(facts - options.getTop() - options.getBaseline());
         }
 
         /** The bar along the tile's bottom edge, over the caption's scrim.
@@ -1255,17 +1428,56 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             return bar;
         }
 
+        @NonNull
+        private static TextView addOptions(@NonNull ConstraintLayout content) {
+            TextView button = (TextView) LayoutInflater.from(content.getContext())
+                    .inflate(R.layout.capture_tile_options, content, false);
+            ConstraintLayout.LayoutParams params = (ConstraintLayout.LayoutParams) button.getLayoutParams();
+            params.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID;
+            params.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID;
+            content.addView(button, params);
+            return button;
+        }
+
+        /**
+         * The wide tile's caption. The layout's is sized for half a row, and
+         * under a picture four times the area it read as a footnote, with the
+         * arrow alone at the end of a mostly empty line: a larger title on up
+         * to two lines, larger facts, more room around them.
+         */
+        private void widen() {
+            float d = itemView.getResources().getDisplayMetrics().density;
+            int side = Math.round(WIDE_CAPTION_PADDING_DP * d);
+            bottomBlock.setPadding(side, Math.round(WIDE_CAPTION_FADE_DP * d), side, side);
+            fileName.setTextSize(WIDE_TITLE_SP);
+            fileName.setMaxLines(2);
+            mimeText.setTextSize(WIDE_FACTS_SP);
+            meta.setTextSize(WIDE_FACTS_SP);
+            options.setTextSize(WIDE_FACTS_SP);
+            // The word and the arrow are centred on the facts line, whatever
+            // the font size.
+            android.graphics.Paint.FontMetricsInt line = meta.getPaint().getFontMetricsInt();
+            int band = 2 * side + line.bottom - line.top;
+            int height = Math.max(Math.round(48 * d), band);
+            ViewGroup.LayoutParams params = options.getLayoutParams();
+            params.height = height;
+            options.setLayoutParams(params);
+            options.setPaddingRelative(Math.round(20 * d), height - band, Math.round(4 * d), 0);
+            // The arrow's own box has 8dp of air before the glyph.
+            options.setCompoundDrawablePadding(Math.round(-3 * d));
+            // And on its baseline to the pixel: a line is taller in some
+            // languages (Hindi, Japanese, Chinese; Android 15), and how much
+            // is only known once it is laid out.
+            ((View) bottomBlock.getParent()).addOnLayoutChangeListener(
+                    (v, l, t, r, b, ol, ot, or, ob) -> levelWord());
+        }
+
         @Override
         public void onClick(View v) {
-            // The layout's ids are Downloads': the ⋮ reports as the sheet's
-            // own action-slot id, the check as a tap on the tile.
+            // The check is a tap on the tile.
             int position = getBindingAdapterPosition();
             if (listener == null || position == RecyclerView.NO_POSITION) return;
-            if (v == more) {
-                listener.onItemClick(position, R.id.item_download_more);
-            } else {
-                listener.onItemClick(position, R.id.item);
-            }
+            listener.onItemClick(position, v == options ? R.id.item_download_more : R.id.item);
         }
     }
 

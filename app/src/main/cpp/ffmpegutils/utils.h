@@ -24,6 +24,8 @@
 
 
 AVDictionary *utils_read_dictionary(JNIEnv *env, jobject jdictionary);
+AVDictionary *utils_read_metadata_dictionary(JNIEnv *env, jobject jdictionary);
+void utils_sanitize_output_metadata(AVFormatContext *ctx);
 void utils_set_dict_options(AVDictionary **dictionary);
 void utils_ffmpeg_log_callback(void *avcl, int level, const char *fmt, va_list vl);
 

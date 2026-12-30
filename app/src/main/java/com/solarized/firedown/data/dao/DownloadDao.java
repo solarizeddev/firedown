@@ -26,13 +26,45 @@ public interface DownloadDao {
     // in-flight downloads without scrolling. The secondary clause then
     // orders both blocks (active + finished) by the user's chosen field.
 
-    @Query("SELECT * FROM download WHERE file_safe = 0 ORDER BY (file_status IN (0, 2)) DESC, file_date DESC")
+// --- The Downloads list's index (DownloadListPagingSource) ---
+    //
+    // The same order as the paging queries below, light columns only (the
+    // URLs — possibly long signed ones — only for the domain sort, the one
+    // whose header reads them). The
+    // list's section headers and chip filter are applied to it in memory,
+    // so every row's POSITION (headers included) is known up front and
+    // never moves on a refresh. @Transaction: unbounded list reads (the
+    // 1.1.93 CursorWindow class, see the note below).
+
+    @Transaction
+    @Query("SELECT uid, file_status, file_size, file_name, '' AS file_origin_url, '' AS file_url, file_date, file_mime_type FROM download WHERE file_safe = :safe ORDER BY (file_status IN (0, 2)) DESC, file_date DESC")
+    List<com.solarized.firedown.data.entity.DownloadIndexRow> indexByDate(boolean safe);
+
+    @Transaction
+    @Query("SELECT uid, file_status, file_size, file_name, '' AS file_origin_url, '' AS file_url, file_date, file_mime_type FROM download WHERE file_safe = :safe ORDER BY (file_status IN (0, 2)) DESC, file_size DESC")
+    List<com.solarized.firedown.data.entity.DownloadIndexRow> indexBySize(boolean safe);
+
+    @Transaction
+    @Query("SELECT uid, file_status, file_size, file_name, '' AS file_origin_url, '' AS file_url, file_date, file_mime_type FROM download WHERE file_safe = :safe ORDER BY (file_status IN (0, 2)) DESC, file_name COLLATE NOCASE ASC")
+    List<com.solarized.firedown.data.entity.DownloadIndexRow> indexByName(boolean safe);
+
+    @Transaction
+    @Query("SELECT uid, file_status, file_size, file_name, file_origin_url, file_url, file_date, file_mime_type FROM download WHERE file_safe = :safe ORDER BY (file_status IN (0, 2)) DESC, file_origin_url ASC, file_date DESC")
+    List<com.solarized.firedown.data.entity.DownloadIndexRow> indexByDomain(boolean safe);
+
+    /** The rows of one page of the index, any order (the caller orders them).
+     *  @Transaction: up to a page of full rows (the 1.1.93 CursorWindow note). */
+    @Transaction
+    @Query("SELECT * FROM download WHERE uid IN (:ids)")
+    List<DownloadEntity> findByIds(List<Integer> ids);
+
+        @Query("SELECT * FROM download WHERE file_safe = 0 ORDER BY (file_status IN (0, 2)) DESC, file_date DESC")
     PagingSource<Integer, DownloadEntity> getDownloads();
 
     @Query("SELECT * FROM download WHERE file_safe = 0 ORDER BY (file_status IN (0, 2)) DESC, file_size DESC")
     PagingSource<Integer, DownloadEntity> getDownloadsSize();
 
-    @Query("SELECT * FROM download WHERE file_safe = 0 ORDER BY (file_status IN (0, 2)) DESC, file_name ASC")
+    @Query("SELECT * FROM download WHERE file_safe = 0 ORDER BY (file_status IN (0, 2)) DESC, file_name COLLATE NOCASE ASC")
     PagingSource<Integer, DownloadEntity> getDownloadsName();
 
     @Query("SELECT * FROM download WHERE file_safe = 0 ORDER BY (file_status IN (0, 2)) DESC, file_origin_url ASC, file_date DESC")
@@ -51,7 +83,7 @@ public interface DownloadDao {
     @Query("SELECT * FROM download WHERE file_safe = 1 ORDER BY (file_status IN (0, 2)) DESC, file_size DESC")
     PagingSource<Integer, DownloadEntity> getSafeSize();
 
-    @Query("SELECT * FROM download WHERE file_safe = 1 ORDER BY (file_status IN (0, 2)) DESC, file_name ASC")
+    @Query("SELECT * FROM download WHERE file_safe = 1 ORDER BY (file_status IN (0, 2)) DESC, file_name COLLATE NOCASE ASC")
     PagingSource<Integer, DownloadEntity> getSafeName();
 
     @Query("SELECT * FROM download WHERE file_safe = 1 ORDER BY (file_status IN (0, 2)) DESC, file_origin_url ASC, file_date DESC")
@@ -61,13 +93,19 @@ public interface DownloadDao {
      * Optimized Search Query.
      * Order: 0 = Date, 1 = Size, 2 = Name, 3 = Domain.
      */
-    @Query("SELECT * FROM download WHERE file_safe = :safe AND file_name LIKE :search " +
+    // The full title too: the file name of a long one is cut (file_title).
+    @Query("SELECT * FROM download WHERE file_safe = :safe AND (file_name LIKE :search OR file_title LIKE :search) " +
             "ORDER BY " +
             "CASE WHEN :order = 0 THEN file_date END DESC, " +
             "CASE WHEN :order = 1 THEN file_size END DESC, " +
-            "CASE WHEN :order = 2 THEN file_name END ASC, " +
+            "CASE WHEN :order = 2 THEN file_name END COLLATE NOCASE ASC, " +
             "CASE WHEN :order = 3 THEN file_origin_url END ASC")
     PagingSource<Integer, DownloadEntity> search(int order, boolean safe, String search);
+
+    /** Every row of {@link #search}: keep the two conditions the same, "Select
+     *  all" in a search selects these and Delete deletes them. */
+    @Query("SELECT uid FROM download WHERE file_safe = :safe AND (file_name LIKE :search OR file_title LIKE :search)")
+    List<Integer> searchIds(boolean safe, String search);
 
     // --- One-shot Queries ---
     //
@@ -144,6 +182,13 @@ public interface DownloadDao {
             "ORDER BY file_date DESC LIMIT 64")
     List<DownloadEntity> findPlayerCompanions(boolean safe, int videoId, String origin);
 
+    /** A user Finish for a row with no task (DownloadEngine.finishOneDownload):
+     *  the STATUS only, only while the row is still PROGRESS (0) / QUEUED (2).
+     *  An UPDATE never inserts, so a stale Finish cannot bring a deleted row
+     *  back, re-seal an ERROR, or write an old copy over a finished row. */
+    @Query("UPDATE download SET file_status = 1 WHERE uid = :id AND file_status IN (0, 2)")
+    int finishIfUnfinishedSync(int id);
+
     /** Links a subtitle to the video it was added from (see findPlayerCompanions). */
     @Query("UPDATE download SET file_parent_id = :videoId WHERE uid = :id")
     void setParentId(int id, int videoId);
@@ -180,6 +225,29 @@ public interface DownloadDao {
      */
     @Query("UPDATE download SET file_status = -1, file_error_message = :errorType WHERE file_status IN (0, 2)")
     int sealInterruptedSync(int errorType);
+
+    /** The rows {@link #sealInterruptedSync} is about to seal (a few at most). */
+    @Query("SELECT * FROM download WHERE file_status IN (0, 2)")
+    List<DownloadEntity> getInterruptedSync();
+
+    @Query("UPDATE download SET file_size = :size WHERE uid = :uid")
+    void updateFileSizeSync(int uid, long size);
+
+    /** A running download's progress checkpoint (DownloadTask, every 30 s):
+     *  two columns of a row STILL downloading — never a whole-row replace, so
+     *  it cannot change a status a seal / Finish / error has written, nor the
+     *  "Finishing…" sentinel (101) onProcessing wrote, nor create a row.
+     *  Defence in depth: the progress path is not synchronised with a seal.
+     *  Returns rows changed. */
+    @Query("UPDATE download SET file_progress = :progress, file_size = :size WHERE uid = :uid AND file_status = 0 AND file_progress != 101")
+    int checkpointProgressSync(int uid, int progress, long size);
+
+    /** A running download found to be a live stream (its first report with no
+     *  total): the flag, with progress and size, on a row STILL downloading —
+     *  never a whole-row replace from the progress path (see
+     *  {@link #checkpointProgressSync}). Returns rows changed. */
+    @Query("UPDATE download SET file_live = 1, file_progress = :progress, file_size = :size WHERE uid = :uid AND file_status = 0 AND file_progress != 101")
+    int markLiveSync(int uid, int progress, long size);
 
     // --- Delete Operations ---
 
@@ -240,7 +308,7 @@ public interface DownloadDao {
      *  its page is one value; the caller caps the list under SQLite's bound
      *  variable limit. @Transaction per the 1.1.93 rule (unbounded read). */
     @Transaction
-    @Query("SELECT file_url AS url, file_status AS status, file_progress AS progress, " +
+    @Query("SELECT uid, file_url AS url, file_status AS status, file_progress AS progress, " +
             "file_live AS live, file_error_message AS error_type, " +
             "file_resolution AS resolution FROM download " +
             "WHERE file_safe = :safe AND file_origin_url IN (:origins)")
@@ -253,17 +321,4 @@ public interface DownloadDao {
     @Query("SELECT * FROM download WHERE file_safe = 0 AND file_status = 1")
     List<DownloadEntity> getRegularFinishedSync();
 
-    /** Live full list of regular (non-vault) downloads, used purely for
-     *  per-group aggregation on the downloads list section headers
-     *  (count + total bytes by sort category). Separate from the paging
-     *  source so the adapter can render aggregates without consuming
-     *  the entire paged stream. */
-    @Transaction
-    @Query("SELECT * FROM download WHERE file_safe = 0")
-    LiveData<List<DownloadEntity>> getAllRegularLive();
-
-    /** Vault equivalent of {@link #getAllRegularLive}. */
-    @Transaction
-    @Query("SELECT * FROM download WHERE file_safe = 1")
-    LiveData<List<DownloadEntity>> getAllSafeLive();
 }

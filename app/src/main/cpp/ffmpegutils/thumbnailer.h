@@ -23,6 +23,7 @@ int jni_extract_bitmap_setdata_source_inputstream(JNIEnv * env, jobject thiz, jo
 int jni_extract_bitmap_setdata_source_fd(JNIEnv * env, jobject thiz, jobject jdescriptor, jobject dict);
 int jni_init_thumbnailer(JNIEnv* env, jobject thiz);
 void jni_set_target_size(JNIEnv *env, jobject thiz, jint width, jint height);
+void jni_set_exact(JNIEnv *env, jobject thiz, jboolean exact);
 
 
 static char *thumbnail_runnable_class_path_name = "com/solarized/firedown/ffmpegutils/FFmpegThumbnailer";
@@ -41,6 +42,7 @@ static JNINativeMethod thumbnail_methods[] = {
 		{"bitmapSetDataSourceFileDescriptor", "(Ljava/io/FileDescriptor;Ljava/util/Map;)I", (void*) jni_extract_bitmap_setdata_source_fd},
 		{"bitmapExtract", "(J)I", (void*) jni_extract_bitmap},
 		{"setTargetSize", "(II)V", (void*) jni_set_target_size},
+		{"setExact", "(Z)V", (void*) jni_set_exact},
 		{"deallocThumbnailer", "()V", (void*) jni_dealloc_thumbnailer},
 };
 

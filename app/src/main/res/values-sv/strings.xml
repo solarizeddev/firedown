@@ -41,7 +41,6 @@
     <string name="download">Ladda ner</string>
     <string name="download_finished">Nedladdningen är klar</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Ladda ner kvalitet</string>
     <string name="download_queued">I väntan på…</string>
     <string name="download_rename_error">Filnamnet används redan.</string>
     <string name="download_saving_gif">Skapar GIF, vänta…</string>

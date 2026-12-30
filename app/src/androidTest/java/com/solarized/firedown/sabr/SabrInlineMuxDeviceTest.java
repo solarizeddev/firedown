@@ -158,13 +158,141 @@ public class SabrInlineMuxDeviceTest {
         assertNear("replaced file (us)", FULL_MS * 1000, probeDurationUs(file), TOLERANCE_MS * 1000);
     }
 
+    /** The SABR muxer's own tags (udta/meta/ilst in its moov): read back by
+     *  the device's retriever, and the file still plays and seeks, its
+     *  patched durations still right. */
+    @Test
+    public void muxerWritesTheTags() throws Exception {
+        String title = "SABR 🎉 𝙒𝙊𝙉𝘿𝙀𝙍 – a full title";
+        Map<String, String> tags = new java.util.HashMap<>();
+        tags.put("title", title);
+        tags.put("artist", "Some Channel");
+        File file = mux("tagged.mp4", VIDEO_SEGMENTS, AUDIO_SEGMENTS, FULL_MS, tags);
+        assertTrue("the title's UTF-8 bytes are in the file",
+                indexOf(java.nio.file.Files.readAllBytes(file.toPath()),
+                        title.getBytes(java.nio.charset.StandardCharsets.UTF_8)) >= 0);
+        android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+        try {
+            r.setDataSource(file.getAbsolutePath());
+            // The device's retriever reads the tag (ASCII parts compared:
+            // some report non-ASCII tag text as '?'); the file's own bytes
+            // are checked below.
+            String read = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE);
+            assertTrue("title read back: " + read, read != null && read.endsWith(" a full title")
+                    || read != null && read.contains(" a full title."));
+            assertEquals("Some Channel", r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST));
+        } finally {
+            r.release();
+        }
+        assertExtractorReads(file, FULL_MS, 5_000);
+        assertRetrieverReads(file, FULL_MS, 5_000_000);
+        assertNear("app probe (us)", FULL_MS * 1000, probeDurationUs(file), TOLERANCE_MS * 1000);
+        assertPlayerPlays(file, FULL_MS, 5_000);
+    }
+
+    /** The output's tags (MediaTags → downloader.c): a title with emoji and
+     *  styled letters reaches the file as itself (standard UTF-8, not JNI's
+     *  modified form), with the artist. */
+    @Test
+    public void remuxWritesTheTitleAndArtistTags() throws Exception {
+        File file = mux("tags-src.mp4", VIDEO_SEGMENTS, AUDIO_SEGMENTS, FULL_MS);
+        File out = new File(mDir, "tags.mp4");
+        String title = "Clip 🎉 𝙒𝙊𝙉𝘿𝙀𝙍 – a full title. With a second sentence";
+        Map<String, String> tags = new java.util.HashMap<>();
+        tags.put("title", title);
+        tags.put("artist", "@channel");
+        int rc = remux(file, out, tags);
+        assertTrue("ffmpeg failed rc=" + rc, rc >= 0);
+        assertTrue("the title's UTF-8 bytes are in the file",
+                indexOf(java.nio.file.Files.readAllBytes(out.toPath()),
+                        title.getBytes(java.nio.charset.StandardCharsets.UTF_8)) >= 0);
+        android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+        try {
+            r.setDataSource(out.getAbsolutePath());
+            // The device's retriever reads the tag (ASCII parts compared:
+            // some report non-ASCII tag text as '?'); the file's own bytes
+            // are checked below.
+            String read = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE);
+            assertTrue("title read back: " + read, read != null && read.endsWith(" a full title")
+                    || read != null && read.contains(" a full title."));
+            assertEquals("@channel", r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST));
+        } finally {
+            r.release();
+        }
+        assertExtractorReads(out, FULL_MS, 5_000);
+    }
+
+    /** A tag never costs the download: MPEG-TS (whose title becomes a
+     *  255-byte service name) and a title Java can only spell badly (a lone
+     *  surrogate) still finish, playable. */
+    @Test
+    public void tagsThatCannotBeWrittenNeverFailTheOutput() throws Exception {
+        File file = mux("tags-src2.mp4", VIDEO_SEGMENTS, AUDIO_SEGMENTS, FULL_MS);
+        StringBuilder longTitle = new StringBuilder();
+        for (int i = 0; i < 300; i++) longTitle.append('x');
+        Map<String, String> tags = new java.util.HashMap<>();
+        tags.put("title", longTitle.toString());
+        File ts = new File(mDir, "tags.ts");
+        int rc = remux(file, ts, tags);
+        assertTrue("ts with a 300-byte title failed rc=" + rc, rc >= 0 && ts.length() > 0);
+
+        tags.put("title", "broken \uD83D half");
+        File mp4 = new File(mDir, "tags-surrogate.mp4");
+        rc = remux(file, mp4, tags);
+        assertTrue("a lone surrogate failed the output rc=" + rc, rc >= 0);
+        assertExtractorReads(mp4, FULL_MS, 5_000);
+    }
+
+    /** A header the output cannot take (WAV holds exactly one audio
+     *  stream; this file has video + audio) is reported to Java as
+     *  HEADER_ERROR (-11), apart from a read error: the code the strategies
+     *  retry on without tags. */
+    @Test
+    public void aHeaderFailureIsReportedAsHeaderError() throws Exception {
+        File file = mux("hdr-src.mp4", VIDEO_SEGMENTS, AUDIO_SEGMENTS, FULL_MS);
+        Map<String, String> tags = new java.util.HashMap<>();
+        tags.put("title", "Title");
+        int rc = remux(file, new File(mDir, "hdr.wav"), tags);
+        assertEquals(com.solarized.firedown.ffmpegutils.FFmpegErrors.HEADER_ERROR, rc);
+    }
+
+    private static int indexOf(byte[] hay, byte[] needle) {
+        outer:
+        for (int i = 0; i + needle.length <= hay.length; i++) {
+            for (int j = 0; j < needle.length; j++) if (hay[i + j] != needle[j]) continue outer;
+            return i;
+        }
+        return -1;
+    }
+
+    private static int remux(File in, File out, Map<String, String> tags) {
+        FFmpegDownloader ffmpeg = new FFmpegDownloader();
+        ffmpeg.addListener(new FFmpegListener() {
+            @Override public void onProgress(long downloadedLength, long totalLength) { }
+            @Override public void onStarted() { }
+            @Override public void onFinished() { }
+        });
+        try {
+            return ffmpeg.start(new String[]{ in.getAbsolutePath() }, (Map<String, String>) null,
+                    tags, out.getAbsolutePath(), in.length());
+        } finally {
+            ffmpeg.free();
+        }
+    }
+
     /* ---------------------------------------------------------------------- */
     /* the muxer run                                                          */
     /* ---------------------------------------------------------------------- */
 
     private File mux(String name, int videoSegments, int audioSegments, long declaredMs) throws IOException {
+        return mux(name, videoSegments, audioSegments, declaredMs, null);
+    }
+
+    private File mux(String name, int videoSegments, int audioSegments, long declaredMs,
+                     Map<String, String> tags) throws IOException {
         File out = new File(mDir, name);
         Fmp4Muxer muxer = new Fmp4Muxer(out, declaredMs);
+        muxer.setTags(tags);
         byte[] videoInit = asset("video-init.m4s");
         byte[] audioInit = asset("audio-init.m4s");
         int videoTimescale = mediaTimescale(videoInit);

@@ -39,7 +39,6 @@
     <string name="download">ડાઉનલોડ કરો</string>
     <string name="download_finished">ડાઉનલોડ સમાપ્ત</string>
     <string name="download_ongoing_notification">ફાયરડાઉન</string>
-    <string name="download_quality">ગુણવત્તા ડાઉનલોડ કરો</string>
     <string name="download_queued">બાકી…</string>
     <string name="download_rename_error">ફાઇલનું નામ પહેલેથી ઉપયોગમાં છે.</string>
     <string name="downloading">ડાઉનલોડ કરી રહ્યું છે…</string>

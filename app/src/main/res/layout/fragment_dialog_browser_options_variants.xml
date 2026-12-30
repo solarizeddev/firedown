@@ -23,7 +23,7 @@
         app:navigationIcon="?attr/homeAsUpIndicator"
         app:navigationIconTint="?attr/colorOnSurface"
         app:popupTheme="@style/Theme.FireDown.Popup"
-        app:title="@string/download_quality" />
+        app:title="@string/capture_options_title" />
 
     <!-- Scroll container for the stacked sections (quality tiles + audio
          chips + caption chips), each height=wrap_content; the outer
@@ -44,6 +44,7 @@
             android:orientation="vertical">
 
             <TextView
+                android:id="@+id/quality_header"
                 style="@style/TextAppearance.Material3.LabelLarge"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

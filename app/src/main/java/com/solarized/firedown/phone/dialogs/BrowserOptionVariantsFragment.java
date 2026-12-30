@@ -29,14 +29,15 @@ import com.solarized.firedown.ui.adapters.BrowserOptionAudioTrackAdapter;
 import com.solarized.firedown.ui.adapters.BrowserOptionCaptionAdapter;
 import com.solarized.firedown.ui.adapters.BrowserOptionVariantAdapter;
 import com.solarized.firedown.ui.OnItemClickListener;
+import com.google.android.material.button.MaterialButton;
 import com.solarized.firedown.IntentActions;
+import com.solarized.firedown.ffmpegutils.FFmpegUtils;
+import com.solarized.firedown.data.capture.CaptureChoice;
 import com.solarized.firedown.Keys;
 import com.solarized.firedown.utils.FragmentArgs;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 
 
 public class BrowserOptionVariantsFragment extends BaseFocusFragment implements OnItemClickListener, View.OnClickListener {
@@ -91,18 +92,31 @@ public class BrowserOptionVariantsFragment extends BaseFocusFragment implements 
         toolbar.setNavigationOnClickListener(v -> dispatchCancel());
         // No toolbar actions on purpose. A Copy URL icon sat here (issue
         // #302) and was REMOVED: it copied the ROOT manifest / page URL,
-        // never the highlighted tile, which on a sheet titled "Download
-        // quality" read as "copy this rendition" — and on YouTube (SABR
+        // never the highlighted tile, which on a sheet of
+        // qualities read as "copy this rendition" — and on YouTube (SABR
         // variants carry no stream URL) it copied the watch-page link
         // already sitting in the address bar above the sheet. The
         // multi-variant row's copy door is long-press → Copy URL (the
         // multi-select toolbar), same as the grid tiles have always used.
 
         view.findViewById(R.id.cancel_button).setOnClickListener(this);
-        view.findViewById(R.id.button).setOnClickListener(this);
+        MaterialButton button = view.findViewById(R.id.button);
+        button.setOnClickListener(this);
+        // Opened while this capture downloads, it stops that one: it says so.
+        if (BrowserOptionHolderSheetDialogFragment.replacesIn(getArguments()) != null) {
+            button.setText(R.string.capture_replace);
+        }
 
-        mAdapter = new BrowserOptionVariantAdapter(mEntity.getStreams(), mEntity.getDurationTime(), this);
+        ArrayList<FFmpegEntity> streams = mEntity.getStreams() != null ? mEntity.getStreams() : new ArrayList<>();
+        mAdapter = new BrowserOptionVariantAdapter(streams, mEntity.getDurationTime(), this);
+        mAdapter.preselect(CaptureChoice.stream(mEntity,
+                new ViewModelProvider(mActivity).get(BrowserDownloadViewModel.class).getSetting().maxQuality,
+                FFmpegUtils.FFmpegEntityComparator));
         recyclerView.setAdapter(mAdapter);
+        // One quality is no choice: the page is then its captions.
+        boolean ladder = streams.size() > 1;
+        view.findViewById(R.id.quality_header).setVisibility(ladder ? View.VISIBLE : View.GONE);
+        recyclerView.setVisibility(ladder ? View.VISIBLE : View.GONE);
 
         bindAudioTrackSection(view);
         bindCaptionsSection(view);
@@ -137,9 +151,7 @@ public class BrowserOptionVariantsFragment extends BaseFocusFragment implements 
      * mime). Hides the whole section when the video has no captured tracks
      * — most non-YouTube origins, and YouTube videos with captions disabled.
      *
-     * <p>Pre-checks the row whose language matches the device locale, so
-     * the user's most likely choice is one tap away and a no-op confirms it.
-     * English isn't pre-checked separately to avoid surprising downloads.</p>
+     * <p>Opens with the track the sheet's standing choice saves, if any.</p>
      */
     private void bindCaptionsSection(View root) {
         View section = root.findViewById(R.id.captions_section);
@@ -157,16 +169,9 @@ public class BrowserOptionVariantsFragment extends BaseFocusFragment implements 
         section.setVisibility(View.VISIBLE);
 
         mCaptionAdapter = new BrowserOptionCaptionAdapter(captions);
-        // Pre-check the device locale's language. YouTube ships languageCode
-        // as either a bare code ("en") or with a region tag ("es-419"); seed
-        // both shapes plus the language root so a Spanish device matches an
-        // "es" track even when the device locale is "es-ES".
-        Locale locale = Locale.getDefault();
-        List<String> preselect = new ArrayList<>(Arrays.asList(
-                locale.toLanguageTag(),
-                locale.getLanguage()
-        ));
-        mCaptionAdapter.preselectLanguages(preselect);
+        // What a tap would save, no more and no less: a tile that says
+        // "CC EN" over a page with nothing ticked would say two things.
+        mCaptionAdapter.preselect(browserVm.chosenCaption(mEntity));
         mCaptionAdapter.attachTo(captionsChips);
     }
 
@@ -203,10 +208,10 @@ public class BrowserOptionVariantsFragment extends BaseFocusFragment implements 
     }
 
     private void dispatchDownload() {
-        FFmpegEntity selectedStream = mAdapter.getSelectedStream();
-
         // Build an immutable DownloadRequest from the entity + selected stream
-        DownloadRequest request = DownloadRequest.from(mEntity, selectedStream);
+        DownloadRequest request = mAdapter.getItemCount() > 0
+                ? DownloadRequest.from(mEntity, mAdapter.getSelectedStream())
+                : DownloadRequest.from(mEntity);
 
         // Apply a non-default audio track choice on top. Every variant carries
         // the ORIGINAL track's audio (background.js selectDefaultAudio), so
@@ -238,6 +243,7 @@ public class BrowserOptionVariantsFragment extends BaseFocusFragment implements 
         // pre-filled name without rehydrating from the request alone.
         optionEntity.setBrowserDownloadEntity(mEntity);
         optionEntity.setAction(IntentActions.DOWNLOAD_START);
+        optionEntity.setReplaces(BrowserOptionHolderSheetDialogFragment.replacesIn(getArguments()));
 
         // Selected captions ride alongside via the existing downloadRequests
         // batch field. The holder fragment fires these as a batch after the

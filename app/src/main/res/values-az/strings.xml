@@ -52,7 +52,6 @@
     <string name="download">Yüklə</string>
     <string name="download_finished">Yükləmə tamamlandı</string>
     <string name="download_ongoing_notification">Yanğın söndürülməsi</string>
-    <string name="download_quality">Keyfiyyəti yükləyin</string>
     <string name="download_queued">Gözləyən…</string>
     <string name="download_rename_error">Fayl adı artıq istifadə olunur.</string>
     <string name="downloading">Endirilir…</string>

@@ -68,7 +68,6 @@
     <string name="download">Shkarko</string>
     <string name="download_finished">Shkarkimi përfundoi</string>
     <string name="download_ongoing_notification">Shkarkimi</string>
-    <string name="download_quality">Cilësia e shkarkimit</string>
     <string name="download_queued">Në pritje…</string>
     <string name="download_rename_error">Emri i skedarit është tashmë në përdorim.</string>
     <string name="downloading">Po shkarkohet…</string>

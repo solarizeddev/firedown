@@ -844,8 +844,27 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
             }
             stopActionMode();
         } else if (id == R.id.action_select_all) {
-            mAdapter.selectAll();
-            setActionModeTitle(mAdapter.getSelectedSize());
+            // The loaded rows at once, then every row of the list: the list
+            // jumps, so rows above or below may not be loaded. NOT in a search:
+            // the rows loaded may still be the list from before the query, and
+            // a file that is no result must never be selected (Delete is the
+            // next tap). There the results themselves are the selection.
+            boolean search = isSearchActive();
+            if (search) {
+                mSelectionRound++;   // replaces the selection: nothing to prune
+            } else {
+                mAdapter.selectAll();
+                setActionModeTitle(mAdapter.getSelectedSize());
+            }
+            int generation = mAdapter.getSelectionGeneration();
+            mDownloadsViewModel.listRows(mCurrentDestinationId == R.id.vault, rows -> {
+                // Dropped when the selection changed after the tap (a row
+                // unticked, deselect all, action mode closed).
+                if (mAdapter == null || mAdapter.getSelectionGeneration() != generation) return;
+                if (search) mAdapter.selectOnly(rows);
+                else mAdapter.selectAll(rows);
+                setActionModeTitle(mAdapter.getSelectedSize());
+            });
         } else if (id == R.id.action_deselect_all) {
             mAdapter.deselectAll();
             setActionModeTitle(mAdapter.getSelectedSize());
@@ -1109,6 +1128,18 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
         }
     }
 
+    /** Running rows' progress comes from memory (LiveProgressStore), not from
+     *  a row write per tick: hand the store to the adapter and rebind the
+     *  progress of running rows when it moves. Call right after the adapter
+     *  is created, from onCreateView. */
+    protected void observeLiveProgress() {
+        com.solarized.firedown.data.repository.LiveProgressStore store = mDownloadsViewModel.getLiveProgress();
+        mAdapter.setLiveProgress(store);
+        store.changes().observe(getViewLifecycleOwner(), v -> {
+            if (mAdapter != null) mAdapter.onLiveProgressChanged();
+        });
+    }
+
     protected void configureRecyclerView(DownloadItemAdapter adapter, boolean isGrid) {
         if (mRecyclerView == null) return;
 
@@ -1123,6 +1154,12 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
         // headroom — past that the recycled-view pool takes over and
         // re-bind is cheap.
         mRecyclerView.setItemViewCacheSize(12);
+        // A pool with room for a screenful of each row type (5 by default):
+        // see DownloadItemAdapter.newRecycledViewPool. Set once — a mode
+        // switch keeps the same pool.
+        if (!(mRecyclerView.getRecycledViewPool() instanceof DownloadItemAdapter.RowPool)) {
+            mRecyclerView.setRecycledViewPool(DownloadItemAdapter.newRecycledViewPool());
+        }
 
         installThumbnailPreloader(adapter);
 
@@ -1136,6 +1173,10 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
         // Field-only setter; the enableGrid(isGrid) below notifies and
         // re-resolves every view type, so the dense flag must be set first.
         adapter.setDenseImages(dense);
+        if (mRecyclerView.getRecycledViewPool() instanceof DownloadItemAdapter.RowPool pool) {
+            pool.setMode(dense ? DownloadItemAdapter.RowPool.MODE_DENSE
+                    : isGrid ? DownloadItemAdapter.RowPool.MODE_GRID : DownloadItemAdapter.RowPool.MODE_LIST);
+        }
         int spans = getResources().getInteger(dense
                 ? R.integer.image_grid_dense_number
                 : isGrid ? R.integer.image_grid_number : R.integer.image_list_number);
@@ -1226,7 +1267,12 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
                 new ListPreloader.PreloadModelProvider<DownloadEntity>() {
                     @NonNull
                     @Override
-                    public List<DownloadEntity> getPreloadItems(int position) {
+                    public List<DownloadEntity> getPreloadItems(int listPosition) {
+                        // The RecyclerView's adapter is a ConcatAdapter whose
+                        // banners come first: its positions are not the
+                        // downloads adapter's (the window was shifted by the
+                        // banner count).
+                        int position = listPosition - getLeadingHeaderCount();
                         if (position < 0 || position >= adapter.getItemCount()) {
                             return Collections.emptyList();
                         }
@@ -1248,7 +1294,16 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
                     @Nullable
                     @Override
                     public RequestBuilder<?> getPreloadRequestBuilder(@NonNull DownloadEntity entity) {
-                        return GlideHelper.preloadDownload(glide, entity, baseOptions);
+                        RequestBuilder<?> request = GlideHelper.preloadDownload(glide, entity, baseOptions);
+                        // The SAME key as the bind: into(ImageView) adds
+                        // optionalCenterCrop for the thumbnail's centerCrop,
+                        // and the transformation is part of the memory and
+                        // disk keys — without it every preload decoded a
+                        // frame the bind never used and the bind decoded its
+                        // own. LOW: the rows on screen go first. (Not inside
+                        // preloadDownload: the backup preview uses it uncropped.)
+                        return request == null ? null
+                                : request.optionalCenterCrop().priority(com.bumptech.glide.Priority.LOW);
                     }
                 },
                 new FixedPreloadSizeProvider<>(
@@ -1454,15 +1509,51 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
             mAdapter.clearSelected();
             mAdapter.setActionMode(false);
         }
+        resumeSearchBar();   // a selection among search results: back to them
+        if (isSearchActive()) mToolbar.setTitle("");
+        else mToolbar.setTitle(mDestinationTitle);
         mToolbar.invalidateMenu();
-        mToolbar.setTitle(mDestinationTitle);
     }
 
 
+    /** A row ticked or unticked while selecting. */
+    protected void toggleSelected(int position) {
+        mAdapter.setSelected(position);
+        setActionModeTitle(mAdapter.getSelectedSize());
+        dropWhatIsNoResult();
+    }
+
+    /**
+     * In a search, after every tick: a row touched may be from the list the
+     * results were about to replace. It would stay selected, unseen, for
+     * Delete to take. Nothing left ends the selection.
+     */
+    private void dropWhatIsNoResult() {
+        if (!isSearchActive()) return;
+        int round = mSelectionRound;
+        mDownloadsViewModel.listRows(mCurrentDestinationId == R.id.vault, rows -> {
+            if (mAdapter == null || !mActionModeEnabled || mListLocked || round != mSelectionRound) return;
+            if (!mAdapter.retainSelected(rows)) return;
+            if (mAdapter.isSelectedEmpty()) stopActionMode();
+            else setActionModeTitle(mAdapter.getSelectedSize());
+        });
+    }
+
+    /** Counts selections, so an answer for an earlier one is ignored. */
+    private int mSelectionRound;
+
     protected void startActionMode(int position) {
         mActionModeEnabled = true;
+        mSelectionRound++;
+        if (isSearchActive()) {
+            // The results settle first (typing is debounced): "Select all" is
+            // the search on screen, and the field no longer changes it.
+            mDownloadsViewModel.flushSearch();
+            suspendSearchBar();
+        }
         mAdapter.setActionMode(true);
         mAdapter.setSelected(position);
+        dropWhatIsNoResult();
         setActionModeTitle(mAdapter.getSelectedSize());
         mToolbar.invalidateMenu();
     }

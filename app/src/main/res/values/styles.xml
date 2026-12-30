@@ -818,6 +818,23 @@
         <item name="srcCompat">@drawable/ic_baseline_more_vert_24</item> <!-- whatever color -->
     </style>
 
+    <!-- The Downloads rows' ⋮: a plain image button. It was a MaterialButton
+         (Theme.FireDown.More.Button) — ~2.8 ms of an ~11.8 ms grid-tile inflate
+         on a Galaxy A42, a quarter of the cost of every new tile while
+         scrolling. Same 24dp box, margins, white icon (re-tinted per bind)
+         and a circular ripple (the borderless one). -->
+    <style name="Theme.FireDown.More.ImageButton" parent="Widget.AppCompat.ImageButton">
+        <item name="android:layout_width">24dp</item>
+        <item name="android:layout_height">24dp</item>
+        <item name="android:layout_gravity">center</item>
+        <item name="android:padding">0dp</item>
+        <item name="android:scaleType">center</item>
+        <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+        <item name="tint">@color/white</item>
+        <item name="android:layout_marginTop">@dimen/list_item_margin</item>
+        <item name="android:layout_marginEnd">@dimen/list_item_margin</item>
+    </style>
+
     <style name="Theme.FireDown.More.Button" parent="Widget.Material3.Button.IconOnly">
         <item name="android:layout_width">24dp</item>
         <item name="android:layout_height">24dp</item>
@@ -908,4 +925,25 @@
         <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
     </style>
 
+
+    <!-- The Captured sheet's sentence about the tap, with a caret: text, not a
+         chip or a dropdown, which say "show only these". -->
+    <style name="Firedown.Widget.CaptureChoice" parent="Widget.Material3.Button.TextButton">
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">4dp</item>
+        <item name="android:maxLines">2</item>
+        <item name="android:textAlignment">viewStart</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:textAppearance">@style/TextAppearance.Material3.BodyMedium</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+        <item name="icon">@drawable/expand_more_24</item>
+        <item name="iconGravity">textEnd</item>
+        <item name="iconPadding">0dp</item>
+        <item name="iconSize">18dp</item>
+        <item name="iconTint">?attr/colorOnSurfaceVariant</item>
+    </style>
 </resources>

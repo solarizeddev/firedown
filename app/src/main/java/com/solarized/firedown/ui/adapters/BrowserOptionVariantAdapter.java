@@ -8,6 +8,7 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.solarized.firedown.BuildConfig;
@@ -93,6 +94,12 @@ public class BrowserOptionVariantAdapter extends RecyclerView.Adapter<BrowserOpt
 
     public FFmpegEntity getSelectedStream() {
         return mVariants.get(mSelectedPosition);
+    }
+
+    /** The rendition ticked when the page opens: the one a tap would save. */
+    public void preselect(@Nullable FFmpegEntity stream) {
+        int position = stream != null ? mVariants.indexOf(stream) : -1;
+        if (position >= 0) mSelectedPosition = position;
     }
 
     public int getSelectedPosition() {

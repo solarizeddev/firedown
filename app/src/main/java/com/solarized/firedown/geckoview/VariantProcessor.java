@@ -4,6 +4,7 @@ import android.text.TextUtils;
 import android.util.Log;
 
 import com.solarized.firedown.BuildConfig;
+import com.solarized.firedown.data.capture.CaptureFacts;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.entity.FFmpegTagEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegEntity;
@@ -14,6 +15,7 @@ import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.utils.FileUriHelper;
 
 import java.util.ArrayList;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -244,6 +246,52 @@ public class VariantProcessor {
         entity.setStreams(variants);
         entity.setHasVariants(variants.size() > 1);
         entity.setTags(buildTags(entity, variants));
+    }
+
+    /** At most this many renditions are opened to learn their size. */
+    private static final int MAX_MEASURED = 8;
+
+    /**
+     * Gives every video rendition of unknown size (its master stated no
+     * RESOLUTION) the size its own playlist opens with, labelled as
+     * JsonHelper labels a stated one, and the capture its length. One that
+     * does not open keeps its bitrate label. Does nothing, and opens nothing,
+     * when the master stated every size.
+     */
+    public void measureUnsized(BrowserDownloadEntity entity, ArrayList<FFmpegEntity> variants,
+                               java.util.function.BooleanSupplier cancelled) {
+        int opened = 0;
+        for (FFmpegEntity variant : variants) {
+            if (variant.isAudioOnly() || variant.getHeight() > 0) continue;
+            if (cancelled.getAsBoolean() || opened++ >= MAX_MEASURED) return;
+            FFmpegMetaDataReader reader = new FFmpegMetaDataReader();
+            if (mProbeRegistry != null) mProbeRegistry.setActiveReader(reader);
+            try {
+                FFmpegMetaData metadata = reader.getStreamInfo(variant.getStreamUrl(), mHeaders, false);
+                if (metadata == null) continue;
+                if (TextUtils.isEmpty(entity.getFileDuration()) && metadata.getDuration() > 0) {
+                    entity.setFileDuration(metadata.getDuration());
+                }
+                for (FFmpegStreamInfo info : metadata.getFFmpegStreamInfo()) {
+                    if (info == null || info.getMediaType() != FFmpegStreamInfo.CodecType.VIDEO
+                            || info.getWidth() <= 0 || info.getHeight() <= 0) continue;
+                    int width = info.getWidth();
+                    int height = info.getHeight();
+                    variant.setDimensions(width, height);
+                    String quality = CaptureFacts.qualityLabel(width, height);
+                    variant.setInfo(quality);
+                    variant.setStreamDescription(
+                            String.format(Locale.US, "%s (%d x %d)", quality, width, height));
+                    break;
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "measureUnsized failed", e);
+            } finally {
+                if (mProbeRegistry != null) mProbeRegistry.setActiveReader(null);
+                reader.stop();
+                reader.release();
+            }
+        }
     }
 
     private void applyCodecs(FFmpegEntity variant, FFmpegStreamInfo[] streams) {

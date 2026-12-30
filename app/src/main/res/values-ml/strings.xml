@@ -61,7 +61,6 @@
     <string name="download">ഡൗൺലോഡ്</string>
     <string name="download_finished">ഡൗൺലോഡ് പൂർത്തിയായി</string>
     <string name="download_ongoing_notification">ഫയർഡൗൺ</string>
-    <string name="download_quality">ഡൗൺലോഡ് നിലവാരം</string>
     <string name="download_queued">തീർച്ചപ്പെടുത്തിയിട്ടില്ല…</string>
     <string name="download_rename_error">ഫയലിൻ്റെ പേര് ഇതിനകം ഉപയോഗത്തിലുണ്ട്.</string>
     <string name="downloading">ഡൗൺലോഡ് ചെയ്യുന്നു…</string>

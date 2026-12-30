@@ -37,6 +37,34 @@ import dagger.hilt.android.qualifiers.ApplicationContext;
 @Singleton
 public class DownloadDataRepository {
 
+    /** A running download's 30 s progress checkpoint: two columns, only while
+     *  the row is still downloading (DownloadDao.checkpointProgressSync). */
+    public void checkpointProgress(int uid, int progress, long size) {
+        mDiskExecutor.execute(() -> {
+            if (mDatabase.downloadDao().checkpointProgressSync(uid, progress, size) > 0) {
+                invalidateActivePagingSources();
+            }
+        });
+    }
+
+    /** A running download is a live stream: the flag, as a column update of a
+     *  row still downloading (DownloadDao.markLiveSync). */
+    public void markLive(int uid, int progress, long size) {
+        mDiskExecutor.execute(() -> {
+            if (mDatabase.downloadDao().markLiveSync(uid, progress, size) > 0) {
+                invalidateActivePagingSources();
+            }
+        });
+    }
+
+    /** Running downloads' progress, in memory (see {@link LiveProgressStore}). */
+    private final LiveProgressStore mLiveProgress = new LiveProgressStore();
+
+    @androidx.annotation.NonNull
+    public LiveProgressStore liveProgress() {
+        return mLiveProgress;
+    }
+
     private static final String TAG = "DownloadRepository";
 
     private final Context mContext;
@@ -107,11 +135,66 @@ public class DownloadDataRepository {
             mActivePagingSources.clear();
         }
         for (PagingSource<?, ?> source : sources) {
-            source.invalidate();
+            // The Downloads list defers a write that lands on a generation
+            // younger than its minimum lifetime (a burst → one refresh per
+            // window, DownloadListPagingSource.MIN_LIFETIME_MS); a search
+            // source refreshes at once as before.
+            if (source instanceof DownloadListPagingSource list) list.requestInvalidate();
+            else source.invalidate();
         }
     }
 
     // --- Paging Queries ---
+
+    /** The Downloads (or vault) list with its section headers at absolute
+     *  positions — see {@link DownloadListPagingSource}. */
+    public PagingSource<Integer, Object> getDownloadList(int sortType, boolean safe,
+                                                        java.util.function.Predicate<DownloadEntity> filter) {
+        return getDownloadList(sortType, safe, filter, null);
+    }
+
+    /** {@code onAggregates}: each generation's section-header totals, from the
+     *  same pass that lays out the headers (called on a background thread). */
+    public PagingSource<Integer, Object> getDownloadList(int sortType, boolean safe,
+                                                        java.util.function.Predicate<DownloadEntity> filter,
+                                                        @androidx.annotation.Nullable java.util.function.Consumer<java.util.Map<Integer, com.solarized.firedown.utils.GroupAggregate>> onAggregates) {
+        return new DownloadListPagingSource(mDatabase, mDatabase.getQueryExecutor(), sortType, safe, filter, onAggregates);
+    }
+
+    /** Every row of the Downloads (or vault) list in its order, chip applied
+     *  (the list's "Select all": rows the list unloaded included). Blocking:
+     *  call off the main thread. */
+    public List<DownloadEntity> getDownloadListRowsSync(int sortType, boolean safe,
+                                                        java.util.function.Predicate<DownloadEntity> filter) {
+        List<com.solarized.firedown.data.entity.DownloadIndexRow> index = switch (sortType) {
+            case com.solarized.firedown.Sorting.SORT_SIZE -> mDatabase.downloadDao().indexBySize(safe);
+            case com.solarized.firedown.Sorting.SORT_ALPHABET -> mDatabase.downloadDao().indexByName(safe);
+            case com.solarized.firedown.Sorting.SORT_DOMAIN -> mDatabase.downloadDao().indexByDomain(safe);
+            default -> mDatabase.downloadDao().indexByDate(safe);
+        };
+        List<Integer> ids = new ArrayList<>();
+        for (com.solarized.firedown.data.entity.DownloadIndexRow row : index) {
+            if (filter.test(row.toEntity())) ids.add(row.uid);
+        }
+        return rowsOf(ids);
+    }
+
+    /** Every row a search finds, the same condition as {@link #getSearch}, any
+     *  order. Off the main thread. */
+    public List<DownloadEntity> getSearchRowsSync(boolean safe, String query,
+                                                  java.util.function.Predicate<DownloadEntity> filter) {
+        List<DownloadEntity> rows = rowsOf(mDatabase.downloadDao().searchIds(safe, query));
+        rows.removeIf(row -> !filter.test(row));
+        return rows;
+    }
+
+    private List<DownloadEntity> rowsOf(List<Integer> ids) {
+        List<DownloadEntity> rows = new ArrayList<>(ids.size());
+        for (int i = 0; i < ids.size(); i += 500) {   // SQLite's variable limit
+            rows.addAll(mDatabase.downloadDao().findByIds(ids.subList(i, Math.min(ids.size(), i + 500))));
+        }
+        return rows;
+    }
 
     public PagingSource<Integer, DownloadEntity> getDownloads() {
         return mDatabase.downloadDao().getDownloads();
@@ -149,13 +232,6 @@ public class DownloadDataRepository {
         return mDatabase.downloadDao().search(sorting, safe, query);
     }
 
-    public LiveData<List<DownloadEntity>> getAllRegularLive() {
-        return mDatabase.downloadDao().getAllRegularLive();
-    }
-
-    public LiveData<List<DownloadEntity>> getAllSafeLive() {
-        return mDatabase.downloadDao().getAllSafeLive();
-    }
 
     /** Live download state of the downloads that came from the given pages —
      *  the Captured sheet's per-item marks. See
@@ -218,6 +294,16 @@ public class DownloadDataRepository {
      */
     public DownloadEntity findByIdSync(int id) {
         return mDatabase.downloadDao().findByIdSync(id);
+    }
+
+    /** Finishes a row with no task, on the disk lane behind any queued
+     *  delete (DownloadDao.finishIfUnfinishedSync). */
+    public void finishIfUnfinished(int id) {
+        mDiskExecutor.execute(() -> {
+            if (mDatabase.downloadDao().finishIfUnfinishedSync(id) > 0) {
+                invalidateActivePagingSources();
+            }
+        });
     }
 
     /**

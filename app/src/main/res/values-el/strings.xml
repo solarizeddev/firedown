@@ -69,7 +69,6 @@
     <string name="download">Λήψη</string>
     <string name="download_finished">Η λήψη ολοκληρώθηκε</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Ποιότητα λήψης</string>
     <string name="download_queued">Εκκρεμής…</string>
     <string name="download_rename_error">Το όνομα αρχείου χρησιμοποιείται ήδη.</string>
     <string name="downloading">Λήψη…</string>

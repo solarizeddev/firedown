@@ -68,7 +68,6 @@
     <string name="download">ดาวน์โหลด</string>
     <string name="download_finished">ดาวน์โหลดเสร็จแล้ว</string>
     <string name="download_ongoing_notification">ไฟดับ</string>
-    <string name="download_quality">คุณภาพการดาวน์โหลด</string>
     <string name="download_queued">รอดำเนินการ…</string>
     <string name="download_rename_error">ชื่อไฟล์มีการใช้งานแล้ว</string>
     <string name="downloading">กำลังดาวน์โหลด…</string>

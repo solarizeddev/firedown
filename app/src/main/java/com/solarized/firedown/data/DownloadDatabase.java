@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase;
 import com.solarized.firedown.data.dao.DownloadDao;
 import com.solarized.firedown.data.entity.DownloadEntity;
 
-@Database(entities = {DownloadEntity.class}, version = 14, exportSchema = true)
+@Database(entities = {DownloadEntity.class}, version = 15, exportSchema = true)
 public abstract class DownloadDatabase extends RoomDatabase {
 
     public static final String DATABASE_NAME = "download-db";
@@ -213,6 +213,15 @@ public abstract class DownloadDatabase extends RoomDatabase {
             database.execSQL("UPDATE 'download' SET file_origin_url = substr(file_origin_url, 1, instr(file_origin_url, ','))"
                     + " WHERE file_origin_url LIKE 'data:%' AND instr(file_origin_url, ',') > 0");
             database.execSQL("UPDATE 'download' SET file_img = file_path WHERE file_img LIKE 'data:%'");
+        }
+    };
+
+    /** The capture's full title (file_title): the file name is cut to fit,
+     *  this column keeps the whole text for search and the Info sheet. */
+    public static final Migration MIGRATION_14_15 = new Migration(14, 15) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE 'download' ADD COLUMN 'file_title' TEXT DEFAULT NULL");
         }
     };
 }

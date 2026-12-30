@@ -72,7 +72,6 @@
     <string name="download">다운로드</string>
     <string name="download_finished">다운로드 완료</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">다운로드 품질</string>
     <string name="download_queued">보류 중…</string>
     <string name="download_rename_error">파일 이름이 이미 사용 중입니다.</string>
     <string name="download_saving_gif">GIF를 만드는 중입니다…</string>

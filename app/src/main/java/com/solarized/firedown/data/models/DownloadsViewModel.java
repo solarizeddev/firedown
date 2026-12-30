@@ -9,7 +9,6 @@ import android.util.Log;
 
 import androidx.annotation.Nullable;
 import androidx.lifecycle.LiveData;
-import androidx.lifecycle.MediatorLiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.Transformations;
 import androidx.lifecycle.ViewModel;
@@ -29,12 +28,9 @@ import com.solarized.firedown.data.DownloadBackupMirror;
 import com.solarized.firedown.data.DownloadDatabase;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
-import com.solarized.firedown.utils.DownloadAggregator;
 import com.solarized.firedown.utils.DownloadSortOrganizer;
 import com.solarized.firedown.utils.GroupAggregate;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -83,11 +79,16 @@ public class DownloadsViewModel extends ViewModel {
      */
     private final LiveData<String> mDispatchedQuery;
 
-    /** Per-category aggregates (count + total bytes) for the current sort, computed
-     *  off a separate full-list LiveData (not the paging stream) so the adapter can
-     *  render header subtitles without consuming the entire paged source. */
-    private final LiveData<Map<Integer, GroupAggregate>> mDownloadAggregates;
-    private final LiveData<Map<Integer, GroupAggregate>> mSafeAggregates;
+    /** Per-category totals (count + bytes) for the section headers, published by
+     *  each list generation's paging source from the pass that lays out the
+     *  headers (DownloadListPagingSource): one read of the index per write, not
+     *  a second full SELECT * of every row as the old stream did. */
+    private final MutableLiveData<Map<Integer, GroupAggregate>> mDownloadAggregates = new MutableLiveData<>();
+    private final MutableLiveData<Map<Integer, GroupAggregate>> mSafeAggregates = new MutableLiveData<>();
+    /** The newest source created per list: an older, replaced generation that
+     *  finishes its layout late must not overwrite the newer totals. */
+    private final java.util.concurrent.atomic.AtomicInteger mRegularGeneration = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger mSafeGeneration = new java.util.concurrent.atomic.AtomicInteger();
 
     @Inject
     public DownloadsViewModel(DownloadDataRepository repository, Sorting sorting) {
@@ -99,11 +100,52 @@ public class DownloadsViewModel extends ViewModel {
         // Initial State: No query, Default Sort, "All" Chip
         mStateTrigger.setValue(new DownloadsState(null, mSorting.getCurrentSortLocal(), R.id.chip_all));
 
-        PagingConfig config = new PagingConfig(Preferences.LIST_LIMIT);
+        // Jump, don't walk. With the default config (no jumpThreshold) a fling
+        // across the list loaded it page after page — 25 rows, each through
+        // Room, the filter/separator transforms and the differ, ~0.2-0.7 s a
+        // page on a mid-range phone — so the rows a fling landed on stayed
+        // placeholders (an empty, dark slot) for seconds: "black or slow
+        // thumbnails at the bottom", and a Regenerate there waiting until
+        // the walk reached it (DownloadsThumbnailStressTest, Galaxy A42).
+        // jumpThreshold makes Paging REFRESH at the landing position instead
+        // (Room's paging source supports it), one load. Prefetch two pages
+        // ahead (one page); keep every loaded page (maxSize unbounded: the rows are
+        // small, and a dropped page is another placeholder on the way back).
+        PagingConfig config = new PagingConfig(
+                Preferences.LIST_LIMIT,             // pageSize
+                Preferences.LIST_LIMIT,             // prefetchDistance (< initialLoadSize/2: a refresh's
+                                                    // ±37-row window doesn't trigger a prepend + append)
+                true,                               // enablePlaceholders (sized: DownloadItemAdapter PLACEHOLDER_*)
+                Preferences.LIST_LIMIT * 3,         // initialLoadSize
+                PagingConfig.MAX_SIZE_UNBOUNDED,    // maxSize
+                Preferences.LIST_LIMIT * 3);        // jumpThreshold
 
         // --- Downloads Stream ---
         mDownloadData = Transformations.switchMap(mStateTrigger, state -> {
 
+            // The list without a search: headers and chip filter come from
+            // the source itself, at absolute positions (DownloadListPagingSource:
+            // a refresh can no longer drop headers and shift the rows).
+            if (TextUtils.isEmpty(state.query)) {
+                Pager<Integer, Object> listPager = new Pager<>(config, () -> {
+                    int generation = mRegularGeneration.incrementAndGet();
+                    PagingSource<Integer, Object> source = mRepository.getDownloadList(state.sortType, false,
+                            entity -> mSorting.getPredicateDownloads(entity, state.chipId),
+                            totals -> {
+                                if (generation == mRegularGeneration.get()) mDownloadAggregates.postValue(totals);
+                            });
+                    mRepository.registerActivePagingSource(source);
+                    return source;
+                });
+                return Transformations.map(PagingLiveData.getLiveData(listPager), pagingData -> {
+                    if (BuildConfig.DEBUG) {
+                        Log.d(TAG, "downloads: new paging generation");
+                    }
+                    return pagingData;
+                });
+            }
+
+            // A search: Room's source + the chip filter (no headers).
             // 1. Create the Base Pager (Database Query)
             Pager<Integer, DownloadEntity> pager = new Pager<>(config, () ->
                     createPagingSource(state.query, state.sortType, false)
@@ -137,6 +179,20 @@ public class DownloadsViewModel extends ViewModel {
         // --- Safe/Vault Stream ---
         mSafeData = Transformations.switchMap(mStateTrigger, state -> {
 
+            if (TextUtils.isEmpty(state.query)) {
+                Pager<Integer, Object> listPager = new Pager<>(config, () -> {
+                    int generation = mSafeGeneration.incrementAndGet();
+                    PagingSource<Integer, Object> source = mRepository.getDownloadList(state.sortType, true,
+                            mSorting::getPredicateVault,
+                            totals -> {
+                                if (generation == mSafeGeneration.get()) mSafeAggregates.postValue(totals);
+                            });
+                    mRepository.registerActivePagingSource(source);
+                    return source;
+                });
+                return PagingLiveData.getLiveData(listPager);
+            }
+
             Pager<Integer, DownloadEntity> pager = new Pager<>(config, () ->
                     createPagingSource(state.query, state.sortType, true)
             );
@@ -165,70 +221,9 @@ public class DownloadsViewModel extends ViewModel {
                 Transformations.map(mStateTrigger, state -> state == null ? "" : (state.query == null ? "" : state.query))
         );
 
-        // Aggregate streams. Each sort change re-aggregates the full list
-        // under the new category function; each insert/update/delete in the
-        // download table re-fires the underlying LiveData and the aggregates
-        // recompute. Heavier than the paging path on raw row count, but the
-        // aggregator runs in ~O(N) over a small projection and only when the
-        // sort actually changed or the table mutated.
-        //
-        // Off-main: Transformations.map(...) invokes the function on the
-        // main thread. The aggregator walks the full download table —
-        // hundreds to thousands of rows on a long-running install — and
-        // that walk was blocking cold-start (Room emits the list LiveData
-        // after a background fetch, but the .map() handler ran inline on
-        // the dispatching thread, which is main for LiveData observers).
-        // mExecutor is the same single-threaded executor the paging
-        // filter / separator path already runs on, so re-using it here
-        // serialises all heavy paging-side work onto one background
-        // thread instead of fragmenting it across the main looper.
-        mDownloadAggregates = Transformations.switchMap(mStateTrigger, state ->
-                aggregatesOffMain(mRepository.getAllRegularLive(), state.sortType, state.chipId));
-        mSafeAggregates = Transformations.switchMap(mStateTrigger, state ->
-                aggregatesOffMain(mRepository.getAllSafeLive(), state.sortType, R.id.chip_all));
-    }
-
-    private LiveData<Map<Integer, GroupAggregate>> aggregatesOffMain(
-            LiveData<List<DownloadEntity>> source, int sortType, int chipId) {
-        MediatorLiveData<Map<Integer, GroupAggregate>> mediator = new MediatorLiveData<>();
-        mediator.addSource(source, list -> {
-            if (list == null) {
-                mediator.postValue(Collections.emptyMap());
-                return;
-            }
-            // Dispatch off the main looper; postValue routes the result
-            // back to observers on the main thread, which is what
-            // Transformations.map would normally provide.
-            //
-            // Filter by the active chip FIRST, using the SAME predicate the
-            // paging list filters with (Sorting.getPredicateDownloads) — the
-            // section headers ("Today · N files · X MB") sum getFileSize over
-            // these aggregates, so without the chip filter they'd report the
-            // unfiltered totals even while the list below shows only the
-            // filtered subset (e.g. filtering to Images still showed all 3
-            // files / 1.3 GB). chip_all short-circuits to no filtering (the
-            // vault has no chip rail, so it always passes chip_all).
-            mExecutor.execute(() ->
-                    mediator.postValue(DownloadAggregator.aggregate(
-                            filterByChip(list, chipId), sortType)));
-        });
-        return mediator;
-    }
-
-    /** Applies the active downloads chip predicate to the full list before
-     *  aggregation. Returns the list unchanged for the no-filter sentinel
-     *  (chip_all) so the common unfiltered case allocates nothing. */
-    private List<DownloadEntity> filterByChip(List<DownloadEntity> list, int chipId) {
-        if (chipId == R.id.chip_all) {
-            return list;
-        }
-        List<DownloadEntity> filtered = new ArrayList<>(list.size());
-        for (DownloadEntity entity : list) {
-            if (mSorting.getPredicateDownloads(entity, chipId)) {
-                filtered.add(entity);
-            }
-        }
-        return filtered;
+        // Section-header totals: published by each list generation's source
+        // (see mDownloadAggregates). A search shows no headers and keeps the
+        // last totals (they also tell the backup banner the list has rows).
     }
 
     @Override
@@ -287,7 +282,7 @@ public class DownloadsViewModel extends ViewModel {
     private PagingSource<Integer, DownloadEntity> createPagingSource(String query, int sortType, boolean isSafe) {
         PagingSource<Integer, DownloadEntity> source;
         if (!TextUtils.isEmpty(query)) {
-            source = mRepository.getSearch(sortType, isSafe, "%" + query + "%");
+            source = mRepository.getSearch(sortType, isSafe, likePattern(query));
         } else {
             source = switch (sortType) {
                 case Sorting.SORT_ALPHABET -> isSafe ? mRepository.getSafeName() : mRepository.getDownloadsName();
@@ -304,6 +299,10 @@ public class DownloadsViewModel extends ViewModel {
         // See DownloadDataRepository.mActivePagingSources.
         mRepository.registerActivePagingSource(source);
         return source;
+    }
+
+    private static String likePattern(String query) {
+        return "%" + query + "%";
     }
 
     // --- Actions ---
@@ -326,6 +325,14 @@ public class DownloadsViewModel extends ViewModel {
             mPendingDebounce = null;
         };
         mDebounceHandler.postDelayed(mPendingDebounce, SEARCH_DEBOUNCE_MS);
+    }
+
+    /** The query typed last applies now, not after the pause. */
+    public void flushSearch() {
+        Runnable pending = mPendingDebounce;
+        if (pending == null) return;
+        mDebounceHandler.removeCallbacks(pending);
+        pending.run();
     }
 
     public void setSortType(int sortType) {
@@ -362,6 +369,11 @@ public class DownloadsViewModel extends ViewModel {
         return mDispatchedQuery;
     }
 
+    /** Running downloads' progress, in memory (rows are not rewritten per tick). */
+    public com.solarized.firedown.data.repository.LiveProgressStore getLiveProgress() {
+        return mRepository.liveProgress();
+    }
+
     public LiveData<Map<Integer, GroupAggregate>> getDownloadAggregates() {
         return mDownloadAggregates;
     }
@@ -378,6 +390,24 @@ public class DownloadsViewModel extends ViewModel {
 
     public void addDownload(DownloadEntity download) {
         mRepository.add(download);
+    }
+
+    /** Every row of the list as it stands (search, sort and chip; the vault has
+     *  no chip), read off the main thread, handed back on it — for "Select all",
+     *  which must reach rows the list has unloaded. */
+    public void listRows(boolean safe, java.util.function.Consumer<List<DownloadEntity>> onMain) {
+        DownloadsState state = mStateTrigger.getValue();
+        if (state == null) return;
+        int sortType = state.sortType;
+        int chipId = safe ? R.id.chip_all : state.chipId;
+        android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        mExecutor.execute(() -> {
+            java.util.function.Predicate<DownloadEntity> filter = entity -> mSorting.getPredicateDownloads(entity, chipId);
+            List<DownloadEntity> rows = TextUtils.isEmpty(state.query)
+                    ? mRepository.getDownloadListRowsSync(sortType, safe, filter)
+                    : mRepository.getSearchRowsSync(safe, likePattern(state.query), filter);
+            main.post(() -> onMain.accept(rows));
+        });
     }
 
     public void updateDownloadThumb(DownloadEntity download) {

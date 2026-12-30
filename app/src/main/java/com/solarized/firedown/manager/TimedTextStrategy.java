@@ -23,6 +23,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.solarized.firedown.okhttp.SafeHeaders;
 import okhttp3.Request;
@@ -36,10 +38,8 @@ public class TimedTextStrategy implements DownloadStrategy {
 
     private static final String TAG = TimedTextStrategy.class.getSimpleName();
     private static final int BYTE_SIZE = 8192;
-    private static final long UPDATE_RATE = 1500;
 
     private volatile boolean stopped;
-    private long lastUpdated;
 
     @Override
     public void execute(DownloadRequest request, DownloadContext context, DownloadCallback callback) throws IOException {
@@ -97,7 +97,7 @@ public class TimedTextStrategy implements DownloadStrategy {
             // Resolve file extension
             String ext = FileUriHelper.getFileExtensionFromMimeType(mimeType);
             if (TextUtils.isEmpty(ext)) ext = "srt";
-            file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + "." + ext);
+            file = new File(file.getParent(), FileUriHelper.baseNameOf(file.getName()) + "." + ext);
             String resolvedPath = callback.onFilePathResolved(file.getAbsolutePath());
             file = new File(resolvedPath);
 
@@ -113,6 +113,12 @@ public class TimedTextStrategy implements DownloadStrategy {
                         + " preview=" + (inputTimeJson != null
                             ? inputTimeJson.substring(0, Math.min(200, inputTimeJson.length()))
                             : "null"));
+            }
+            // YouTube refuses a caption request with 200 and an empty body
+            // (no token, or an expired link): that is not an empty caption.
+            if (inputTimeJson == null || inputTimeJson.trim().isEmpty()) {
+                callback.onError(MessageHelper.STREAM_REFUSED);
+                return;
             }
             String srtContent = JsonToSrtConverter.convert(inputTimeJson);
             input = new ByteArrayInputStream(srtContent.getBytes());
@@ -164,12 +170,17 @@ public class TimedTextStrategy implements DownloadStrategy {
     private String mintPoToken(DownloadRequest request, DownloadContext context) {
         PoTokenGenerator gen = context.getPoTokenGenerator();
         String videoId = request.getSabrVideoId();
+        if (TextUtils.isEmpty(videoId)) {
+            videoId = videoIdOf(request.getUrl());
+        }
+        // Passed on when known, not needed: the token is bound to the video.
+        // Requiring it left captions empty once a capture stopped fetching
+        // the page that named it (1.2.15): the message then carries neither.
         String visitorData = request.getSabrVisitorData();
 
-        if (gen == null || TextUtils.isEmpty(videoId) || TextUtils.isEmpty(visitorData)) {
+        if (gen == null || TextUtils.isEmpty(videoId)) {
             Log.d(TAG, "mintPoToken: skipping (gen=" + (gen != null)
-                    + " videoId=" + !TextUtils.isEmpty(videoId)
-                    + " visitorData=" + !TextUtils.isEmpty(visitorData) + ")");
+                    + " videoId=" + !TextUtils.isEmpty(videoId) + ")");
             return null;
         }
 
@@ -188,6 +199,15 @@ public class TimedTextStrategy implements DownloadStrategy {
         return null;
     }
 
+    private static final Pattern VIDEO_ID = Pattern.compile("[?&]v=([\\w-]{11})(?:&|$)");
+
+    /** The video a caption URL names ({@code /api/timedtext?v=…}), or null. */
+    @Nullable
+    static String videoIdOf(@Nullable String url) {
+        Matcher m = url == null ? null : VIDEO_ID.matcher(url);
+        return m != null && m.find() ? m.group(1) : null;
+    }
+
     private static String appendPoToken(String url, String token) {
         String sep = url.contains("?") ? "&" : "?";
         // potc=1 signals "this URL carries a PoToken"; without it the
@@ -196,11 +216,8 @@ public class TimedTextStrategy implements DownloadStrategy {
     }
 
     private void reportProgress(DownloadCallback callback, long downloaded, long total) {
-        long now = System.currentTimeMillis();
-        if (now - lastUpdated > UPDATE_RATE) {
-            lastUpdated = now;
-            int percent = total > 0 ? (int) ((downloaded * 100) / total) : 0;
-            callback.onProgress(percent, downloaded, total);
-        }
+        // Raw: DownloadTask.onProgress paces every report (one owner).
+        int percent = total > 0 ? (int) ((downloaded * 100) / total) : 0;
+        callback.onProgress(percent, downloaded, total);
     }
 }

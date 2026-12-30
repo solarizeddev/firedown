@@ -57,10 +57,8 @@ public class MegaStrategy implements DownloadStrategy {
     private static final String TAG = MegaStrategy.class.getSimpleName();
     private static final String MEGA_API = "https://g.api.mega.co.nz/cs";
     private static final int BYTE_SIZE = 8192;
-    private static final long UPDATE_RATE = 1500;
 
     private volatile boolean stopped;
-    private long lastUpdated;
 
     @Override
     public void execute(DownloadRequest request, DownloadContext context, DownloadCallback callback)
@@ -139,7 +137,7 @@ public class MegaStrategy implements DownloadStrategy {
             String ext = FileUriHelper.getFileExtensionFromMimeType(mimeType);
             if (TextUtils.isEmpty(ext)) ext = "mp4";
             file = new File(file.getParent(),
-                    FilenameUtils.getBaseName(file.getName()) + "." + ext);
+                    FileUriHelper.baseNameOf(file.getName()) + "." + ext);
         }
         String resolvedPath = callback.onFilePathResolved(file.getAbsolutePath());
         file = new File(resolvedPath);
@@ -218,12 +216,9 @@ public class MegaStrategy implements DownloadStrategy {
     }
 
     private void reportProgress(DownloadCallback callback, long downloaded, long total) {
-        long now = System.currentTimeMillis();
-        if (now - lastUpdated > UPDATE_RATE || downloaded == 0) {
-            lastUpdated = now;
-            int percent = total > 0 ? (int) ((downloaded * 100) / total) : 0;
-            callback.onProgress(Math.min(percent, 100), downloaded, total);
-        }
+        // Raw: DownloadTask.onProgress paces every report (one owner).
+        int percent = total > 0 ? (int) ((downloaded * 100) / total) : 0;
+        callback.onProgress(Math.min(percent, 100), downloaded, total);
     }
 
     private static void closeQuietly(Closeable in, Closeable out, ResponseBody body, Response response) {

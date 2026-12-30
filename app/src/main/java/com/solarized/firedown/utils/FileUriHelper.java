@@ -29,6 +29,10 @@ public class FileUriHelper {
     private static final String TAG = FileUriHelper.class.getSimpleName();
 
     private static final int MAX_FILENAME_LENGTH = 150;
+    /** Bytes kept free for a collision counter, "(n)" (up to "(99999)"). */
+    private static final int NAME_COUNTER_RESERVE_BYTES = 7;
+    /** Bytes kept free for an extension added after sanitizing (".mp4", ".webm", ".m3u8": up to 10). */
+    private static final int NAME_EXTENSION_RESERVE_BYTES = 10;
 
     private static final Pattern URL_ENCODED = Pattern.compile("%[0-9A-Fa-f]{2}");
 
@@ -1027,6 +1031,86 @@ public class FileUriHelper {
      * length cap shares this one definition rather than growing a second copy
      * that can drift out of step with it.</p>
      */
+    /** Longest name a capture's TITLE (an X post's text, a page title) keeps
+     *  as a file name; the hard cap of {@link #sanitizeFileName} is for every
+     *  other name (typed, received, a server's). */
+    public static final int MAX_TITLE_NAME_LENGTH = 100;
+
+    /**
+     * A capture's title made a file name: cut to {@link #MAX_TITLE_NAME_LENGTH}
+     * at a sentence end or a word ({@link #shortenAtWord}), a real extension
+     * kept. Not for a name a person chose — only for one a page gave.
+     */
+    public static String shortenTitle(String name) {
+        if (name == null || name.length() <= MAX_TITLE_NAME_LENGTH) return name;
+        String base = baseNameOf(name);
+        String suffix = name.substring(base.length());   // "" or ".ext"
+        return shortenAtWord(base, MAX_TITLE_NAME_LENGTH - suffix.length()) + suffix;
+    }
+
+    /**
+     * {@code text} cut to at most {@code maxChars}, where a reader would cut
+     * it: after the last sentence in the last 40%, else at the last space in
+     * the second half, else on a whole character. Trailing punctuation and
+     * spaces the cut leaves behind ("okay," "interview.") are dropped. Why: a
+     * blind cut left "…a developer working on qua" (an X post, 2026-12).
+     */
+    public static String shortenAtWord(String text, int maxChars) {
+        if (text == null || text.length() <= maxChars) return text;
+        String cut = truncateWholeChars(text, maxChars);
+        int end = -1;
+        for (int i = cut.length() - 1; i >= maxChars * 6 / 10; i--) {
+            if (isSentenceEnd(text, i)) {
+                end = i + 1;
+                break;
+            }
+        }
+        if (end < 0) {
+            // The character right after the cut ends a word (a space, or
+            // punctuation): the cut is already on a word boundary.
+            char next = text.charAt(cut.length());
+            if (Character.isWhitespace(next) || ".,;:!?\u2026)".indexOf(next) >= 0) {
+                end = cut.length();
+            } else {
+                int space = cut.lastIndexOf(' ');
+                end = space > maxChars / 2 ? space : cut.length();
+            }
+        }
+        String out = cut.substring(0, end).replaceAll("[\\s.,;:\\-\u2013\u2014]+$", "");
+        return out.isEmpty() ? cut : out;
+    }
+
+    /** Abbreviations whose full stop does not end a sentence ("Dr. Andrew",
+     *  "feat. Another Artist"). Lower case, without the dot. */
+    private static final java.util.Set<String> NOT_SENTENCE_ENDS = new java.util.HashSet<>(
+            java.util.Arrays.asList("dr", "mr", "mrs", "ms", "prof", "st", "jr", "sr", "vs",
+                    "feat", "ft", "vol", "ep", "pt", "no", "nr", "etc", "approx", "inc", "ltd",
+                    "co", "sra", "dra", "av", "prod", "ver", "min", "fig", "jan", "feb", "mar",
+                    "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec"));
+
+    /** Whether {@code text}'s char at {@code i} ends a sentence: '!', '?' or
+     *  '…' followed by a space; or a '.' followed by a space and then an upper
+     *  case letter or a digit, after a word that is not a single letter (an
+     *  initial) or a known abbreviation. */
+    private static boolean isSentenceEnd(String text, int i) {
+        char c = text.charAt(i);
+        if (i + 1 >= text.length() || !Character.isWhitespace(text.charAt(i + 1))) return false;
+        if (c == '!' || c == '?' || c == '\u2026') return true;
+        if (c != '.') return false;
+        int j = i + 1;
+        while (j < text.length() && Character.isWhitespace(text.charAt(j))) j++;
+        if (j >= text.length()) return true;
+        int next = text.codePointAt(j);
+        if (!Character.isUpperCase(next) && !Character.isDigit(next)) return false;
+        int k = i;
+        while (k > 0 && Character.isLetter(text.charAt(k - 1))) k--;
+        String word = text.substring(k, i).toLowerCase(java.util.Locale.ROOT);
+        // No word before the dot: a sentence ending in a number or a bracket
+        // ("…in 2024. Then", "…(live). Next") still ends there.
+        if (word.isEmpty()) return i > 0 && (Character.isDigit(text.charAt(i - 1)) || ")]\"'\u201D".indexOf(text.charAt(i - 1)) >= 0);
+        return word.length() > 1 && !NOT_SENTENCE_ENDS.contains(word);
+    }
+
     static String truncateWholeChars(String text, int maxChars) {
         if (text.length() <= maxChars) {
             return text;
@@ -1112,14 +1196,28 @@ public class FileUriHelper {
         // "foo..bar") cannot survive sanitization as a single component.
         cleaned = cleaned.replaceAll("\\.{2,}", ".");
 
-        String name = FilenameUtils.getBaseName(cleaned);
+        // Only a tail that looks like an extension is one (the rule
+        // checkFileExtension uses). A title with a full stop in it ("…new
+        // interview. Andrew is a developer …") used to be split there: the
+        // second sentence became a 150-byte "extension", the TITLE was cut to
+        // fit 255 bytes around it, and checkFileExtension then appended ".mp4"
+        // — 259 bytes, which no Android filesystem accepts, so the path
+        // resolver gave up and named the download "download_<time>" (an X post
+        // on a device, 2026-12).
         String extension = FilenameUtils.getExtension(cleaned);
-        String suffix = extension.isEmpty() ? "" : "." + extension;
+        boolean realExtension = isFileExtension(extension);
+        String name = realExtension ? FilenameUtils.getBaseName(cleaned) : cleaned;
+        String suffix = realExtension ? "." + extension : "";
 
         name = truncateWholeChars(name, MAX_FILENAME_LENGTH);
 
+        // Leave room for what the later steps add, within the 255-byte limit of
+        // a file NAME: the "(n)" a name collision gets (UrlParser.parseFilePath),
+        // and the extension checkFileExtension appends from the mime type — to a
+        // name with none, or in place of a short one (a ".5" swapped for ".webm").
         int suffixBytes = suffix.getBytes(StandardCharsets.UTF_8).length;
-        int maxNameBytes = 255 - suffixBytes;
+        int reserve = NAME_COUNTER_RESERVE_BYTES + NAME_EXTENSION_RESERVE_BYTES;
+        int maxNameBytes = 255 - suffixBytes - reserve;
         while (name.getBytes(StandardCharsets.UTF_8).length > maxNameBytes && name.length() > 1) {
             name = truncateWholeChars(name, name.length() - 1);
         }
@@ -1159,6 +1257,47 @@ public class FileUriHelper {
     }
 
     /**
+     * Whether a name's tail after its last dot is a file extension, for
+     * splitting a name into base + extension: up to 10 letters/digits, no
+     * whitespace (".torrent", ".xhtml", ".woff2" are extensions; " Andrew is a
+     * developer…" after a sentence's full stop is not). Wider than
+     * {@link #isPlausibleExtension}, which decides whether checkFileExtension
+     * may REPLACE the tail with the mime type's extension.
+     */
+    static boolean isFileExtension(String ext){
+        return ext != null && ext.matches("[A-Za-z0-9]{1,10}");
+    }
+
+    /**
+     * A file name without its extension, where only a real one counts
+     * ({@link #isFileExtension}): "Title. More words" stays whole, which a
+     * plain FilenameUtils.getBaseName cut at the full stop.
+     */
+    public static String baseNameOf(String fileName){
+        if (fileName == null) return null;
+        return isFileExtension(FilenameUtils.getExtension(fileName))
+                ? FilenameUtils.getBaseName(fileName) : fileName;
+    }
+
+    /**
+     * The name a downloaded file gets once its mime type is known: the base
+     * ({@link #baseNameOf}) plus the mime's extension. For a mime that says
+     * nothing about the content ({@link #isMimeTypeForced}: octet-stream,
+     * force-download), a name that already has a dot keeps its own tail
+     * untouched — re-adding that tail to {@code baseNameOf}'s base doubled it
+     * ("Title. More words" + " More words") whenever the tail was not an
+     * extension. HttpDownloadStrategy.
+     */
+    public static String nameForMime(String fileName, String mimeType){
+        String own = FilenameUtils.getExtension(fileName);
+        if (mimeType != null && isMimeTypeForced(mimeType) && own != null && !own.isEmpty()) {
+            return fileName;
+        }
+        String ext = getFileExtensionFromMimeType(mimeType);
+        return baseNameOf(fileName) + "." + ext;
+    }
+
+    /**
      * Whether {@code ext} (the text after the last dot in a filename) plausibly
      * is a real file extension rather than part of a title that merely contains a
      * period. Real extensions in this app are short and alphanumeric with no
@@ -1174,7 +1313,9 @@ public class FileUriHelper {
             return name;
         }
         try {
-            return URLDecoder.decode(name, "UTF-8");
+            // URLDecoder is FORM decoding, where '+' means a space; in a file
+            // name or a URL path segment it is a literal plus ("C++%20tutorial").
+            return URLDecoder.decode(name.replace("+", "%2B"), "UTF-8");
         } catch (UnsupportedEncodingException | IllegalArgumentException e) {
             Log.e(TAG, "decodeName", e);
         }

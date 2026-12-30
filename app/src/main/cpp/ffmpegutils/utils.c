@@ -7,6 +7,7 @@
  */
 
 #include <android/log.h>
+#include <string.h>
 #include <libavutil/avstring.h>
 
 #include "utils.h"
@@ -57,7 +58,72 @@ void utils_ffmpeg_log_callback(void *avcl, int level, const char *fmt,
 }
 
 
-AVDictionary *utils_read_dictionary(JNIEnv *env, jobject jdictionary) {
+/* A Java string as STANDARD UTF-8, av_malloc'd (the caller av_frees it), or
+ * NULL. GetStringUTFChars hands out MODIFIED UTF-8, where a character
+ * outside the BMP (an emoji, the styled letters some titles use) is two
+ * 3-byte surrogate halves: invalid UTF-8 in a file's title tag. */
+static char *utils_utf8(JNIEnv *env, jstring s) {
+    if (s == NULL) return NULL;
+    jclass string_class = (*env)->FindClass(env, "java/lang/String");
+    jmethodID get_bytes = (*env)->GetMethodID(env, string_class, "getBytes", "(Ljava/lang/String;)[B");
+    jstring charset = (*env)->NewStringUTF(env, "UTF-8");
+    jbyteArray bytes = (jbyteArray) (*env)->CallObjectMethod(env, s, get_bytes, charset);
+    char *out = NULL;
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+    } else if (bytes != NULL) {
+        jsize len = (*env)->GetArrayLength(env, bytes);
+        out = av_malloc((size_t) len + 1);
+        if (out != NULL) {
+            (*env)->GetByteArrayRegion(env, bytes, 0, len, (jbyte *) out);
+            out[len] = '\0';
+        }
+    }
+    if (bytes != NULL) (*env)->DeleteLocalRef(env, bytes);
+    (*env)->DeleteLocalRef(env, charset);
+    (*env)->DeleteLocalRef(env, string_class);
+    return out;
+}
+
+/* Whether s is well-formed UTF-8 (no surrogate halves, no overlongs). */
+static int utils_is_utf8(const char *s) {
+    const uint8_t *p = (const uint8_t *) s;
+    const uint8_t *end = p + strlen(s);
+    while (p < end) {
+        int32_t code;
+        if (av_utf8_decode(&code, &p, end, AV_UTF8_FLAG_ACCEPT_NON_CHARACTERS) < 0) return FALSE;
+    }
+    return TRUE;
+}
+
+/* The output's tags (title, artist: MediaTags.java) must never cost a
+ * download. Before the header is written: an entry that is not valid UTF-8
+ * is dropped, and an MPEG-TS output keeps none (its title becomes the
+ * service name, 255 bytes at most: a longer one fails the muxer's init).
+ * If the header still fails with tags set, the caller reports
+ * ERROR_COULD_NOT_WRITE_HEADER and Java runs a fresh downloader without
+ * them (FFmpegMuxStrategy / FFmpegMergeStrategy). */
+void utils_sanitize_output_metadata(AVFormatContext *ctx) {
+    if (ctx == NULL || ctx->metadata == NULL) return;
+    if (ctx->oformat != NULL && ctx->oformat->name != NULL && strstr(ctx->oformat->name, "mpegts") != NULL) {
+        LOGI(2, "utils_sanitize_output_metadata: no tags for mpegts");
+        av_dict_free(&ctx->metadata);
+        return;
+    }
+    AVDictionary *clean = NULL;
+    const AVDictionaryEntry *e = NULL;
+    while ((e = av_dict_iterate(ctx->metadata, e)) != NULL) {
+        if (utils_is_utf8(e->key) && utils_is_utf8(e->value)) {
+            av_dict_set(&clean, e->key, e->value, 0);
+        } else {
+            LOGE(2, "utils_sanitize_output_metadata: dropped a tag that is not UTF-8");
+        }
+    }
+    av_dict_free(&ctx->metadata);
+    ctx->metadata = clean;
+}
+
+static AVDictionary *utils_read_dictionary_as(JNIEnv *env, jobject jdictionary, int standard_utf8) {
     AVDictionary *opts = NULL;
 
     jclass map_class = (*env)->FindClass(env, map_class_path_name);
@@ -77,17 +143,32 @@ AVDictionary *utils_read_dictionary(JNIEnv *env, jobject jdictionary) {
         jobject jkey = (*env)->CallObjectMethod(env, jiterator, iterator_next_method);
         jobject jvalue = (*env)->CallObjectMethod(env, jdictionary, map_get_method, jkey);
 
-        const char *key = (*env)->GetStringUTFChars(env, jkey, NULL);
-        const char *value = (*env)->GetStringUTFChars(env, jvalue, NULL);
+        if (standard_utf8) {
+            // Tags: standard UTF-8 (utils_utf8), so a title with an emoji
+            // reaches the file as valid UTF-8, not Java's modified form.
+            char *key = utils_utf8(env, (jstring) jkey);
+            char *value = utils_utf8(env, (jstring) jvalue);
+            if (key != NULL && value != NULL && av_dict_set(&opts, key, value, 0) < 0) {
+                LOGE(2, "utils_read_dictionary: could not set key");
+            }
+            av_free(key);
+            av_free(value);
+        } else {
+            // Options and HTTP headers: unchanged (modified UTF-8). The header
+            // string goes back to Java through libavformat's okhttp protocol,
+            // where modified UTF-8 round-trips exactly.
+            const char *key = (*env)->GetStringUTFChars(env, jkey, NULL);
+            const char *value = (*env)->GetStringUTFChars(env, jvalue, NULL);
 
-        LOGI(2, "utils_read_dictionary set key: %s value: %s", key, value);
+            LOGI(2, "utils_read_dictionary set key: %s value: %s", key, value);
 
-        if (av_dict_set(&opts, key, value, 0) < 0) {
-            LOGE(2, "utils_read_dictionary: could not set key");
+            if (av_dict_set(&opts, key, value, 0) < 0) {
+                LOGE(2, "utils_read_dictionary: could not set key");
+            }
+
+            (*env)->ReleaseStringUTFChars(env, jkey, key);
+            (*env)->ReleaseStringUTFChars(env, jvalue, value);
         }
-
-        (*env)->ReleaseStringUTFChars(env, jkey, key);
-        (*env)->ReleaseStringUTFChars(env, jvalue, value);
         (*env)->DeleteLocalRef(env, jkey);
         (*env)->DeleteLocalRef(env, jvalue);
     }
@@ -99,6 +180,15 @@ AVDictionary *utils_read_dictionary(JNIEnv *env, jobject jdictionary) {
     (*env)->DeleteLocalRef(env, iterator_class);
 
     return opts;
+}
+
+AVDictionary *utils_read_dictionary(JNIEnv *env, jobject jdictionary) {
+    return utils_read_dictionary_as(env, jdictionary, FALSE);
+}
+
+/* An output's tags (MediaTags.java): standard UTF-8. */
+AVDictionary *utils_read_metadata_dictionary(JNIEnv *env, jobject jdictionary) {
+    return utils_read_dictionary_as(env, jdictionary, TRUE);
 }
 
 

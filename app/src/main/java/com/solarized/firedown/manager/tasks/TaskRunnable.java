@@ -21,11 +21,10 @@ public abstract class TaskRunnable implements Runnable {
 
     public static final int BYTE_SIZE = 8192;
 
-    public static final long UPDATE_RATE = 1500;
-
     private volatile boolean mIsStopped = false;
 
-    protected long mLastUpdated = 0L;
+    private final com.solarized.firedown.manager.ProgressThrottle mProgressThrottle =
+            new com.solarized.firedown.manager.ProgressThrottle();
 
     private final TaskManager mTaskManager;
 
@@ -52,13 +51,14 @@ public abstract class TaskRunnable implements Runnable {
     }
 
     public void publishProgress(long downloadedLength, long totalLength){
-        if (System.currentTimeMillis() > (mLastUpdated + UPDATE_RATE)) {
+        // Monotonic pacing (ProgressThrottle): the wall clock froze progress
+        // after a backward clock jump.
+        if (mProgressThrottle.pass()) {
             if (totalLength > 0) {
                 int progress = (int) ((downloadedLength * 100) / totalLength);
                 mTaskManager.deliverMessage(new TaskEvent.Progress(progress));
                 mTaskManager.onTaskProgress(progress);
             }
-            mLastUpdated = System.currentTimeMillis();
         }
     }
 

@@ -359,6 +359,7 @@ int encoder_create_context(struct Encoder *encoder,
     }
 
     encoder->output_format_ctx->metadata = metadata;
+    utils_sanitize_output_metadata(encoder->output_format_ctx);
 
     return ERROR_NO_ERROR;
 }
@@ -1904,7 +1905,7 @@ int jni_encoder_start(JNIEnv *env, jobject thiz, jobject dictionary, jobject met
     }
 
     if (metadata != NULL) {
-        met = utils_read_dictionary(env, metadata);
+        met = utils_read_metadata_dictionary(env, metadata);
     }
 
     if (filePath == NULL || outputPath == NULL) {

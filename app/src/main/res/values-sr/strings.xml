@@ -67,7 +67,6 @@
     <string name="download">Преузимање</string>
     <string name="download_finished">Преузимање је завршено</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Квалитет преузимања</string>
     <string name="download_queued">На чекању…</string>
     <string name="download_rename_error">Име датотеке је већ у употреби.</string>
     <string name="downloading">Преузимање…</string>

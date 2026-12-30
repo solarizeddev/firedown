@@ -104,6 +104,27 @@ public final class CaptureMark {
         };
     }
 
+    /**
+     * Whether this download may be stopped and started again in another
+     * quality. Never a live stream: stopped, its beginning is gone for good.
+     * Until a percentage arrives nothing says it isn't one, so it waits for
+     * one; a queued download has fetched nothing yet.
+     */
+    public static boolean canBeReplaced(@Nullable CaptureMark mark) {
+        return mark != null && (mark.state == PENDING
+                || mark.state == PROGRESS && !mark.indeterminate && mark.percent > 0);
+    }
+
+    /**
+     * Whether to OFFER that: also while it has only just started and can't say
+     * yet (up to ten seconds on YouTube). Without it the tile's caret was
+     * missing just then, and a tap on its place hit the tile: a second
+     * download. {@link #canBeReplaced} has the last word, when it is stopped.
+     */
+    public static boolean mayBeReplaced(@Nullable CaptureMark mark) {
+        return mark != null && mark.isActive() && !mark.indeterminate;
+    }
+
     public boolean isActive() {
         return state == PROGRESS || state == PENDING;
     }

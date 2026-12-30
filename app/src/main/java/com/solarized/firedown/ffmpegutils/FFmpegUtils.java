@@ -6,6 +6,7 @@ import android.util.Log;
 
 import com.google.common.base.CharMatcher;
 import com.google.common.base.Joiner;
+import com.solarized.firedown.utils.CredentialHeaders;
 import com.solarized.firedown.utils.BrowserHeaders;
 import com.solarized.firedown.utils.Utils;
 
@@ -90,6 +91,12 @@ public class FFmpegUtils {
     };
 
     public static Map<String, String> buildFFmpegOptions(Map<String, String> headers) {
+        return buildFFmpegOptions(headers, null);
+    }
+
+    /** @param url the capture's own URL, the only host its Authorization goes
+     *             to (CredentialHeaders.bind); null leaves the headers alone */
+    public static Map<String, String> buildFFmpegOptions(Map<String, String> headers, String url) {
         if (headers == null)
             headers = new HashMap<>();
 
@@ -98,7 +105,7 @@ public class FFmpegUtils {
             headers.put(BrowserHeaders.USER_AGENT, BrowserHeaders.getDefaultUserAgentString());
         }
 
-        String ffmpegHeaders = headersToFFmpegString(headers);
+        String ffmpegHeaders = headersToFFmpegString(CredentialHeaders.bind(headers, url));
 
         Map<String, String> dict = new HashMap<>();
         dict.put(DICT_HEADERS, ffmpegHeaders);

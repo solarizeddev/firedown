@@ -17,6 +17,7 @@ import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
 import com.solarized.firedown.manager.MegaCrypto;
 import com.solarized.firedown.manager.UrlType;
+import com.solarized.firedown.utils.CredentialHeaders;
 import com.solarized.firedown.utils.BrowserHeaders;
 import com.solarized.firedown.utils.DebugLog;
 import com.solarized.firedown.utils.FileUriHelper;
@@ -114,6 +115,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     private final String mClipId;
     // The emit's name is the page's title, not the clip's own.
     private final boolean mPageTitled;
+    private final boolean mMeasure;
     // Files of the same clip the emit folded beside its URL.
     private final ArrayList<String> mSiblingUrls;
     // Mega.nz folder link — share handle + 128-bit master key (base64url).
@@ -176,6 +178,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         mManifest = geckoInspectEntity.isManifest();
         mClipId = geckoInspectEntity.getClipId();
         mPageTitled = geckoInspectEntity.isPageTitled();
+        mMeasure = geckoInspectEntity.isMeasure();
         mSiblingUrls = geckoInspectEntity.getSiblingUrls();
         mMegaFolderHandle = geckoInspectEntity.getMegaFolderHandle();
         mMegaMasterKey = geckoInspectEntity.getMegaMasterKey();
@@ -493,8 +496,16 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     }
 
     private void appendLanguageTag(BrowserDownloadEntity entity) {
-        if (TextUtils.isEmpty(mLanguage)) return;
+        // A long page title is cut HERE, before the tag (and also when there
+        // is no tag): the engine does not shorten a subtitle's name
+        // (DownloadRequest.titleFromCapture), so the "[lang]" that tells the
+        // tracks apart is never what is cut.
         String existing = entity.getFileName();
+        if (!TextUtils.isEmpty(existing) && entity.isNamedByPage()) {
+            existing = FileUriHelper.shortenTitle(existing);
+            entity.setFileName(existing);
+        }
+        if (TextUtils.isEmpty(mLanguage)) return;
         if (!TextUtils.isEmpty(existing)) {
             entity.setFileName(existing + " [" + mLanguage + "]");
         }
@@ -571,9 +582,20 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         // Any emitted size measured the master playlist, not a rendition.
         entity.setFileLength(0);
         // Came from M3U8Parser on a fetched master → definitionally HLS manifests.
-        new VariantProcessor(mRequestHeaders, true, true)
-                .setProbeRegistry(this)
-                .process(entity, variants);
+        VariantProcessor processor = new VariantProcessor(mRequestHeaders, true, true)
+                .setProbeRegistry(this);
+        // The master's Authorization is for its own host: renditions on
+        // another one go without it.
+        if (!CredentialHeaders.sameHost(mUrl, first)) {
+            CredentialHeaders.dropAuthorization(mRequestHeaders);
+        }
+        // A master that states no sizes (Pluto TV): open each rendition once
+        // for its size, and the clip's length with it. Only for the page-state
+        // bridge's generic captures (`measure`): opening a rendition fetches
+        // its key, and a site with single-use keys (niconico) has a parser,
+        // whose host the bridge never posts.
+        if (mMeasure) processor.measureUnsized(entity, variants, this::isCancelled);
+        processor.process(entity, variants);
         return true;
     }
 
@@ -948,7 +970,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         // parser extension. For these we keep the
         // existing "author - text" build to preserve the established
         // filename shape downstream code may depend on.
-        String name = buildFileName(mName, mDescription);
+        String name = WebUtils.joinNameAndText(mName, mDescription);
         if (!TextUtils.isEmpty(name)) {
             DebugLog.d(NAME_TAG, "applyDisplayName: buildFileName -> " + DebugLog.preview(name));
             entity.setFileName(name);
@@ -978,17 +1000,6 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         if (descriptive != null) {
             entity.setFileName(descriptive);
         }
-    }
-
-    private String buildFileName(String author, String text) {
-        if (TextUtils.isEmpty(text)) return author;
-        String clean = text.replaceAll("https?://\\S+", "")
-                .replaceAll("[\\n\\r]+", " ")
-                .trim();
-        if (clean.length() > 50) clean = clean.substring(0, 50).trim();
-        if (TextUtils.isEmpty(clean)) return author;
-        if (!TextUtils.isEmpty(author)) return author + " - " + clean;
-        return clean;
     }
 
     // ========================================================================

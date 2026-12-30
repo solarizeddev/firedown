@@ -133,6 +133,14 @@ public class DownloadEntity implements Download, Parcelable {
     @ColumnInfo(name = "file_resolution")
     public String fileResolution;
 
+    // The capture's full title (an X post's whole text), when a page or a
+    // parser named the download: the file name is cut to fit
+    // (FileUriHelper.shortenTitle), this is not. Searched with the name and
+    // shown in the Info sheet. Null when the name was typed, a server's or
+    // the URL's.
+    @ColumnInfo(name = "file_title")
+    public String fileTitle;
+
 
     protected DownloadEntity(Parcel in) {
         uid = in.readInt();
@@ -160,6 +168,7 @@ public class DownloadEntity implements Download, Parcelable {
         fileThumbnailUnavailable = in.readByte() != 0;
         fileLanguage = in.readString();
         fileResolution = in.readString();
+        fileTitle = in.readString();
     }
 
     public static final Creator<DownloadEntity> CREATOR = new Creator<>() {
@@ -412,6 +421,15 @@ public class DownloadEntity implements Download, Parcelable {
         this.fileResolution = resolution;
     }
 
+    @Override
+    public String getFileTitle() {
+        return fileTitle;
+    }
+
+    public void setFileTitle(String title) {
+        this.fileTitle = title;
+    }
+
     public DownloadEntity(Download download){
         parseDownload(download);
     }
@@ -442,6 +460,7 @@ public class DownloadEntity implements Download, Parcelable {
         this.fileThumbnailUnavailable = download.isFileThumbnailUnavailable();
         this.fileLanguage = download.getFileLanguage();
         this.fileResolution = download.getFileResolution();
+        this.fileTitle = download.getFileTitle();
     }
 
     public DownloadEntity(){
@@ -480,6 +499,7 @@ public class DownloadEntity implements Download, Parcelable {
         parcel.writeByte((byte) (fileThumbnailUnavailable ? 1 : 0));
         parcel.writeString(fileLanguage);
         parcel.writeString(fileResolution);
+        parcel.writeString(fileTitle);
     }
 
 

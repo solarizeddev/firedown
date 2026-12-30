@@ -69,7 +69,6 @@
     <string name="download">Descarregar</string>
     <string name="download_finished">Descàrrega acabada</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Qualitat de descàrrega</string>
     <string name="download_queued">Pendents…</string>
     <string name="download_rename_error">El nom del fitxer ja està en ús.</string>
     <string name="downloading">S\'està baixant…</string>

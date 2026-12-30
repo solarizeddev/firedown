@@ -72,7 +72,6 @@
     <string name="download">Download</string>
     <string name="download_finished">Download terminato</string>
     <string name="download_ongoing_notification">Incendio</string>
-    <string name="download_quality">Scarica la qualità</string>
     <string name="download_queued">In attesa di…</string>
     <string name="download_rename_error">Il nome del file è già in uso.</string>
     <string name="download_saving_gif">Creazione GIF in corso, attendere…</string>

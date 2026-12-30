@@ -230,6 +230,13 @@ public final class HlsDownloader {
                         throw new IOException("unsupported after start: " + e.getMessage(), e);
                     }
                     throw e;
+                } catch (IOException e) {
+                    if (stopped) {
+                        // Finish's interrupt surfaced in the extractor or a
+                        // write: a stop, and what was written is kept.
+                        break;
+                    }
+                    throw e;
                 } catch (OutOfMemoryError | RuntimeException e) {
                     // A codec box Media3 cannot build, or memory: before the
                     // first sample FFmpeg takes it, after it the download fails.

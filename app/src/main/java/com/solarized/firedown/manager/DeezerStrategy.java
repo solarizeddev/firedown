@@ -64,10 +64,8 @@ public class DeezerStrategy implements DownloadStrategy {
     private static final String TAG = DeezerStrategy.class.getSimpleName();
     private static final String GW_LIGHT = "https://www.deezer.com/ajax/gw-light.php";
     private static final String GET_URL = "https://media.deezer.com/v1/get_url";
-    private static final long UPDATE_RATE = 1500;
 
     private volatile boolean stopped;
-    private long lastUpdated;
 
     @Override
     public void execute(DownloadRequest request, DownloadContext context, DownloadCallback callback)
@@ -185,7 +183,7 @@ public class DeezerStrategy implements DownloadStrategy {
         File file = context.getOutputFile();
         if (!ext.equalsIgnoreCase(FilenameUtils.getExtension(file.getName()))) {
             file = new File(file.getParent(),
-                    FilenameUtils.getBaseName(file.getName()) + "." + ext);
+                    FileUriHelper.baseNameOf(file.getName()) + "." + ext);
         }
         String resolvedPath = callback.onFilePathResolved(file.getAbsolutePath());
         file = new File(resolvedPath);
@@ -332,12 +330,9 @@ public class DeezerStrategy implements DownloadStrategy {
     // ========================================================================
 
     private void reportProgress(DownloadCallback callback, long downloaded, long total) {
-        long now = System.currentTimeMillis();
-        if (now - lastUpdated > UPDATE_RATE || downloaded == 0) {
-            lastUpdated = now;
-            int percent = total > 0 ? (int) ((downloaded * 100) / total) : 0;
-            callback.onProgress(Math.min(percent, 100), downloaded, total);
-        }
+        // Raw: DownloadTask.onProgress paces every report (one owner).
+        int percent = total > 0 ? (int) ((downloaded * 100) / total) : 0;
+        callback.onProgress(Math.min(percent, 100), downloaded, total);
     }
 
     private static void closeQuietly(Closeable in, Closeable out, ResponseBody body, Response response) {

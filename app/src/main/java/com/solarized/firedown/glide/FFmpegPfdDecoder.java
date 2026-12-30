@@ -2,6 +2,8 @@ package com.solarized.firedown.glide;
 
 import android.graphics.Bitmap;
 import android.os.ParcelFileDescriptor;
+import android.system.Os;
+import android.system.OsConstants;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -178,6 +180,8 @@ public class FFmpegPfdDecoder implements ResourceDecoder<ParcelFileDescriptor, B
     private Bitmap decodeByFd(@NonNull FileDescriptor fd, long streamPos, int outWidth, int outHeight) {
         FFmpegThumbnailer thumbnailer = new FFmpegThumbnailer();
         try {
+            // Whoever read the descriptor before left its offset anywhere.
+            Os.lseek(fd, 0, OsConstants.SEEK_SET);
             if (thumbnailer.setDataSource(fd, null) < 0) {
                 if (BuildConfig.DEBUG) {
                     Log.d(TAG, "fd setDataSource failed");

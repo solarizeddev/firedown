@@ -60,7 +60,6 @@
     <string name="download">parsisiųsti</string>
     <string name="download_finished">Atsisiuntimas baigtas</string>
     <string name="download_ongoing_notification">„Firedown“</string>
-    <string name="download_quality">Atsisiuntimo kokybė</string>
     <string name="download_queued">Ruošiama…</string>
     <string name="download_rename_error">Toks failo pavadinimas jau naudojamas.</string>
     <string name="downloading">Atsisiunčiama…</string>

@@ -367,6 +367,8 @@ public class BrowserDownloadRepository {
         }
         larger.setFileName(listed.getFileName());
         larger.setNamedByPage(true);
+        // ...and whether that name was only the page's title (keepsCapturedName).
+        larger.setPageTitled(listed.isPageTitled());
         String description = listed.getFileDescription();
         if (description != null && !description.isEmpty()) {
             larger.setFileDescription(description);

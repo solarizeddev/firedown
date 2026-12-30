@@ -75,7 +75,12 @@ public final class CaptureFacts {
     @Nullable
     public static String quality(@NonNull BrowserDownloadEntity entity,
                                  @NonNull Comparator<FFmpegEntity> order) {
-        FFmpegEntity variant = defaultVariant(entity, order);
+        return quality(entity, defaultVariant(entity, order));
+    }
+
+    /** The quality of one rendition of the capture, the one a tap downloads. */
+    @Nullable
+    public static String quality(@NonNull BrowserDownloadEntity entity, @Nullable FFmpegEntity variant) {
         if (variant != null) {
             if (variant.isAudioOnly()) {
                 return null;

@@ -81,6 +81,31 @@ public class SabrHarness {
         };
     }
 
+    static byte[] tailInits() { return tailInits(12); }
+    static byte[] tailInits(int lastSegment) {
+        return SabrTestServer.concat(
+            SabrTestServer.formatInit(VID, V_ITAG, V_LMT, "video/mp4", 58_000, lastSegment),
+            SabrTestServer.formatInit(VID, A_ITAG, A_LMT, "audio/mp4", 58_000, lastSegment));
+    }
+    /** A 58 s video of twelve segments, one per response, `served` of them;
+     *  then `after` to every request. */
+    static SabrDownloader.Result tail(int served, Response after) throws Exception {
+        return tail(served, after, 12, 3_000);
+    }
+    static SabrDownloader.Result tail(int served, Response after, int stated, long lastMs) throws Exception {
+        SabrDownloader d = newDownloader(tok("TOKEN"), null);
+        d.setDurationMs(58_000);
+        OkHttpClient.responder = (req, call) -> {
+            int seq = call + 1;
+            if (seq > served) return after != null ? after : Response.ok(SabrTestServer.concat());
+            long dur = seq == 12 ? lastMs : SEG;
+            return Response.ok(SabrTestServer.concat(call == 0 ? tailInits(stated) : new byte[0],
+                    SabrTestServer.segment(1, VID, V_ITAG, V_LMT, "", seq, (seq - 1) * SEG, dur, 1024),
+                    SabrTestServer.segment(2, VID, A_ITAG, A_LMT, "", seq, (seq - 1) * SEG, dur, 256)));
+        };
+        return d.download();
+    }
+
     public static void main(String[] a) throws Exception {
         // ── 0. the fake server's UMP framing must satisfy the REAL reader ──
         sec("0", () -> {
@@ -337,6 +362,66 @@ public class SabrHarness {
             check("10i an abort before download() starts is not dropped: nothing is fetched",
                     r != null && r.videoSegments == 0 && OkHttpClient.calls.get() == 0,
                     "calls=" + OkHttpClient.calls.get() + " segs=" + (r == null ? -1 : r.videoSegments));
+        });
+
+        // ── 11. the last segment, under 5 s long, is part of the video ────
+        // Eleven segments of 5 s and one of 3 s, one per response: at 55 of
+        // 58 s the download used to call itself complete.
+        sec("11", () -> {
+            SabrDownloader.Result r = tail(12, null);
+            check("11 a last segment under 5 s is fetched, picture and sound",
+                    r != null && r.videoSegments == 12 && r.audioSegments == 12,
+                    r == null ? "null" : r.videoSegments + "v/" + r.audioSegments + "a");
+            check("11b ...with no request after it", OkHttpClient.calls.get() == 12, "requests=" + OkHttpClient.calls.get());
+        });
+        sec("11c", () -> {
+            SabrDownloader.Result r = tail(11, Response.ok(SabrTestServer.concat()));
+            check("11c a last segment never served: the download ends with what it has",
+                    r != null && r.videoSegments == 11 && OkHttpClient.calls.get() <= 17,
+                    (r == null ? "null" : r.videoSegments + "v") + " requests=" + OkHttpClient.calls.get());
+        });
+        sec("11d", () -> {
+            SabrDownloader.Result r = tail(11, new Response(403, "Forbidden", new byte[0], null));
+            check("11d a last segment REFUSED: the same, not a failed download",
+                    r != null && r.videoSegments == 11, r == null ? "null" : r.videoSegments + "v");
+        });
+        sec("11e", () -> {
+            SabrDownloader.Result r = tail(11, Response.ok(SabrTestServer.streamProtection(3)));
+            check("11e attestation demanded for the last segment alone: the same",
+                    r != null && r.videoSegments == 11, r == null ? "null" : r.videoSegments + "v");
+        });
+        sec("11f", () -> {
+            SabrDownloader d = newDownloader(tok("TOKEN"), null);
+            d.setDurationMs(58_000);
+            OkHttpClient.responder = (req, call) -> call >= 8 ? new Response(403, "Forbidden", new byte[0], null)
+                    : Response.ok(SabrTestServer.concat(call == 0 ? tailInits() : new byte[0], segsAt(call + 1)));
+            Exception threw = null;
+            try { d.download(); } catch (Exception e) { threw = e; }
+            check("11f a refusal earlier than that still fails the download", threw != null, "threw=" + threw);
+        });
+
+        sec("11g", () -> {
+            SabrDownloader.Result r = tail(11, Response.ok(SabrTestServer.concat()), 0, 3_000);
+            check("11g the last segment's number not stated: complete within 5 s, as before",
+                    r != null && r.videoSegments == 11 && OkHttpClient.calls.get() == 11, "requests=" + OkHttpClient.calls.get());
+        });
+        sec("11h", () -> {
+            SabrDownloader.Result r = tail(12, null, 12, 2_900);
+            check("11h every segment here, the times 100 ms short: complete, nothing more asked",
+                    r != null && r.videoSegments == 12 && OkHttpClient.calls.get() == 12, "requests=" + OkHttpClient.calls.get());
+        });
+
+        sec("11i", () -> {
+            SabrDownloader d = newDownloader(tok("TOKEN"), null);
+            d.setDurationMs(58_000);
+            OkHttpClient.responder = (req, call) -> Response.ok(call >= 12 ? SabrTestServer.concat() : SabrTestServer.concat(
+                    call == 0 ? SabrTestServer.concat(tailInits(),
+                            SabrTestServer.formatInit(VID, 999, 1L, "audio/mp4", 58_000, 50)) : new byte[0],
+                    SabrTestServer.segment(1, VID, V_ITAG, V_LMT, "", call + 1, call * SEG, call == 11 ? 2_900 : SEG, 1024),
+                    SabrTestServer.segment(2, VID, A_ITAG, A_LMT, "", call + 1, call * SEG, call == 11 ? 2_900 : SEG, 256)));
+            SabrDownloader.Result r = d.download();
+            check("11i another format's last segment is not waited for",
+                    r != null && r.videoSegments == 12 && OkHttpClient.calls.get() == 12, "requests=" + OkHttpClient.calls.get());
         });
 
         // ── 10g. an IPv6 ip= is read decoded, not as IPv4 ──────────────────

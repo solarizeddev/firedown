@@ -23,6 +23,8 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.view.ContextThemeWrapper;
+import androidx.appcompat.widget.PopupMenu;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.res.ResourcesCompat;
@@ -41,6 +43,7 @@ import com.bumptech.glide.RequestBuilder;
 import com.bumptech.glide.RequestManager;
 import com.bumptech.glide.integration.recyclerview.RecyclerViewPreloader;
 import com.bumptech.glide.util.FixedPreloadSizeProvider;
+import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
@@ -57,6 +60,10 @@ import com.solarized.firedown.data.models.BrowserDownloadViewModel;
 import com.solarized.firedown.data.models.FragmentsOptionsViewModel;
 import com.solarized.firedown.manager.DownloadRequest;
 import com.solarized.firedown.phone.DownloadsActivity;
+import com.solarized.firedown.data.capture.CaptureChoice;
+import com.solarized.firedown.data.capture.CaptureFacts;
+import com.solarized.firedown.ffmpegutils.FFmpegEntity;
+import com.solarized.firedown.ffmpegutils.FFmpegUtils;
 import com.solarized.firedown.data.models.GeckoStateViewModel;
 import com.solarized.firedown.data.models.IncognitoStateViewModel;
 import com.solarized.firedown.geckoview.GeckoState;
@@ -74,6 +81,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 
 import javax.inject.Inject;
 import dagger.hilt.android.AndroidEntryPoint;
@@ -91,6 +99,10 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
     private TextView mBatchText;
     private LinearProgressIndicator mBatchProgress;
     private View mDrmCard;
+    private MaterialButton mChoice;
+    /** What the choice's menu offers: what changes something in this list. */
+    private boolean mQualityApplies;
+    private boolean mCaptionsApply;
     // The list's first row (a CaptureItem type), for the cards' bottom gap.
     private int mFirstItemType = RecyclerView.INVALID_TYPE;
     private boolean mIsIncognito;
@@ -141,6 +153,8 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
         mBatchText = view.findViewById(R.id.capture_batch_text);
         mBatchProgress = view.findViewById(R.id.capture_batch_progress);
         mBatchCard.setOnClickListener(v -> openDownloads());
+        mChoice = view.findViewById(R.id.capture_choice);
+        mChoice.setOnClickListener(v -> showChoiceMenu());
         mDrmCard = view.findViewById(R.id.capture_drm_card);
         view.findViewById(R.id.capture_drm_close).setOnClickListener(v -> {
             GeckoState state = currentGeckoState();
@@ -156,7 +170,8 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
             if (navIcon != null) DrawableCompat.setTint(navIcon, onSurface);
         }
 
-        mToolbar.setContentInsetsAbsolute(getResources().getDimensionPixelSize(R.dimen.list_spacing), 0);
+        // The title starts where the tiles, the cards and the line under it do.
+        mToolbar.setContentInsetsRelative(getResources().getDimensionPixelSize(R.dimen.address_bar_inset), 0);
 
         mLCEERecyclerView.setButtonListener(id -> {
             OptionEntity option = new OptionEntity();
@@ -341,6 +356,7 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
             mListEmpty = items == null || items.isEmpty();
             mFirstItemType = mListEmpty ? RecyclerView.INVALID_TYPE : items.get(0).type;
             renderListState();
+            renderChoice(items);
             renderDrmNotice();
             // The items carry their own presentation (sections, type labels,
             // marks), built in the view model for the list they belong to:
@@ -620,6 +636,103 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
         applyCardSpacing();
     }
 
+    // ========================================================================
+    // The standing choice
+    // ========================================================================
+
+    /** "Tap downloads: up to 1080p + CC EN", while a choice changes what
+     *  a tap in this list saves. */
+    private void renderChoice(@Nullable List<CaptureItem> items) {
+        if (mChoice == null) return;
+        mQualityApplies = items != null && CaptureChoice.anyQuality(items);
+        mCaptionsApply = items != null && CaptureChoice.anyCaptions(items);
+        if (!mQualityApplies && !mCaptionsApply) {
+            mChoice.setVisibility(View.GONE);
+            return;
+        }
+        CaptureChoice.Setting setting = mBrowserDownloadViewModel.getSetting();
+        String saved = !mQualityApplies ? getString(R.string.capture_tap_video)
+                : setting.maxQuality == CaptureChoice.BEST ? getString(R.string.capture_tap_best)
+                : getString(R.string.capture_quality_up_to, setting.maxQuality + "p");
+        if (mCaptionsApply && setting.captions) {
+            saved += " + " + getString(R.string.capture_caption_language,
+                    Locale.getDefault().getLanguage().toUpperCase(Locale.ROOT));
+        } else if (!mQualityApplies) {
+            saved += ", " + getString(R.string.capture_tap_no_captions);
+        }
+        String text = getString(R.string.capture_tap_downloads, saved);
+        SpannableStringBuilder shown = new SpannableStringBuilder(text);
+        int at = text.lastIndexOf(saved);
+        if (at >= 0) {
+            // The brighter ink on what it saves: that is what changes.
+            shown.setSpan(new ForegroundColorSpan(MaterialColors.getColor(mChoice,
+                            com.google.android.material.R.attr.colorOnSurface)),
+                    at, at + saved.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        mChoice.setText(shown);
+        mChoice.setVisibility(View.VISIBLE);
+    }
+
+    private static final int GROUP_QUALITY = 1;
+    private static final int GROUP_CAPTIONS = 2;
+
+    /** Both choices in one menu, each under its name and only while it applies. */
+    private void showChoiceMenu() {
+        PopupMenu popup = new PopupMenu(new ContextThemeWrapper(requireContext(), mIsIncognito
+                ? R.style.Theme_FireDown_Popup_Vault : R.style.Theme_FireDown_Popup), mChoice);
+        Menu menu = popup.getMenu();
+        CaptureChoice.Setting setting = mBrowserDownloadViewModel.getSetting();
+        if (mQualityApplies) {
+            menu.add(Menu.NONE, Menu.NONE, Menu.NONE, R.string.quality_section_title).setEnabled(false);
+            for (int quality : CaptureChoice.qualities()) {
+                String up = getString(R.string.capture_quality_up_to, quality + "p");
+                menu.add(GROUP_QUALITY, quality, Menu.NONE, quality == CaptureChoice.BEST
+                                ? getString(R.string.capture_quality_best)
+                                : up.substring(0, 1).toUpperCase(Locale.getDefault()) + up.substring(1))
+                        .setChecked(quality == setting.maxQuality);
+            }
+            menu.setGroupCheckable(GROUP_QUALITY, true, true);
+        }
+        if (mCaptionsApply) {
+            menu.add(Menu.NONE, Menu.NONE, Menu.NONE, R.string.captions_section_title).setEnabled(false);
+            menu.add(GROUP_CAPTIONS, 0, Menu.NONE, R.string.capture_captions_off).setChecked(!setting.captions);
+            menu.add(GROUP_CAPTIONS, 1, Menu.NONE, getString(R.string.capture_captions_mine_named,
+                    Locale.getDefault().getDisplayLanguage())).setChecked(setting.captions);
+            menu.setGroupCheckable(GROUP_CAPTIONS, true, true);
+        }
+        popup.setOnMenuItemClickListener(item -> {
+            if (item.getGroupId() == GROUP_QUALITY) {
+                mBrowserDownloadViewModel.setMaxQuality(item.getItemId());
+            } else if (item.getGroupId() == GROUP_CAPTIONS) {
+                mBrowserDownloadViewModel.setCaptions(item.getItemId() == 1);
+            }
+            return true;
+        });
+        popup.show();
+    }
+
+    /** The captions a replacement still has to save: not those the first
+     *  download brought already. */
+    void dropSavedCaptions(@NonNull ArrayList<DownloadRequest> captions) {
+        captions.removeIf(mBrowserDownloadViewModel::alreadySaved);
+    }
+
+    /** What a tap on this item saves, as requests: its own, then its captions'. */
+    @NonNull
+    private static DownloadRequest requestOf(@NonNull CaptureItem item) {
+        FFmpegEntity stream = item.choice.stream;
+        // The capture's default goes the way it always did.
+        return stream == null || stream == CaptureFacts.defaultVariant(item.entity, FFmpegUtils.FFmpegEntityComparator)
+                ? DownloadRequest.from(item.entity) : DownloadRequest.from(item.entity, stream);
+    }
+
+    @NonNull
+    private static ArrayList<DownloadRequest> captionsOf(@NonNull CaptureItem item) {
+        ArrayList<DownloadRequest> captions = new ArrayList<>();
+        if (item.choice.caption != null) captions.add(DownloadRequest.from(item.choice.caption));
+        return captions;
+    }
+
     /** Downloads, or the Safe Folder in a private tab (whose downloads land
      *  there). The toolbar item and the batch card both land here. */
     private void openDownloads() {
@@ -645,46 +758,38 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
         }
 
         if (resId == R.id.item) {
-            handlePrimaryItemClick(entity);
+            CaptureItem item = mAdapter.getItemAt(position);
+            if (item != null && item.isCapture()) handlePrimaryItemClick(item);
         } else if (resId == R.id.item_download_more) {
-            // The row's action slot is the ⋮ of a multi-variant capture only:
-            // it opens the quality picker (the holder pushes it as an in-sheet
-            // page). The adapter shows the slot for nothing else — the per-row
-            // copy glyph was removed at the maintainer's request; Copy URL
-            // lives behind long-press → multi-select (copySelectedUrls). Keep
-            // this branch and the adapter's slot rule in step. The 1.1.93
-            // Copy/Share/Open menu page that sat between the two was removed —
-            // see CaptureUrlActions for why.
-            if (entity.getHasVariants()) {
-                sendOptionEvent(R.id.item_download_more, entity);
-            }
+            // The tile's caret. While this capture downloads, the page
+            // replaces that download, and says so.
+            OptionEntity option = new OptionEntity();
+            option.setId(R.id.item_download_more);
+            option.setBrowserDownloadEntity(entity);
+            option.setReplaces(mBrowserDownloadViewModel.runningDownload(entity));
+            mFragmentsViewModel.onOptionsSelected(option);
         }
     }
 
-    private void handlePrimaryItemClick(BrowserDownloadEntity entity) {
+    private void handlePrimaryItemClick(@NonNull CaptureItem item) {
+        BrowserDownloadEntity entity = item.entity;
+        DownloadRequest request = requestOf(item);
+        ArrayList<DownloadRequest> captions = captionsOf(item);
         if (mSharedPreferences.getBoolean(Preferences.SETTINGS_SAVE_ASK, Preferences.DEFAULT_SETTINGS_SAVE_ASK)) {
             // "Ask filename" setting is on — navigate to save dialog (entity still needed for display)
             Bundle bundle = new Bundle();
             bundle.putParcelable(Keys.ITEM_ID, entity);
+            bundle.putParcelable(Keys.DOWNLOAD_REQUEST, request);
+            bundle.putParcelableArrayList(Keys.DOWNLOAD_REQUEST_LIST, captions);
             NavigationUtils.navigateSafe(mNavController, R.id.dialog_save_file, bundle);
         } else {
-            // Direct download — build DownloadRequest from entity (best stream auto-selected)
-            dispatchDownload(entity);
+            OptionEntity option = new OptionEntity();
+            option.setId(R.id.start_download);
+            option.setBrowserDownloadEntity(entity);
+            option.setDownloadRequest(request);
+            option.setDownloadRequests(captions);
+            mFragmentsViewModel.onOptionsSelected(option);
         }
-    }
-
-    /**
-     * Build a DownloadRequest from the entity and dispatch it.
-     * Uses getSelectedStream() which defaults to best quality (first variant).
-     * No entity mutation — the request is immutable.
-     */
-    private void dispatchDownload(BrowserDownloadEntity entity) {
-        DownloadRequest request = DownloadRequest.from(entity);
-
-        OptionEntity option = new OptionEntity();
-        option.setId(R.id.start_download);
-        option.setDownloadRequest(request);
-        mFragmentsViewModel.onOptionsSelected(option);
     }
 
     // ========================================================================
@@ -699,7 +804,8 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
         for (CaptureItem item : mAdapter.getCurrentList()) {
             BrowserDownloadEntity entity = item.entity;
             if (entity != null && selectedIds.contains(entity.getUid())) {
-                requests.add(DownloadRequest.from(entity));
+                requests.add(requestOf(item));
+                requests.addAll(captionsOf(item));
                 captures.add(entity);
             }
         }
@@ -750,7 +856,15 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
             mAdapter.toggleSelected(position);
             updateActionModeTitle();
             mToolbar.invalidateMenu();
-            }
+            setChoiceEnabled(false);
+        }
+    }
+
+    /** Still there while selecting, so the tile under the finger doesn't
+     *  move, but not to be changed: the list holds still too. */
+    private void setChoiceEnabled(boolean enabled) {
+        mChoice.setEnabled(enabled);
+        mChoice.setAlpha(enabled ? 1f : 0.38f);
     }
 
     public boolean isActionMode() {
@@ -761,6 +875,7 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
         mActionModeEnabled = false;
         mAdapter.clearSelection();
         mAdapter.setActionMode(false);
+        setChoiceEnabled(true);
         mToolbar.setTitle(R.string.navigation_captured);
         mToolbar.setBackgroundColor(ResourcesCompat.getColor(getResources(), R.color.transparent, null));
         mToolbar.invalidateMenu();
@@ -790,6 +905,7 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
         mToolbar = null;
         mBatchCard = null;
         mDrmCard = null;
+        mChoice = null;
         mBatchText = null;
         mBatchProgress = null;
         mAdapter = null;
@@ -800,9 +916,9 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
     @Override
     public void onItemVariantClick(int position, int variant, int resId) {
         if (position == RecyclerView.NO_POSITION) return;
-        BrowserDownloadEntity entity = mAdapter.getEntityAt(position);
-        if (entity != null) {
-            handlePrimaryItemClick(entity);
+        CaptureItem item = mAdapter.getItemAt(position);
+        if (item != null && item.isCapture()) {
+            handlePrimaryItemClick(item);
         }
     }
 

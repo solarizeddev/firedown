@@ -467,6 +467,9 @@ public class SabrDownloader {
         long totalAudioBytes = 0;
         int noProgressCount = 0;
         int redirectCount = 0;
+        // Only the last segment, under 5 s long, is still missing: worth
+        // asking for, not worth failing a finished video over.
+        boolean onlyTailLeft = false;
 
         while ((live || playerTimeMs < durationMs) && !aborted) {
             Log.d(TAG, "Fetching segments at position " + playerTimeMs + "ms / " + durationMs + "ms");
@@ -486,6 +489,10 @@ public class SabrDownloader {
                     // The network gave out (after fetchWithRetry's retries):
                     // what was recorded is the recording.
                     Log.w(TAG, "Live: the connection failed, the recording ends here: " + ioe.getMessage());
+                    break;
+                }
+                if (onlyTailLeft) {
+                    Log.w(TAG, "Last segment not fetched: " + ioe.getMessage());
                     break;
                 }
                 throw ioe;
@@ -517,6 +524,10 @@ public class SabrDownloader {
                     // stream session ends the recording, it does not void it.
                     Log.w(TAG, "Live: the server ended the session, the recording ends here: "
                             + se.getMessage());
+                    break;
+                }
+                if (onlyTailLeft) {
+                    Log.w(TAG, "Last segment not served: " + se.getMessage());
                     break;
                 }
                 // Protocol-level error from the server (sabr.malformed_config,
@@ -607,6 +618,10 @@ public class SabrDownloader {
                 // often than any real one should (loop backstop). More
                 // minting will not change the answer.
                 if (aborted) break; // a Stop or Finish: the partial is the download
+                if (onlyTailLeft) {
+                    Log.w(TAG, "Last segment not served: attestation required");
+                    break;
+                }
                 if (poTokenRefresher == null
                         || attestationRefreshCount >= MAX_ATTESTATION_REFRESHES
                         || attestationRefreshTotal >= attestationBudgetTotal()) {
@@ -699,8 +714,12 @@ public class SabrDownloader {
             }
 
             // Detect completion:
-            // 1. Within 5 seconds of duration → close enough (rounding in ticks→ms)
-            if (durationMs - playerTimeMs < 5000 && playerTimeMs > 0) {
+            // 1. Within 5 seconds of duration → close enough (rounding in
+            //    ticks→ms), unless a format's last segment is still out: one
+            //    shorter than that was never fetched, and the picture ended
+            //    up to 5 s before the sound.
+            onlyTailLeft = durationMs - playerTimeMs < 5000 && playerTimeMs > 0 && lastSegmentMissing();
+            if (durationMs - playerTimeMs < 5000 && playerTimeMs > 0 && !onlyTailLeft) {
                 Log.d(TAG, "Within 5s of duration, treating as complete ("
                         + playerTimeMs + "/" + durationMs + "ms)");
                 break;
@@ -1416,6 +1435,23 @@ public class SabrDownloader {
     }
 
     // --- Helpers ---
+
+    /** Whether the picture or the sound being downloaded states its last
+     *  segment's number and it is not here. */
+    private boolean lastSegmentMissing() {
+        for (FormatState state : initializedFormats.values()) {
+            SabrMessages.FormatId id = state.metadata == null ? null : state.metadata.formatId;
+            if (id == null || (videoFormat == null || id.itag != videoFormat.itag)
+                    && (audioFormat == null || id.itag != audioFormat.itag)) {
+                continue;
+            }
+            if (state.metadata.endSegmentNumber > 0
+                    && state.lastSegmentNumber < state.metadata.endSegmentNumber) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private long getDownloadedDuration() {
         // Use video format duration as the main progress indicator

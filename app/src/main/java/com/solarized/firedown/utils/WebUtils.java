@@ -155,6 +155,22 @@ public class WebUtils {
     }
 
     /**
+     * "name - text", the text without links or line breaks and cut at 50
+     * characters. A text that only repeats the name adds nothing: a capture
+     * that knows one title sends it as both, and a one-word title was saved
+     * as "Headhunters - Headhunters".
+     */
+    public static String joinNameAndText(String name, String text) {
+        String clean = text == null ? "" : text.replaceAll("https?://\\S+", "")
+                .replaceAll("[\\n\\r]+", " ")
+                .trim();
+        boolean named = name != null && !name.isEmpty();
+        if (clean.isEmpty() || (named && clean.equalsIgnoreCase(name.trim()))) return name;
+        if (clean.length() > 50) clean = clean.substring(0, 50).trim();
+        return named ? name + " - " + clean : clean;
+    }
+
+    /**
      * Maximum number of characters we keep from a page title before
      * truncating. 80 is a balance between "still readable" and "won't
      * trip the 255-byte filesystem limit even after UTF-8 expansion".
@@ -220,17 +236,10 @@ public class WebUtils {
         if (s.isEmpty()) return null;
 
         // 5. Length cap on word boundary.
-        if (s.length() > MAX_TITLE_FILENAME_LEN) {
-            // Cut on a whole character — a title written in supplementary-plane
-            // letters is all surrogate pairs, and a blind substring here can
-            // leave half of one behind.
-            String trunc = FileUriHelper.truncateWholeChars(s, MAX_TITLE_FILENAME_LEN);
-            int lastSpace = trunc.lastIndexOf(' ');
-            if (lastSpace > MAX_TITLE_FILENAME_LEN / 2) {
-                trunc = trunc.substring(0, lastSpace);
-            }
-            s = trunc.trim();
-        }
+        //    (FileUriHelper.shortenAtWord: one definition of "cut a title",
+        //    whole characters only — a title in supplementary-plane letters is
+        //    all surrogate pairs.)
+        s = FileUriHelper.shortenAtWord(s, MAX_TITLE_FILENAME_LEN).trim();
 
         // Title that survived but still looks slug-y — caller is better off
         // with the URL-derived resource name.

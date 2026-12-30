@@ -30,6 +30,7 @@
 #include <libavutil/avutil.h>
 #include <libavutil/avstring.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/time.h>
 #include <libswscale/swscale.h>
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
@@ -64,6 +65,27 @@
  * frame the keyframe seek now reaches directly, minus a GOP's worth of wasted
  * packet reads. */
 #define THUMBNAIL_DEFAULT_OFFSET_US (3 * AV_TIME_BASE)
+
+/* A keyframe of one flat colour (black between a rating card and the film, a
+ * slow title sequence) says nothing about the video, so the keyframes this
+ * long after the position are tried in turn; when every one is flat, or the
+ * file ends first, the first is used. Not for the head frame (stream_pos 0)
+ * and not when the caller asked for that very frame (setExact): the moment the
+ * user picked, or a remote file, where every step costs requests. No step
+ * starts after the time below. */
+static const int64_t FLAT_FRAME_STEPS_US[] = {
+        3 * AV_TIME_BASE, 10 * AV_TIME_BASE, 30 * AV_TIME_BASE, 60 * AV_TIME_BASE};
+#define FLAT_FRAME_STEPS ((int) (sizeof(FLAT_FRAME_STEPS_US) / sizeof(FLAT_FRAME_STEPS_US[0])))
+#define FLAT_FRAME_SEARCH_US (2 * AV_TIME_BASE)
+
+/* The flat test: samples of the frame, how far one may be from their mean per
+ * channel and still be the same colour, and one in how many must be further
+ * for the frame to be a picture. FlatFrame.java judges the platform's frames
+ * by the same numbers. */
+#define FLAT_COLUMNS 48
+#define FLAT_ROWS 27
+#define FLAT_TOLERANCE 12
+#define FLAT_ONE_IN 50
 
 
 /**
@@ -107,6 +129,12 @@ struct Thumbnail{
      * preserving the original behavior for callers that don't set this. */
     int target_width;
     int target_height;
+
+    /* The caller wants the frame at the position, flat or not (setExact). */
+    int exact;
+
+    /* A frame was read since the file was opened: the head needs a seek. */
+    int was_read;
 };
 
 
@@ -250,9 +278,112 @@ static int read_input_stream(void *opaque, uint8_t *buf, int buf_size)
     return bytes_read;
 }
 
-int create_thumbnail(JNIEnv *env, jobject thiz, struct Thumbnail *thumbnail, AVFrame *frame, AVCodecContext *codec_ctx) {
+/* Whether the frame is one flat colour. Anything that can't be judged is not. */
+static int frame_is_flat(const AVFrame *frame) {
 
-    enum AVPixelFormat pix_fmt = codec_ctx->pix_fmt;
+    /* Wider and taller than sampled: swscale's SIMD may write past a row. */
+    uint8_t rgb[(FLAT_ROWS + 1) * 256];
+    uint8_t *data[4] = {rgb, NULL, NULL, NULL};
+    int linesize[4] = {256, 0, 0, 0};
+    long sum[3] = {0, 0, 0};
+    int mean[3];
+    int different = 0;
+    struct SwsContext *sws;
+
+    if (frame->width < FLAT_COLUMNS || frame->height < FLAT_ROWS || frame->format < 0) {
+        return 0;
+    }
+
+    sws = sws_getContext(frame->width, frame->height, (enum AVPixelFormat) frame->format,
+                         FLAT_COLUMNS, FLAT_ROWS, AV_PIX_FMT_RGB24, SWS_POINT, NULL, NULL, NULL);
+    if (sws == NULL) {
+        return 0;
+    }
+    int rows = sws_scale(sws, (const uint8_t **) frame->data, frame->linesize,
+                         0, frame->height, data, linesize);
+    sws_freeContext(sws);
+    if (rows != FLAT_ROWS) {
+        return 0;
+    }
+
+    for (int y = 0; y < FLAT_ROWS; y++) {
+        for (int x = 0; x < FLAT_COLUMNS * 3; x++) {
+            sum[x % 3] += rgb[y * linesize[0] + x];
+        }
+    }
+    for (int c = 0; c < 3; c++) {
+        mean[c] = (int) (sum[c] / (FLAT_COLUMNS * FLAT_ROWS));
+    }
+    for (int y = 0; y < FLAT_ROWS; y++) {
+        for (int x = 0; x < FLAT_COLUMNS; x++) {
+            const uint8_t *p = rgb + y * linesize[0] + x * 3;
+            if (abs(p[0] - mean[0]) > FLAT_TOLERANCE || abs(p[1] - mean[1]) > FLAT_TOLERANCE
+                    || abs(p[2] - mean[2]) > FLAT_TOLERANCE) {
+                different++;
+            }
+        }
+    }
+    return different * FLAT_ONE_IN < FLAT_COLUMNS * FLAT_ROWS;
+}
+
+
+/* The search past a flat keyframe, within one jni_extract_bitmap. */
+struct FlatSearch {
+    int64_t from_us;      /* the position asked for; <= 0: never search */
+    int64_t started_us;
+    int step;
+    AVFrame *first;       /* the first flat frame, used when nothing better is */
+};
+
+/* Given a decoded frame: 1 when it is flat and the file now stands at a later
+ * keyframe to decode instead (the frame is unreferenced); 0 when `frame` is
+ * the one to use (the first flat one, when every step was flat). */
+static int flat_frame_try_later(struct FlatSearch *search, AVFormatContext *format_ctx,
+                                AVCodecContext *codec_ctx, int stream_index, AVFrame *frame) {
+
+    if (search->from_us <= 0 || !frame_is_flat(frame)) {
+        return 0;
+    }
+    if (search->first == NULL) {
+        search->first = av_frame_clone(frame);
+        search->started_us = av_gettime_relative();
+        if (search->first == NULL) {
+            return 0;
+        }
+    }
+    if (search->step < FLAT_FRAME_STEPS
+            && av_gettime_relative() - search->started_us < FLAT_FRAME_SEARCH_US) {
+        int err = -1;
+        int64_t target = search->from_us + FLAT_FRAME_STEPS_US[search->step++];
+        int64_t ts = av_rescale_q(target, AV_TIME_BASE_Q,
+                                  format_ctx->streams[stream_index]->time_base);
+        if (format_ctx->duration == AV_NOPTS_VALUE || target < format_ctx->duration) {
+            err = av_seek_frame(format_ctx, stream_index, ts, 0);
+            if (err < 0) {
+                /* None follows the target: the last keyframe, and no more. */
+                err = av_seek_frame(format_ctx, stream_index, ts, AVSEEK_FLAG_BACKWARD);
+                search->step = FLAT_FRAME_STEPS;
+            }
+        }
+        if (err >= 0) {
+            LOGI(1, "flat frame, trying the keyframe after %"PRId64, target);
+            avcodec_flush_buffers(codec_ctx);
+            av_frame_unref(frame);
+            return 1;
+        }
+    }
+    av_frame_unref(frame);
+    av_frame_move_ref(frame, search->first);
+    av_frame_free(&search->first);
+    return 0;
+}
+
+
+int create_thumbnail(JNIEnv *env, jobject thiz, struct Thumbnail *thumbnail, AVFrame *frame) {
+
+    /* The FRAME's own size and format, not the decoder's: they differ for a
+     * frame kept from before a splice into another encode. */
+    enum AVPixelFormat pix_fmt = (enum AVPixelFormat) frame->format;
     struct SwsContext *scaler_ctx = NULL;
     AVFrame *dst_scaled_frame = NULL;
     /* [FIX BUG 9] removed unused dst_buffer allocation */
@@ -262,8 +393,8 @@ int create_thumbnail(JNIEnv *env, jobject thiz, struct Thumbnail *thumbnail, AVF
     jobject buf = NULL;
     int buffer_size;
 
-    thumbnail_wdith = codec_ctx->width;
-    thumbnail_height = codec_ctx->height;
+    thumbnail_wdith = frame->width;
+    thumbnail_height = frame->height;
 
     /* If a target size hint was set from Java, downscale to fit-within
      * preserving aspect ratio. sws_scale already does the work; we just
@@ -321,7 +452,7 @@ int create_thumbnail(JNIEnv *env, jobject thiz, struct Thumbnail *thumbnail, AVF
     }
 
 
-    LOGI(3, "create_thumbnail width: %d, height: %d, pix_fmt: %d", codec_ctx->width, codec_ctx->height, pix_fmt);
+    LOGI(3, "create_thumbnail width: %d, height: %d, pix_fmt: %d", frame->width, frame->height, pix_fmt);
 
     if(pix_fmt < 0){
         LOGE(2, "create_thumbnail failed error to retrieve pix_fmt\n");
@@ -337,7 +468,7 @@ int create_thumbnail(JNIEnv *env, jobject thiz, struct Thumbnail *thumbnail, AVF
 
 
 
-    scaler_ctx = sws_getCachedContext(scaler_ctx, codec_ctx->width, codec_ctx->height,
+    scaler_ctx = sws_getCachedContext(scaler_ctx, frame->width, frame->height,
                                       pix_fmt, thumbnail_wdith, thumbnail_height,
                                       AV_PIX_FMT_RGBA,
                                       SWS_FAST_BILINEAR, NULL, NULL, NULL);
@@ -350,7 +481,7 @@ int create_thumbnail(JNIEnv *env, jobject thiz, struct Thumbnail *thumbnail, AVF
     }
 
     sws_scale(scaler_ctx, (const uint8_t **) frame->data, frame->linesize,
-              0, codec_ctx->height, dst_scaled_frame->data, dst_scaled_frame->linesize);
+              0, frame->height, dst_scaled_frame->data, dst_scaled_frame->linesize);
 
     (*env)->CallVoidMethod(env, thiz, thumbnail->bitmap_render_method);
 
@@ -579,6 +710,16 @@ void jni_set_target_size(JNIEnv *env, jobject thiz, jint width, jint height) {
 }
 
 
+void jni_set_exact(JNIEnv *env, jobject thiz, jboolean exact) {
+
+    struct Thumbnail *thumbnail = thumbnail_get_thumbnailer_field(env, thiz);
+
+    if (thumbnail != NULL) {
+        thumbnail->exact = exact == JNI_TRUE;
+    }
+}
+
+
 /**
  * [FIX BUG 11] Helper to clean up format_ctx and custom AVIO if present.
  * Safe to call when format_ctx is NULL.
@@ -599,6 +740,7 @@ static void thumbnail_close_format_ctx(struct Thumbnail *thumbnail) {
     avformat_close_input(&(thumbnail->format_ctx));
 
     thumbnail->custom_avio = FALSE;
+    thumbnail->was_read = 0;
 }
 
 
@@ -1018,6 +1160,7 @@ int jni_extract_bitmap (JNIEnv * env, jobject thiz, jlong stream_pos){
     int err;
     int got_frame = 0; /* [FIX BUG 7] initialize to avoid UB in cleanup */
     int video_stream_index;
+    struct FlatSearch search = {0, 0, 0, NULL};
 
     /* [NEW FIX] Defensive guard — format_ctx must be set by a prior setDataSource call */
     if (thumbnail == NULL || thumbnail->format_ctx == NULL) {
@@ -1109,7 +1252,7 @@ int jni_extract_bitmap (JNIEnv * env, jobject thiz, jlong stream_pos){
                 goto end;
             }
             if (got_frame) {
-                if (create_thumbnail(env, thiz, thumbnail, frame, codec_ctx) < 0) {
+                if (create_thumbnail(env, thiz, thumbnail, frame) < 0) {
                     LOGE(1, "jni_extract_bitmap attached_pic create_thumbnail failed");
                     ret = -ERROR_FAILED_TO_DECODE_FRAME;
                     goto end;
@@ -1119,7 +1262,7 @@ int jni_extract_bitmap (JNIEnv * env, jobject thiz, jlong stream_pos){
                  * trailing NULL packet (utils_decode_frame's existing
                  * drain contract). */
                 if ((ret = utils_decode_frame(codec_ctx, frame, &got_frame, NULL)) >= 0 && got_frame) {
-                    if (create_thumbnail(env, thiz, thumbnail, frame, codec_ctx) < 0) {
+                    if (create_thumbnail(env, thiz, thumbnail, frame) < 0) {
                         LOGE(1, "jni_extract_bitmap attached_pic drain create_thumbnail failed");
                         ret = -ERROR_FAILED_TO_DECODE_FRAME;
                         goto end;
@@ -1195,7 +1338,13 @@ int jni_extract_bitmap (JNIEnv * env, jobject thiz, jlong stream_pos){
 
         }
 
+        if (seek_pos <= 0 && thumbnail->was_read) {
+            av_seek_frame(thumbnail->format_ctx, video_stream_index, 0, AVSEEK_FLAG_BACKWARD);
+        }
+        thumbnail->was_read = 1;
+
         int retried_from_start = 0;
+        search.from_us = thumbnail->exact ? 0 : seek_pos;
 
         decode_loop:
         while (1) {
@@ -1218,7 +1367,11 @@ int jni_extract_bitmap (JNIEnv * env, jobject thiz, jlong stream_pos){
                     int drained = utils_decode_frame(codec_ctx, frame, &got_frame, NULL);
                     if (drained >= 0 && got_frame) {
                         LOGI(1, "jni_extract_bitmap drained frame after EOF");
-                        if (create_thumbnail(env, thiz, thumbnail, frame, codec_ctx) >= 0) {
+                        if (flat_frame_try_later(&search, thumbnail->format_ctx, codec_ctx,
+                                                 video_stream_index, frame)) {
+                            continue;
+                        }
+                        if (create_thumbnail(env, thiz, thumbnail, frame) >= 0) {
                             ret = 0;
                             goto end;
                         }
@@ -1228,6 +1381,10 @@ int jni_extract_bitmap (JNIEnv * env, jobject thiz, jlong stream_pos){
                     }
                     av_frame_unref(frame);
                 }
+                /* Nothing to decode at the later position: the flat frame. */
+                if (search.first != NULL) {
+                    goto use_flat_frame;
+                }
                 /* Truncated downloads (e.g. a YouTube file stopped at 10%)
                  * can have a moov atom that advertises full duration, so the
                  * seek above lands past the available data and av_read_frame
@@ -1235,6 +1392,7 @@ int jni_extract_bitmap (JNIEnv * env, jobject thiz, jlong stream_pos){
                  * the first keyframe before giving up. */
                 if (!retried_from_start && seek_pos > 0) {
                     retried_from_start = 1;
+                    search.from_us = 0;
                     LOGI(1, "jni_extract_bitmap retrying decode from start (read EOF)");
                     err = av_seek_frame(thumbnail->format_ctx, video_stream_index, 0, AVSEEK_FLAG_BACKWARD);
                     if (err >= 0) {
@@ -1253,12 +1411,16 @@ int jni_extract_bitmap (JNIEnv * env, jobject thiz, jlong stream_pos){
                 if((ret = utils_decode_frame(codec_ctx, frame, &got_frame, packet)) < 0 ){
                     LOGE(1, "jni_extract_bitmap decode_frame ret: %d", ret);
                     av_packet_unref(packet);
+                    if (search.first != NULL) {
+                        goto use_flat_frame;
+                    }
                     /* Same rationale as the EOF branch above: a mid-file
                      * seek into truncated/corrupt data tends to return
                      * AVERROR_INVALIDDATA on the first decoded packet.
                      * Retry once from the first keyframe before giving up. */
                     if (!retried_from_start && seek_pos > 0) {
                         retried_from_start = 1;
+                        search.from_us = 0;
                         LOGI(1, "jni_extract_bitmap retrying decode from start (decode err)");
                         err = av_seek_frame(thumbnail->format_ctx, video_stream_index, 0, AVSEEK_FLAG_BACKWARD);
                         if (err >= 0) {
@@ -1274,7 +1436,12 @@ int jni_extract_bitmap (JNIEnv * env, jobject thiz, jlong stream_pos){
                 LOGI(1, "got_frame %d", got_frame);
 
                 if(got_frame){
-                    if (create_thumbnail(env, thiz, thumbnail, frame, codec_ctx) < 0) {
+                    if (flat_frame_try_later(&search, thumbnail->format_ctx, codec_ctx,
+                                             video_stream_index, frame)) {
+                        av_packet_unref(packet);
+                        continue;
+                    }
+                    if (create_thumbnail(env, thiz, thumbnail, frame) < 0) {
                         LOGE(1, "jni_extract_bitmap failed to create bitmap");
                         ret = -ERROR_FAILED_TO_DECODE_FRAME;
                         av_packet_unref(packet);
@@ -1289,6 +1456,11 @@ int jni_extract_bitmap (JNIEnv * env, jobject thiz, jlong stream_pos){
             av_packet_unref(packet);
         }
 
+        goto end;
+
+        use_flat_frame:
+        ret = create_thumbnail(env, thiz, thumbnail, search.first) < 0
+                ? -ERROR_FAILED_TO_DECODE_FRAME : ERROR_NO_ERROR;
     }
 
     end:
@@ -1305,6 +1477,8 @@ int jni_extract_bitmap (JNIEnv * env, jobject thiz, jlong stream_pos){
     if (frame != NULL) {
         av_frame_free(&frame);
     }
+
+    av_frame_free(&search.first);
 
     if (packet != NULL){
         av_packet_free(&packet);

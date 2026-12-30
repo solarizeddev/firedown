@@ -4,6 +4,7 @@ import android.text.TextUtils;
 import android.util.Log;
 
 import com.solarized.firedown.data.Download;
+import com.solarized.firedown.utils.MediaTags;
 import com.solarized.firedown.data.di.NetworkModule;
 import com.solarized.firedown.ffmpegutils.FFmpegDownloader;
 import com.solarized.firedown.ffmpegutils.FFmpegErrors;
@@ -25,11 +26,9 @@ import java.util.Map;
 public class FFmpegMergeStrategy implements DownloadStrategy, FFmpegListener {
 
     private static final String TAG = FFmpegMergeStrategy.class.getSimpleName();
-    private static final long UPDATE_RATE = 1500;
 
     private volatile FFmpegDownloader downloader;
     private DownloadCallback callback;
-    private long lastUpdated;
 
     /** Guards {@link #downloader} across free(): stop()/discard() from the
      *  engine thread must never reach a native object the download thread is
@@ -64,7 +63,7 @@ public class FFmpegMergeStrategy implements DownloadStrategy, FFmpegListener {
         File file = context.getOutputFile();
         String ext = FileUriHelper.getFileExtensionFromMimeType(ffmpegMime);
         if (TextUtils.isEmpty(ext)) ext = "mp4";
-        file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + "." + ext);
+        file = new File(file.getParent(), FileUriHelper.baseNameOf(file.getName()) + "." + ext);
         String resolvedPath = callback.onFilePathResolved(file.getAbsolutePath());
         file = new File(resolvedPath);
 
@@ -73,26 +72,39 @@ public class FFmpegMergeStrategy implements DownloadStrategy, FFmpegListener {
         if (stopped || context.isInterrupted()) {
             return;   // stopped before FFmpeg was started
         }
-        downloader = new FFmpegDownloader();
-        downloader.addListener(this);
-        // A stop that landed between the check above and the assignment.
-        if (stopped) {
-            if (context.isDeleted()) downloader.discard(); else downloader.stop();
-        }
-
         Map<String, String> headersMap = context.getHeaders();
+        // The capture's title and author as the file's tags (MediaTags). A
+        // tag never costs the download: if the output's header fails with
+        // tags set, FFmpeg runs again, fresh, without them.
+        Map<String, String> tags = MediaTags.of(request.getTitle(), request.getDescription(),
+                file.getAbsolutePath());
+        int error;
+        while (true) {
+            downloader = new FFmpegDownloader();
+            downloader.addListener(this);
+            // A stop that landed between the check above and the assignment.
+            if (stopped) {
+                if (context.isDeleted()) downloader.discard(); else downloader.stop();
+            }
 
-        int error = downloader.start(
-                new String[]{videoUrl, audioUrl},
-                headersMap,
-                null, // no output metadata
-                file.getAbsolutePath(),
-                -1);  // unknown total length — FFmpeg reports progress via duration
+            error = downloader.start(
+                    new String[]{videoUrl, audioUrl},
+                    headersMap,
+                    tags,
+                    file.getAbsolutePath(),
+                    -1);  // unknown total length — FFmpeg reports progress via duration
 
-        // Free after start() returns (C threads have exited at this point)
-        synchronized (ffmpegLock) {
-            downloader.free();
-            downloader = null;
+            // Free after start() returns (C threads have exited at this point)
+            synchronized (ffmpegLock) {
+                downloader.free();
+                downloader = null;
+            }
+            if (error == FFmpegErrors.HEADER_ERROR && tags != null && !stopped && !context.isInterrupted()) {
+                Log.w(TAG, "Output header failed with tags; again without them");
+                tags = null;
+                continue;
+            }
+            break;
         }
 
         // User cancel: ffmpeg unwound via the NATIVE interrupt flag (stop()
@@ -156,18 +168,15 @@ public class FFmpegMergeStrategy implements DownloadStrategy, FFmpegListener {
     @Override
     public void onProgress(long downloadedLength, long totalLength) {
         if (callback == null) return;
-        long now = System.currentTimeMillis();
-        if (now - lastUpdated > UPDATE_RATE) {
-            lastUpdated = now;
-            // AV_NOPTS_VALUE (Long.MIN_VALUE) signals unknown duration (live stream)
-            if (downloadedLength == Long.MIN_VALUE || totalLength == Long.MIN_VALUE) {
-                callback.onProgress(0, 0, -1);
-            } else if (totalLength > 0) {
-                int percent = (int) ((downloadedLength * 100) / totalLength);
-                callback.onProgress(percent, downloadedLength, totalLength);
-            } else {
-                callback.onProgress(0, downloadedLength, totalLength);
-            }
+        // Raw: DownloadTask.onProgress paces every report (one owner).
+        // AV_NOPTS_VALUE (Long.MIN_VALUE) signals unknown duration (live stream)
+        if (downloadedLength == Long.MIN_VALUE || totalLength == Long.MIN_VALUE) {
+            callback.onProgress(0, 0, -1);
+        } else if (totalLength > 0) {
+            int percent = (int) ((downloadedLength * 100) / totalLength);
+            callback.onProgress(percent, downloadedLength, totalLength);
+        } else {
+            callback.onProgress(0, downloadedLength, totalLength);
         }
     }
 

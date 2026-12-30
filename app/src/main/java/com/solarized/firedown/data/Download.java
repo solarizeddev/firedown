@@ -66,6 +66,7 @@ public interface Download {
     String getDurationFormatted();
     String getFileLanguage();
     String getFileResolution();
+    String getFileTitle();
     long getFileDate();
     long getFileSize();
     int getFileProgress();

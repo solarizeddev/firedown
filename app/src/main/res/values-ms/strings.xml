@@ -40,7 +40,6 @@
     <string name="download">Download</string>
     <string name="download_finished">Muat turun selesai</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Kualiti muat turun</string>
     <string name="download_queued">Yang belum selesai…</string>
     <string name="download_rename_error">Nama fail sudah digunakan.</string>
     <string name="downloading">Memuat turun…</string>

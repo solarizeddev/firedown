@@ -33,5 +33,12 @@ public class BrowserDownloadEntity implements Comparable<BrowserDownloadEntity> 
   public String getFileThumbnail() { return thumbnail; } public void setFileThumbnail(String t) { thumbnail = t; }
   public void setStreams(ArrayList<FFmpegEntity> s) { streams = s; } public void setHasVariants(boolean v) { variants = v; }
   public void setFileLength(long l) { fileLength = l; } public void setTags(ArrayList<FFmpegTagEntity> t) { tags = t; }
+  public String sabrUrl, sabrConfig, sabrClientVersion, sabrPoToken, sabrVisitorData; public long updateTime;
+  public String getSabrUrl() { return sabrUrl; } public void setSabrUrl(String v) { sabrUrl = v; }
+  public String getSabrConfig() { return sabrConfig; } public void setSabrConfig(String v) { sabrConfig = v; }
+  public String getSabrClientVersion() { return sabrClientVersion; } public void setSabrClientVersion(String v) { sabrClientVersion = v; }
+  public String getSabrPoToken() { return sabrPoToken; } public void setSabrPoToken(String v) { sabrPoToken = v; }
+  public String getSabrVisitorData() { return sabrVisitorData; } public void setSabrVisitorData(String v) { sabrVisitorData = v; }
+  public long getUpdateTime() { return updateTime; } public void setUpdateTime(long v) { updateTime = v; }
   @Override public int compareTo(BrowserDownloadEntity o) { return Long.compare(creationTime, o.creationTime); }
 }

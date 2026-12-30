@@ -95,7 +95,7 @@ public class FFmpegMetaDataReader {
             return null;
         }
 
-        Map<String, String> dict = FFmpegUtils.buildFFmpegOptions(headers);
+        Map<String, String> dict = FFmpegUtils.buildFFmpegOptions(headers, uri);
 
         @SuppressWarnings("unchecked")
         Map<String, String>[] dicts = new Map[]{dict};
@@ -141,7 +141,7 @@ public class FFmpegMetaDataReader {
 
         for (int i = 0; i < urls.length; i++) {
             if (headers != null && i < headers.length && headers[i] != null) {
-                dicts[i] = FFmpegUtils.buildFFmpegOptions(headers[i]);
+                dicts[i] = FFmpegUtils.buildFFmpegOptions(headers[i], urls[0]);
             }
         }
 

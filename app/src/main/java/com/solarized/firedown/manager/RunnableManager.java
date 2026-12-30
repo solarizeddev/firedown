@@ -109,18 +109,18 @@ public class RunnableManager extends Service implements DownloadEngine.Host {
 		startNotification(0, 0);
 	}
 
-	/** The newest startId, for an idle stop that must not outrank a later start. */
-	private volatile int mLastStartId = -1;
-
 	@Override
 	public int onStartCommand(Intent intent, int flags, int startId) {
 		Log.d(TAG, "onStartCommand");
 		if(intent == null || intent.getAction() == null) {
-			stopSelf();
+			// A sticky restart's null intent (or one with no action): a no-op
+			// command THROUGH the engine, so its stop is stopSelfResult(this
+			// id) after the engine's own idle check — never an unconditional
+			// stopSelf() that would take down a real start queued behind it.
+			mEngine.dispatch(intent != null ? intent : new Intent(), startId);
 			return START_NOT_STICKY;
 		}
 
-		mLastStartId = startId;
 		mEngine.dispatch(intent, startId);
 
 		// If we get killed, after returning from here, restart
@@ -156,12 +156,21 @@ public class RunnableManager extends Service implements DownloadEngine.Host {
 	}
 
 	@Override
-	public void onIdle() {
+	public void onIdle(int lastProcessedStartId) {
+		if (lastProcessedStartId < 0) {
+			// -1 tells the system to stop UNCONDITIONALLY (what stopSelf()
+			// passes), the race this id exists to prevent. Unreachable: an
+			// idle check only follows a handled command (ids start at 1).
+			Log.w(TAG, "onIdle with no processed command, not stopping");
+			return;
+		}
 		stopForeground(true);
-		// The most recent start outranks an idle decided before it arrived:
-		// a plain stopSelf() would take a start dispatched between the
-		// engine's MSG_STOP and this call down with the service.
-		stopSelfResult(mLastStartId);
+		// Only if no start arrived after the last command the engine handled
+		// (DownloadEngine.mProcessedStartId): a start still queued behind this
+		// decision makes stopSelfResult refuse, and that start ends with its
+		// own idle check. Stopping with the newest RECEIVED id instead tore
+		// the service down with that start still in the engine's queue.
+		stopSelfResult(lastProcessedStartId);
 	}
 
 	// ========================================================================

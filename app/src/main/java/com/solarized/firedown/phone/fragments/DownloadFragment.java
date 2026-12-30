@@ -293,6 +293,7 @@ public class DownloadFragment extends BaseDownloadFragment implements
 
         mLCEERecyclerView.setEmptyImageView(R.drawable.ill_baloons);
         mAdapter = new DownloadItemAdapter(getContext(), new DownloadDiffCallback(), this, mEnableGrid);
+        observeLiveProgress();
         seedGroupingSort();
         mSafeFolderAdapter = new SafeFolderHeaderAdapter(() ->
                 startActivity(new Intent(requireContext(), VaultActivity.class)));
@@ -658,8 +659,7 @@ public class DownloadFragment extends BaseDownloadFragment implements
             return;
 
         if (mActionModeEnabled) {
-            mAdapter.setSelected(position);
-            setActionModeTitle(mAdapter.getSelectedSize());
+            toggleSelected(position);
             return;
         }
 
@@ -685,7 +685,6 @@ public class DownloadFragment extends BaseDownloadFragment implements
     public void onLongClick(int position, int resId) {
         Object item = mAdapter.peek(position);
         if (!(item instanceof DownloadEntity)) return;
-        if (isSearchActive()) return;
         startActionMode(position);
     }
 

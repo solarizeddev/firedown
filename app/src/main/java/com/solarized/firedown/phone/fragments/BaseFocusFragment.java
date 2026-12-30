@@ -293,6 +293,7 @@ public class BaseFocusFragment extends Fragment {
         super.onDestroyView();
         mSearchBar = null;
         mSearchEdit = null;
+        mSearchSuspended = false;
         if(mRecyclerView != null){
             mRecyclerView = null;
         }
@@ -362,12 +363,14 @@ public class BaseFocusFragment extends Fragment {
         // Re-entrancy guard: tapping the search icon again must not re-snapshot
         // the (now-hidden) title or re-run the open hook.
         if (mSearchBar.getVisibility() != View.VISIBLE) {
-            onSearchBarOpening();
             // Make the field VISIBLE before invalidating the menu: the
             // onCreateMenu re-run reads isSearchActive() to hide every toolbar
             // icon, so the field must already be showing or the search/delete
             // icons stay and the field can't take the full width.
             mSearchBar.setVisibility(View.VISIBLE);
+            // After it shows: the hook hides what a search has no use for,
+            // and asks isSearchActive().
+            onSearchBarOpening();
             if (mToolbar != null) {
                 mTitleBeforeSearch = mToolbar.getTitle();
                 mToolbar.setTitle("");
@@ -380,10 +383,10 @@ public class BaseFocusFragment extends Fragment {
 
     /** Hide the search field, clear the query, restore the toolbar. */
     protected void closeSearchBar() {
-        if (mSearchBar == null || mSearchEdit == null
-                || mSearchBar.getVisibility() != View.VISIBLE) {
+        if (mSearchEdit == null || !isSearchActive()) {
             return;
         }
+        mSearchSuspended = false;
         // Emptying the field drives onSearchQueryChanged("") so the list drops
         // back to the unfiltered view.
         mSearchEdit.setText("");
@@ -396,9 +399,36 @@ public class BaseFocusFragment extends Fragment {
         onSearchBarClosing();
     }
 
-    /** True while the in-place search field is showing. */
+    /** True while the screen shows a search: its field in the toolbar, or put
+     *  aside for a selection among the results ({@link #suspendSearchBar}). */
     protected boolean isSearchActive() {
-        return mSearchBar != null && mSearchBar.getVisibility() == View.VISIBLE;
+        return mSearchBar != null && (mSearchSuspended || mSearchBar.getVisibility() == View.VISIBLE);
+    }
+
+    /** The field is hidden for a selection; the search itself goes on. */
+    private boolean mSearchSuspended;
+
+    /**
+     * The search field gives the toolbar to a selection's count and actions.
+     * Only the field goes: its text, and so the results, stay. No-op without a
+     * search. {@link #resumeSearchBar} brings it back.
+     */
+    protected void suspendSearchBar() {
+        if (mSearchBar == null || mSearchEdit == null || mSearchBar.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        mSearchSuspended = true;
+        hideKeyboard(mSearchEdit);
+        mSearchBar.setVisibility(View.GONE);
+    }
+
+    /** The selection ended: back to the search it was made in, keyboard down. */
+    protected void resumeSearchBar() {
+        if (mSearchBar == null || !mSearchSuspended) {
+            return;
+        }
+        mSearchSuspended = false;
+        mSearchBar.setVisibility(View.VISIBLE);
     }
 
     /** Route the live query to the screen's ViewModel. No-op by default. */

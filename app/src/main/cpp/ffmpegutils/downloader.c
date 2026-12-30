@@ -92,6 +92,33 @@
  * 50 ms tick) while still reacting promptly to a genuine freeze. */
 #define PROGRESS_STALL_TICKS 5
 
+/* Timeline continuity across a timestamp discontinuity (see
+ * downloader_continue_timeline), the ffmpeg tool's own thresholds
+ * (fftools ts_discontinuity_detect): a decode timestamp never goes
+ * BACKWARDS in a continuous stream, so a packet more than 0.1 s before the
+ * slot's last one is a splice; either way, more than dts_delta_threshold
+ * (10 s) from where the next packet was expected is one too. */
+#define DISCONT_BACK_US (AV_TIME_BASE / 10)
+#define DISCONT_JUMP_US (10LL * AV_TIME_BASE)
+/* Around a splice: how far AHEAD of the input's position a stream may land
+ * under the newest offset to join it, how far behind its own last packet
+ * (the longer of a segment's two streams), and how close to its own
+ * expectation a straggler of the old segment must be. */
+#define DISCONT_JOIN_US (1LL * AV_TIME_BASE)
+/* A straggler tested BEFORE the join, for a splice smaller than the join
+ * window: this close to its own expectation, with the input's position no
+ * further past it than the second value (after a silent ad it is an ad
+ * ahead, and that stream must join). */
+#define DISCONT_STRAGGLER_US (AV_TIME_BASE / 5)
+#define DISCONT_STRAGGLER_POS_US (2LL * AV_TIME_BASE)
+/* Offsets remembered per input: a straggler is at most one splice behind. */
+#define DISCONT_EPOCHS 4
+/* Packets the reader holds back until every capture slot has delivered one,
+ * to set the output's start (see downloader_hold_for_start). */
+#define START_HOLD_MAX 512
+/* downloader_queue_packet's answer when the packet went to the muxer. */
+#define READ_QUEUED 100
+
 #define BUFFER_SIZE 1500
 
 #define STREAM_UNKNOWN (-1)
@@ -128,6 +155,33 @@ struct Downloader {
     int64_t filter_in_rescale_delta_last[MAX_STREAMS];
     int64_t start_time;
 
+    /* Timeline continuity (reader thread only, see
+     * downloader_continue_timeline): per input, the offset added to every
+     * packet once a discontinuity was found, and whether the input's
+     * format can have one (AVFMT_TS_DISCONT: hls, mpegts); per capture
+     * slot, where its next packet is expected (AV_TIME_BASE units, offset
+     * applied). */
+    int64_t discont_offset_us[MAX_DOWNLOAD_INPUTS][DISCONT_EPOCHS];
+    int discont_epoch[MAX_DOWNLOAD_INPUTS];     /* the input's newest epoch */
+    int64_t discont_pos_us[MAX_DOWNLOAD_INPUTS]; /* how far its output got, any stream */
+    int64_t discont_start_us[MAX_DOWNLOAD_INPUTS]; /* where its newest epoch began */
+    int discont_input[MAX_DOWNLOAD_INPUTS];
+    int discont_slot_epoch[MAX_STREAMS];        /* the epoch a slot is in */
+    int64_t discont_next_dts_us[MAX_STREAMS];
+    int64_t discont_last_dts_us[MAX_STREAMS];
+    int discont_count;
+
+    /* The output's start (reader thread; see downloader_hold_for_start):
+     * the packets held until every slot delivered one, and the earliest
+     * first timestamp among them. start_time is set from it before the
+     * first packet reaches the muxer, which only then reads it. */
+    AVPacket *start_held[START_HOLD_MAX];
+    int start_held_slot[START_HOLD_MAX];
+    int start_nb_held;
+    int start_slot_seen[MAX_STREAMS];
+    int64_t start_first_us;
+    int start_decided;
+
     /* Progress-only state (mux thread, no lock). Tracks whether each stream's
      * recording-time accumulator is still advancing so a stalled track can be
      * excluded from the muxed-position min, plus the last reported position so
@@ -145,6 +199,10 @@ struct Downloader {
     int input_eof[MAX_DOWNLOAD_INPUTS];
     int eof;
     int mux_error;
+    /* The output's header failed (avformat_write_header): reported to Java
+     * apart from a read error, which then runs again without tags. Its own
+     * flag — mux_error also holds raw AVERRORs, and AVERROR(EAGAIN) is -11. */
+    int header_failed;
 
     int64_t last_updated_time;
     int64_t current_size;
@@ -411,6 +469,315 @@ void downloader_init_offset(struct Downloader *downloader) {
      * subtraction in the mux loop stays sane. */
     if (downloader->start_time == INT64_MAX)
         downloader->start_time = 0;
+
+    for (int i = 0; i < MAX_DOWNLOAD_INPUTS; i++) {
+        for (int e = 0; e < DISCONT_EPOCHS; e++)
+            downloader->discont_offset_us[i][e] = 0;
+        downloader->discont_epoch[i] = 0;
+        downloader->discont_pos_us[i] = AV_NOPTS_VALUE;
+        downloader->discont_start_us[i] = 0;
+        downloader->discont_input[i] = i < downloader->nb_inputs
+                && downloader->input_format_ctx[i] != NULL
+                && downloader->input_format_ctx[i]->iformat != NULL
+                && (downloader->input_format_ctx[i]->iformat->flags & AVFMT_TS_DISCONT);
+    }
+    downloader->start_nb_held = 0;
+    downloader->start_first_us = INT64_MAX;
+    downloader->start_decided = FALSE;
+    for (int i = 0; i < MAX_STREAMS; i++) {
+        downloader->start_slot_seen[i] = FALSE;
+        downloader->discont_slot_epoch[i] = 0;
+        downloader->discont_next_dts_us[i] = AV_NOPTS_VALUE;
+        downloader->discont_last_dts_us[i] = AV_NOPTS_VALUE;
+    }
+    downloader->discont_count = 0;
+}
+
+/*
+ * Keeps one continuous timeline across an HLS EXT-X-DISCONTINUITY / an
+ * MPEG-TS timestamp reset. An ad-stitched VOD (Twitch, Kick) restarts its
+ * timestamps at every splice; this muxer used to subtract one start time
+ * and then CLAMP every backward dts to the last one + 1, so each segment
+ * after a splice was written over the first: every frame in the file, a
+ * 40 s stream reading as 10 s with its timestamps running backwards (a
+ * host-made 4-segment stitched playlist, on a device; `ffmpeg -c copy`
+ * writes it as 40 s). The ffmpeg tool's own fix
+ * (ts_discontinuity_detect: one offset per INPUT that every stream of it
+ * shares, so audio and video keep their relative offset; a jump judged per
+ * capture SLOT against where that slot's next packet was expected, with
+ * its thresholds), plus EPOCHS for the case its single shared offset gets
+ * wrong: MPEG-TS releases a stream's last PES only when that stream's next
+ * one starts, so the old segment's final audio frame arrives AFTER the new
+ * segment's first video packet has already moved the offset. With one
+ * offset that straggler was shifted forward by the splice and the real
+ * post-splice audio then read as a second splice (the offset doubled: a
+ * 2 s hole after a Kick-shaped preroll, downloader-harness "pidswap"). So
+ * per packet, with POSITION = how far the input's output has got on any
+ * stream:
+ *   - the slot is in the newest epoch: that offset, while it is continuous
+ *     with itself OR lands near the position (a stream that was silent);
+ *   - the input moved to a newer epoch: join it when the packet lands
+ *     between where that epoch BEGAN and the position (the other stream of
+ *     the splice, its A/V lead kept; an fMP4 one may trail by a fragment).
+ *     Before its beginning is another segment: a PES the demuxer kept for
+ *     30 s (its PID was away for the ad) opens an epoch of its own, and the
+ *     next part's first sound must not follow it back; else a straggler still continuous under its own offset;
+ *   - else a splice: a new epoch that puts this packet AT the position.
+ * The position, never the slot's own last packet, places a stream after a
+ * splice: Pluto TV's 30 s ads carry no audio at all, and the first version
+ * resumed the sound where it had STOPPED — 25 s early, for the rest of the
+ * film (2026-12, on a device; harness "silentad" / "silentshort").
+ * A slot survives the re-bind a splice can force (see downloader_read).
+ * Only inputs whose format declares discontinuities (AVFMT_TS_DISCONT).
+ * Limits, shared with the ffmpeg tool: a FORWARD jump under DISCONT_JUMP_US
+ * is not told from a real gap and stays as one; and a separate-audio input is another input with its own
+ * epochs, each landing its first post-splice packet where IT expected, so
+ * the renditions' end-of-segment difference is absorbed at every splice
+ * (measured by downloader-harness "separate").
+ */
+static int downloader_discont_fits(const struct Downloader *downloader, int stream_no,
+                                   int64_t dts_us) {
+    int64_t next = downloader->discont_next_dts_us[stream_no];
+    int64_t last = downloader->discont_last_dts_us[stream_no];
+    return FFABS(dts_us - next) <= DISCONT_JUMP_US
+           && !(last != AV_NOPTS_VALUE && dts_us + DISCONT_BACK_US < last);
+}
+
+/* A remembered epoch (not the slot's, newest first) that puts the packet
+ * right AT the input's position, or -1: the other stream of a splice whose
+ * epoch is no longer the newest, because one stale frame opened another. */
+static int downloader_discont_partner(const struct Downloader *downloader, int input_idx,
+                                      int stream_no, int64_t raw_us) {
+    int newest = downloader->discont_epoch[input_idx];
+    int64_t pos = downloader->discont_pos_us[input_idx];
+    int64_t last = downloader->discont_last_dts_us[stream_no];
+    for (int e = newest - 1; e >= 0 && newest - e < DISCONT_EPOCHS; e--) {
+        int64_t at = raw_us + downloader->discont_offset_us[input_idx][e % DISCONT_EPOCHS];
+        if (e != downloader->discont_slot_epoch[stream_no] && FFABS(at - pos) <= DISCONT_JOIN_US
+            && at + DISCONT_BACK_US >= last)
+            return e;
+    }
+    return -1;
+}
+
+static void downloader_continue_timeline(struct Downloader *downloader, int input_idx,
+                                         int stream_no, AVPacket *pkt, AVRational tb) {
+    int64_t raw_us;
+    int64_t next;
+    int64_t offset;
+    int64_t dur_us;
+    int slot_epoch;
+    int input_epoch;
+    int epoch;
+
+    if (input_idx < 0 || input_idx >= MAX_DOWNLOAD_INPUTS || !downloader->discont_input[input_idx])
+        return;
+    if (stream_no < 0 || stream_no >= MAX_STREAMS || tb.num <= 0 || tb.den <= 0)
+        return;
+
+    input_epoch = downloader->discont_epoch[input_idx];
+    slot_epoch = downloader->discont_slot_epoch[stream_no];
+    /* An epoch the ring no longer holds: the input's newest. */
+    if (input_epoch - slot_epoch >= DISCONT_EPOCHS)
+        slot_epoch = input_epoch;
+    epoch = slot_epoch;
+
+    if (pkt->dts != AV_NOPTS_VALUE) {
+        raw_us = av_rescale_q(pkt->dts, tb, AV_TIME_BASE_Q);
+        next = downloader->discont_next_dts_us[stream_no];
+        if (next == AV_NOPTS_VALUE) {
+            epoch = input_epoch;   /* a slot's first packet: the input's offset */
+        } else {
+            int64_t own = raw_us + downloader->discont_offset_us[input_idx][slot_epoch % DISCONT_EPOCHS];
+            int64_t newest = raw_us + downloader->discont_offset_us[input_idx][input_epoch % DISCONT_EPOCHS];
+            int64_t last = downloader->discont_last_dts_us[stream_no];
+            int64_t pos = downloader->discont_pos_us[input_idx];
+            int own_fits = downloader_discont_fits(downloader, stream_no, own);
+            if (slot_epoch == input_epoch
+                && (own_fits || (own + DISCONT_BACK_US >= last && FFABS(own - pos) <= DISCONT_JUMP_US))) {
+                epoch = slot_epoch;    /* continuous, or back after a silence */
+            } else if (slot_epoch != input_epoch && FFABS(own - next) <= DISCONT_STRAGGLER_US
+                       && pos - next <= DISCONT_STRAGGLER_POS_US) {
+                epoch = slot_epoch;    /* the old segment's last packet */
+            } else if (slot_epoch != input_epoch && newest + DISCONT_JOIN_US >= last
+                       && newest + DISCONT_JOIN_US >= downloader->discont_start_us[input_idx]
+                       && newest <= pos + DISCONT_JOIN_US) {
+                epoch = input_epoch;   /* the other stream of the same splice */
+            } else if (slot_epoch != input_epoch && own_fits && pos - own <= DISCONT_JUMP_US) {
+                epoch = slot_epoch;    /* a straggler, or continuous with itself */
+            } else if ((epoch = downloader_discont_partner(downloader, input_idx, stream_no, raw_us)) >= 0) {
+                /* a stale frame opened an epoch between the splice's two streams */
+            } else {
+                epoch = input_epoch + 1;
+                downloader->discont_offset_us[input_idx][epoch % DISCONT_EPOCHS] = pos - raw_us;
+                downloader->discont_epoch[input_idx] = epoch;
+                downloader->discont_start_us[input_idx] = pos;
+                downloader->discont_count++;
+                LOGW(1, "downloader_read discontinuity: input[%d] capture[%d] jump %"PRId64" us, epoch %d offset %"PRId64" us",
+                     input_idx, stream_no, own - next, epoch, pos - raw_us);
+            }
+        }
+        offset = downloader->discont_offset_us[input_idx][epoch % DISCONT_EPOCHS];
+        dur_us = pkt->duration > 0 ? av_rescale_q(pkt->duration, tb, AV_TIME_BASE_Q) : 0;
+        downloader->discont_last_dts_us[stream_no] = raw_us + offset;
+        downloader->discont_next_dts_us[stream_no] = raw_us + offset + dur_us;
+        if (downloader->discont_pos_us[input_idx] == AV_NOPTS_VALUE
+            || raw_us + offset + dur_us > downloader->discont_pos_us[input_idx])
+            downloader->discont_pos_us[input_idx] = raw_us + offset + dur_us;
+    } else {
+        offset = downloader->discont_offset_us[input_idx][epoch % DISCONT_EPOCHS];
+    }
+    downloader->discont_slot_epoch[stream_no] = epoch;
+
+    if (offset != 0) {
+        int64_t offset_tb = av_rescale_q(offset, AV_TIME_BASE_Q, tb);
+        if (pkt->dts != AV_NOPTS_VALUE)
+            pkt->dts += offset_tb;
+        if (pkt->pts != AV_NOPTS_VALUE)
+            pkt->pts += offset_tb;
+    }
+}
+
+/*
+ * The output's start, from what is actually written. start_time used to be
+ * only the PROBED start (downloader_init_offset), and a live HLS input is
+ * probed from the playlist's first segment while the download starts at the
+ * live edge (FFmpeg's live_start_index -3): every live recording began that
+ * far into its own timeline — 8 s on a Twitch recording, 34 s on a 20-segment
+ * host playlist — written as an empty edit (a blank or frozen start, a
+ * duration that counts it). So the reader holds packets back until every
+ * capture slot has delivered one (or START_HOLD_MAX are held: a slot that
+ * never shows does not stall the download) and sets start_time to the
+ * EARLIEST first timestamp among them — PTS, like the probe's start_time,
+ * so a VOD's start is what it was; the minimum across slots, so neither
+ * stream starts below zero and their lead is kept. After the timeline
+ * continuation, so a splice in the held window is already continuous.
+ * Returns TRUE when the packet was held (the caller unrefs its own).
+ */
+static int downloader_hold_for_start(struct Downloader *downloader, AVPacket *pkt,
+                                     int stream_no, AVRational tb) {
+    AVPacket *copy;
+    int64_t ts;
+
+    if (downloader->start_decided || stream_no < 0 || stream_no >= MAX_STREAMS)
+        return FALSE;
+    copy = av_packet_clone(pkt);
+    if (copy == NULL)
+        return FALSE;   /* out of memory: queue it now; the start decides at the flush */
+    ts = pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts;
+    if (ts != AV_NOPTS_VALUE && !downloader->start_slot_seen[stream_no] && tb.num > 0 && tb.den > 0) {
+        downloader->start_first_us = FFMIN(downloader->start_first_us,
+                                           av_rescale_q(ts, tb, AV_TIME_BASE_Q));
+        downloader->start_slot_seen[stream_no] = TRUE;
+    }
+    copy->stream_index = stream_no;
+    downloader->start_held[downloader->start_nb_held] = copy;
+    downloader->start_held_slot[downloader->start_nb_held] = stream_no;
+    downloader->start_nb_held++;
+    return TRUE;
+}
+
+static int downloader_start_ready(const struct Downloader *downloader) {
+    if (downloader->start_nb_held >= START_HOLD_MAX)
+        return TRUE;
+    for (int i = 0; i < downloader->capture_streams_no && i < MAX_STREAMS; i++) {
+        if (!downloader->start_slot_seen[i])
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static void downloader_decide_start(struct Downloader *downloader) {
+    if (downloader->start_decided)
+        return;
+    /* A slot the hold ended without (START_HOLD_MAX reached, or EOF): its
+     * PROBED start counts when it is within a second of the decided one —
+     * the old rule for an ordinary file, where probe and first packet agree,
+     * so that stream cannot start below zero — and is ignored when it is
+     * further (a live probe seconds off, or a stream that really starts
+     * later and keeps its place). */
+    if (downloader->start_first_us != INT64_MAX) {
+        for (int i = 0; i < downloader->capture_streams_no && i < MAX_STREAMS; i++) {
+            AVStream *ist = downloader->input_streams[i];
+            if (downloader->start_slot_seen[i] || ist == NULL || ist->start_time == AV_NOPTS_VALUE)
+                continue;
+            int64_t probed = av_rescale_q(ist->start_time, ist->time_base, AV_TIME_BASE_Q);
+            if (FFABS(probed - downloader->start_first_us) <= AV_TIME_BASE)
+                downloader->start_first_us = FFMIN(downloader->start_first_us, probed);
+        }
+    }
+    if (downloader->start_first_us != INT64_MAX) {
+        LOGI(1, "downloader_read start: first written %"PRId64" us, probed %"PRId64" us",
+             downloader->start_first_us, downloader->start_time);
+        downloader->start_time = downloader->start_first_us;
+    }
+    downloader->start_decided = TRUE;
+}
+
+static void downloader_drop_held(struct Downloader *downloader) {
+    for (int i = 0; i < downloader->start_nb_held; i++)
+        av_packet_free(&downloader->start_held[i]);
+    downloader->start_nb_held = 0;
+}
+
+/*
+ * Hands one packet to the muxer's queue; pkt's reference is consumed. The
+ * lock contract is downloader_read's: READ_FROM_STREAM_CHECK_MSG_STOP or
+ * _MUX_ERROR return with mutex_queue HELD (its exit path expects it), any
+ * other answer (READ_QUEUED, _SKIP) with it released.
+ */
+static int downloader_queue_packet(struct Downloader *downloader, Queue *queue,
+                                   AVPacket *pkt, int stream_no) {
+    struct PacketData *packet_data;
+    int to_write;
+    int interrupt_ret = READ_FROM_STREAM_CHECK_MSG_STOP;
+
+    pthread_mutex_lock(&downloader->mutex_queue);
+    if (downloader->interrupt) {
+        av_packet_unref(pkt);
+        return READ_FROM_STREAM_CHECK_MSG_STOP;
+    }
+    packet_data = queue_push_start_already_locked(queue,
+                                                  &downloader->mutex_queue,
+                                                  &downloader->cond_queue, &to_write,
+                                                  (QueueCheckFunc) downloader_read_from_stream_check_func,
+                                                  downloader,
+                                                  (void **) &interrupt_ret);
+    if (packet_data == NULL) {
+        av_packet_unref(pkt);
+        if (interrupt_ret == READ_FROM_STREAM_CHECK_MSG_SKIP) {
+            pthread_mutex_unlock(&downloader->mutex_queue);
+            return READ_FROM_STREAM_CHECK_MSG_SKIP;
+        }
+        if (interrupt_ret == READ_FROM_STREAM_CHECK_MSG_MUX_ERROR)
+            return READ_FROM_STREAM_CHECK_MSG_MUX_ERROR;
+        return READ_FROM_STREAM_CHECK_MSG_STOP;
+    }
+    pthread_mutex_unlock(&downloader->mutex_queue);
+
+    packet_data->end_of_stream = FALSE;
+    av_packet_ref(packet_data->packet, pkt);
+    av_packet_unref(pkt);
+    /* Tag with capture stream number so the muxer matches unambiguously. */
+    packet_data->packet->stream_index = stream_no;
+    queue_push_finish(queue, &downloader->mutex_queue, &downloader->cond_queue, to_write);
+    return READ_QUEUED;
+}
+
+/* Decides the start, then queues every held packet in order. Same lock
+ * contract as downloader_queue_packet; on a stop the rest are freed. */
+static int downloader_flush_held(struct Downloader *downloader, Queue *queue) {
+    int ret = READ_QUEUED;
+    downloader_decide_start(downloader);
+    for (int i = 0; i < downloader->start_nb_held; i++) {
+        AVPacket *held = downloader->start_held[i];
+        downloader->start_held[i] = NULL;
+        if (ret == READ_QUEUED || ret == READ_FROM_STREAM_CHECK_MSG_SKIP)
+            ret = downloader_queue_packet(downloader, queue, held, downloader->start_held_slot[i]);
+        av_packet_free(&held);
+    }
+    downloader->start_nb_held = 0;
+    return ret;
 }
 
 int downloader_create_context(struct Downloader *downloader,
@@ -420,8 +787,10 @@ int downloader_create_context(struct Downloader *downloader,
         av_dict_free(&metadata);
         return -ERROR_COULD_NOT_CREATE_AVCONTEXT;
     }
-    /* Ownership of `metadata` transfers to the format context. */
+    /* Ownership of `metadata` transfers to the format context. Tags that
+     * could fail the header are dropped here (utils_sanitize_output_metadata). */
     downloader->output_format_ctx->metadata = metadata;
+    utils_sanitize_output_metadata(downloader->output_format_ctx);
     return ERROR_NO_ERROR;
 }
 
@@ -915,6 +1284,7 @@ void downloader_stop_without_lock(struct State *state) {
      * all), so a plain assignment is safe. */
     downloader->eof = FALSE;
     downloader->mux_error = 0;
+    downloader->header_failed = FALSE;
     downloader->current_size = 0;
     downloader->last_updated_time = 0;
     downloader->start_time = INT64_MAX;
@@ -1326,7 +1696,10 @@ void *downloader_mux(void *data) {
     if (ret < 0) {
         LOGE(2, "downloader_mux write_header error");
         err = -ERROR_COULD_NOT_WRITE_HEADER;
+        pthread_mutex_lock(&downloader->mutex_queue);
+        downloader->header_failed = TRUE;
         downloader->mux_error = err;
+        pthread_mutex_unlock(&downloader->mutex_queue);
         goto detach_current_thread;
     }
 
@@ -1520,9 +1893,15 @@ void *downloader_mux(void *data) {
                      * accumulator is the better measure of muxed output, but it must
                      * never be reported above the total: the bar saturates at 100%
                      * (matching the recording_time/recording_time completion
-                     * callback) instead of showing a nonsensical >100%. */
-                    if (progress_total > 0 && progress_value > progress_total) {
-                        progress_value = progress_total;
+                     * callback) instead of showing a nonsensical >100%.
+                     * And to 99% of it, not 100%, until the end: a probe that
+                     * underestimates reaches its total long before the file
+                     * ends (a playlist understating its EXTINF sat at 100%
+                     * from 3 s of a 14 s download, on a device) — "100%"
+                     * while still downloading reads as done and stuck. The
+                     * completion callback below reports the whole total. */
+                    if (progress_total > 0 && progress_value > progress_total - progress_total / 100) {
+                        progress_value = progress_total - progress_total / 100;
                     }
                     break;
                 case PROGRESS_SIZE:
@@ -1768,12 +2147,9 @@ void jni_downloader_discard(JNIEnv *env, jobject thiz) {
  * mux error: signals the mux thread, waits for it to exit, then returns.
  * ========================================================================= */
 int downloader_read(struct Downloader *downloader) {
-    struct PacketData *packet_data;
     Queue *queue;
     AVPacket packet, *pkt = &packet;
     char errbuf[256];
-    int interrupt_ret;
-    int to_write;
     int stream_no;
     int err = ERROR_NO_ERROR;
     int ret;
@@ -1943,37 +2319,37 @@ int downloader_read(struct Downloader *downloader) {
                 av_packet_unref(pkt);
                 goto exit_loop; /* lock held */
             }
-
-            packet_data = queue_push_start_already_locked(queue,
-                                                          &downloader->mutex_queue,
-                                                          &downloader->cond_queue, &to_write,
-                                                          (QueueCheckFunc) downloader_read_from_stream_check_func,
-                                                          downloader,
-                                                          (void **) &interrupt_ret);
-            if (packet_data == NULL) {
-                av_packet_unref(pkt);
-                if (interrupt_ret == READ_FROM_STREAM_CHECK_MSG_STOP) {
-                    goto exit_loop;
-                } else if (interrupt_ret == READ_FROM_STREAM_CHECK_MSG_MUX_ERROR) {
-                    err = -ERROR_COULD_NOT_READ;
-                    goto exit_loop;
-                } else if (interrupt_ret == READ_FROM_STREAM_CHECK_MSG_SKIP) {
-                    pthread_mutex_unlock(&downloader->mutex_queue);
-                    continue;
-                }
-                av_assert0(0);
-            }
-
             pthread_mutex_unlock(&downloader->mutex_queue);
 
-            packet_data->end_of_stream = FALSE;
-            av_packet_ref(packet_data->packet, pkt);
-            av_packet_unref(pkt);
-            /* Tag with capture stream number so the muxer matches unambiguously. */
-            packet_data->packet->stream_index = stream_no;
+            if (pkt_stream != NULL)
+                downloader_continue_timeline(downloader, input_idx, stream_no, pkt,
+                                             pkt_stream->time_base);
 
-            queue_push_finish(queue, &downloader->mutex_queue,
-                              &downloader->cond_queue, to_write);
+            /* Held back until the output's start is known (every slot has
+             * delivered a packet), then queued in order. */
+            if (!downloader->start_decided && pkt_stream != NULL
+                && downloader_hold_for_start(downloader, pkt, stream_no, pkt_stream->time_base)) {
+                av_packet_unref(pkt);
+                if (!downloader_start_ready(downloader))
+                    continue;
+                ret = downloader_flush_held(downloader, queue);
+            } else {
+                /* A hold that could not clone (out of memory): what is held
+                 * goes first, in order, then this packet. */
+                ret = READ_QUEUED;
+                if (!downloader->start_decided)
+                    ret = downloader_flush_held(downloader, queue);
+                if (ret == READ_QUEUED || ret == READ_FROM_STREAM_CHECK_MSG_SKIP)
+                    ret = downloader_queue_packet(downloader, queue, pkt, stream_no);
+                else
+                    av_packet_unref(pkt);
+            }
+            if (ret == READ_FROM_STREAM_CHECK_MSG_STOP) {
+                goto exit_loop; /* lock held */
+            } else if (ret == READ_FROM_STREAM_CHECK_MSG_MUX_ERROR) {
+                err = -ERROR_COULD_NOT_READ;
+                goto exit_loop; /* lock held */
+            }
         }
 
         /* Did we get all-the-way through every input without reading? */
@@ -1983,7 +2359,23 @@ int downloader_read(struct Downloader *downloader) {
                 if (!downloader->input_eof[j]) { all_eof = FALSE; break; }
             }
             if (all_eof && !downloader->eof) {
-                downloader_push_end_of_stream(downloader);
+                /* An input that ended before every slot delivered a packet
+                 * (a short file, a missing stream): the held packets go now. */
+                if (downloader->start_nb_held > 0 || !downloader->start_decided) {
+                    ret = downloader_flush_held(downloader, downloader->packets);
+                    if (ret == READ_FROM_STREAM_CHECK_MSG_STOP) {
+                        goto exit_loop; /* lock held */
+                    } else if (ret == READ_FROM_STREAM_CHECK_MSG_MUX_ERROR) {
+                        err = -ERROR_COULD_NOT_READ;
+                        goto exit_loop; /* lock held */
+                    }
+                }
+                /* A muxer that failed before this push (its header) must
+                 * not end as a clean EOF: Java would mark a header-less file
+                 * finished. */
+                if (downloader_push_end_of_stream(downloader) == READ_FROM_STREAM_CHECK_MSG_MUX_ERROR) {
+                    err = -ERROR_COULD_NOT_READ;
+                }
                 pthread_mutex_lock(&downloader->mutex_queue);
                 goto exit_loop;
             }
@@ -2009,12 +2401,19 @@ int downloader_read(struct Downloader *downloader) {
         exit_loop:
         LOGI(2, "downloader_read exit_loop");
         av_packet_unref(pkt);
+        downloader_drop_held(downloader);   /* a stop before the start was decided */
 
         for (int i = 0; i < downloader->nb_inputs; i++)
             av_read_pause(downloader->input_format_ctx[i]);
 
         downloader_request_stop_locked(downloader);
         downloader_wait_for_muxer_exit_locked(downloader);
+        /* The muxer is gone: if its header failed (even after the EOS was
+         * queued, before it saw any packet), this is an error, never a clean
+         * finish — jni_downloader_start then reports it as a header failure. */
+        if (err == 0 && downloader->header_failed) {
+            err = -ERROR_COULD_NOT_READ;
+        }
 
         for (stream_no = 0; stream_no < downloader->capture_streams_no; ++stream_no) {
             if (downloader->input_codec_ctxs[stream_no]->codec != NULL)
@@ -2232,7 +2631,7 @@ int jni_downloader_start(JNIEnv *env, jobject thiz, jobjectArray jurls, jobjectA
         }
     }
 
-    if (metadata != NULL) met = utils_read_dictionary(env, metadata);
+    if (metadata != NULL) met = utils_read_metadata_dictionary(env, metadata);
 
     pthread_mutex_lock(&downloader->mutex_operation);
 
@@ -2312,7 +2711,14 @@ int jni_downloader_start(JNIEnv *env, jobject thiz, jobjectArray jurls, jobjectA
      * is already set on entry it goes straight to its exit path. */
     if (downloader_read(downloader) < 0) {
         LOGE(2, "jni_downloader_start read error");
-        ret = -ERROR_COULD_NOT_READ;
+        /* The muxer's header failing is told apart from other read errors:
+         * with tags set, Java then runs a fresh downloader without them — a
+         * tag never costs the download. mux_error was stored by the muxing
+         * thread before the read loop saw it. */
+        pthread_mutex_lock(&downloader->mutex_queue);
+        int header_failed = downloader->header_failed;
+        pthread_mutex_unlock(&downloader->mutex_queue);
+        ret = header_failed ? -ERROR_COULD_NOT_WRITE_HEADER : -ERROR_COULD_NOT_READ;
         goto end;
     }
 

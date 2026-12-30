@@ -101,6 +101,9 @@ public class DownloadEngine {
 	public static final int MSG_DELETE_DOWNLOAD = 8;
 	/** A running download's share of the bottom bar's line changed. */
 	public static final int MSG_PROGRESS = 9;
+	/** A service command with an action the engine does not know: handled as
+	 *  a no-op (counted as processed, then an idle check). */
+	public static final int MSG_UNKNOWN_COMMAND = 10;
 
 	// Sets the amount of time an idle thread will wait for a task before
 	// terminating
@@ -134,7 +137,14 @@ public class DownloadEngine {
 		void onDownloadFinished(DownloadTask task);
 
 		/** No active and no queued tasks remain: the host may stop. */
-		void onIdle();
+		/**
+		 * Nothing listed: the host may stop. {@code lastProcessedStartId} is
+		 * the start id of the newest command the engine has HANDLED — not the
+		 * newest the service received — so {@code stopSelfResult} refuses
+		 * while a later start is still queued behind this decision (that
+		 * start then ends with its own idle check).
+		 */
+		void onIdle(int lastProcessedStartId);
 	}
 
 	private final Context mContext;
@@ -162,6 +172,10 @@ public class DownloadEngine {
 	private final BlockingQueue<Runnable> mDownloadWorkQueue = new LinkedBlockingQueue<>();
 
 	public final Set<String> mQueuedFileTasks = new LinkedHashSet<>();
+
+	/** Rows whose delete is queued on the disk lane and may not have landed:
+	 *  added on the engine thread, removed by the delete's completion. */
+	private final Set<Integer> mDeletingIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
 	private final Handler mHandler;
 
@@ -231,6 +245,21 @@ public class DownloadEngine {
 		return mContext;
 	}
 
+	/**
+	 * The start id of the newest command HANDLED (engine thread only). The
+	 * service used to stop with the newest id it had RECEIVED, written in
+	 * onStartCommand before the command reached this queue: a start arriving
+	 * while an idle check was already queued ahead of it made that check's
+	 * {@code stopSelfResult(newest)} succeed, and the service was torn down
+	 * (cancelAll, shutdown) with the user's new download still in the queue.
+	 * The IntentService pattern: stop with the id of what was processed.
+	 */
+	private int mProcessedStartId = -1;
+
+	private void processed(Message msg) {
+		if (msg.arg1 > mProcessedStartId) mProcessedStartId = msg.arg1;
+	}
+
 	private final class EngineHandler extends Handler {
 		public EngineHandler(Looper looper) {
 			super(looper);
@@ -249,7 +278,7 @@ public class DownloadEngine {
 				 * to report activeCount > 0 even though all logical tasks are done.
 				 * This left the foreground notification stuck. */
 				if (mActiveTasks.isEmpty() && mQueueTasks.isEmpty()) {
-					mHost.onIdle();
+					mHost.onIdle(mProcessedStartId);
 				}
 			}else if(action == MSG_STARTED) {
 				DownloadTask downloadTask = (DownloadTask) msg.obj;
@@ -270,17 +299,28 @@ public class DownloadEngine {
 				mHost.onDownloadFinished(downloadTask);
 				recycleTask(downloadTask);
 			}else if(action == MSG_START_DOWNLOAD){
+				processed(msg);
 				Intent intent = (Intent) msg.obj;
 				addDownloadToExecutor(intent);
+				postIdleCheck();
 			}else if(action == MSG_RESTART_DOWNLOAD){
+				processed(msg);
 				Intent intent = (Intent) msg.obj;
 				restartDownloadToExecutor(intent);
+				postIdleCheck();
 			}else if(action == MSG_FINISH_DOWNLOAD){
+				processed(msg);
 				Intent intent = (Intent) msg.obj;
 				finishDownloadToExecutor(intent);
+				postIdleCheck();
 			}else if(action == MSG_DELETE_DOWNLOAD){
+				processed(msg);
 				Intent intent = (Intent) msg.obj;
 				addDeleteTaskToExecutor(intent);
+				postIdleCheck();
+			}else if(action == MSG_UNKNOWN_COMMAND){
+				processed(msg);
+				postIdleCheck();
 			}else if(action == MSG_PROGRESS){
 				mProgressPending.set(false);
 				publishProgress();
@@ -289,9 +329,27 @@ public class DownloadEngine {
 	}
 
 	/**
-	 * Routes a service intent onto the engine thread. Unknown actions post a
-	 * message with no matching branch and are ignored there — the same
-	 * behaviour the service's {@code onStartCommand} always had.
+	 * EVERY command ends with an idle check (MSG_STOP, a no-op while any task
+	 * is listed; a second one is free) — one rule, not one per command path.
+	 * A Restart or Finish that changes nothing — a Retry of a row
+	 * deleted meanwhile, a Finish of a download that already ended — used to
+	 * post none: when one arrived just as the queue emptied, its start id
+	 * outranked the idle stop already decided ({@code stopSelfResult}), and
+	 * nothing asked again, so the service stayed up with no work
+	 * (DownloadEngineStressTest, "foreground leak", seed 7285022485415038 on
+	 * the A42). Delete, a Start that added nothing, and every recycle already
+	 * posted one.
+	 */
+	private void postIdleCheck() {
+		Message message = mHandler.obtainMessage();
+		message.arg2 = MSG_STOP;
+		mHandler.sendMessage(message);
+	}
+
+	/**
+	 * Routes a service intent onto the engine thread, carrying its start id
+	 * (see {@link Host#onIdle}). An unknown action is a no-op there that still
+	 * counts as processed and ends with an idle check.
 	 */
 	public void dispatch(@NonNull Intent intent, int startId) {
 		Message msg = mHandler.obtainMessage();
@@ -300,10 +358,7 @@ public class DownloadEngine {
 
 		Log.d(TAG, "Action: "  + intent.getAction());
 		String mAction = intent.getAction();
-		if (mAction == null) {
-			return;
-		}
-		switch (mAction) {
+		switch (mAction != null ? mAction : "") {
 			case IntentActions.DOWNLOAD_START:
 				msg.arg2 = MSG_START_DOWNLOAD;
 				break;
@@ -317,6 +372,10 @@ public class DownloadEngine {
 				msg.arg2 = MSG_DELETE_DOWNLOAD;
 				break;
 			default:
+				// Still a start the service counted: it must be processed (and
+				// end with an idle check), or stopSelfResult would refuse
+				// every later idle stop.
+				msg.arg2 = MSG_UNKNOWN_COMMAND;
 				break;
 		}
 
@@ -423,13 +482,17 @@ public class DownloadEngine {
 		}
 	}
 
-	private String getFilePathForUrl(String mUrl, String mimeType, String mFileName, boolean saveToVault) {
+	private String getFilePathForUrl(String mUrl, String mimeType, String mFileName, boolean titleFromCapture,
+									 boolean saveToVault) {
 		// Every step is logged under NAME_TAG: this method is where a good
 		// request name can still turn into a bad file name, and which of the
 		// four transforms did it is not inferable from the final path alone.
 		// Continues the chain GeckoInspectTask starts at capture time.
 		DebugLog.d(NAME_TAG, "getFilePathForUrl: in=" + DebugLog.preview(mFileName)
 				+ " mime=" + mimeType);
+		// A capture's own title is cut where a reader would (shortenTitle);
+		// a name from the URL, or one a person chose, is not.
+		boolean shorten = titleFromCapture && !TextUtils.isEmpty(mFileName);
 		if(TextUtils.isEmpty(mFileName)){
 			mFileName = WebUtils.getFileNameFromURL(mUrl);
 		}
@@ -437,6 +500,10 @@ public class DownloadEngine {
 		DebugLog.d(NAME_TAG, "  fromUrlFallback=" + DebugLog.preview(fileName));
 		fileName = FileUriHelper.decodeName(fileName);
 		DebugLog.d(NAME_TAG, "  decodeName=" + DebugLog.preview(fileName));
+		if (shorten) {
+			fileName = FileUriHelper.shortenTitle(fileName);
+			DebugLog.d(NAME_TAG, "  shortenTitle=" + DebugLog.preview(fileName));
+		}
 		fileName = FileUriHelper.sanitizeFileName(fileName);
 		DebugLog.d(NAME_TAG, "  sanitizeFileName=" + DebugLog.preview(fileName));
 		fileName = FileUriHelper.checkFileExtension(fileName, mimeType);
@@ -523,6 +590,7 @@ public class DownloadEngine {
 		}
 
 		int count = downloadEntities.size();
+		boolean quiet = intent.getBooleanExtra(Keys.QUIET, false);
 
 		// 1. Build lookup maps for O(1) task matching instead of O(n×m) nested loops
 		Map<Integer, DownloadTask> activeById = new HashMap<>(mActiveTasks.size());
@@ -560,15 +628,21 @@ public class DownloadEngine {
 		//    Prefer the grant prompt over the "deleted" toast when any are
 		//    pending — the SingleLiveEvent would coalesce two posts to the
 		//    last one anyway, and the prompt is the actionable signal.
+		for (DownloadEntity orphan : orphans) {
+			mDeletingIds.add(orphan.getId());
+		}
 		mDownloadRepository.deleteDownloads(orphans, needGrant -> {
 			synchronized (mQueuedFileTasks) {
 				for (DownloadEntity orphan : orphans) {
 					mQueuedFileTasks.remove(orphan.getFilePath());
 				}
 			}
+			for (DownloadEntity orphan : orphans) {
+				mDeletingIds.remove(orphan.getId());
+			}
 			if (!needGrant.isEmpty()) {
 				mTaskRepository.sendEvent(new TaskEvent.NeedsDeleteGrant(needGrant));
-			} else if (count > 0) {
+			} else if (count > 0 && !quiet) {
 				mTaskRepository.sendEvent(new TaskEvent.Deleted(count));
 			}
 		});
@@ -679,6 +753,15 @@ public class DownloadEngine {
 			return;
 		}
 
+		// The entity is the caller's copy; the row may be gone (deleted since
+		// the copy was read). task.resume() upserts it, which would bring a
+		// deleted row back and download it again. mDeletingIds covers a delete
+		// this engine has queued on the disk lane that has not landed yet.
+		if (mDeletingIds.contains(id) || mDownloadRepository.findByIdSync(id) == null) {
+			Log.w(TAG, "resumeDownloadTaskToExecutor: row deleted, ignored: " + id);
+			return;
+		}
+
 		// A FRESH task per download — never a pooled one (see recycleTask).
 		DownloadTask task = new DownloadTask(DownloadEngine.this, mDownloadRepository, mOkHttpClient, mGeckoRuntimeHelper.getPoTokenGenerator());
 
@@ -733,11 +816,14 @@ public class DownloadEngine {
 		String mUrl = request.getUrl();
 		String mimeType = request.getMimeType();
 		String requestName = request.getName();
-		String mFileName = UrlParser.decodeUrl(requestName);
+		// The name goes in as the capture gave it: getFilePathForUrl decodes it
+		// (FileUriHelper.decodeName, only when it carries %XX escapes). A second,
+		// unconditional URLDecoder pass here turned every '+' into a space
+		// ("C++ tutorial" saved as "C   tutorial") and decoded "%25" twice.
 		DebugLog.d(NAME_TAG, "request: name=" + DebugLog.preview(requestName)
-				+ " decodeUrl=" + DebugLog.preview(mFileName)
 				+ " forced=" + request.isFileNameForced());
-		String filePath = getFilePathForUrl(mUrl, mimeType, mFileName, request.isSaveToVault());
+		String filePath = getFilePathForUrl(mUrl, mimeType, requestName, request.isTitleFromCapture(),
+				request.isSaveToVault());
 
 		Log.d(TAG, "addDownloadRequestToExecutor url: " + mUrl + " filePath: " + filePath);
 
@@ -981,12 +1067,20 @@ public class DownloadEngine {
 		// match flag, not isTaskInLists(): a just-recycled queued task is
 		// already out of the lists, and re-adding the intent's parcel copy
 		// here would overwrite the task entity's fresher fields.
+		//
+		// The intent's entity is a COPY read some time ago (the list row, a
+		// notification): by now the engine may have deleted that row (a
+		// delete's task recycled a moment ago) or the download may have
+		// finished by itself. Upserting the copy brought a deleted row back
+		// as FINISHED with no file (DownloadEngineStressTest: "deleted row
+		// still present … status=1") and wrote older fields over a finished
+		// row. So: an UPDATE of the status only, only while the row is still
+		// PROGRESS/QUEUED, on the disk lane behind any queued delete — it
+		// can neither insert nor re-seal. No path to release either: an
+		// orphan holds none, and a deleted task's path is released by its
+		// delete's completion, not here.
 		if (!matched) {
-			entity.setFileStatus(Download.FINISHED);
-			mDownloadRepository.add(entity);
-			synchronized (mQueuedFileTasks) {
-				mQueuedFileTasks.remove(entity.getFilePath());
-			}
+			mDownloadRepository.finishIfUnfinished(id);
 		}
 	}
 
@@ -1125,10 +1219,13 @@ public class DownloadEngine {
 		}
 		final String path = runnableTask.getFilePath();
 		if (deleted) {
+			final int deletedId = runnableTask.getFileId();
+			mDeletingIds.add(deletedId);
 			runnableTask.deleteRepository(() -> {
 				synchronized (mQueuedFileTasks) {
 					mQueuedFileTasks.remove(path);
 				}
+				mDeletingIds.remove(deletedId);
 			});
 		} else {
 			synchronized (mQueuedFileTasks) {

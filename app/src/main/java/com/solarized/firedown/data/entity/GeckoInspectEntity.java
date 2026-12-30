@@ -49,6 +49,8 @@ public class GeckoInspectEntity {
     // nothing that names this clip): a later copy of the same file that
     // names the clip itself renames the listed capture.
     private boolean pageTitled;
+    /** An HLS master whose renditions may be opened for sizes it does not state. */
+    private boolean measure;
     // Files of the same clip the emit folded beside its URL (a player's
     // progressive renditions beside the HLS master it plays).
     private ArrayList<String> siblingUrls;
@@ -233,6 +235,14 @@ public class GeckoInspectEntity {
     public void setClipId(String clipId) {
         this.clipId = clipId;
     }
+    public boolean isMeasure() {
+        return measure;
+    }
+
+    public void setMeasure(boolean measure) {
+        this.measure = measure;
+    }
+
     public boolean isPageTitled() {
         return pageTitled;
     }

@@ -18,6 +18,7 @@ import com.solarized.firedown.manager.ItemLists;
 import com.solarized.firedown.manager.ServiceActions;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.IntentActions;
+import com.solarized.firedown.Keys;
 
 import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -282,11 +283,17 @@ public class TaskRepository {
      *     background, Android 8+); nothing was deleted then
      */
     public boolean requestDelete(Context context, ArrayList<DownloadEntity> entities) {
+        return requestDelete(context, entities, false);
+    }
+
+    /** @param quiet no "deleted" message: another download takes its place */
+    public boolean requestDelete(Context context, ArrayList<DownloadEntity> entities, boolean quiet) {
         if (entities == null || entities.isEmpty())
             return true;
         Intent intent = new Intent(context, RunnableManager.class);
         ItemLists.put(intent, entities);
         intent.setAction(IntentActions.DOWNLOAD_DELETE);
+        intent.putExtra(Keys.QUIET, quiet);
         try {
             context.startService(intent);
             return true;

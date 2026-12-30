@@ -69,7 +69,6 @@
     <string name="download">Letöltés</string>
     <string name="download_finished">Letöltés kész</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Letöltési minőség</string>
     <string name="download_queued">Függőben levő…</string>
     <string name="download_rename_error">A fájlnév már használatban van.</string>
     <string name="downloading">Letöltés…</string>

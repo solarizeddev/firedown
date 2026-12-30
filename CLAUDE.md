@@ -946,7 +946,28 @@ not captured before they play so they don't bury the tweet the user
 opened). Layer 3 used to know only the page URL's handle, which names the
 account the PAGE is about: a reply played on someone's status page was
 credited to the page owner, and off x.com every miss read "X video". A clip
-no response described keeps the old title. **And a tweet shown INSIDE
+no response described is first LOOKED UP (`lookupTweetMeta`): when the
+page is a status page (`/status/<id>` in the request's document URL), the
+page's tweet is asked once from the embed endpoint
+(`cdn.syndication.twimg.com/tweet-result?id=…&token=…`, anonymous, the
+widget's own token — the endpoint answers `{}` without one; any non-empty
+token works today; one lookup per tweet in flight, 3 s timeout, no cookies
+and `cache: "no-store"` (the background page is the REGULAR context, also
+for a private tab's tweet), marked as our own request so
+`listenerTwitterSyndication` skips it) and its videos — and the tweets it
+quotes or answers — go into `twitterMetaCache` like any response's. Why: a
+status page that loaded BEFORE the extension listened (the app opened
+straight onto an x.com link; logged out, the document is the only place the
+tweet is, and no GraphQL call follows) reached the sheet as
+"DocumentingBTC - x.com" with no length (2026-12, on a device); with the
+lookup it is titled by the tweet with its duration. The emit waits for the
+lookup, so after it the tab is re-read before emitting: closed, or no longer on
+that tweet → nothing is sent (a closed private tab's capture otherwise went
+out as non-private under a dead tab id). A clip the lookup does not
+describe keeps the old title. Pinned by `parsers-replay.mjs`
+(`twitter-lookup:`; mutants — no lookup, no own-request guard, no
+`markOwnRequest`, no tab re-check, no in-flight dedup — each fail it).
+**And a tweet shown INSIDE
 another is captured as its own tweet** (`shownTweets`): a quote shows the
 quoted tweet, a repost shows its original (own author, text and id, not
 the reposter's "RT @…" wrapper, which is only the fallback when the
@@ -1290,6 +1311,66 @@ producers:
   689 s); `node scripts/parsers-replay.mjs` pins the API emit, list body,
   backbone hit/miss/feeder-down/HEAD-probe, the show-page lookup; on-device
   unverified at write time (the stitched host and its headers in particular).
+
+### Pluto TV — generic capture, and a parser that only names (`js/parsers/pluto.js`)
+
+One film was THREE tiles (684p, 360p, audio). Every cause was generic, so the
+fixes are too (2026-12, reviewed with Fable; real page, A53):
+
+- **The page-state bridge cannot read the credential the player sends with a
+  URL.** It posted the player's master, native got `401 JWT verification
+  fails`, and the player's own fetch, which carries `Authorization`, was then
+  rejected as claimed. `claimMaster` (requests.js) keeps the bridge's emit;
+  when a claimed master's real request carried `Authorization` and got a 2xx,
+  that SAME emit goes out once more with its URL and headers
+  (`claimed-master:credentialed`). Same page + clip uid natively, so one that
+  had worked bare absorbs it. Never let the catcher emit the wire copy
+  instead: a `media` capture probes the MASTER, and downloading two spliced
+  playlists through one FFmpeg input leaves holes of a minute.
+- **A CORS preflight is not a capture** (`reject:preflight`): that header
+  makes one, its empty 200 for the master's URL was captured, and the bridge
+  stood down for "the catcher's copy": no tile at all.
+- **A listed rendition fetched with ADDED parameters is that rendition**
+  (`queryAddsTo`; hls.js/dash.js send `CMCD`, Pluto adds `paln`). One way
+  only: a listed parameter missing or different is another playlist.
+- **No RESOLUTION but a video codec is a video of unknown size**
+  (`M3U8Parser.hasVideoCodec`), not audio-only. `VariantProcessor.
+  measureUnsized` opens each such rendition (max 8) for its size and the
+  length, ONLY when the message says `measure`, which only the bridge sets:
+  opening one fetches its key, and niconico's are single-use. The exception
+  to "capture never opens a segment", with one residual: an unknown site with
+  single-use keys, no RESOLUTION and no parser would lose a key to it.
+- **An FFmpeg input's `Authorization` goes to its own host only**
+  (`CredentialHeaders.bind` / `apply` in `FFmpegOkhttp`): the token reached
+  the playlist host and none of 772 segment requests. Cookies still go with
+  every request (open).
+
+Its DRM prompt is only the web player asking for a key system: declined, it
+plays AES-128 HLS, which downloads.
+
+**`pluto.js` emits nothing, it answers "what is this playlist called?"**
+(2026-12). A page has one title for everything it plays, and a film's page
+also plays a live channel in the background: both were "Ver <film> gratis en
+línea | Pluto TV" with Pluto's logo. The master's URL holds the id of what
+it plays (`/stitch/hls/(episode|channel)/<id>/`), and the site's own data
+describes that id: `__NEXT_DATA__`, `/api/tn/app-shell/graphql/`,
+`/_next/data/…`. Shapes, walked for, not looked up by endpoint: film and
+episode `{contentId, title, seriesTitle?, seasonNum?, episodeNum?,
+thumbnailSet[] | movieAssets | thumb}`, channel `{videoContentId,
+channelName, resolvedfilepathDefaultBackground}`; a channel's listings carry
+the same `videoContentId` under the PROGRAMME's title, so the ranks matter.
+The public `service-*.clusters.pluto.tv` APIs answer other shapes the web
+page never asks for: the first cut read those, passed its tests and named
+nothing on a phone. The page-state handler asks `nameClip(url)`
+(`registerClipNamer`, common.js) at EACH send, since the data can arrive
+between the first one and the credentialed one; no answer keeps the page's
+title. No `parser-blocklist.js` rule: it owns no capture. Checked on the A53
+(film, episode, live channel).
+
+Pinned by `parsers-replay.mjs` (`pluto:`), the smoke's `auth-master:` and
+`decide:` checks, `M3U8ParserTest`, `CredentialHeadersTest`,
+`WebUtilsNameTest` (a description equal to the name is not appended to the
+file's name).
 
 ### Google Drive — the Workspace playback API (`js/parsers/drive.js`)
 
@@ -2027,6 +2108,36 @@ sent a download with no name and no URL: `UrlParser.decodeUrl(null)`
 crashed the download engine's thread in 1.2.14 (`decodeUrl` now passes
 null/empty through, and `getFilePathForUrl` names the file from the URL or a
 UUID).
+
+**A video is complete with its LAST segment, not within 5 s of its length**
+(1.2.16, `SabrDownloader.lastSegmentMissing`). The loop called itself complete
+with under 5 s left, so a last segment shorter than that was never asked for
+and the picture ended up to 5 s before the sound (Big Buck Bunny: 122 of 123,
+630.0 of 634.6 s), in every build until then. FORMAT_INITIALIZATION_METADATA
+states each format's last segment (field 4, `endSegmentNumber`, the last
+segment's own number; init is 0): the selected picture and sound are waited
+for, bounded by the stall counter. A tail that is refused, unreachable or
+behind attestation ends the download with what it has, never as an error. Not
+covered: the loop still ends when the PICTURE reaches the length, whatever the
+sound lacks. Pinned by the `11`-`11i` cases of the SABR harness.
+
+**Captions need the video id only** (`TimedTextStrategy`): their PO token is
+bound to the video, and `visitorData` is passed on when known. Requiring both
+saved an empty `.srt` as FINISHED once a capture no longer knew the visitor;
+the id now falls back to the caption URL's `v=`. YouTube refuses with 200 and
+an empty body: that is `STREAM_REFUSED`, not a caption. (`TimedTextStrategyTest`.)
+
+**A channel's live page names no video, so its player is asked**
+(`captureChannelLive`, 1.2.16): `/@name/live`, `/channel/<id>/live`, `/c/…`,
+`/user/…` and `/name/live` play the stream on air under an address with no id,
+and were never captured. On those paths only, `fdPlayerVideoId` (content.js)
+reads the id the top page's player holds, up to 10 s; the capture then runs as
+for a watch page (`_playerHolds` lets `tabShowsVideo` accept the address), and
+its origin is the video's own watch URL, so tomorrow's stream is another
+capture. After an in-page navigation the player still holds the video before:
+`lastTabVideo` rules it out. A channel not on air has no player there, and
+nothing is captured. Pinned by section 3 of `youtube-capture-smoke.mjs` (the
+background half; content.js was checked on a phone).
 
 **A refused stream URL fails fast and honestly.** A 401/403/404/410 gets one
 retry, then `SabrException` with `isStreamUrlRefused()`, and the row says
@@ -3914,13 +4025,11 @@ type, not a mode.
   layout's header comment). Don't fork a Captured copy of it. The sheet
   paints in code what differs: the card tone (`colorSurfaceContainerLow`,
   the sheet's — the layout's `surfaceContainerHigh` vanishes into the sheet
-  while a picture loads), the download badge, and the ⋮ only for a capture
-  with qualities to pick (`TileHolder` reports it as `R.id.item_download_more`,
-  now declared in `ids.xml`, since the layout's own id is
-  `item_download_action`).
+  while a picture loads) and the download badge; the layout's ⋮ is hidden
+  here (see "The standing choice" below).
 - **The tile binds the way Downloads binds its grid tile.** Mime label in
   `mime_text` unfiltered only; facts in `mime_duration` (a video's quality,
-  then duration — no size; an audio's size and duration; the CC count on a
+  then duration — no size; an audio's size and duration; the captions saved with a
   video; the primary fact and size for a file; the domain on earlier pages
   from several sites — see "A capture states what a tap downloads" below);
   `applyTileGround` is
@@ -3974,37 +4083,87 @@ type, not a mode.
   title and stays. A subtitle tile is titled by its LANGUAGE when the parser
   named one, and then carries the file's name in its meta row so two
   "English" tracks of two videos stay told apart.
-- **A subtitle its video already offers is NOT an item of the sheet**
-  (canvas row "Subtitles ride with their video", board J). A video
-  with quality variants wears the ⋮, and the ⋮'s picker has a Captions
-  section listing every subtitle of that page (same tab, same origin,
-  `subtitlesForOrigin`), with the device language pre-ticked. So the track's
-  own tile was a second door to the same file, and the one that cost the
-  most room: a whole 16:10 tile for a glyph, and under a page's only video
-  it put back the half-empty row the wide tile removes (on-device).
-  `CaptureSections.captionDoors` (the origins of videos with variants) and
-  `ridesWithVideo` decide it; the view model drops those tracks in
-  `snapshot()` BEFORE anything is counted, so the fold's "N files" and the
-  empty-page rule count what is shown. **The Subtitle chip went with it**
-  (and then the whole rail, see the no-chips bullet below): for one build
-  the tracks were hidden only while no chip was checked and listed under
-  the Subtitle chip, and the maintainer read it as broken: a filter chip
-  only ever narrows, so a chip showing items the unfiltered list lacks
-  says the list lost them. Two consistent answers were weighed, show
-  every track again or offer them only through the video, and the
-  maintainer took the second. What stays: the video's "CC n" (counted over the whole tab,
-  unchanged), and the tile of a track with NO door — no video of its page
-  captured, or a video with one quality and so no ⋮ (the generic catcher's
-  mp4 + `.vtt` is the common case, and it keeps the half row). Showing the ⋮ on a
-  captioned one-quality video (a picker with only the Captions section)
-  would close that last case; not built yet. Costs, accepted: a riding
-  track downloads only beside its video (the picker has no captions-only
-  download), its URL can no longer be copied from the sheet, and
-  select-all never picks it up. Don't list the riding tracks anywhere else
-  in this sheet; the Downloads rail keeps its Subtitle chip, where a
-  subtitle is a file.
-  Rows were the other answer and are why this exists instead: board F drew
-  subtitles as compact rows and on-device they read as a third tile style.
+- **The standing choice is a sentence, and each video has an arrow** (2026-12;
+  canvas "Captured sheet alternatives", then two blind comparisons by
+  reviewers who did not know which design was which: this one came first with
+  all three, 1.2.16's tile ⋮ last). "Tap downloads: up to 1080p + CC EN"
+  under the title (`capture_choice`, one popup with Quality and Captions),
+  remembered (`Preferences.CAPTURE_MAX_QUALITY`, `CAPTURE_CAPTIONS`; default
+  Best and Off, what a tap always did). The arrow on a tile
+  (`capture_tile_options.xml`, "the caret" below and in the tests) opens that
+  video's own options. It points RIGHT: it goes to a page; as ▾ it read as
+  "show more", and ▾ stays with the sentence, which opens a menu.
+  Built or drawn, and turned down: the tile's ⋮ (white on the picture it
+  vanished on a pale one, and read as the toolbar's button twice), a sliders
+  icon (heavy with many videos), "Quality: Best · Captions: Off" (two
+  dropdowns under a title read as FILTERS), a card "Downloading · Change"
+  above the list (it moved every tile down under the next tap, and only knew
+  the last download), options behind a long-press (nobody finds it).
+  - **`CaptureChoice` is the one place that decides**, pure, and the tile's
+    facts, the tap, the batch and the options page's first ticks all read it.
+    A tile that states one thing while the tap saves another is the bug this
+    cannot have; don't compute either side anywhere else.
+  - **Quality is a MAXIMUM on the frame's short side** (+16 rows, 1088 is
+    1080p): the best at or below, the lowest when all are above. One video
+    rung of unknown size and it stands down for that capture.
+  - **Captions come along only when the page address has ONE video**: tracks
+    are matched to a video by origin alone, so with two a tap would save
+    another video's. One track, the phone's language, a person's before a
+    generated one. Such tracks are not items of the sheet
+    (`Captions.ridesWithVideo`; a tile each was a second door to one file).
+    With several videos, with none, or when the track names no language (a
+    plain site's `.vtt`; YouTube, X and TikTok name it), it keeps its tile.
+    The tile says "CC EN" for what is saved, "no CC" when captions are on and
+    it has none to add, nothing when they are off.
+  - **The sentence and its menu's parts show only while they change something
+    in the list.** While selecting it stays, dimmed: leaving would move the
+    tile under the finger.
+  - **The page's only video says "Options ›"** ("Change ›" while it
+    downloads). That tile is a view type of its own (`VIEW_WIDE_TILE`,
+    `TileHolder.widen`): title 14sp on up to two lines, facts 12sp, 12dp
+    padding, `capture_wide_scrim`. With the half-width tile's caption under a
+    picture four times the area it looked uneven: a footnote, and a lone
+    arrow after an empty stretch. The word is plain text on the facts line (a
+    filled button is the pill turned down before) and the first thing to go
+    where there's no room (large fonts, Russian at 1.15), never a fact.
+    Half-width tiles keep the bare arrow: their line is full. Its baseline is
+    set from the laid out facts (`levelWord`): Android 15+ makes the line
+    taller in Hindi, Japanese and Chinese. No `singleLine` on it: with an end
+    gravity that text is scrolled into view only before a draw on screen.
+  - **The caret is a small target inside a large one whose tap costs a
+    download**: 48dp, at the bottom end, where the scrim is darkest, and it
+    takes the touch. It must not vanish while a user could aim at it: hidden
+    at 0% (YouTube, up to ten seconds) a tap on its place started a second
+    download. It is hidden only with nothing to choose, on a live recording,
+    while "Finishing…", and while selecting. (`aTouchOnTheCaretNeverDownloads`,
+    real touches; `replacedBeforeItSaysHowFarItIs`.)
+  - **While its video downloads, the caret REPLACES that download** (the
+    page's button says so). `runningDownload` names the one active row whose
+    URL is the capture's or a rendition's, two give none; it travels as
+    `OptionEntity.Replaced` (row AND url, null by default; never an id whose
+    default is 0). `ReplaceDownload` checks both again and waits for the row
+    to say what it is (`CaptureMark.mayBeReplaced` offers, `canBeReplaced`
+    decides): never a live stream, recording or recorded, whose beginning
+    can't be had again. One that finished meanwhile goes too: keeping it left
+    two files (seen on YouTube). The new download starts in every case, up to
+    20 s after the press when the first one says nothing; still undecided
+    then, both run (the safe side). The
+    deletion is `Keys.QUIET`: its "deleted" message would show later in
+    Downloads. Captions already saved are not saved again; one unticked in
+    the replacement stays.
+  - **Nothing on a tile may end in "…"** (`BrowserOptionAdapter.fits`): the
+    captions were behind it on every half-width tile while the test, which
+    read the text, passed. When any capture has options or states captions,
+    all of the list's half-width videos wear the play mark without the word
+    VIDEO (`CaptureItem.markOnly`), so they look alike; then the duration
+    goes.
+  - Text size: a Galaxy A53's FACTORY font scale is 1.15. Check new wording
+    with `everyLanguageFits`; the sentence may take a second line there.
+  - Verify: `sh scripts/capture-harness/run.sh` and, on an unlocked phone,
+    `CaptureChoiceDeviceTest` (rows against tiles, touches, Replace, live,
+    batch, gutters, 20 languages, right to left; screenshots in the app's
+    `files/capture-choice`). LOOK at the screenshots: cut facts, a message
+    over the buttons and a card with no name all passed first.
 - **Earlier pages are FOLDED, not divided.** F ended the current page with a
   full-width line and a TitleMedium "Earlier in this tab N" heading, then
   every earlier capture; on-device it read as a seam in the list, not as a
@@ -4043,7 +4202,7 @@ type, not a mode.
   synchronously.
 - **The VIEW MODEL builds the items** (`CaptureSections.build` →
   `CaptureItem`): the sections, the header and fold facts, each item's
-  type-label and domain flags, the CC count and the download mark all ride
+  type-label and domain flags, the choice and the download mark all ride
   inside the items, so they land in ONE submit with the list they belong
   to. This replaced the adapter-side presentation flags and the
   `submitWithPresentation` commit-callback dance (with its
@@ -4242,7 +4401,7 @@ type, not a mode.
   one), the smoke's `size:` and `e2e:` checks, `parsers-replay.mjs`'s
   TikTok size check and `instagram-replay.mjs`'s DASH bitrate check.
   On-device unverified at write time.
-- **Two resolutions of one video are ONE capture — the quality ⋮ exists
+- **Two resolutions of one video are ONE capture — the quality choice exists
   only on a capture with renditions.** The same 1.2.2 report, which the
   maintainer then pinned down: the reporter's button was not PRESENT. The ⋮
   shows only when `getHasVariants()`, and a video whose renditions arrived
@@ -4307,16 +4466,14 @@ type, not a mode.
   tracks was the generic catcher capturing the player's own caption fetch;
   it is parser-block-listed now (see the YouTube section).
 
-### Captured row action slot — the ⋮ only; Copy is multi-select; Share/Open DECIDED AGAINST
+### Captured tile — one arrow, no action slot; Copy is multi-select; Share/Open DECIDED AGAINST
 
-The Captured tile has ONE action slot (`BrowserOptionAdapter` +
-`BrowserOptionFragment.onItemClick`; it is the Downloads tile's top-end ⋮,
-reported as `R.id.item_download_more`) and it shows
-ONLY the ⋮ of a multi-variant capture → the quality picker (whose toolbar
+The Captured tile's one button is the arrow to its options (the quality ⋮
+until 2026-12; see "The standing choice" in the Captured sheet section). The options page's toolbar
 carries NO actions — a Copy URL icon lived there and was REMOVED: it copied
-the root/page URL, never the highlighted tile, which on a "Download quality"
-sheet read as "copy this rendition", and on YouTube it copied the watch-page
-link already in the address bar). Every other row shows NO button. **Copy URL
+the root/page URL, never the highlighted tile, which read as "copy this
+rendition", and on YouTube it copied the watch-page link already in the
+address bar. **Copy URL
 is long-press → multi-select** (`menu_capture_action`, every selected URL one
 per line), tiles and squares alike; the URL is `CaptureUrlActions.externalUrl` —
 the ROOT manifest / page URL, never the highlighted tile (bitrate belongs to
@@ -11191,7 +11348,172 @@ where a request must claim a DIFFERENT client.
 `FileUriHelper.checkFileExtension` only treats the tail after the last dot as an
 extension when it actually looks like one (`isPlausibleExtension`: 1–4 chars,
 alphanumeric, no whitespace) — don't revert to a naive `FilenameUtils` split or
-such titles get truncated to their first segment (`156.mp3`).
+such titles get truncated to their first segment (`156.mp3`). **`sanitizeFileName`
+uses the same rule, and its 255-byte cap leaves room for what comes after it**:
+only a real extension (`isFileExtension`: 1–10 letters/digits, wider than
+`isPlausibleExtension` so `.torrent`/`.xhtml` survive a long name's cut) is
+split off, anything else is part of the name, and the budget always keeps
+`NAME_COUNTER_RESERVE_BYTES` (7, a `(n)` collision counter) plus
+`NAME_EXTENSION_RESERVE_BYTES` (10, the extension `checkFileExtension`
+appends or swaps in). **The strategies take a name's base with
+`FileUriHelper.baseNameOf`, never `FilenameUtils.getBaseName`**: they rebuild
+the engine's file as base + the mime's extension, and a plain `getBaseName`
+cuts "…interview. Andrew is…" at the full stop whenever the name has no
+extension yet (the mime was unknown when the engine named it). The HTTP
+strategy goes through `FileUriHelper.nameForMime`: for a contentless mime
+(octet-stream, force-download) a name with any dot stays as it is — taking
+`baseNameOf`'s base plus the raw tail doubled a non-extension tail ("Title.
+More words. More words"), caught in review before it shipped. Before, a long X post with a full stop in it
+("…new interview. Andrew is a developer…") was split there: the second
+sentence became a 150-byte "extension", the title was cut around it to 255
+bytes, `checkFileExtension` appended `.mp4` (259 bytes, which no Android
+filesystem takes), the path resolver ran out of retries and the download was
+named `download_<time>` (2026-12, on a device). Pinned by
+`FileUriHelperNameTest` (the real title, a period title, real extensions, a
+4-byte-character title; two of them fail on the old split).
+
+**A capture's TITLE is cut where a reader would; a chosen name is not.**
+`FileUriHelper.shortenTitle` (100 chars, `MAX_TITLE_NAME_LENGTH`, a real
+extension kept) via `shortenAtWord`: after the last sentence in the last
+40% (`isSentenceEnd`: `!?…`, or a `.` before a capital or digit that is not
+after an initial or a known abbreviation — "Dr. Andrew", "feat. Another"
+are not sentence ends), else at the cut when a space or punctuation follows
+it, else at the last space past halfway, else on a whole character, then
+trailing `.,;:-` dropped. It is the one definition of "cut a title":
+`WebUtils.sanitizeTitleForFilename` (page titles, 80) uses it too. The
+engine applies it in `getFilePathForUrl` only when
+`DownloadRequest.isTitleFromCapture()` — `DownloadRequest.titleFromCapture(entity)`:
+`namedByPage`, not `fileNameForced`, not a SUBTITLE/TIMEDTEXT (a resume and
+every other builder leave it false) — and the request had a name. A name
+from a server or the URL is not a title and is never shortened. A
+subtitle's title is shortened in `GeckoInspectTask.appendLanguageTag`
+BEFORE its ` [lang]` goes on, so the tag that tells tracks apart is never
+the part cut. The Save dialog OFFERS the shortened title (same predicate),
+so what the person accepts is what is saved, and a typed name then counts
+as theirs; a cleared field leaves the capture's name and flags as they
+were. `sanitizeFileName`'s 150 stays the
+safety cap for names a person typed, a peer sent or a server gave — don't
+lower it to shorten titles. Why: parser titles (an X post's full text)
+bypassed every title cut and hit the 150 hard cut mid-word ("…a developer
+working on qua"). **The full text is kept in `file_title`** (DB v15,
+`MIGRATION_14_15`, a nullable TEXT column): `DownloadTask.initialize` stores
+`request.getTitle()` (capped at 2000 chars), set by `DownloadRequest.from`
+when `titleFromCapture(entity)` and carried APART from the name — the Save
+dialog reads it before a typed name replaces the entity's, so accepting or
+editing the offered (shortened) name keeps the full title; `CompressTask`
+clears it on the archive row; a resume keeps it
+(`parseDownload` copies it), Downloads search matches `file_name OR
+file_title` (`DownloadDao.search`), and the Info sheet's Description row
+shows "<description> - <full title>" when the description is an author
+(one line of ≤ 80 chars), else the title first and the description under
+it, so the cap never hides the title (`InfoBottomSheetDialogFragment.describe`:
+"@DocumentingBTC - You may not understand…", a YouTube channel - its title),
+capped at `InfoAdapter.DESCRIPTION_MAX_LINES` (4) with an ellipsis, a tap
+copying all of it; the title only when it says more than the file name
+(`hasFullTitle`: the title spelled as a file name — `sanitizeFileName` —
+against the file's base without a `(n)` counter, so a title that was only
+re-spelled does not show; a description starting with the title is not
+repeated). Not a row of its own: a Title row under Name repeated the
+name's opening words (the owner's call, 2026-12-18).
+The backup mirror copies it (`SELECT *`) and an older mirror without it
+restores (unknown columns are skipped). Checked on a device: a real v14
+database (55 rows) migrated to v15 at launch; "quantum" (past the name's
+cut) finds the X post; Info shows Name, then the author and the full text.
+**A Finish or Restart intent carries a STALE row copy — it never upserts it.**
+The UI (the Downloads row's Finish / Retry options) sends the entity it read
+some time ago; by the time the engine handles it, that row may have been deleted
+(a Delete's task recycled a moment before) or finished by itself.
+`DownloadEngine.finishOneDownload`'s no-task branch used to
+`repository.add(entity)` the copy as FINISHED — an insert-or-replace that
+brought a just-deleted row back as FINISHED with no file
+(`DownloadEngineStressTest` failed ~2 in 5 on the A53: "deleted row still
+present … status=1"; a user could do it with Delete, then the row's own
+Finish while the row was still on screen — the notification's Finish only
+opens Downloads, it never reaches the engine) and wrote older fields over a finished row. Now it is
+`DownloadDataRepository.finishIfUnfinished(id)`: an UPDATE of the status
+only, only while the row is PROGRESS/QUEUED, on the disk lane behind any
+queued delete — it cannot insert, re-seal an ERROR, or overwrite. A Restart
+(`resumeDownloadTaskToExecutor`, whose `task.resume()` upserts) is ignored
+when the row is gone or its delete is still queued (`mDeletingIds`: filled
+on the engine thread when a delete is queued — recycle of a deleted task,
+the orphan batch — cleared in the delete's completion). Pinned by the engine
+harness's `StaleIntentRepro` (17b–d fail on the old engine); the device
+stress test then passed 10/10.
+
+**A download's file carries the capture's title and author as tags**
+(`utils/MediaTags`: `title` = the full title — `request.getTitle()`, set
+only for a page/parser title that is not just the page's generic title,
+capped at 2000 — and `artist` = the description when it reads as an author,
+one line ≤ 80 chars; never the page URL; nothing for `.ts`). Written by
+FFmpeg (`FFmpegMuxStrategy`, `FFmpegMergeStrategy`: the output's metadata
+dictionary) and by the SABR muxer itself (`Fmp4Muxer.tagsBox`: `udta → meta
+→ hdlr 'mdir' + ilst → ©nam/©ART → data`, built into the moov BEFORE
+`locateDurationFields`, so nothing patched later moves). Plain HTTP copies,
+the SABR FFmpeg-remux fallback and the `.aac` extraction (ADTS ignores tags
+without `write_id3v2`) carry none. **A tag never costs a download** (the
+owner's rule): the tag dictionary is read as standard UTF-8
+(`utils_read_metadata_dictionary`; JNI's GetStringUTFChars gives MODIFIED
+UTF-8, where an emoji is two surrogate halves — header/option dictionaries
+stay on it, they round-trip through libavformat's okhttp protocol);
+`utils_sanitize_output_metadata` drops a tag that is not valid UTF-8 and all
+tags for mpegts (its title becomes a ≤ 255-byte service name, longer fails
+the muxer's init); a header that still fails sets `header_failed`,
+`jni_downloader_start` returns `-ERROR_COULD_NOT_WRITE_HEADER`
+(`FFmpegErrors.HEADER_ERROR`, -11; not `MUX_HEADER_ERROR`, which is -25 =
+COULD_NOT_OPEN_STREAM) and the strategy runs a FRESH downloader without
+tags (a second `avformat_write_header` on a failed context is not safe to
+assume); `Fmp4Muxer.tagsBox` returns nothing on any error. An early EOF
+after a muxer failure no longer ends as a clean finish
+(`downloader_push_end_of_stream`'s MUX_ERROR is an error). Checked:
+`SabrInlineMuxDeviceTest` (FFmpeg remux and the SABR muxer: the title's
+UTF-8 bytes in the file, title/artist read back, `.ts` with a 300-byte
+title and a lone surrogate still finish, the tagged SABR file plays and
+seeks); on the A53 a YouTube download's file reads `title=Me at the zoo`,
+`artist=jawed` in ffprobe. Note: this A53's MediaMetadataRetriever returns
+'?' for every non-ASCII byte of a tag although the file's UTF-8 is right
+(ffprobe reads it) — compare tag text by its bytes, not through the
+retriever.
+
+**A YouTube capture's description is its channel** (`videoDetails.author`
+in `assets/youtube/background.js`), not `shortDescription`: the description
+is the clip's author everywhere, and a video's paragraphs of links made the
+Info sheet unreadable (`microformat…ownerChannelName` when `author` is
+missing). `GalleryPublisher` hands MediaStore `image/jpeg` for the app's
+own `image/jpg` (`MIMETYPE_JPG`, `.jpg` by name) and a server's. `DownloadDatabaseMigrationTest`
+has the 14→15 case. **The device-test build needs kotlinx-serialization
+1.8**: room-testing 2.8.4 reads the exported schemas with
+serialization-json 1.8.1, AndroidX (lifecycle-viewmodel-savedstate via
+navigation, fragment, hilt) requests core 1.7.3, and AGP pins the test APK
+to the app's versions — every `createDatabase` threw `AbstractMethodError
+… typeParametersSerializers` until `app/build.gradle`'s `constraints`
+raised core to 1.8.1 (shipped; no serialization-json on the app runtime,
+R8 needs no rule). Remove the constraint once AndroidX requests ≥ 1.8.
+On the A53 the class then ran 4/4.
+
+**A name is URL-decoded once, and `+` stays a plus.** `getFilePathForUrl`
+runs `FileUriHelper.decodeName` (only when the name has `%XX`, with `+`
+protected: `URLDecoder` is form decoding). The engine used to run an
+unconditional `UrlParser.decodeUrl` first (removed): every `+` became a
+space ("C++ tutorial" → "C   tutorial") and `%25` was decoded twice. A
+URL path that uses `+` for a space (`/My+Video.mp4`) now keeps the pluses —
+correct for a path segment (RFC 3986); `getFileNameFromURL` drops the query,
+the only place `+` means a space. The engine harness stubs `shortenTitle`
+and `isTitleFromCapture` (`scripts/engine-harness/stub`).
+
+**A server never names a download the capture named.** What actually names
+the FILE is the engine's up-front path (`getFilePathForUrl`, from the
+capture's name): a strategy's `onNameResolved` (a `Content-Disposition` or a
+redirect `Location` name) only sets the row's name, and on a fresh download
+`onFilePathResolved` overwrites it with the file's name right after. So keep
+the X post's title by keeping `sanitizeFileName` from breaking it (above),
+not by guarding headers. The guards still matter in two places: an HTTP
+RESUME skips the path step, so a server name would rename the row away from
+its file — the resumed request is always `fileNameForced`
+(`DownloadTask`); and `DownloadRequest.keepsCapturedName` (a user-set name,
+or `namedByPage && !pageTitled`; `keepPageName` carries `pageTitled` along)
+makes a parser-named capture `fileNameForced`, which both strategies honour
+for `Content-Disposition` AND `Location`. Pinned by `CapturedNameTest` (the
+predicate only).
 
 **Filename cleaning is ONE definition, in `FileUriHelper` — and it never strips
 supplementary-plane characters.** Every path that names a file resolves here:
@@ -11627,10 +11949,23 @@ a `dataSync` foreground service that forwards intents (`engine.dispatch`) and
 implements `DownloadEngine.Host` — three callbacks, all delivered on the
 engine thread: `onForegroundNeeded(safe, regular)` (→ `startForeground` with
 the vault/Downloads tap-target split), `onDownloadFinished(task)` (→ the
-finished notification), `onIdle()` (→ `stopForeground` +
-`stopSelfResult(lastStartId)` — the newest start outranks an idle decided
-before it arrived, which a bare `stopSelf()` would take down with the
-service). The
+finished notification), `onIdle(lastProcessedStartId)` (→ `stopForeground`
++ `stopSelfResult(id)`). **The id is the newest command the ENGINE HAS
+HANDLED, not the newest the service received** (the `IntentService`
+pattern): the service used to stop with the id `onStartCommand` had just
+recorded, so a start queued behind an idle check already posted made that
+check's stop succeed and the service was torn down (`cancelAll`, shutdown)
+with the user's start still in the engine's queue. With the handled id the
+system refuses the stop while a later start waits, and **every command ends
+with its own idle check** (`postIdleCheck`, a no-op while a task is listed)
+— a Restart of a row deleted meanwhile or a Finish of an ended download
+used to post none, and the service stayed up with no work
+(`DownloadEngineStressTest` "foreground leak", seed 7285022485415038, A42,
+2026-12). A command with no action (a sticky restart's null intent) is a
+no-op through the engine too, never a bare `stopSelf()`; `onIdle` skips a
+negative id (−1 means stop unconditionally). Pinned by engine harness
+13o–13t (13q queues a start behind a posted idle check with the `Looper`
+stub's `pauseAfter`; a mutant recording the RECEIVED id fails it). The
 split exists so the host MECHANISM can change without rewriting the queue:
 the sanctioned escape from the 6 h cap below is a user-initiated data
 transfer job (`JobInfo.setUserInitiated(true)`, API 34+, uncapped, the
@@ -11801,7 +12136,18 @@ deleted rows gone, and `RunnableManager.isRunning()` false once idle (the
 foreground leak the phantom-task bug caused). Needs `androidx.test:core`
 (`ActivityScenario` foregrounds the app so the service may go foreground on
 Android 12+). Files land in the real download folder and are deleted through
-the service at the end.
+the service at the end. **Every run leaves its verdict**: one logcat line
+(tag `EngineStress`, `STRESS VERDICT PASS|FAIL|INCONCLUSIVE seed=…`) and an
+appended line, with the stack on a FAIL, in `files/stress/engine-stress.log`
+(`adb shell run-as com.solarized.firedown cat files/stress/engine-stress.log`);
+replay a failure with `-e seed <seed>` (timing-dependent, may not repeat).
+One run failed once (2026-12) with its message lost, which is why. The two
+COVERAGE checks — the storm finished nothing, or resumed nothing to FINISHED
+— are assumptions (INCONCLUSIVE, reported as skipped with the seed), not
+failures: a bug that stops downloads finishing fails the hard checks
+(rows stuck, ERROR rows). Count INCONCLUSIVE separately in a loop
+(`INSTRUMENTATION_STATUS_CODE: -4`); a high share means the parameters, not
+the code, need a look.
 
 **Device tests you can debug from Android Studio.** Every class under
 `app/src/androidTest` runs on the debug variant from the IDE (right-click
@@ -12495,7 +12841,140 @@ better measure of muxed output, but it's capped at the total so the bar
 saturates at 100 % (matching the `recording_time, recording_time` completion
 callback) rather than showing a nonsensical >100 %. Don't "fix" it by switching
 these to SIZE (playlist bytes) or NONE (indeterminate) — both are worse UX than
-a saturated TIME bar.
+a saturated TIME bar. **The cap is 99 % of the total, not 100 %, until the
+closing callback** (2026-12): a probe that underestimates reaches its total
+long before the file ends — a playlist understating its EXTINF sat at "100 %"
+from 3 s of a 14 s download on a device — and "100 %" while still downloading
+reads as done and stuck. The closing callback reports the whole total.
+
+**One continuous timeline across a discontinuity** (`downloader_continue_timeline`,
+in the READER thread before a packet is queued, 2026-12). The muxer used to
+subtract one probed start time and CLAMP every backward dts to the last + 1,
+so a splice wrote each new segment over the first, and a FORWARD clock jump
+was kept as a hole. Measured on real Twitch live content (every channel
+serves an anonymous viewer a 30 s CMAF stitched preroll ad, then
+`EXT-X-DISCONTINUITY` + a new `EXT-X-MAP`; the ad's clock ~60 s, the
+stream's ~4082 s): a 60 s recording came out as a **1,914 s** file (A53,
+the old code) and **60.24 s** with the fix (A42, the same channel at the
+same time); a 56 s snapshot replayed: 4,048 s and 908 decodable frames
+before, 56.19 s and 1,686 frames after — identical to `ffmpeg -c copy`. A
+host stitched playlist (clock restarting per segment): 10.06 s with dts
+running backwards before, 40.03 s after. The rule is the ffmpeg tool's
+(`ts_discontinuity_detect`: inputs with `AVFMT_TS_DISCONT` — hls, mpegts;
+a jump is > 10 s from where the slot's next packet was expected, or > 0.1 s
+behind its last), one offset per INPUT that its streams share, judged per
+capture slot — plus **epochs**, because MPEG-TS releases a stream's last PES
+only when its next one starts: the old segment's final audio frame arrives
+AFTER the new segment's first video packet has moved a single shared offset,
+was shifted by the splice, and the real new audio then read as a second
+splice (the offset doubled, a 2 s hole; harness "pidswap", the Kick preroll
+shape — whose audio also decoded to 0 s before the fix). A returning stream
+is placed by the input's POSITION (how far its output has got on any
+stream), **never by where that stream itself stopped**: the first version
+did the latter, and Pluto TV's 30 s ads carry NO audio stream, so the sound
+came back 25 s early and stayed out of sync for the rest of the film (found
+on a device two days after it shipped: picture 3029 s, sound 3005 s). The
+rules, in order: in the newest epoch, stay while self-continuous or, after a
+silence, near the position; a straggler of the old segment (0.2 s from its
+own expectation, position under 2 s past it) keeps its epoch; join the
+newest epoch when the packet lands between where that epoch BEGAN and the
+position; else an older remembered epoch that puts it AT the position
+(`downloader_discont_partner`); else a new epoch at the position. The last
+two exist for one real sequence: the demuxer keeps a bumper's last video PES
+while the ad plays on another PID and releases it AFTER the ad, a stale
+frame that opens an epoch of its own between the next part's first sound and
+first picture. Pinned by harness silentad / silentshort / silentpid /
+silentfirst. Limits, shared with the ffmpeg tool: a FORWARD jump under 10 s
+at a splice is not told from a real pause and stays as one (Pluto: a 4 s
+still picture as each ad starts, sync kept); separate
+renditions are separate inputs, each absorbing its own end-of-segment
+difference at every splice (harness "separate": +31 ms per splice with
+separately encoded audio segments, the worst case). Kick VODs as the parser
+captures them (`stream.kick.com` IVS masters) carry no discontinuity; 12
+real segments on a device: 120.02 s, every frame, clean. **Verify with
+`sh scripts/downloader-harness/run.sh`**: the REAL `downloader.c` (with
+`queue.c`, `utils.c`, `helpers.c`) driven through its JNI entry points by
+`driver.c` with a stub JNIEnv/JavaVM, on a host FFmpeg of the pinned
+version built with the HLS/MPEG-TS/MP4 pieces (cached, a few minutes once);
+cases continuous, stitched, preroll, overlap, pidswap, gap, short,
+separate, live, late, silentad, silentshort, silentpid, silentfirst; checks duration, frame count, dts never backwards, A/V starting
+and ending together, the audio decoding to its whole length, progress never
+over its total and at 100 % only at the close (the harness copy reports
+progress on every packet); mutants with no continuation and the cap at 100 %
+each fail it. On a device, `LiveProgressDeviceTest#anHlsDownloadNeverReportsOver100`
+with `-e hlsUrl` (a host playlist through `adb reverse`, or a live usher URL
+with `-e finishAfterSeconds N`). Real MPEG-TS stitching: Pluto TV (13
+splices a film; check a slice FROM ITS START, since FFmpeg's 33-bit wrap
+correction makes a mid-film slice's clocks read differently).
+
+**The output starts where its first written packet does, not where the
+probe started** (`downloader_hold_for_start`, 2026-12, reviewed with Fable).
+`start_time` used to be only the PROBED start (`downloader_init_offset`),
+and a live HLS input is probed from the playlist's FIRST segment while the
+download starts at the live edge (`live_start_index` -3): every live
+recording began that far into its own timeline, written as an empty edit (a
+blank or frozen start) — 8.0 s on Twitch on both the old and the fixed
+builds, 34 s on a 20-segment host playlist. Now the reader holds packets
+(after the timeline continuation) until every capture slot has delivered
+one, or `START_HOLD_MAX` (512) are held, and sets `start_time` to the
+EARLIEST first PTS among them (PTS like the probe's `start_time`, so a VOD
+starts exactly as before — the harness's VOD cases kept their start times;
+the minimum across slots, so neither stream goes below zero). A slot the
+hold ended without counts by its probed start when that is within a second
+(an ordinary file), and is ignored further away (a live probe seconds off,
+or a stream that really starts later and keeps its place). The held packets
+then go to the muxer in order (`downloader_flush_held`); the EOF path
+flushes first, a stop drops them, a clone that fails flushes what is held
+before the packet. The queueing itself is one helper,
+`downloader_queue_packet`, with `downloader_read`'s lock contract (STOP /
+MUX_ERROR return with `mutex_queue` held). Pinned by the harness's `live`
+case (a playlist with no ENDLIST at a 1000 s clock, stopped after 3 s like a
+Finish: starts at 0) and `late` (an MP4 whose audio starts at 21 s, past the
+hold: video at 0, audio keeps its place); the `probed-start` mutant fails
+them. On a device: a Twitch live recording starts at 0.000 s (was 8.0 s),
+audio 7 ms after video; the Kick and Pluto VOD slices are unchanged.
+
+**A live recording waits a stitched preroll out** (`PrerollWait`,
+`StitchedAds`, called from `FFmpegMuxStrategy` right after the live check,
+2026-12, reviewed with Fable). Twitch serves every anonymous viewer a
+stitched preroll (30 s on every channel checked): the session's media
+playlist STARTS on it — `#EXT-X-DATERANGE:...CLASS="twitch-stitched-ad",
+START-DATE,DURATION=30.235`, segments titled `Amazon|<id>` — then an
+`#EXT-X-DISCONTINUITY` into the stream (`live` titles), and the playlist
+grows from there. A recording that started on it began with 30 s of ad in
+the ad's own resolution (256x144 beside a 284x160 rendition), the output
+track taking the ad's codec parameters, and the stream decoded with errors
+after the switch. Now, before FFmpeg opens a LIVE MEDIA playlist, the
+segments it would start on (FFmpeg's `live_start_index` -3: the last 3)
+are checked; while any is an ad, the same URL is re-read every target
+duration until they are the stream. A segment is an ad by its
+`PROGRAM-DATE-TIME` (carried forward) inside a `twitch-stitched-ad` or
+`SCTE35-OUT` DATERANGE window, between `#EXT-X-CUE-OUT` and `CUE-IN`, or
+(Twitch window present, no dates) by a title other than `live`. It is the
+same session FFmpeg opens next, its preroll already played; a MASTER is
+never waited on (its renditions would open a new session with a new
+preroll — the app downloads Twitch through a rendition URL,
+`GeckoInspectTask.processHlsMaster`). Fails OPEN: no marker, a failed
+re-read, a Stop, or the bound (the ad's stated remainder + 3 target
+durations + 10 s, at most 90 s) — the recording starts at once, as served.
+The row shows its usual starting state meanwhile. Known fail-open costs
+(each delays the start by the 90 s cap, then records as served — recognise
+"a recording takes 90 s to start on site X" as one of them): a stream that
+emits `#EXT-X-CUE-OUT` and never `CUE-IN`; a Twitch-style ad DATERANGE with
+no `PROGRAM-DATE-TIME` and stream titles other than `live`. A 24/7 channel
+with real SCTE-35 breaks now starts after the break it was tapped in. A Finish during the wait
+ends it within 100 ms; nothing was written, so the row is the retryable
+`FILE_NOT_FOUND` of any Finish before the first byte. Mid-rolls and VOD ad
+breaks (Pluto TV films: 13 splices in 95 min) are kept as served; dropping
+them would need a playlist-rewriting interceptor renumbering segments on
+every reload (not built). Pinned by `StitchedAdsTest` / `PrerollWaitTest`
+(real Twitch playlists in `src/test/resources/stitched-ads/`, identifiers
+removed; SCTE-35 cues and DATERANGE, offset dates, title fallback; a fake
+clock for clear / bound / cap / Stop / failed re-read; mutants with a
+1-segment edge or no window match fail them). On devices: a live Twitch
+recording waited 31 s (A42) / 36 s (A53), then 0 decode errors and only the
+stream's frames; a Kick live stream (no marker), a Twitch VOD, a Pluto film
+with stitched ads and a Kick VOD start at once, clean.
 
 **A live HLS/DASH input is NONE, never TIME — its duration is not what
 will be downloaded** (`utils_input_is_live`, shared with the capture probe's
@@ -14319,12 +14798,13 @@ here:
   Downloads reconfigures only on an actual density transition
   (`refreshGridDensityIfChanged`); the vault has no chip rail and keeps normal
   density. The Downloads grid meta row reads `[chip] duration · size`
-  unfiltered and **`duration` alone under an active chip** (`joinWithSize`):
-  size drops with the mime, the same redundancy rule one fact further down —
-  it isn't what a grid is scanned for, and the list row + item sheet both keep
-  it. It ALSO drops under `SORT_SIZE`, where the section header states the
-  size bucket (the `setGroupingSort` rule the list row obeys) — two
-  independent reasons, hence an OR rather than one flag. Date always stays
+  unfiltered and `duration · size` under an active chip (`DownloadFacts.grid`):
+  the chip states the type, so the mime drops, but not the size. Size used to
+  drop with it (until 1.2.16), which left a document, APK or archive tile with
+  no fact at all, and the owner missed it. It drops only under `SORT_SIZE` with the mime shown:
+  the section header states the bucket there, but under a chip the tile would
+  be left bare again. Grid and list texts are `DownloadFacts`
+  (`DownloadFactsTest`: every sort, chip and type). Date always stays
   out of the tile: the section header carries it, in grid as in list.
 - **The grid gets the SAME date section headers as the list. Don't "fix" the
   half-empty rows.** A header is a full-span item, so a section holding one
@@ -14739,6 +15219,25 @@ wiring is `BrowserMainActivity` + `BrowserFragment`'s PiP block.
   never sends it again, so it is resent when the page in the window
   commits or stops loading (a session opened in the window, a navigation
   into another process).
+  **Android kills the app in the window and starts it again** (crash report
+  from 1.2.16, Xiaomi, Android 15): the restored tab is "open" while the
+  engine still loads, and `onPipModeChanged` is a bare native method with
+  none of the readiness checks the controller's other calls have, so it
+  threw UnsatisfiedLinkError; a few ms later in the start the same call
+  overtook the queued `Window.open` and died as a SIGSEGV on the Gecko
+  thread (null native peer; seen on an A53, and no Java crash report has
+  it). `notifyPipMode` waits for `GeckoThread.State.PROFILE_READY`: by then
+  the opening is ahead of it in the same queue; the resend on commit tells
+  the page. The saved PiP flag counts only in the process that saved it
+  (`PipPolicy.createdInWindow`): after a process death the browser can come
+  back full size, and believing it would pin the page's videos and read the
+  next leave as a closed window. The orientation a fullscreen video asked
+  for is given back there too: Android keeps it, and the reloaded page never
+  leaves a fullscreen it isn't in. A test inside the app can't cover this
+  (it dies with the process). By hand: video in the window, let the screen
+  time out (only a STOPPED activity has a saved state; killed while visible,
+  Android just closes the window), `run-as … kill -9` (Android 16; SELinux
+  refuses it on 12), wake: the app starts again in the window.
 - **The page's own controls are hidden by a user stylesheet while in the
   window** (`requests.js` `setPipLayout` / `PIP_LAYOUT_CSS`, sent by
   `GeckoRuntimeHelper.setPipLayout` from `applyPipMode`, on entry and exit
@@ -15103,6 +15602,268 @@ app's own controller layout leaves that menu out. Rules:
 - The labels are `NumberFormat` of the locale plus "×" (`0,75×` in
   German); the speed list and the labels are pinned by the harness above.
 
+## The Downloads list's paging — absolute positions, row-sized placeholders
+
+The Downloads (and vault) list without a search comes from
+**`DownloadListPagingSource`** (`data/repository`, a Java
+`ListenableFuturePagingSource` — `paging-guava`; Guava ships with media3
+anyway): each generation reads the list's INDEX once
+(`DownloadDao.indexByDate/Size/Name/Domain`: every row's id + the columns
+the order, the header and the chip read — `DownloadIndexRow`), applies the
+chip filter and the section headers in memory (`buildLayout`: a header
+before the first row and wherever `DownloadSortOrganizer`'s category
+changes — what `insertSeparators` did), and so knows the FINAL list. A page
+is a slice of it, its rows fetched by id (`findByIds`, `@Transaction`; a
+row deleted since the index → `LoadResult.Invalid`; any throw →
+`LoadResult.Error`, never out of `load` — `ListenableFuturePagingSource`
+does not catch, and a throw crashes the app). Keys are positions in that final list and
+`itemsBefore`/`itemsAfter` count headers too, so positions and the count are
+the same in every generation with the same rows; jumping is supported. It
+invalidates itself through Room's tracker and the repository's belt; its
+tracker observer is added at the first load ON THE EXECUTOR (before the
+index read, so no write is missed) and removed on the executor: adding or
+removing a table's first/last observer syncs Room's triggers, database I/O
+that must not run on the main thread where Pagers are built and refreshed.
+Only the domain index reads the URL columns (the others select `''`). A
+SEARCH keeps the old path (Room's source + the chip filter; it has no
+headers). **Why:** with Room's LIMIT/OFFSET source + client-side filter +
+`insertSeparators`, a refresh (every write to the download table: a
+regenerated thumbnail, a progress tick) reloaded a window and dropped the
+headers of everything else, so positions shifted (222 → 219 on a Galaxy
+A42) and, in the two-column grid, an odd shift reflowed every tile — the row
+"Regenerate thumbnail" was tapped on left the screen ("nothing happened"; a
+new picture now shows ~0.3 s after the tap).
+
+**A Paging placeholder is the size of a real row** (`DownloadItemAdapter`
+`PLACEHOLDER_LIST/GRID/GRID_DENSE`: the real row layout of the mode, the
+card's content INVISIBLE, not clickable/focusable). It used to be
+`Download.EMPTY`, a 0dp card: a fling to the bottom laid out EVERY unloaded
+row on screen at zero height — the lower part of the screen stayed empty and
+dark for seconds ("black thumbnails at the bottom that appear after a
+while"), and every one of them bound, so Paging got hints across the whole
+list and walked it page by page (or jump-thrashed). `PagingConfig(25,
+prefetch 25, placeholders, initial 75, maxSize unbounded, jumpThreshold
+75)` (`DownloadsViewModel`); prefetch stays below initial/2 so a refresh
+doesn't also prepend and append. Turning placeholders OFF was tried and is
+worse: a refresh collapses the list to its window and loses the position.
+
+**The thumbnail preloader uses the bind's exact key**
+(`BaseDownloadFragment`: `preloadDownload(...).optionalCenterCrop()` —
+`into(ImageView)` adds it for the centerCrop thumbnail, and the
+transformation is part of the memory/disk keys — at `Priority.LOW`), and
+maps positions through the ConcatAdapter's leading banners
+(`getLeadingHeaderCount`). Before, every preload decoded a frame the bind
+never used. A loading thumbnail shows the card's own grey
+(`colorSurfaceContainerHigh`, the skeleton rows' colour; `GlideHelper.load`'s
+placeholder), not an empty slot, and NOT the coral wash of
+`MimeTypeThumbnail.groundColor`: that is the ground of a tile with no picture
+(audio, an unreadable frame), so a tile still loading read as "no thumbnail"
+and changed colour twice (sketches: canvas "Loading thumbnail tile",
+2026-12) — through `GlideHelper.GroundDrawable`, a `ColorDrawable` EQUAL
+by colour: Glide compares placeholders when deciding whether a rebind is the
+same request, and a plain `ColorDrawable` (equal only to itself) restarted
+every load on every rebind.
+
+**One header per category, whatever the SQL order** (`buildLayout`): each
+category's rows are gathered into ONE block, the blocks in the order their
+first row comes in the index, the rows in index order (domain sort: newest
+first, `NEWEST_FIRST`). The SQL order and the header's category are different
+keys — name sort groups by upper-case first letter but SQL orders names (now
+`COLLATE NOCASE`; still "_x" before letters and "~x"/emoji after "z", all
+"#"), domain sort groups by domain but SQL orders by the whole origin URL
+(www./http/https) — and a header at each change gave a letter or a domain two
+headers, each with the whole category's count. Size and date are already
+contiguous.
+
+**A Regenerate keeps the old frame on screen until the new one decodes.**
+`DownloadDiffCallback.getChangePayload` returns `PAYLOAD_NEW_FRAME` for the
+same file at a new `thumbnailDuration`, so RecyclerView rebinds the row's own
+view (a payload-less change is crossfaded into a second, freshly bound view);
+the adapter binds it fully, and `GlideHelper.load`, seeing on the view's
+`R.id.glide_thumb_frame` tag that it held this file at another frame, adds a
+CACHE-ONLY thumbnail request for that frame (`onlyRetrieveFromCache`: memory,
+synchronously, else disk; never a decode) (with the view's
+scale-type transformation, which `into(ImageView)` adds to the main request
+only and which is part of the key). Before: old → grey → new.
+
+**The list's recycled-view pool holds a screenful of each row type**
+(`DownloadItemAdapter.RowPool`, set by `BaseDownloadFragment.configureRecyclerView`):
+30 per row type (real rows AND placeholders, which are `EmptyViewHolder`s),
+8 per header type, RecyclerView's 5 otherwise. With the default 5, a fling
+over a grid of finished + error rows overflowed each type's pool, and the next
+screen inflated new tiles — 11.8 ms each on a Galaxy A42, 33 in a ten-second
+warm fling, most of the frames that missed their deadline (atrace with the
+app's `Tracing` sections; `dumpsys gfxinfo` 8.4 % janky / p99 57 ms → ~1.5–4.9 % /
+24–40 ms, Google Files' Videos grid on the same phone 4.0 % / 34 ms). The
+list is a ConcatAdapter that renumbers view types, so the pool sizes each type
+as it sees it; rows carry the mode they were inflated for
+(`R.id.download_pool_mode`) and the pool keeps only the current mode's
+(`setMode`; a grid/list/dense switch empties it). The tile's ⋮ is an
+`AppCompatImageButton` (`Theme.FireDown.More.ImageButton`), not a
+MaterialButton (2.8 → 1.15 ms per inflate) — the Captured sheet
+(`BrowserOptionAdapter`) inflates the same grid layout, so its holder types
+the ⋮ as an `ImageView` too. **Measure scroll smoothness on a RELEASE build, never a debug one.** A
+debuggable build runs with ART's optimisations off and no R8: on the A42 the
+first fling after an app restart was 3.4–4.0 % janky / p99 65–77 ms / ~30
+slow-UI-thread frames on debug, and 0.5–2.8 % / p99 21–30 ms / 2–3 on release
+with the baseline profile compiled (1.0–1.5 % / 30–36 ms / 9–12 with it
+compiled out, `-m verify`) — so pre-inflating tiles on idle, considered for
+the debug numbers, is not needed. How, without publishing anything or
+touching a phone's data: `./gradlew :app:assembleRelease
+-Pfiredown.mappingUpload=false -Pfiredown.releaseStatus=false`, sign
+`app-release-unsigned.apk` with THIS machine's debug keystore (`apksigner
+sign --ks ~/.android/debug.keystore …`), `adb install -r` over a debug install
+made on this machine (same key, data kept). Over any install signed with
+another key — a Play/F-Droid release, a debug build from another machine —
+`install -r` is REFUSED and nothing is lost; never uninstall to get round the
+refusal, that wipes the data. Then force the profile and compile it, as a
+store install would: `adb shell am broadcast -a
+androidx.profileinstaller.action.INSTALL_PROFILE
+com.solarized.firedown/androidx.profileinstaller.ProfileInstallReceiver`,
+`adb shell cmd package compile -m speed-profile -f com.solarized.firedown`
+(the `dumpsys package dexopt` status line can still say run-from-apk on
+Samsung; dex2oat's log says whether it compiled), then `dumpsys gfxinfo
+com.solarized.firedown reset` + flings. A release build has no `run-as`, so
+"cold" there means force-stop (Glide's disk cache kept). This APK is a real
+release variant under the shipped versionName whose R8 mapping was never
+uploaded: a crash it reports cannot be decoded. Reinstall the debug build
+when done, and never pass the APK on. (With and without the profile the
+janky-% ranges overlap over three runs; the profile's gain shows in the
+slow-UI-thread frames.)
+
+**A running download's progress lives in memory, not in its row**
+(`LiveProgressStore`, `DownloadDataRepository.liveProgress()`). Every row
+write starts a list generation (the index re-read, the headers re-laid), and
+a running download used to write its whole row on every progress tick (every
+1.5 s each): five downloads over a 2,000-row library kept the app at 35–73 %
+of a core with Downloads open (`DownloadsScaleStressTest`, Galaxy A42; 7 %
+now, a tick reaching the screen in ~21 ms instead of ~80). The rules:
+- `DownloadTask.onProgress` puts {percent, bytes from the file, live} in the
+  store and writes the row ONLY when the live flag flips or
+  `LiveProgressStore.CHECKPOINT_MS` (30 s) has passed since the task's last
+  write — and BOTH are COLUMN updates of a row still downloading
+  (`DownloadDao.markLiveSync` / `checkpointProgressSync`: `file_status = 0`,
+  not the 101 "Finishing…" sentinel), never a whole-row replace. Defence in
+  depth, not a fix for an observed bug: `onProgress` is not synchronised with
+  a seal, so a whole-row snapshot from it could land after a user Finish /
+  timeout seal (transient — the terminal write corrects it); a column update
+  cannot change a status or create a row. (A delete of a running task cannot
+  race it: the engine deletes in `recycleTask`, after the download thread
+  has unwound.) `onProgress` never writes a whole row; `onLiveStream`, an
+  explicit state callback, still `persist()`s. Every state write (`persist()`: start, path, "Finishing…", status,
+  error, live, sizes known) still writes and carries the latest progress.
+  Don't add a per-tick `repository.add` or `onFileSizeKnown` back (SABR's
+  `reportProgress` had one).
+- A download's progress cadence has ONE owner: `DownloadTask.onProgress`.
+  Strategies report RAW (no pacing code, no special cases): native
+  `downloader.c` calls Java at most every 50 ms on `av_gettime_relative`
+  (transport; its stall exclusion counts those ticks — leave it), the Java
+  loops per read buffer. `onProgress` clamps the percentage (0..100; an
+  overshoot is 99) as a BACKSTOP — 101 is the "Finishing…" sentinel a
+  checkpoint would freeze the row on. No strategy is known to exceed 100:
+  native `downloader.c` has clamped TIME progress to the total since
+  `b2e1e0de` (an ad-stitched VOD probes short; it showed 165 % before), and
+  `LiveProgressDeviceTest#anHlsDownloadNeverReportsOver100` (`-e hlsUrl`,
+  a playlist served through `adb reverse`) measured both shapes on the A42:
+  never over 100. The cost of that clamp: a playlist whose EXTINF
+  understates its segments sat at 100 % from 3 s of a 14 s download. It
+  records the percentage on the entity (so a state
+  write carries it), and asks `manager/ProgressGate` — the whole cadence
+  policy as ONE pure decision, unit-tested rule by rule on a fake clock
+  (`ProgressGateTest`): DROP, PUBLISH, PUBLISH_AND_CHECKPOINT or
+  PUBLISH_AND_MARK_LIVE (a `ProgressThrottle`, 1.5 s, MONOTONIC; the first
+  report, the first 100 % and the live flip pass at once; the checkpoint
+  counts from the task's last row write, `noteWrite`; `reset` in
+  `initialize` / `resume` for a reused task). Only a publish reads the file
+  length, puts the store, moves the bar, and writes what the decision says. Each of the eight strategies used to
+  throttle itself on `System.currentTimeMillis()`, with its own special
+  cases; a wall-clock jump backwards froze every report for as long as the
+  jump. The media tasks (`TaskRunnable`, a separate service) keep their own
+  `ProgressThrottle`. A new strategy just calls `onProgress`.
+- Readers overlay it on PROGRESS rows through `LiveProgressStore.effective`
+  ("Finishing…", `PROCESSING_PROGRESS`, a state write, wins over the last
+  tick; any other status ignores the entry): the Downloads/vault adapter
+  (`live()` in the full bind, a `PAYLOAD_PROGRESS` partial bind driven by
+  `onLiveProgressChanged`, observed in `BaseDownloadFragment.observeLiveProgress`)
+  and the Captured sheet (`CaptureDownloadState.uid`,
+  `CaptureSections.marksByUrl(rows, store)`, merged in `BrowserDownloadViewModel`).
+  A new reader of a running download's progress or size reads the store.
+- The entry is removed `REMOVE_AFTER_MS` (2 s) AFTER the terminal row
+  write lands, and only if it is still the very object the task left —
+  compared by IDENTITY (`removeLater`): a Retry resuming from the file can
+  report exactly what the failed run last reported, an EQUAL value, and the
+  equals-based `remove(key, value)` took the retry's entry. At the write, a
+  reader can still hold the PROGRESS row, which with no entry would show its
+  older stored percentage. Recycled-before-run / deleted tasks remove at
+  once. On a device `LiveProgressDeviceTest` (11 cases, a local byte server)
+  covers the overlay, Finish, the checkpoint guard, an unknown length
+  (`nolen=1`: marked live, finished whole / by the user), Delete
+  mid-download, a file finishing inside one interval, a Retry 11 ms after a
+  failure (`refused` names: 404 on purpose) and two downloads, one finishing.
+- A process death leaves the last checkpoint in the row; startup takes the
+  size from the file before sealing it ERROR/SYSTEM_TIMEOUT (`App`), and
+  Retry resumes from the file, as before.
+- The "Downloading" header's size comes from the store too: the paging source
+  states that block's count alone (its rows trail the live progress), and the
+  adapter adds the running rows' live bytes (`headerTotals`), rebinding that
+  one header per tick. It stated the count only for a few builds, and the owner
+  missed the size. A download with no percentage (a live recording, an unknown
+  length) also states its size in the grid, INSIDE the ring where a percentage
+  goes (`setIndeterminateLabel`): the endless ring alone said nothing, and a
+  caption line under the title pushed the title into the ring.
+  (`DownloadsFactsDeviceTest`,
+  `aLiveRecordingShowsItsSizeGrowing`.)
+
+**The section-header totals come from the list's own layout pass**
+(`buildLayout(…, totalsOut)`, published per generation through the
+`onAggregates` callback, generation-stamped in `DownloadsViewModel`): the
+old stream re-read every row whole (`SELECT *`) on every write, a second
+full-table read beside the index. `setAggregates` notifies only the headers
+whose totals changed — notifying the whole list on every change made
+RecyclerView re-lay every visible row on each progress write (104,850 row
+changes in 15 s → ~50).
+
+**A list generation lives at least `MIN_LIFETIME_MS` (300 ms) from its
+layout** (`DownloadListPagingSource.requestInvalidate`, used by its tracker
+observer and the repository belt): a write to a younger one is deferred to
+that age — one trailing invalidation, never dropped — so a burst of writes
+costs one generation per window, while a write to a quiet list refreshes at
+once. Search sources invalidate immediately.
+
+Checked by `DownloadsScaleStressTest` (`-e churn db` replays the old
+per-tick write for comparison), `LiveProgressDeviceTest` (real downloads from
+a local server: the row's stored progress stays put while the screen
+advances, no frame goes backward, a user Finish, `-e hold 1` for a
+kill-mid-download check) and the JVM `LiveProgressStoreTest` /
+`CaptureLiveProgressTest`.
+
+**The selection never depends on what is loaded.** With jumping, a fling
+drops the pages it left, so a scan of the loaded rows (`peek`) left
+selected-then-scrolled-away rows out of Delete / Share / Move while the
+count still showed them. `DownloadItemAdapter` keeps each selected row as
+it was selected (`mSelectedRows`; the loaded copy wins when there is one),
+and "Select all" selects the loaded rows at once, then every row of the
+list read from the database (`DownloadsViewModel.listRows`: the index, the
+chip, `findByIds` in chunks of 500), dropped if the selection changed after
+the tap (`getSelectionGeneration`, bumped by a toggle, deselect all and
+closing the action mode).
+**In a search** (long-press selects there too, since 1.2.16): the field is put
+aside with its text (`suspendSearchBar`; `isSearchActive` stays true) and Back
+returns to it. A file that is no result must never be selected, Delete is the
+next tap: "Select all" takes exactly `DownloadDao.searchIds` (the same condition
+as `search`), never the loaded rows, which may be the list from before the
+query; and after every tick `dropWhatIsNoResult` unselects what the results do
+not hold. (`SearchSelectionDeviceTest`; the Safe Folder shares the code, not
+tested there.)
+
+Checked by `DownloadsThumbnailStressTest` (androidTest, a generated corpus
+in `/data/local/tmp/thumbcorpus`; placeholders on screen are a state of
+their own) and `DownloadListPagingSourceTest` (JVM: the layout, the page
+bounds, and `load` itself through a fake DAO — keys and counts, a refresh
+past the end, `Invalid` on a deleted row, `Error` on a throwing query). On the A42: page-by-page cold ≤ ~1.4 s a screen (mostly ~0.2 s),
+fling to the bottom ~0.3 s, warm/disk ~1 ms, the Video/Audio/Images chips
+clean, Regenerate 0.27 s idle / 0.38 s after a fling.
+
 ## Thumbnails (native `thumbnailer.c`)
 
 `FFmpegThumbnailer.getBitmap(streamPos)` reads one frame; `streamPos` is a
@@ -15127,9 +15888,27 @@ keyframe — the frame the keyframe seek now reaches directly). Verified by
 mirroring `jni_extract_bitmap` byte-for-byte in a host harness over
 H264/AV1(dav1d)/VP9 × mp4/webm/mkv at mid-GOP, past-last-keyframe, past-EOF,
 truncated-faststart and auto positions.
-The Glide decoders default a missing `GlideRequestOptions.LENGTH` to `-1`
-(auto); an explicit `LENGTH` (Media/Image viewers pass the file size) is passed
-through. **Don't extend the auto offset to `0`** — that breaks the head-frame
+`GlideRequestOptions.LENGTH` and `FRAME` are declared with a default of `0`,
+so `options.get` is **never null**. `FFmpegUriDecoder` / `FFmpegGlideUrlDecoder`
+used to test `length == null → -1` (auto), which never ran (since
+`3367b897`): every request without LENGTH — the Captured sheet's frame grabs
+of poster-less media, the Downloads list's Uri fallback — decoded position 0,
+the head frame, often black. Both now take
+`GlideRequestOptions.streamPosition(options)`: `FRAME` when > 0 (the list's
+frame, so a Regenerate position reaches the Uri fallback too), else `LENGTH`
+when > 0 (the Media/Image viewers pass the file size), else `-1` (auto).
+(The viewers set BOTH: `FRAME` = the row's thumbnail position and `LENGTH` =
+the file size read as µs; a regenerated row's viewer fallback now takes the
+regenerate position, an untouched row's falls to LENGTH as before. The Captured
+sheet sets neither, so its frame grabs take the auto position. Remote cost of
+auto: an indexed MP4 or HLS VOD is one extra seek; a live stream refuses the
+seek and decodes the head; an index-less remote TS/FLV binary-searches by
+timestamp, several range requests — gate auto to indexed containers if that
+shows up.) `FFmpegPfdDecoder` reads `FRAME` the same way. Pinned by
+`GlideRequestOptionsTest` (JVM) and `FFmpegDecoderPositionTest` (a device:
+both decoders on a clip that is black for 1 s, with a position-0 control;
+needs `/data/local/tmp/poscorpus/black_1s.mp4` — black 1 s + `testsrc2`,
+a keyframe every second; the old behaviour fails both decoder cases). **Don't extend the auto offset to `0`** — that breaks the head-frame
 callers. For finished downloads the frame comes from Glide's built-in
 MediaMetadataRetriever (the `DownloadEntity→ParcelFileDescriptor` path wins over
 `FFmpegUriDecoder`); `GlideHelper` requests a small ~2s offset
@@ -15141,6 +15920,36 @@ for a scrolling list). NEXT_SYNC is a single-keyframe decode always past the
 intro. Keep the offset **small** — NEXT_SYNC only needs to clear the opening,
 and a large offset would clamp the many short clips this app captures to the
 head frame.
+
+**`thumbnailer.c` skips flat frames** (1.2.16): when the keyframe at a
+position is one flat colour (`frame_is_flat`: 48x27 point samples, under 1 in
+50 further than 12 from the mean), it tries the keyframes 3, 10, 30 and 60 s
+later in the same open file (the last one when none follows), starts no step
+after 2 s, and uses the first frame when all are flat or the file ends. Every
+local file gets it. Not position 0 (the head), nor after
+`setExactPosition(true)`: Save frame (the moment the user picked) and the
+Captured sheet's REMOTE grabs, where each step is more requests on a slow host
+and could spend a single-use key. Pinned by `sh scripts/thumbnailer-harness/run.sh` (the real file under
+ASan/UBSan with leaks, 12 cases, 8 mutants; run the downloader harness once
+first, it builds FFmpeg).
+
+**A flat PLATFORM frame is never trusted: FFmpeg reads the position again**
+(`FlatFrame`, the same test in Java). `VideoFrameDecoder`, prepended before
+Glide's own decoder for a finished video at a position, takes Glide's frame
+unless it is flat, then `FFmpegPfdDecoder`'s. Why not search on with the
+platform: in a file SPLICED from two encodes (a rating card or an ad before a
+film: two sets of H.264 parameters) the A53's MediaMetadataRetriever returned
+solid green for EVERY keyframe past the splice, while playback,
+`OPTION_CLOSEST` and FFmpeg were right; the first cut did search with it,
+passed its test and left the real films green. The backup preview
+(`VaultThumbnail`) does the same; Save frame and the GIF maker's timeline take
+`OPTION_CLOSEST` when the keyframe is flat. FFmpeg's frame ignores rotation, so one lying the other way
+is refused (`FlatFrame.better`). A thumbnail already in Glide's disk cache
+keeps its old picture until Regenerate. Pinned by `FlatFrameTest` (JVM) and
+`BlankFrameDeviceTest` (needs `card_black_25s.mp4` and `spliced.mp4` in
+`/data/local/tmp/poscorpus/`: a card 5 s, black 20 s, `testsrc2`; and two
+x264 encodes, `bframes=0:ref=3` then `bframes=3:ref=4`, joined by ffmpeg's
+concat demuxer with `-c copy`).
 
 ## Settings IA — frequency-first root, doors for expert config
 

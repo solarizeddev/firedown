@@ -1,9 +1,11 @@
 package com.solarized.firedown.manager;
 
 import android.text.TextUtils;
+import java.util.Map;
 import android.util.Log;
 
 import com.solarized.firedown.data.Download;
+import com.solarized.firedown.utils.MediaTags;
 import com.solarized.firedown.data.di.NetworkModule;
 import com.solarized.firedown.ffmpegutils.FFmpegDownloader;
 import com.solarized.firedown.ffmpegutils.FFmpegErrors;
@@ -43,7 +45,6 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
 
     private static final String TAG = FFmpegMuxStrategy.class.getSimpleName();
     private static final int BYTE_SIZE = 8192;
-    private static final long UPDATE_RATE = 1500;
     /** A playlist larger than this is not read for liveness (a long EVENT
      *  playlist is a few hundred KB). */
     private static final long PLAYLIST_MAX_BYTES = 8L * 1024 * 1024;
@@ -54,7 +55,6 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
 
     private volatile FFmpegDownloader downloader;
     private DownloadCallback callback;
-    private long lastUpdated;
     private volatile boolean stopped;
 
     /** Guards {@link #downloader} across free(): stop()/discard() from the
@@ -113,11 +113,29 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
                 // live EVENT stream downloaded through its master at a quality
                 // other than the first (see PlaylistLiveness).
                 callback.onLiveStream(true);
+                // A stitched preroll at the live edge (Twitch serves one to
+                // every anonymous viewer) is waited out, so the recording
+                // starts on the stream, not on 30 s of ad in the ad's own
+                // resolution. Only for a MEDIA playlist: its URL is the
+                // session FFmpeg opens next (a master would start a new one,
+                // with a new preroll). Fails open (PrerollWait).
+                String media = livePlaylistText(body);
+                if (media != null) {
+                    Request again = httpResponse.request();
+                    PrerollWait.Result waited = PrerollWait.await(media,
+                            () -> fetchPlaylist(client, again),
+                            WALL, () -> stopped || context.isInterrupted());
+                    if (waited.outcome != PrerollWait.Outcome.NO_AD) {
+                        Log.i(TAG, "preroll: " + waited);
+                    }
+                }
             }
 
             // Content-Disposition
+            // A redirect's URL names only a download with no better name: it
+            // used to rename every one, a parser's title included.
             String location = httpResponse.header(BrowserHeaders.LOCATION);
-            if (!TextUtils.isEmpty(location)) {
+            if (!TextUtils.isEmpty(location) && !request.isFileNameForced()) {
                 callback.onNameResolved(WebUtils.getFileNameFromURL(location));
             }
 
@@ -147,7 +165,7 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
             File file = context.getOutputFile();
             String ext = FileUriHelper.getFileExtensionFromMimeType(ffmpegMime);
             if (TextUtils.isEmpty(ext)) ext = "mp4";
-            file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + "." + ext);
+            file = new File(file.getParent(), FileUriHelper.baseNameOf(file.getName()) + "." + ext);
             String resolvedPath = callback.onFilePathResolved(file.getAbsolutePath());
             file = new File(resolvedPath);
 
@@ -168,8 +186,6 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
             httpResponse = null;
 
             // FFmpeg download
-            downloader = new FFmpegDownloader();
-            downloader.addListener(this);
 
             // FFmpegDownloader.start() runs the headers through
             // buildFFmpegOptions itself — passing a pre-wrapped dict
@@ -188,13 +204,34 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
             int videoStream = selection.getVideoNumber() >= 0 ? selection.getVideoNumber() : -1;
             int audioStream = selection.getAudioNumber() >= 0 ? selection.getAudioNumber() : -1;
 
-            int error = downloader.start(context.getHeaders(), null, contentAddress,
-                    file.getAbsolutePath(), videoStream, audioStream, totalLength);
+            // The capture's title and author as the file's tags (MediaTags).
+            // A tag never costs the download: if the output's header fails
+            // with tags set, FFmpeg runs again, fresh, without them (the new
+            // output open truncates the partial file).
+            Map<String, String> tags = MediaTags.of(request.getTitle(), request.getDescription(),
+                    file.getAbsolutePath());
+            int error;
+            while (true) {
+                downloader = new FFmpegDownloader();
+                downloader.addListener(this);
+                // A stop that landed before this downloader existed.
+                if (stopped) {
+                    if (context.isDeleted()) downloader.discard(); else downloader.stop();
+                }
+                error = downloader.start(context.getHeaders(), tags,
+                        contentAddress, file.getAbsolutePath(), videoStream, audioStream, totalLength);
 
-            // Free after start() returns (C threads have exited)
-            synchronized (ffmpegLock) {
-                downloader.free();
-                downloader = null;
+                // Free after start() returns (C threads have exited)
+                synchronized (ffmpegLock) {
+                    downloader.free();
+                    downloader = null;
+                }
+                if (error == FFmpegErrors.HEADER_ERROR && tags != null && !stopped && !context.isInterrupted()) {
+                    Log.w(TAG, "Output header failed with tags; again without them");
+                    tags = null;
+                    continue;
+                }
+                break;
             }
 
             if (error < 0) {
@@ -299,18 +336,15 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
 
     private void reportProgress(long downloaded, long total) {
         if (callback == null) return;
-        long now = System.currentTimeMillis();
-        if (now - lastUpdated > UPDATE_RATE) {
-            lastUpdated = now;
-            // AV_NOPTS_VALUE (Long.MIN_VALUE) signals unknown duration (live stream)
-            if (downloaded == Long.MIN_VALUE || total == Long.MIN_VALUE) {
-                callback.onProgress(0, 0, -1);
-            } else if (total > 0) {
-                int percent = (int) ((downloaded * 100) / total);
-                callback.onProgress(percent, downloaded, total);
-            } else {
-                callback.onProgress(0, downloaded, total);
-            }
+        // Raw: DownloadTask.onProgress paces every report (one owner).
+        // AV_NOPTS_VALUE (Long.MIN_VALUE) signals unknown duration (live stream)
+        if (downloaded == Long.MIN_VALUE || total == Long.MIN_VALUE) {
+            callback.onProgress(0, 0, -1);
+        } else if (total > 0) {
+            int percent = (int) ((downloaded * 100) / total);
+            callback.onProgress(percent, downloaded, total);
+        } else {
+            callback.onProgress(0, downloaded, total);
         }
     }
 
@@ -344,6 +378,60 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
 
     @Override
     public void onFinished() {}
+
+    /** The real clock for {@link PrerollWait} (monotonic). */
+    private static final PrerollWait.Clock WALL = new PrerollWait.Clock() {
+        @Override
+        public long now() {
+            return android.os.SystemClock.elapsedRealtime();
+        }
+
+        @Override
+        public void sleep(long ms) throws InterruptedException {
+            Thread.sleep(ms);
+        }
+    };
+
+    /**
+     * The probed body's text when it is a LIVE HLS media playlist (not a
+     * master, not DASH), read through a peek up to
+     * {@link #PLAYLIST_MAX_BYTES}; else null.
+     */
+    private static String livePlaylistText(ResponseBody body) {
+        if (body == null) {
+            return null;
+        }
+        try {
+            BufferedSource peek = body.source().peek();
+            peek.request(PLAYLIST_MAX_BYTES);
+            long size = Math.min(PLAYLIST_MAX_BYTES, peek.getBuffer().size());
+            String text = peek.readUtf8(size);
+            return PlaylistLiveness.of(text) == PlaylistLiveness.LIVE
+                    && !PlaylistLiveness.looksLikeDash(text.trim()) ? text : null;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** The same media playlist again (the probe's final URL and headers),
+     *  bounded like the variant read in time and like the first read in
+     *  size: a body past {@link #PLAYLIST_MAX_BYTES} is a failure (the
+     *  recording then starts as served). */
+    private static String fetchPlaylist(OkHttpClient client, Request probe) throws IOException {
+        Call call = client.newCall(probe.newBuilder().build());
+        call.timeout().timeout(VARIANT_FETCH_TIMEOUT_S, TimeUnit.SECONDS);
+        try (Response response = call.execute()) {
+            ResponseBody body = response.body();
+            if (!response.isSuccessful() || body == null) {
+                throw new IOException("HTTP " + response.code());
+            }
+            BufferedSource source = body.source();
+            if (source.request(PLAYLIST_MAX_BYTES + 1)) {
+                throw new IOException("playlist over " + PLAYLIST_MAX_BYTES + " bytes");
+            }
+            return source.readUtf8();
+        }
+    }
 
     /**
      * Whether the probed response is a live HLS or DASH playlist. Reads the

@@ -71,6 +71,19 @@ public class SabrTestServer {
         return part(UmpReader.FORMAT_INITIALIZATION_METADATA, w.toByteArray());
     }
 
+    /** The same with the number of the format's last segment (field 4). */
+    public static byte[] formatInit(String videoId, int itag, long lmt, String mime,
+                                    long durationMs, long endSegment) {
+        ProtobufWire.Writer w = new ProtobufWire.Writer();
+        w.writeString(1, videoId);
+        w.writeBytes(2, new SabrMessages.FormatId(itag, lmt, "").encode());
+        w.writeInt64(4, endSegment);
+        w.writeString(5, mime);
+        w.writeInt64(9, durationMs);
+        w.writeInt64(10, 1000);
+        return part(UmpReader.FORMAT_INITIALIZATION_METADATA, w.toByteArray());
+    }
+
     /** MediaHeader: 1 headerId, 2 videoId, 3 itag, 4 lmt, 5 xtags, 8 isInit,
      *  9 sequenceNumber, 11 startMs, 12 durationMs, 13 formatId, 14 contentLength. */
     public static byte[] mediaHeader(int headerId, String videoId, int itag, long lmt, String xtags,

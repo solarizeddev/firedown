@@ -20,6 +20,23 @@
         app:popupTheme="@style/Theme.FireDown.Popup"
         app:title="@string/navigation_captured" />
 
+    <!-- The standing choice, as a sentence about the tap: "Tap downloads: best
+         quality", "up to 1080p + CC English". It was "Quality: Best",
+         "Captions: Off", two dropdowns under a title, and read as filters.
+         One menu for both (BrowserOptionFragment.showChoiceMenu); shown only
+         while it changes what a tap in the list saves, so a page of images has
+         none. 48dp to tap; the words start on the 16dp gutter (8dp here, 8dp
+         in the button). The toolbar's own height leaves room to spare under
+         the title, so it sits 8dp into it. -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/capture_choice"
+        style="@style/Firedown.Widget.CaptureChoice"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="8dp"
+        android:layout_marginTop="-8dp"
+        android:visibility="gone" />
+
     <!-- Batch card: shown after the sheet sent two or more captures to
          Downloads at once, counting them down ("Saved 3 of 20 · 4 downloading
          · 13 pending") with the batch's overall progress along its bottom

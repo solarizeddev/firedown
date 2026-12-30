@@ -41,7 +41,7 @@ mkdir -p "$OUT/src/com/solarized/firedown/data/capture" "$OUT/src/com/solarized/
          "$OUT/src/com/solarized/firedown/manager" "$OUT/src/com/solarized/firedown/data/repository"
 cp "$J/data/capture/CaptureItem.java" "$J/data/capture/CaptureMark.java" \
    "$J/data/capture/CaptureSections.java" "$J/data/capture/CaptureFacts.java" \
-   "$J/data/capture/CaptureRenditions.java" \
+   "$J/data/capture/CaptureRenditions.java" "$J/data/capture/CaptureChoice.java" \
    "$OUT/src/com/solarized/firedown/data/capture/"
 cp "$J/manager/UrlType.java" "$OUT/src/com/solarized/firedown/manager/"
 cp "$J/data/repository/BrowserDownloadRepository.java" "$OUT/src/com/solarized/firedown/data/repository/"

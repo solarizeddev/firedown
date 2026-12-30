@@ -11,11 +11,11 @@
 # ffmpeg's own remux where ffmpeg is a fair reference.
 #
 # Needs: a JDK 17+, git, ffmpeg + ffprobe (libx264, libx265, libmp3lame).
-# MEDIA3_SRC=<checkout of androidx/media at 1.11.1> skips the clone.
+# MEDIA3_SRC=<checkout of androidx/media at the tag below> skips the clone.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-MEDIA3_TAG=1.11.1
+MEDIA3_TAG=1.11.2
 CACHE=${FIREDOWN_HARNESS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/firedown-harness}
 MAVEN=$CACHE/maven
 mkdir -p "$MAVEN"

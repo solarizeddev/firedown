@@ -31,6 +31,9 @@ public class ProgressOverlayView extends View {
     private int progress = 0;
     private boolean indeterminate = false;
     private float indeterminateAngle = 0f;
+    /** What an endless ring states in place of a percentage: a size, its
+     *  number over its unit. Empty: the ring alone. */
+    private String label = "", labelNumber = "", labelUnit = "";
 
     /** Single shared Runnable so removeCallbacks(this) actually finds and
      *  removes the queued tick. Method-ref expressions allocate a new
@@ -108,6 +111,24 @@ public class ProgressOverlayView extends View {
         invalidate();
     }
 
+    /** The size an endless ring states ("12,4 MB"), or null for none. */
+    public void setIndeterminateLabel(@Nullable String text) {
+        String value = text == null ? "" : text;
+        if (value.equals(label)) return;
+        label = value;
+        int unit = value.lastIndexOf(' ');
+        labelNumber = unit > 0 ? value.substring(0, unit) : value;
+        labelUnit = unit > 0 ? value.substring(unit + 1) : "";
+        // Drawn, so TalkBack has nothing else to read it from.
+        setContentDescription(value.isEmpty() ? null : value);
+        invalidate();
+    }
+
+    @NonNull
+    public String getIndeterminateLabel() {
+        return label;
+    }
+
     /** Single entry point for posting the tick — dedupes against the
      *  shared Runnable so duplicate kicks (visibility cycles, attach
      *  fires, setIndeterminate(true) calls) collapse into a single
@@ -169,6 +190,7 @@ public class ProgressOverlayView extends View {
 
         if (indeterminate) {
             canvas.drawArc(arcRect, indeterminateAngle, 90f, false, arcPaint);
+            if (!label.isEmpty()) drawLabel(canvas, cx, cy, radius);
         } else {
             float sweep = (progress / 100f) * 360f;
             canvas.drawArc(arcRect, -90, sweep, false, arcPaint);
@@ -178,6 +200,22 @@ public class ProgressOverlayView extends View {
             float textY = cy - ((textPaint.descent() + textPaint.ascent()) / 2f);
             canvas.drawText(label, cx, textY, textPaint);
         }
+    }
+
+    /** Two short lines inside the ring; a long number shrinks to fit. */
+    private void drawLabel(Canvas canvas, float cx, float cy, float radius) {
+        float gap = radius * 0.05f;
+        float size = radius * 0.52f;
+        textPaint.setTextSize(size);
+        float width = textPaint.measureText(labelNumber), room = radius * 1.4f;
+        if (width > room) textPaint.setTextSize(size * room / width);
+        if (labelUnit.isEmpty()) {
+            canvas.drawText(labelNumber, cx, cy - (textPaint.descent() + textPaint.ascent()) / 2f, textPaint);
+            return;
+        }
+        canvas.drawText(labelNumber, cx, cy - gap, textPaint);
+        textPaint.setTextSize(radius * 0.42f);
+        canvas.drawText(labelUnit, cx, cy + gap - textPaint.ascent(), textPaint);
     }
 
     @Override

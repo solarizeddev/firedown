@@ -67,7 +67,6 @@
     <string name="download">Sækja</string>
     <string name="download_finished">Niðurhali lokið</string>
     <string name="download_ongoing_notification">Firedown</string>
-    <string name="download_quality">Sækja gæði</string>
     <string name="download_queued">Í bið…</string>
     <string name="download_rename_error">Skráarnafnið er þegar í notkun.</string>
     <string name="downloading">Sækir…</string>

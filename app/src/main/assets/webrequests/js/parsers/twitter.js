@@ -1,6 +1,6 @@
 // Twitter / X parser — split verbatim out of the former parser-background.js.
 import { parseJsValue } from './js-literal.js';
-import { log, sendVariants, sendSubtitles, cacheTabUrl, readFilteredJson, readFilteredBody, enumerateMasterNative, MetaCache, tabUrls, allTabUrls, tabClaims, tabOfDetails } from './common.js';
+import { log, sendVariants, sendSubtitles, cacheTabUrl, readFilteredJson, readFilteredBody, enumerateMasterNative, MetaCache, tabUrls, allTabUrls, tabClaims, tabOfDetails, markOwnRequest, isOwnRequest } from './common.js';
 
 // ============================================================================
 // Twitter / X
@@ -590,6 +590,8 @@ function syndicationTweets(root) {
 }
 
 function listenerTwitterSyndication(details) {
+    // Layer 3's own lookup (lookupTweetMeta below) only fills the meta cache.
+    if (isOwnRequest(details.url)) return {};
     readFilteredJson(details, "TWITTER", "embed", (parsed) => {
         let emitted = 0;
         for (const tweet of syndicationTweets(parsed)) {
@@ -1005,16 +1007,92 @@ function isTwitterMasterUrl(url) {
     return TWITTER_MASTER_RE.test(url || "");
 }
 
+// Layer 3's own lookup, for a video no response described. The page's tweet
+// is asked once from the embed endpoint (public, anonymous; the same JSON
+// listenerTwitterSyndication reads), and what it says about its videos — and
+// the tweets it quotes or answers — goes into twitterMetaCache. Why: a status
+// page that loaded BEFORE this extension was listening (the app opened
+// straight onto an x.com link: the document is the only place a logged-out
+// status page carries its tweet, and no GraphQL call follows) reached the
+// sheet titled by the page URL's handle, and its long tweet title never came
+// (2026-12, an X post on a device). Bounded: one lookup per tweet in flight,
+// a timeout, the result cached like any response's.
+// Short: the capture waits for it (a blocked or slow endpoint must not hold
+// every cold-start capture long).
+const TWITTER_LOOKUP_TIMEOUT_MS = 3000;
+const twitterLookups = new MetaCache(64, 60_000);   // tweet id -> Promise
+
+// The token X's own embed widget sends; the endpoint answers {} without one.
+function syndicationToken(tweetId) {
+    return ((Number(tweetId) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, "");
+}
+
+// The tweet a status page shows, from the request's document.
+function statusIdOfPage(details) {
+    for (const url of [details.documentUrl, details.originUrl]) {
+        const m = /^https?:\/\/(?:[a-z]+\.)?(?:x|twitter)\.com\/(?:i\/web|[^/?#]+)\/status\/(\d+)/i.exec(url || "");
+        if (m) return m[1];
+    }
+    return null;
+}
+
+function lookupTweetMeta(tweetId) {
+    const pending = twitterLookups.get(tweetId);
+    if (pending) return pending;
+    const url = `https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&token=${syndicationToken(tweetId)}&lang=en`;
+    markOwnRequest(url);
+    // No cookies, and nothing in the HTTP cache: the lookup runs in the
+    // background page's (regular) context, also for a private tab's tweet.
+    const p = fetch(url, { credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(TWITTER_LOOKUP_TIMEOUT_MS) })
+        .then(r => (r.ok ? r.json() : null))
+        .then(parsed => {
+            let n = 0;
+            for (const tweet of syndicationTweets(parsed)) n += rememberTweetMedia(extractSyndicationCapture(tweet, null));
+            log("TWITTER", "wire-master lookup", { tweetId, videos: n });
+            return n;
+        })
+        .catch(e => {
+            log("TWITTER", "wire-master lookup failed", { tweetId, error: String(e?.message || e) });
+            return 0;
+        });
+    twitterLookups.set(tweetId, p);
+    return p;
+}
+
 function listenerTwitterMaster(details) {
     if (details.tabId < 0) return {};                 // page player only, not our own probe
     if (!isTwitterMasterUrl(details.url)) return {};   // master, not a child playlist
     const id = twimgMediaId(details.url);
     if (id && isRichCaptured(id, details.tabId)) return {};  // rich parser already captured here -> no dup
 
-    const stripped = details.url.split(/[?#]/)[0];     // stable per-media dedup key (tag query rotates)
     // The tweet this video belongs to, when any response carried it (see
-    // twitterMetaCache); the page URL's handle is a last resort, and it is
-    // wrong for a quote or a reply on someone else's status page.
+    // twitterMetaCache). On a miss, the page's own tweet is looked up first
+    // (lookupTweetMeta); the page URL's handle stays the last resort, and it
+    // is wrong for a quote or a reply on someone else's status page.
+    const statusId = id && !twitterMetaCache.get(id) ? statusIdOfPage(details) : null;
+    if (statusId) {
+        lookupTweetMeta(statusId).then(async () => {
+            // A rich layer may have caught up meanwhile (a reload): no dup.
+            if (isRichCaptured(id, details.tabId)) return;
+            // The tab closed, or moved off this tweet, during the lookup (a
+            // capture is re-checked against its tab after any await): a capture under a dead tab id goes out with
+            // the wrong mode, one under the next page is filed there.
+            let tab = null;
+            try { tab = await browser.tabs.get(details.tabId); } catch (_) { tab = null; }
+            if (!tab || !String(tab.url || "").includes(statusId)) {
+                log("TWITTER", "wire-master: tab gone or moved during the lookup", { tabId: details.tabId, statusId });
+                return;
+            }
+            emitTwitterWireMaster(details, id);
+        });
+        return {};
+    }
+    emitTwitterWireMaster(details, id);
+    return {};
+}
+
+function emitTwitterWireMaster(details, id) {
+    const stripped = details.url.split(/[?#]/)[0];     // stable per-media dedup key (tag query rotates)
     const meta = id ? twitterMetaCache.get(id) : null;
     const screenName = meta ? null : extractScreenNameFromUrl(details);
     log("TWITTER", "wire-master fallback", { id, url: stripped.slice(0, 90), meta: !!meta });
@@ -1027,7 +1105,6 @@ function listenerTwitterMaster(details) {
         duration: meta?.duration || 0,
         requestHeaders: [{ name: "Referer", value: "https://x.com/" }],
     });
-    return {};
 }
 
 browser.webRequest.onBeforeRequest.addListener(

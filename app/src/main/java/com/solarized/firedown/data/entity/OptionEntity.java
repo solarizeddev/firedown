@@ -19,6 +19,12 @@ public class OptionEntity implements Parcelable {
     private String action;
     private int resId;
     private int position;
+    /** The running download this one takes the place of (ReplaceDownload), or
+     *  null. Its own field, null unless set: a deletion is never a default. */
+    @Nullable private Replaced replaces;
+
+    /** A download's row, and the URL it must still hold when it is replaced. */
+    public record Replaced(int row, @NonNull String url) { }
 
     // New download path — immutable request built from entity + selected stream
     @Nullable private DownloadRequest downloadRequest;
@@ -48,6 +54,8 @@ public class OptionEntity implements Parcelable {
     // Setters
     // ========================================================================
 
+    @Nullable public Replaced getReplaces()                         { return replaces; }
+    public void setReplaces(@Nullable Replaced replaces)            { this.replaces = replaces; }
     public void setAction(String action)                            { this.action = action; }
     public void setId(int resId)                                    { this.resId = resId; }
     public void setPosition(int position)                           { this.position = position; }
@@ -70,6 +78,9 @@ public class OptionEntity implements Parcelable {
         browserDownloadEntity = in.readParcelable(BrowserDownloadEntity.class.getClassLoader());
         browserDownloadEntities = in.createTypedArrayList(BrowserDownloadEntity.CREATOR);
         downloadEntity = in.readParcelable(DownloadEntity.class.getClassLoader());
+        int row = in.readInt();
+        String url = in.readString();
+        replaces = url != null ? new Replaced(row, url) : null;
     }
 
     @Override
@@ -82,6 +93,8 @@ public class OptionEntity implements Parcelable {
         dest.writeParcelable(browserDownloadEntity, flags);
         dest.writeTypedList(browserDownloadEntities);
         dest.writeParcelable(downloadEntity, flags);
+        dest.writeInt(replaces != null ? replaces.row() : 0);
+        dest.writeString(replaces != null ? replaces.url() : null);
     }
 
     @Override

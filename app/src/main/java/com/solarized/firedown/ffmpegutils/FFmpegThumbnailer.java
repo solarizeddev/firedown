@@ -69,6 +69,8 @@ public class FFmpegThumbnailer {
             Log.w(TAG, "getBitmap NOT SUPPORTED");
             return null;
         }
+        // Null when this position can't be read, not the previous one's frame.
+        mBitmap = null;
         bitmapExtract(streamPos);
         return mBitmap;
     }
@@ -84,6 +86,19 @@ public class FFmpegThumbnailer {
             return;
         }
         setTargetSize(width, height);
+    }
+
+    /**
+     * Take the frame at the position even when it is one flat colour. By
+     * default the native side then looks at the keyframes up to a minute later
+     * and returns the first that shows something, so a black passage never
+     * becomes a thumbnail. (The head frame, position 0, is always exact.)
+     */
+    public void setExactPosition(boolean exact) {
+        if(!SUPPORTED){
+            return;
+        }
+        setExact(exact);
     }
 
     public void release(){
@@ -221,6 +236,8 @@ public class FFmpegThumbnailer {
     private native void deallocThumbnailer();
 
     private native void setTargetSize(int width, int height);
+
+    private native void setExact(boolean exact);
 
 
 }

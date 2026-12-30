@@ -15,6 +15,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.os.BundleCompat;
 import androidx.navigation.NavBackStackEntry;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -29,7 +30,6 @@ import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.FragmentArgs;
 
 import java.util.Locale;
-import org.apache.commons.io.FilenameUtils;
 
 
 public class SaveFileDialog extends BaseDialogFragment {
@@ -104,7 +104,12 @@ public class SaveFileDialog extends BaseDialogFragment {
         String name = entity.getFileName();
         String ext = outputExtension(entity.getMimeType());
         if (TextUtils.isEmpty(name)) return "download." + ext;
-        if (!TextUtils.isEmpty(FilenameUtils.getExtension(name))) return name;
+        // A page's title is offered as the download will name it (cut where a
+        // reader would); what the person then keeps is theirs, uncut.
+        if (DownloadRequest.titleFromCapture(entity)) name = FileUriHelper.shortenTitle(name);
+        // Only a REAL extension counts: "…interview. Andrew is a developer…"
+        // has none, and used to be offered without its ".mp4".
+        if (!name.equals(FileUriHelper.baseNameOf(name))) return name;
         String base = name.replaceAll("[.\\s]+$", "");
         if (base.isEmpty()) return "download." + ext;
         return base + "." + ext;
@@ -172,6 +177,12 @@ public class SaveFileDialog extends BaseDialogFragment {
                 .setView(v)
                 .setPositiveButton(getString(R.string.download), (dialog, which) -> {
                     String text = mEditText.getText().toString();
+                    // The capture's full title, read BEFORE the typed name
+                    // replaces the entity's: it is the row's file_title
+                    // whatever the file is called.
+                    String captureTitle = DownloadRequest.titleFromCapture(mBrowserDownloadEntity)
+                            && !mBrowserDownloadEntity.isPageTitled()
+                            ? mBrowserDownloadEntity.getFileName() : null;
                     if (!TextUtils.isEmpty(text)) {
                         mBrowserDownloadEntity.setFileName(text);
                         mBrowserDownloadEntity.setFileNameForced(true);
@@ -187,13 +198,28 @@ public class SaveFileDialog extends BaseDialogFragment {
                         // so stream selection survives. Primary-item flow had no
                         // request; build a fresh one from the (now-mutated)
                         // entity.
+                        // A typed name is the person's (forced, never shortened);
+                        // a cleared field leaves the capture's own name, which
+                        // the engine names exactly as it would without the dialog.
+                        boolean typed = !TextUtils.isEmpty(text);
                         DownloadRequest outgoing = mIncomingRequest != null
                                 ? mIncomingRequest.toBuilder()
                                         .name(mBrowserDownloadEntity.getFileName())
-                                        .fileNameForced(true)
+                                        .fileNameForced(typed || mIncomingRequest.isFileNameForced())
+                                        .titleFromCapture(!typed && mIncomingRequest.isTitleFromCapture())
+                                        .title(mIncomingRequest.getTitle() != null
+                                                ? mIncomingRequest.getTitle() : captureTitle)
                                         .build()
-                                : DownloadRequest.from(mBrowserDownloadEntity);
+                                : DownloadRequest.from(mBrowserDownloadEntity).toBuilder()
+                                        .title(captureTitle)
+                                        .build();
                         optionEntity.setDownloadRequest(outgoing);
+                        // What the caller sent along, handed back as it came:
+                        // the captions, and the download this one replaces.
+                        Bundle args = requireArguments();
+                        optionEntity.setDownloadRequests(BundleCompat.getParcelableArrayList(args,
+                                Keys.DOWNLOAD_REQUEST_LIST, DownloadRequest.class));
+                        optionEntity.setReplaces(BrowserOptionHolderSheetDialogFragment.replacesIn(args));
                         navBackStackEntry.getSavedStateHandle().set(IntentActions.DOWNLOAD, optionEntity);
                     }
 

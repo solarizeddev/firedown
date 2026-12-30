@@ -164,10 +164,13 @@ public final class M3U8Parser {
                 s.averageBandwidth = parseLongSafe(avg.group(1));
             }
 
-            // A resolution-less rendition (no RESOLUTION) is audio-only. Keep
-            // it aside and offer it as a separate "Audio only" variant after
-            // the video renditions.
-            if (s.height <= 0) {
+            // A resolution-less rendition (no RESOLUTION) is audio-only, unless
+            // its CODECS name a video codec: RESOLUTION is only recommended,
+            // and Pluto TV states none on any rendition. Keep the audio aside
+            // and offer it as a separate "Audio only" variant after the video
+            // renditions; a video of unknown size keeps height 0 for the
+            // caller to measure (GeckoInspectTask.processHlsMaster).
+            if (s.height <= 0 && !hasVideoCodec(s.codecs)) {
                 audioOnly.add(s);
                 continue;
             }
@@ -288,6 +291,13 @@ public final class M3U8Parser {
 
         log("parseMaster -> " + out.length() + " variant(s)");
         return out;
+    }
+
+    private static final Pattern VIDEO_CODEC =
+            Pattern.compile("(?:^|,)\\s*(?:avc[13]|hvc1|hev1|dvh[1e]|dvav|av01|vp0?[89]|mp4v)");
+
+    static boolean hasVideoCodec(String codecs) {
+        return codecs != null && VIDEO_CODEC.matcher(codecs).find();
     }
 
     private static String videoCodec(String codecs) {

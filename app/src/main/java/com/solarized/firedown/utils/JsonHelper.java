@@ -42,6 +42,7 @@ public class JsonHelper {
             entity.setManifest(json.optBoolean("manifest", false));
             entity.setClipId(json.optString("clipId", null));
             entity.setPageTitled(json.optBoolean("pageTitled", false));
+            entity.setMeasure(json.optBoolean("measure", false));
             entity.setSiblingUrls(parseSiblingUrls(json.optJSONArray("siblings")));
 
             // Mega.nz folder link — share handle + master key from the page-world

@@ -65,8 +65,8 @@ android {
         // installed (sdkmanager "platforms;android-37"); current AGP/Gradle support it.
         compileSdk = 37
         compileSdkMinor = 2
-        versionCode 1215
-        versionName "1.2.15"
+        versionCode 1217
+        versionName "1.2.17"
 
         ndk {
             abiFilters  "arm64-v8a"
@@ -206,6 +206,9 @@ dependencies {
     androidTestImplementation "androidx.work:work-testing:$work_version"
 
     implementation "androidx.paging:paging-runtime:$paging_version"
+    // ListenableFuturePagingSource (DownloadListPagingSource, Java): Guava
+    // itself already ships with the app (media3).
+    implementation "androidx.paging:paging-guava:$paging_version"
 
     implementation 'com.github.bumptech.glide:glide:5.0.10'
     implementation 'com.github.bumptech.glide:recyclerview-integration:5.0.10'
@@ -236,7 +239,7 @@ dependencies {
 
     implementation 'org.apache.commons:commons-collections4:4.6.0'
 
-    implementation 'androidx.media3:media3-exoplayer:1.11.1'
+    implementation 'androidx.media3:media3-exoplayer:1.11.2'
 
     // GeckoView's in-browser HLS player. GeckoView builds with MOZ_ANDROID_HLS_SUPPORT
     // (default ON; not disabled by --enable-geckoview-lite), so its Java references
@@ -249,14 +252,16 @@ dependencies {
     // 1.9.3 -hls up to 1.10.1, keeping the whole media3 set aligned. (This is the one
     // GeckoView dep still hand-pinned, purely for version alignment — not because the
     // POM omits it.)
-    implementation 'androidx.media3:media3-exoplayer-hls:1.11.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.11.2'
 
-    implementation 'androidx.media3:media3-ui:1.11.1'
-    // The experimental Java HLS download path (hls/HlsRemuxer): Media3's
-    // extractors read the segments, its pure-Java Mp4Muxer writes the file.
-    // Same version as the rest of the media3 set.
-    implementation 'androidx.media3:media3-extractor:1.11.1'
-    implementation 'androidx.media3:media3-muxer:1.11.1'
+    implementation 'androidx.media3:media3-ui:1.11.2'
+    // The experimental Java HLS / track-merge download path (hls/): Media3's
+    // extractors read the media, our Mp4FileWriter writes the file with the
+    // codec boxes from media3-muxer (FiredownBoxes). Same version as the rest
+    // of the media3 set; FiredownBoxes reaches package-private Boxes, so check
+    // it compiles on every bump.
+    implementation 'androidx.media3:media3-extractor:1.11.2'
+    implementation 'androidx.media3:media3-muxer:1.11.2'
 
     implementation 'commons-io:commons-io:2.22.0'
 
@@ -331,6 +336,19 @@ dependencies {
     implementation "androidx.room:room-paging:$room_version"
     // MigrationTestHelper (DownloadDatabaseMigrationTest).
     androidTestImplementation "androidx.room:room-testing:$room_version"
+
+    // room-testing reads the exported schemas with kotlinx-serialization-json
+    // 1.8.x (room-migration), but the app resolved -core 1.7.3 (through
+    // navigation, savedstate, lifecycle) and AGP pins the test APK to the
+    // app's versions: every MigrationTestHelper.createDatabase threw
+    // AbstractMethodError (GeneratedSerializer.typeParametersSerializers).
+    // The app takes core 1.8.1 so json and core match in the test APK.
+    // Remove once the AndroidX libraries themselves request >= 1.8.
+    constraints {
+        implementation('org.jetbrains.kotlinx:kotlinx-serialization-core:1.8.1') {
+            because 'room-testing 2.8.4 (room-migration) needs serialization 1.8.x'
+        }
+    }
 
 }
 // ── Upload the R8 mapping with every release build ──────────────────────────

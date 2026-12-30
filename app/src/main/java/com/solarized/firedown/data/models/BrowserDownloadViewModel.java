@@ -1,5 +1,7 @@
 package com.solarized.firedown.data.models;
 
+import android.content.SharedPreferences;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.lifecycle.LiveData;
@@ -9,17 +11,26 @@ import androidx.lifecycle.Transformations;
 import androidx.lifecycle.ViewModel;
 
 import com.solarized.firedown.BuildConfig;
+import com.solarized.firedown.Preferences;
+import com.solarized.firedown.data.capture.CaptureChoice;
+import com.solarized.firedown.data.capture.CaptureFacts;
 import com.solarized.firedown.data.capture.CaptureItem;
 import com.solarized.firedown.data.capture.CaptureMark;
 import com.solarized.firedown.data.capture.CaptureSections;
 import com.solarized.firedown.data.capture.CaptureSections.BatchSummary;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
+import com.solarized.firedown.data.entity.CaptureDownloadState;
+import com.solarized.firedown.data.entity.OptionEntity;
 import com.solarized.firedown.data.repository.BrowserDownloadRepository;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
 import com.solarized.firedown.data.repository.GeckoStateDataRepository;
+import com.solarized.firedown.data.repository.LiveProgressStore;
+import com.solarized.firedown.ffmpegutils.FFmpegEntity;
+import com.solarized.firedown.ffmpegutils.FFmpegUtils;
 import com.solarized.firedown.geckoview.GeckoRuntimeHelper;
 import com.solarized.firedown.geckoview.GeckoState;
 import com.solarized.firedown.geckoview.PriorityTaskThreadPoolExecutor;
+import com.solarized.firedown.manager.DownloadRequest;
 import com.solarized.firedown.utils.DebugLog;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.WebUtils;
@@ -34,6 +45,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -83,6 +95,12 @@ public class BrowserDownloadViewModel extends ViewModel {
      *  the card would count it as pending forever. */
     private final Set<Integer> mBatchSeen = new HashSet<>();
 
+    private final SharedPreferences mPreferences;
+    private final LiveProgressStore mLiveProgress;
+
+    /** The rows behind the marks; null until the current query has answered. */
+    @Nullable private List<CaptureDownloadState> mRows;
+
     /** Sites the fold row lists at most; the line ellipsizes long before. */
     private static final int MAX_FOLD_DOMAINS = 8;
 
@@ -92,12 +110,15 @@ public class BrowserDownloadViewModel extends ViewModel {
             DownloadDataRepository downloadDataRepository,
             GeckoRuntimeHelper geckoRuntimeHelper,
             GeckoStateDataRepository geckoStateDataRepository,
-            PriorityTaskThreadPoolExecutor priorityExecutor) {
+            PriorityTaskThreadPoolExecutor priorityExecutor,
+            SharedPreferences preferences) {
 
         this.mBrowserDownloadRepository = repository;
         this.mGeckoRuntimeHelper = geckoRuntimeHelper;
         this.mGeckoStateDataRepository = geckoStateDataRepository;
         this.mPriorityExecutor = priorityExecutor;
+        this.mPreferences = preferences;
+        this.mLiveProgress = downloadDataRepository.liveProgress();
 
         // Use Transformations.switchMap to react to limit changes
         LiveData<Snapshot> snapshots = Transformations.switchMap(mObservableBrowserType, limit ->
@@ -106,12 +127,28 @@ public class BrowserDownloadViewModel extends ViewModel {
                 )
         );
         LiveData<Map<String, CaptureMark>> marks = Transformations.switchMap(mMarksQuery, query -> {
+            mRows = null;
             if (query.origins.isEmpty()) {
                 return new MutableLiveData<>(Collections.emptyMap());
             }
-            return Transformations.map(
-                    downloadDataRepository.getCaptureStatesLive(query.safe, query.origins),
-                    CaptureSections::marksByUrl);
+            // The rows, and the running downloads' live progress (a tick is
+            // not a row write any more — LiveProgressStore): either moving
+            // rebuilds the marks.
+            com.solarized.firedown.data.repository.LiveProgressStore store = downloadDataRepository.liveProgress();
+            LiveData<List<com.solarized.firedown.data.entity.CaptureDownloadState>> rows =
+                    downloadDataRepository.getCaptureStatesLive(query.safe, query.origins);
+            androidx.lifecycle.MediatorLiveData<Map<String, CaptureMark>> byUrl = new androidx.lifecycle.MediatorLiveData<>();
+            java.util.concurrent.atomic.AtomicReference<List<com.solarized.firedown.data.entity.CaptureDownloadState>> last =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            byUrl.addSource(rows, r -> {
+                last.set(r);
+                mRows = r;
+                byUrl.setValue(CaptureSections.marksByUrl(r, store));
+            });
+            byUrl.addSource(store.changes(), v -> {
+                if (last.get() != null) byUrl.setValue(CaptureSections.marksByUrl(last.get(), store));
+            });
+            return byUrl;
         });
         mItems.addSource(snapshots, snapshot -> {
             mSnapshot = snapshot;
@@ -151,6 +188,86 @@ public class BrowserDownloadViewModel extends ViewModel {
         }
         updateMarksQuery();
         rebuild();
+    }
+
+    // ── The standing choice ──────────────────────────────────────────────
+
+    /** "Tap downloads: up to 1080p + CC English", remembered. */
+    @NonNull
+    public CaptureChoice.Setting getSetting() {
+        Locale locale = Locale.getDefault();
+        return new CaptureChoice.Setting(
+                mPreferences.getInt(Preferences.CAPTURE_MAX_QUALITY, CaptureChoice.BEST),
+                mPreferences.getBoolean(Preferences.CAPTURE_CAPTIONS, false),
+                List.of(locale.toLanguageTag(), locale.getLanguage()));
+    }
+
+    public void setMaxQuality(int maxQuality) {
+        mPreferences.edit().putInt(Preferences.CAPTURE_MAX_QUALITY, maxQuality).apply();
+        rebuild();
+    }
+
+    public void setCaptions(boolean captions) {
+        mPreferences.edit().putBoolean(Preferences.CAPTURE_CAPTIONS, captions).apply();
+        rebuild();
+    }
+
+    // ── A capture's running download ─────────────────────────────────────
+
+    /**
+     * The one download of this capture that may give way to other options, or
+     * null: none runs, it may not be stopped (CaptureMark#mayBeReplaced), two
+     * run and nothing tells which one is meant, or the rows aren't known (the
+     * list isn't on screen). Ask when the user asks: the page then says
+     * "Replace", and names this very row.
+     */
+    @Nullable
+    public OptionEntity.Replaced runningDownload(@NonNull BrowserDownloadEntity capture) {
+        if (mRows == null || !mItems.hasActiveObservers()) return null;
+        Set<String> urls = new HashSet<>();
+        urls.add(capture.getFileUrl());
+        if (capture.getStreams() != null) {
+            for (FFmpegEntity stream : capture.getStreams()) {
+                if (stream != null && stream.getStreamUrl() != null) urls.add(stream.getStreamUrl());
+            }
+        }
+        CaptureDownloadState running = null;
+        for (CaptureDownloadState row : mRows) {
+            if (row == null || !urls.contains(row.url)) continue;
+            CaptureMark mark = CaptureSections.marksByUrl(List.of(row), mLiveProgress).get(row.url);
+            if (mark == null || !mark.isActive()) continue;
+            if (running != null || !CaptureMark.mayBeReplaced(mark)) return null;
+            running = row;
+        }
+        return running != null ? new OptionEntity.Replaced(running.uid, running.url) : null;
+    }
+
+    /** This track is saved or on its way: a replacement must not save it again. */
+    public boolean alreadySaved(@NonNull DownloadRequest caption) {
+        if (mRows == null) return false;
+        for (CaptureDownloadState row : mRows) {
+            if (row != null && caption.getUrl().equals(row.url)
+                    && row.status != com.solarized.firedown.data.Download.ERROR) return true;
+        }
+        return false;
+    }
+
+    /** The quality a request fetches: its frame size, else the label of the
+     *  rendition it names. Null for sound alone, and when nothing says. */
+    @Nullable
+    public static String qualityOf(@NonNull BrowserDownloadEntity capture, @NonNull DownloadRequest request) {
+        String quality = CaptureFacts.qualityOfResolution(request.getResolution());
+        if (quality != null || !CaptureSections.isVideo(capture)) return quality;
+        List<FFmpegEntity> streams = capture.getStreams();
+        if (streams == null || streams.size() < 2) {
+            return CaptureFacts.quality(capture, FFmpegUtils.FFmpegEntityComparator);
+        }
+        for (FFmpegEntity stream : streams) {
+            if (stream != null && request.getUrl().equals(stream.getStreamUrl())) {
+                return CaptureFacts.quality(capture, stream);
+            }
+        }
+        return null;
     }
 
     /** Open the fold if it's closed, close it if it's open. */
@@ -203,8 +320,14 @@ public class BrowserDownloadViewModel extends ViewModel {
         mItems.setValue(CaptureSections.build(snapshot.shown,
                 current::contains,
                 snapshot.currentImages, snapshot.earlierImages,
-                earlier, marks, snapshot.captionCounts));
+                earlier, marks, choiceOf(snapshot)));
         updateBatchSummary();
+    }
+
+    @NonNull
+    private java.util.function.Function<BrowserDownloadEntity, CaptureChoice> choiceOf(@NonNull Snapshot snapshot) {
+        CaptureChoice.Setting setting = getSetting();
+        return e -> CaptureChoice.of(e, setting, snapshot.captions, FFmpegUtils.FFmpegEntityComparator);
     }
 
     private void updateBatchSummary() {
@@ -278,13 +401,13 @@ public class BrowserDownloadViewModel extends ViewModel {
                 .comparingInt((BrowserDownloadEntity e) -> current.contains(e) ? 0 : 1)
                 .thenComparingInt(CaptureSections::typeRank)
                 .thenComparing(Comparator.reverseOrder());
-        // A subtitle whose video's ⋮ already offers it is not an item
-        // (CaptureSections.ridesWithVideo): the video counts it and its
-        // picker lists it. Dropped before anything is counted, so the fold's
-        // "N files" and the empty-page rule count what is shown.
-        Set<String> captionDoors = CaptureSections.captionDoors(tab);
+        // A subtitle its page's one video already offers is not an item
+        // (CaptureChoice.Captions.ridesWithVideo). Dropped before anything is
+        // counted, so the fold's "N files" and the empty-page rule count what
+        // is shown.
+        CaptureChoice.Captions captions = CaptureChoice.Captions.of(tab);
         List<BrowserDownloadEntity> all = tab.stream()
-                .filter(e -> !CaptureSections.ridesWithVideo(e, captionDoors))
+                .filter(e -> !captions.ridesWithVideo(e))
                 .sorted(order)
                 .collect(Collectors.toList());
 
@@ -330,7 +453,7 @@ public class BrowserDownloadViewModel extends ViewModel {
         return new Snapshot(shown, current,
                 currentImages, earlierImages, all.size() - earlier.size(), earlier.size(),
                 new ArrayList<>(earlierDomains), CaptureSections.preview(earlier), incognito,
-                CaptureSections.captionCounts(tab));
+                captions);
     }
 
     /**
@@ -423,6 +546,19 @@ public class BrowserDownloadViewModel extends ViewModel {
                 .collect(Collectors.toList());
     }
 
+    /** The track a tap would save with this video, or null: what the options
+     *  page ticks when it opens. */
+    @Nullable
+    public BrowserDownloadEntity chosenCaption(@NonNull BrowserDownloadEntity video) {
+        List<BrowserDownloadEntity> entities = mBrowserDownloadRepository.getData().getValue();
+        if (entities == null) return null;
+        int currentTabId = mGeckoRuntimeHelper.getTabId();
+        List<BrowserDownloadEntity> tab = entities.stream()
+                .filter(e -> e != null && e.getTabId() == currentTabId).collect(Collectors.toList());
+        return CaptureChoice.of(video, getSetting(), CaptureChoice.Captions.of(tab),
+                FFmpegUtils.FFmpegEntityComparator).caption;
+    }
+
     public void clearBrowserDownloads() {
         mBrowserDownloadRepository.postClear();
     }
@@ -448,12 +584,12 @@ public class BrowserDownloadViewModel extends ViewModel {
         final List<String> earlierDomains;
         final List<BrowserDownloadEntity> earlierPreview;
         final boolean incognito;
-        final Map<String, Integer> captionCounts;
+        final CaptureChoice.Captions captions;
 
         Snapshot(List<BrowserDownloadEntity> shown, Set<BrowserDownloadEntity> current,
                  int currentImages, int earlierImages, int currentTotal, int earlierTotal,
                  List<String> earlierDomains, List<BrowserDownloadEntity> earlierPreview,
-                 boolean incognito, Map<String, Integer> captionCounts) {
+                 boolean incognito, CaptureChoice.Captions captions) {
             this.shown = shown;
             this.current = current;
             this.currentImages = currentImages;
@@ -463,7 +599,7 @@ public class BrowserDownloadViewModel extends ViewModel {
             this.earlierDomains = earlierDomains;
             this.earlierPreview = earlierPreview;
             this.incognito = incognito;
-            this.captionCounts = captionCounts;
+            this.captions = captions;
         }
     }
 

@@ -65,7 +65,6 @@
     <string name="download">Yuklab olish</string>
     <string name="download_finished">Yuklab olish tugallandi</string>
     <string name="download_ongoing_notification">Yong\'in o\'chirildi</string>
-    <string name="download_quality">Yuklab olish sifati</string>
     <string name="download_queued">Kutilmoqda…</string>
     <string name="download_rename_error">Fayl nomi allaqachon ishlatilmoqda.</string>
     <string name="downloading">Yuklab olinmoqda…</string>

@@ -6,16 +6,17 @@ import android.view.LayoutInflater;
 import android.view.View;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
 import com.solarized.firedown.R;
+import com.solarized.firedown.data.capture.CaptureChoice;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -26,7 +27,7 @@ import java.util.regex.Pattern;
  * {@link #getSelected()} when the user taps Download.
  *
  * <p>Not a RecyclerView adapter any more — the class populates a
- * {@link ChipGroup}; the fragment's contract ({@link #preselectLanguages} /
+ * {@link ChipGroup}; the fragment's contract ({@link #preselect} /
  * {@link #getSelected}) is unchanged. Selection is held in a
  * {@link SparseBooleanArray} keyed by position — the track list is fixed for
  * the lifetime of the picker so positional keys are stable.</p>
@@ -46,16 +47,12 @@ public class BrowserOptionCaptionAdapter {
         this.mItems = items;
     }
 
-    /** Preselect the rows whose language code matches any in the given set
-     *  (e.g. the user's locale + English). No-op if the set is empty. Call
-     *  BEFORE {@link #attachTo} so the chips build with the ticks in place. */
-    public void preselectLanguages(@NonNull List<String> bcp47Codes) {
-        if (bcp47Codes.isEmpty()) return;
+    /** The track ticked when the page opens, or none. Call BEFORE
+     *  {@link #attachTo} so the chips build with the tick in place. */
+    public void preselect(@Nullable BrowserDownloadEntity track) {
+        if (track == null) return;
         for (int i = 0; i < mItems.size(); i++) {
-            String code = extractLangCode(mItems.get(i));
-            if (code != null && bcp47Codes.contains(code)) {
-                mSelected.put(i, true);
-            }
+            if (mItems.get(i).getUid() == track.getUid()) mSelected.put(i, true);
         }
     }
 
@@ -98,10 +95,8 @@ public class BrowserOptionCaptionAdapter {
      */
     private static CharSequence chipLabel(ChipGroup group, BrowserDownloadEntity entity) {
         String langCode = extractLangCode(entity);
-        boolean isAuto = langCode != null && langCode.endsWith("-auto");
-        String displayCode = isAuto
-                ? langCode.substring(0, langCode.length() - 5)
-                : langCode;
+        boolean isAuto = CaptureChoice.isAuto(langCode);
+        String displayCode = langCode != null ? CaptureChoice.baseTag(langCode) : null;
 
         String label = null;
         if (!TextUtils.isEmpty(displayCode)) {
@@ -121,12 +116,7 @@ public class BrowserOptionCaptionAdapter {
      *  ("Title [en-auto].srt" → "en-auto"). Returns null when absent so the
      *  caller can fall back to the raw filename. */
     private static String extractLangCode(BrowserDownloadEntity entity) {
-        String name = entity.getFileName();
-        if (TextUtils.isEmpty(name)) return null;
-        Matcher m = Pattern.compile("\\[([A-Za-z0-9-]+)]").matcher(name);
-        String last = null;
-        while (m.find()) last = m.group(1);
-        return last;
+        return CaptureChoice.languageTag(entity.getFileName());
     }
 
     private static String stripLangSuffix(String name) {

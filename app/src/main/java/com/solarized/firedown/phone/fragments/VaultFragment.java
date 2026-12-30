@@ -133,6 +133,7 @@ public class VaultFragment extends BaseDownloadFragment implements OnItemClickLi
     private void setupRecyclerView() {
         mRecyclerView = mLCEERecyclerView.getRecyclerView();
         mAdapter = new DownloadItemAdapter(getContext(), new DownloadDiffCallback(), this, mEnableGrid);
+        observeLiveProgress();
         seedGroupingSort();
         mRecyclerView.setAdapter(mAdapter);
         mRecyclerView.setVerticalScrollBarEnabled(true);
@@ -230,8 +231,7 @@ public class VaultFragment extends BaseDownloadFragment implements OnItemClickLi
             return;
 
         if (mActionModeEnabled) {
-            mAdapter.setSelected(position);
-            setActionModeTitle(mAdapter.getSelectedSize());
+            toggleSelected(position);
             return;
         }
 
@@ -257,9 +257,6 @@ public class VaultFragment extends BaseDownloadFragment implements OnItemClickLi
     public void onLongClick(int p, int r) {
         Object item = mAdapter.peek(p);
         if (!(item instanceof DownloadEntity)) return;
-
-        // Don't enter action mode while searching — the two modes conflict
-        if (isSearchActive()) return;
 
         startActionMode(p);
     }

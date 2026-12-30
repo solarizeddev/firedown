@@ -557,6 +557,24 @@ if (window.self === window.top && location.pathname !== '/robots.txt') {
             }
             catch (e) { return Promise.resolve(false); }
         }
+        // A channel's live page: which video its player holds (the address
+        // has no id). `not` is the one the tab showed before an in-page
+        // navigation, which the player keeps for a moment. "" when the page
+        // moved on, or plays nothing.
+        if (msg?.type === 'fdPlayerVideoId') {
+            return new Promise((resolve) => {
+                const t0 = Date.now();
+                const tick = () => {
+                    if (location.pathname !== msg.path) { resolve(''); return; }
+                    let id = '';
+                    try { id = String(pagePlayer().getPlayerResponse().videoDetails.videoId); } catch (e) {}
+                    if (/^[\w-]{11}$/.test(id) && id !== msg.not) { resolve(id); return; }
+                    if (Date.now() - t0 > PLAYER_WAIT_MS) { resolve(''); return; }
+                    setTimeout(tick, 250);
+                };
+                tick();
+            });
+        }
         // The page player's own answer for the video, as text, with the
         // session's own client version and visitor.
         if (msg?.type === 'fdGetPlayerResponse' && msg.videoId) {

@@ -3,7 +3,8 @@
 //   1. nothing of the deleted n solver is left, and the storage keys an older
 //      build kept a solver and solved players under are cleared at start (a
 //      stored "solver" broke every download on an upgraded phone);
-//   2. the embed-facade hand-over from the capture extension.
+//   2. the embed-facade hand-over from the capture extension;
+//   3. a channel's live page (/@name/live): the player names the video.
 // The hidden-page session hand-over is youtube-token-smoke.mjs's.
 //
 //   node scripts/youtube-capture-smoke.mjs [path/to/background.js]
@@ -81,6 +82,57 @@ await sleep(10); // the DEBUG flag resolves asynchronously
   ctx.processVideo = async () => "no-streams";
   const r5 = external ? await external({ ...msg, videoId: "bbbbbbbbbbb", tabId: 9 }, from("downloader@solarized.dev")) : null;
   check("a run that found no streams answers false, so the caller releases its claim", r5 === false, JSON.stringify({ r5 }));
+  ctx.processVideo = realProcess;
+}
+
+// 3. A channel's live page: the address has no video id, so the page's player
+//    is asked, once per navigation, and never for another kind of page.
+{
+  const onUpdated = browser.tabs.onUpdated.listeners[0];
+  const calls = [], asked = [];
+  const realProcess = ctx.processVideo;
+  ctx.processVideo = async (details, videoId) => { calls.push({ ...details, videoId }); return "sent-variants"; };
+  let holds = "4t4AQ15yj1M";
+  browser.tabs.sendMessage = async (tabId, msg, opts) => { asked.push({ tabId, msg, opts }); return typeof holds === "function" ? holds(msg) : holds; };
+  const go = async (tabId, url, status = "complete", changeUrl = false) => {
+    calls.length = 0; asked.length = 0;
+    onUpdated(tabId, changeUrl ? { url } : { status }, { url, status });
+    await sleep(20);
+  };
+  await go(21, "https://m.youtube.com/@LofiGirl/live");
+  check("live page: its player is asked, and that video captured for the tab",
+    asked.length === 1 && asked[0].msg.type === "fdPlayerVideoId" && asked[0].msg.path === "/@LofiGirl/live" && asked[0].opts?.frameId === 0
+      && calls.length === 1 && calls[0].videoId === "4t4AQ15yj1M" && calls[0]._resolvedTabId === 21, JSON.stringify({ asked, calls }));
+  check("...and the page player counts as showing it",
+    await ctx.tabShowsVideo(21, "4t4AQ15yj1M", { ...calls[0], type: "main_frame" }) === true);
+  check("...which an address with no id alone does not",
+    await ctx.tabShowsVideo(21, "4t4AQ15yj1M", { url: "https://m.youtube.com/@LofiGirl/live", type: "main_frame" }) === false);
+  await go(21, "https://m.youtube.com/@LofiGirl/live");
+  check("the same stream again within the window is not captured twice", calls.length === 0, JSON.stringify(calls));
+  let tab = 30;
+  for (const p of ["/channel/UCSJ4gkVC6NrvII8umztf0Ow/live", "/c/LofiGirl/live", "/user/x/live", "/LofiGirl/live/"]) {
+    await go(++tab, "https://www.youtube.com" + p);
+    check(`live page: ${p}`, calls.length === 1 && asked[0]?.msg.path === p, JSON.stringify({ asked, calls }));
+  }
+  for (const u of ["https://m.youtube.com/@LofiGirl", "https://m.youtube.com/@LofiGirl/videos", "https://m.youtube.com/live",
+      "https://m.youtube.com/@LofiGirl/live/about", "https://news.example/@LofiGirl/live", "https://m.youtube.com/feed/trending"]) {
+    await go(++tab, u);
+    check(`not a live page: ${u}`, asked.length === 0 && calls.length === 0, JSON.stringify({ asked, calls }));
+  }
+  await go(++tab, "https://m.youtube.com/live/4t4AQ15yj1M");
+  check("/live/<id> keeps its own path: the address names the video", asked.length === 0 && calls.length === 1, JSON.stringify({ asked, calls }));
+  // From a video to the live page without a reload: the player still holds it.
+  await go(60, "https://m.youtube.com/watch?v=dQw4w9WgXcQ");
+  holds = (msg) => (msg.not === "dQw4w9WgXcQ" ? "4t4AQ15yj1M" : "dQw4w9WgXcQ");
+  await go(60, "https://m.youtube.com/@LofiGirl/live", "complete", true);
+  check("in-page navigation: the video before is ruled out", calls.length === 1 && calls[0].videoId === "4t4AQ15yj1M", JSON.stringify({ asked, calls }));
+  for (const [name, v] of [["no player (not on air)", ""], ["a malformed id", "<script>"], ["no answer", undefined]]) {
+    holds = v;
+    await go(++tab + 100, "https://m.youtube.com/@LofiGirl/live");
+    check(`live page, ${name}: nothing captured`, calls.length === 0 && asked.length === 1, JSON.stringify({ asked, calls }));
+  }
+  browser.tabs.onRemoved.listeners.forEach((l) => l(60));
+  check("a closed tab leaves nothing behind", vm.runInContext("!lastTabVideo.has(60)", ctx));
   ctx.processVideo = realProcess;
 }
 

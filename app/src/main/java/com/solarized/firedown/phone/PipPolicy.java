@@ -121,4 +121,22 @@ public final class PipPolicy {
         }
         return 0;
     }
+
+    /**
+     * Whether a new activity instance starts inside a PiP window.
+     *
+     * <p>A recreate in the window (dark mode, locale) hands the flag over in
+     * the saved state, because the framework may not report the mode yet.
+     * The same state also comes back after the process was killed, the
+     * window long gone and the browser opened full size: believed there, the
+     * page kept its videos pinned over it and the next leave read as a
+     * closed window. Across processes only the framework's answer counts.
+     *
+     * @param savedInPip  the saved state was written in a PiP window
+     * @param sameProcess and by this process
+     * @param inPip       what the framework reports now
+     */
+    public static boolean createdInWindow(boolean savedInPip, boolean sameProcess, boolean inPip) {
+        return inPip || (savedInPip && sameProcess);
+    }
 }

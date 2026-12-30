@@ -22,6 +22,22 @@ public class Looper {
     public static void bindMainToCurrentThread() { CURRENT.set(MAIN); }
     static void bind(Looper l) { CURRENT.set(l); }
     boolean enqueue(Message m) { return queue.offer(m); }
+    /** Test hook: after the next {@code n} messages are handled, the loop
+     *  holds until {@link #resumeLoop()} — so a test can queue messages behind
+     *  one the engine has already posted (an idle check) before it runs. */
+    private static final Object PAUSE = new Object();
+    private static int pauseAfter = -1;
+    public static volatile boolean held;
+    public static void pauseAfter(int n) { synchronized (PAUSE) { pauseAfter = n; } }
+    public static void resumeLoop() { synchronized (PAUSE) { pauseAfter = -1; PAUSE.notifyAll(); } }
+    private static void maybeHold() {
+        synchronized (PAUSE) {
+            if (pauseAfter <= 0 || --pauseAfter > 0) return;
+            held = true;
+            try { while (pauseAfter == 0) PAUSE.wait(); } catch (InterruptedException ignored) { }
+            held = false;
+        }
+    }
     public void quit() { queue.offer(QUIT); }
     /** Drains what is already queued, then returns from loop() — the real
      *  contract; the harness's leak sweep checks the engine thread ended. */
@@ -33,6 +49,7 @@ public class Looper {
             if (m == QUIT) return;
             try { m.target.handleMessage(m); }
             catch (Throwable t) { UNCAUGHT.add(t); }
+            maybeHold();
         }
     }
 }

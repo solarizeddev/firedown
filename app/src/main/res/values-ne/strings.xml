@@ -39,7 +39,6 @@
     <string name="download">डाउनलोड गर्नुहोस्</string>
     <string name="download_finished">डाउनलोड समाप्त भयो</string>
     <string name="download_ongoing_notification">फायरडाउन</string>
-    <string name="download_quality">गुणस्तर डाउनलोड गर्नुहोस्</string>
     <string name="download_queued">विचाराधीन…</string>
     <string name="download_rename_error">फाइल नाम पहिले नै प्रयोगमा छ।</string>
     <string name="downloading">डाउनलोड गर्दै…</string>

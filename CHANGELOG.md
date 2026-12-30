@@ -1,3 +1,24 @@
+## [1.2.17] - 2026-12-23
+
+- Stays on the latest GeckoView browser engine, 162.0.2
+- Choose once how videos download: "Tap downloads: best quality" in Captured content sets a maximum quality for every tap, and captions in your language on pages with one video
+- Each captured video says what a tap saves, and its ⋮ is now an arrow to its own options
+- Picked the wrong quality? Change it while the video downloads, and the new download replaces the first
+- A page's only video shows more of its title
+- Fixed a crash when Android closed the app during picture-in-picture and started it again
+
+## [1.2.16] - 2026-12-22
+
+- Updated the GeckoView browser engine to 162.0.2
+- The Downloads list scrolls faster and stays smooth while downloading
+- Videos with ad breaks keep picture and sound in sync
+- Live recordings skip the opening ad on supported sites
+- Pluto TV videos are captured once, with their own title and picture
+- Downloads keep their full title, you can search by it, and select files among the results
+- YouTube downloads keep their last seconds, and captions are no longer empty
+- Fixed blank or solid green thumbnails on some videos
+- Deleted downloads no longer come back
+
 ## [1.2.15] - 2026-12-17
 
 - Updated the GeckoView browser engine to 162.0.1

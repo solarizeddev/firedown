@@ -48,9 +48,7 @@ public class HttpDownloadStrategy implements DownloadStrategy {
     private static final boolean TRACE = BuildConfig.DEBUG || BuildConfig.DIAGNOSTIC;
     private static final long TRACE_BODY_BYTES = 512;
     private static final int BYTE_SIZE = 8192;
-    private static final long UPDATE_RATE = 1500;
     private volatile boolean stopped;
-    private long lastUpdated;
     private long downloadedLength;
     // Set when the response turns out to be an HLS/DASH manifest and we hand off
     // to ffmpeg mid-execute; stop() must forward cancellation to it.
@@ -169,7 +167,7 @@ public class HttpDownloadStrategy implements DownloadStrategy {
 
             // Content-Disposition name
             String location = httpResponse.header(BrowserHeaders.LOCATION);
-            if (!TextUtils.isEmpty(location)) {
+            if (!TextUtils.isEmpty(location) && !request.isFileNameForced()) {
                 callback.onNameResolved(WebUtils.getFileNameFromURL(location));
             }
 
@@ -195,13 +193,7 @@ public class HttpDownloadStrategy implements DownloadStrategy {
 
             // File extension
             if (!isResume) {
-                String ext = FileUriHelper.isMimeTypeForced(mimeType)
-                        ? FilenameUtils.getExtension(file.getName())
-                        : FileUriHelper.getFileExtensionFromMimeType(mimeType);
-                if (TextUtils.isEmpty(ext)) {
-                    ext = FileUriHelper.getFileExtensionFromMimeType(mimeType);
-                }
-                file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + "." + ext);
+                file = new File(file.getParent(), FileUriHelper.nameForMime(file.getName(), mimeType));
                 String resolvedPath = callback.onFilePathResolved(file.getAbsolutePath());
                 file = new File(resolvedPath);
             }
@@ -583,7 +575,7 @@ public class HttpDownloadStrategy implements DownloadStrategy {
         String extension = FileUriHelper.getFileExtensionFromData(dataUrl);
         if (!TextUtils.isEmpty(extension)
                 && !extension.equalsIgnoreCase(FilenameUtils.getExtension(file.getName()))) {
-            file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + "." + extension);
+            file = new File(file.getParent(), FileUriHelper.baseNameOf(file.getName()) + "." + extension);
         }
         String resolvedPath = callback.onFilePathResolved(file.getAbsolutePath());
         file = new File(resolvedPath);
@@ -600,12 +592,9 @@ public class HttpDownloadStrategy implements DownloadStrategy {
     }
 
     private void reportProgress(DownloadCallback callback, long downloaded, long total) {
-        long now = System.currentTimeMillis();
-        if (now - lastUpdated > UPDATE_RATE) {
-            lastUpdated = now;
-            int percent = total > 0 ? (int) ((downloaded * 100) / total) : 0;
-            callback.onProgress(percent, downloaded, total);
-        }
+        // Raw: DownloadTask.onProgress paces every report (one owner).
+        int percent = total > 0 ? (int) ((downloaded * 100) / total) : 0;
+        callback.onProgress(percent, downloaded, total);
     }
 
     private static boolean isIcyStream(Response response) {

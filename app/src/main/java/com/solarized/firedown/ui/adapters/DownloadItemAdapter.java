@@ -10,6 +10,7 @@ import android.text.TextUtils;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.widget.ImageView;
 import android.view.ViewGroup;
 import android.widget.TextView;
 
@@ -20,10 +21,10 @@ import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
 import androidx.paging.PagingDataAdapter;
 import androidx.recyclerview.widget.DiffUtil;
+import androidx.core.widget.ImageViewCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.request.RequestOptions;
-import com.google.android.material.button.MaterialButton;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.color.MaterialColors;
@@ -43,6 +44,7 @@ import com.solarized.firedown.ui.ProgressOverlayView;
 import com.solarized.firedown.utils.DateOrganizer;
 import com.solarized.firedown.utils.DateUtils;
 import com.solarized.firedown.utils.FileUriHelper;
+import com.solarized.firedown.utils.DownloadSortOrganizer;
 import com.solarized.firedown.utils.GroupAggregate;
 import com.solarized.firedown.utils.MessageHelper;
 import com.solarized.firedown.utils.SelectionStyling;
@@ -93,6 +95,19 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
     private final Context mContext;
     private final OnItemClickListener mOnItemClickListener;
     private final HashSet<Integer> mSelected;
+    /** Each selected row as it was when selected. The list jumps (Paging
+     *  REFRESHES where a fling lands and drops what was loaded), so a
+     *  selected row can be unloaded by the time Delete / Share / Move asks
+     *  for the selection: a scan of the loaded rows alone left it out while
+     *  the count still showed it. The loaded copy wins when there is one. */
+    private final java.util.HashMap<Integer, DownloadEntity> mSelectedRows = new java.util.HashMap<>();
+    /** Bumped by every selection change the user makes (a toggle, deselect
+     *  all, clear), so a "Select all" whose rows arrive late is dropped when
+     *  the selection changed after the tap (it would re-select what was
+     *  unticked or deselected meanwhile). */
+    private int mSelectionGeneration;
+
+    public int getSelectionGeneration() { return mSelectionGeneration; }
     private final int mColorNormal;
     private final int mColorSelected;
     private final Drawable mChecked;
@@ -190,7 +205,7 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
 
     /** Per-category aggregates used to fill the header subtitle
      *  ("N files · X MB"). Empty until the ViewModel's aggregator emits. */
-    @NonNull private Map<Integer, GroupAggregate> mAggregates = Collections.emptyMap();
+    private final HeaderTotals mAggregates = new HeaderTotals();
 
     /** Localized "VÍDEO" / "IMAGEN" / etc. label per mime type, computed
      *  the first time we see a given mime then reused for every subsequent
@@ -295,6 +310,14 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
      * none of which change when the user enters action mode.
      */
     private static final Object PAYLOAD_SELECTION  = new Object();
+    /** A running row's live progress moved (LiveProgressStore): only its
+     *  progress views are rebound. */
+    private static final Object PAYLOAD_PROGRESS = new Object();
+    /** Running downloads' progress, in memory; null: rows show what is stored. */
+    @Nullable private com.solarized.firedown.data.repository.LiveProgressStore mLiveProgress;
+    /** The live value each running row was last bound with (by id): a tick
+     *  notifies only the rows whose value changed. Main thread. */
+    private final java.util.HashMap<Integer, com.solarized.firedown.data.repository.LiveProgressStore.Live> mShownLive = new java.util.HashMap<>();
 
     /** Per-group aggregates changed — only header subtitles need to
      *  re-render. Items ignore this payload entirely. */
@@ -316,10 +339,14 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         Object item = peek(position);
         if (!(item instanceof DownloadEntity entity)) return;
         int id = entity.getId();
-        if (mSelected.contains(id))
+        mSelectionGeneration++;
+        if (mSelected.contains(id)) {
             mSelected.remove(id);
-        else
+            mSelectedRows.remove(id);
+        } else {
             mSelected.add(id);
+            mSelectedRows.put(id, entity);
+        }
         notifyItemChanged(position, PAYLOAD_SELECTION);
     }
 
@@ -333,24 +360,56 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
     @Deprecated
     public HashSet<Integer> getSelected() { return mSelected; }
     public boolean isSelectedEmpty() { return mSelected.isEmpty(); }
-    public void clearSelected() { mSelected.clear(); }
+    public void clearSelected() { mSelected.clear(); mSelectedRows.clear(); mSelectionGeneration++; }
 
     public void setEnabled(boolean enabled) {
         mEnabled = enabled;
         notifyItemRangeChanged(0, getItemCount(), PAYLOAD_SELECTION);
     }
 
+    /** Selects the LOADED rows at once; {@link #selectAll(List)} then adds
+     *  every row of the list (read from the database: rows a jump unloaded
+     *  are not in the adapter). */
     public void selectAll() {
         for (int i = 0; i < getItemCount(); i++) {
             if (peek(i) instanceof DownloadEntity entity) {
                 mSelected.add(entity.getId());
+                mSelectedRows.put(entity.getId(), entity);
             }
         }
         notifyItemRangeChanged(0, getItemCount(), PAYLOAD_SELECTION);
     }
 
+    public void selectAll(@NonNull java.util.List<DownloadEntity> rows) {
+        for (DownloadEntity entity : rows) {
+            mSelected.add(entity.getId());
+            if (!mSelectedRows.containsKey(entity.getId())) mSelectedRows.put(entity.getId(), entity);
+        }
+        notifyItemRangeChanged(0, getItemCount(), PAYLOAD_SELECTION);
+    }
+
+    /** These rows and no others, whatever was selected before. */
+    public void selectOnly(@NonNull java.util.List<DownloadEntity> rows) {
+        mSelected.clear();
+        mSelectedRows.clear();
+        selectAll(rows);
+    }
+
+    /** Unselects what is not among these rows. @return whether anything was. */
+    public boolean retainSelected(@NonNull java.util.List<DownloadEntity> rows) {
+        HashSet<Integer> ids = new HashSet<>();
+        for (DownloadEntity row : rows) ids.add(row.getId());
+        if (!mSelected.retainAll(ids)) return false;
+        mSelectedRows.keySet().retainAll(ids);
+        mSelectionGeneration++;
+        notifyItemRangeChanged(0, getItemCount(), PAYLOAD_SELECTION);
+        return true;
+    }
+
     public void deselectAll() {
         mSelected.clear();
+        mSelectedRows.clear();
+        mSelectionGeneration++;
         notifyItemRangeChanged(0, getItemCount(), PAYLOAD_SELECTION);
     }
 
@@ -359,12 +418,21 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
      * This is the safe way to collect entities — never resolve by position.
      */
     public ArrayList<DownloadEntity> getSelectedEntities() {
+        // The loaded copy of a selected row (the freshest), in list order;
+        // then the selected rows no longer loaded, as they were selected.
         ArrayList<DownloadEntity> result = new ArrayList<>(mSelected.size());
+        HashSet<Integer> found = new HashSet<>();
         for (int i = 0; i < getItemCount(); i++) {
             Object item = peek(i);
             if (item instanceof DownloadEntity entity && mSelected.contains(entity.getId())) {
                 result.add(entity);
+                found.add(entity.getId());
             }
+        }
+        for (Integer id : mSelected) {
+            if (found.contains(id)) continue;
+            DownloadEntity kept = mSelectedRows.get(id);
+            if (kept != null) result.add(kept);
         }
         return result;
     }
@@ -374,13 +442,8 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
      */
     public ArrayList<DownloadEntity> getSelectedFinishedEntities() {
         ArrayList<DownloadEntity> result = new ArrayList<>(mSelected.size());
-        for (int i = 0; i < getItemCount(); i++) {
-            Object item = peek(i);
-            if (item instanceof DownloadEntity entity
-                    && mSelected.contains(entity.getId())
-                    && entity.getFileStatus() == Download.FINISHED) {
-                result.add(entity);
-            }
+        for (DownloadEntity entity : getSelectedEntities()) {
+            if (entity.getFileStatus() == Download.FINISHED) result.add(entity);
         }
         return result;
     }
@@ -590,25 +653,138 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         return item instanceof DownloadEntity entity ? entity : null;
     }
 
+    // ── Live progress ──────────────────────────────────────────────────
+
+    public void setLiveProgress(@Nullable com.solarized.firedown.data.repository.LiveProgressStore store) {
+        mLiveProgress = store;
+    }
+
+    /** The row as shown: a running row with live progress takes it. Records
+     *  what a running row was bound with. */
+    private DownloadEntity live(DownloadEntity row) {
+        if (mLiveProgress == null || row.getFileStatus() != Download.PROGRESS) return row;
+        com.solarized.firedown.data.repository.LiveProgressStore.Live l = mLiveProgress.get(row.getId());
+        if (l != null) mShownLive.put(row.getId(), l);
+        return com.solarized.firedown.data.repository.LiveProgressStore.effective(row, l);
+    }
+
+    /**
+     * The live store moved: rebind the progress of the loaded running rows
+     * whose value changed (a payload — not a new list generation, which is
+     * what a row write per tick used to cost). Main thread.
+     */
+    public void onLiveProgressChanged() {
+        if (mLiveProgress == null) return;
+        if (mLiveProgress.isEmpty()) {
+            mShownLive.clear();   // nothing running: forget what rows showed
+            return;
+        }
+        int n = getItemCount();
+        // The header above them, alone (a payload: its text): the size of what
+        // is running, once per tick.
+        if (n > 0 && peek(0) instanceof DownloadSeparatorEntity sep
+                && sep.getCategory() == DownloadSortOrganizer.ACTIVE_CATEGORY) {
+            long bytes = runningBytes();
+            if (bytes != mShownRunningBytes) {
+                mShownRunningBytes = bytes;   // off screen it is not bound
+                notifyItemChanged(0, PAYLOAD_AGGREGATES);
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            if (peek(i) instanceof DownloadEntity e && e.getFileStatus() == Download.PROGRESS) {
+                com.solarized.firedown.data.repository.LiveProgressStore.Live l = mLiveProgress.get(e.getId());
+                if (l != null && !l.equals(mShownLive.get(e.getId()))) {
+                    mShownLive.put(e.getId(), l);
+                    notifyItemChanged(i, PAYLOAD_PROGRESS);
+                } else if (l == null) {
+                    // Ended: its terminal row write brings the next generation.
+                    mShownLive.remove(e.getId());
+                }
+            }
+        }
+    }
+
+    /** What the "Downloading" header was last bound with. Main thread. */
+    private long mShownRunningBytes;
+
+    /** The running downloads' bytes so far, from memory: their rows are a
+     *  checkpoint behind. They are the first block of every sort. */
+    private long runningBytes() {
+        long bytes = 0;
+        int n = getItemCount();
+        for (int i = 0; i < n; i++) {
+            Object item = peek(i);
+            if (item == null) break;   // not loaded
+            if (item instanceof DownloadSeparatorEntity sep) {
+                if (sep.getCategory() != DownloadSortOrganizer.ACTIVE_CATEGORY) break;
+            } else if (item instanceof DownloadEntity e && e.getFileStatus() == Download.PROGRESS) {
+                com.solarized.firedown.data.repository.LiveProgressStore.Live l =
+                        mLiveProgress == null ? null : mLiveProgress.get(e.getId());
+                bytes += Math.max(0, l != null && l.bytes > 0 ? l.bytes : e.getFileSize());
+            }
+        }
+        return bytes;
+    }
+
+    /** A header's count and size; the "Downloading" one's size is live. */
+    private @Nullable GroupAggregate headerTotals(int category) {
+        GroupAggregate totals = mAggregates.get(category);
+        if (totals == null || category != DownloadSortOrganizer.ACTIVE_CATEGORY) return totals;
+        mShownRunningBytes = runningBytes();
+        return new GroupAggregate(totals.count, mShownRunningBytes);
+    }
+
     // ── Section header aggregates ──────────────────────────────────────
 
     public void setAggregates(@NonNull Map<Integer, GroupAggregate> aggregates) {
-        if (mAggregates == aggregates || mAggregates.equals(aggregates)) return;
-        mAggregates = aggregates;
-        // Only headers consume aggregates; the payload lets items short
-        // out without rebinding — important because a full rebind would
-        // re-fire Glide loads, and audio files whose embedded-art decode
-        // is guaranteed to fail (FFmpegThumbnailer returns null bitmap)
-        // get no cache entry and re-decode on every retry, producing a
-        // visible blink on each aggregate emit.
-        notifyItemRangeChanged(0, getItemCount(), PAYLOAD_AGGREGATES);
+        java.util.Set<Integer> changed = mAggregates.update(aggregates);
+        if (changed.isEmpty()) return;
+        // Only the HEADERS whose numbers changed, with a payload (items would
+        // short out of it anyway, but a full rebind would re-fire Glide loads).
+        // It notified the whole list: a running download grows its file on
+        // every progress write, so the "Downloading" header's size changed
+        // ~3× a second with five downloads, and each time RecyclerView ran a
+        // change pass over every visible row — on a Galaxy A42 with 2,000 rows
+        // the list missed 18.7 % of frames while flinging and the app sat at
+        // ~73 % of a core idle (DownloadsScaleStressTest). An unloaded header
+        // reads mAggregates when it binds.
+        int n = getItemCount();
+        for (int i = 0; i < n; i++) {
+            if (peek(i) instanceof DownloadSeparatorEntity sep && changed.contains(sep.getCategory())) {
+                notifyItemChanged(i, PAYLOAD_AGGREGATES);
+            }
+        }
     }
 
     // ── View types ──────────────────────────────────────────────────────
 
+    /**
+     * A Paging PLACEHOLDER (a row whose data is not loaded yet) is the size
+     * of a real row in the current mode, never 0x0. It used to be
+     * {@link Download#EMPTY}, a 0dp card: a fling to the bottom laid out
+     * EVERY unloaded row on screen at zero height (an empty, dark space
+     * under the loaded rows — the "black thumbnails that appear after a
+     * while"), each of them bound, so Paging got hints across the whole
+     * list at once and, with jumping on, jumped back and forth without
+     * settling (DownloadsThumbnailStressTest on a Galaxy A42: 173 "visible"
+     * rows, placeholders unloaded after 30 s). Now only the rows that
+     * really fit on screen are placeholders there, and they ask for the
+     * page they are in.
+     */
+    private static final int PLACEHOLDER_LIST = -1001;
+    private static final int PLACEHOLDER_GRID = -1002;
+    private static final int PLACEHOLDER_GRID_DENSE = -1003;
+
+    private static boolean isPlaceholderType(int viewType) {
+        return viewType == PLACEHOLDER_LIST || viewType == PLACEHOLDER_GRID || viewType == PLACEHOLDER_GRID_DENSE;
+    }
+
     @Override
     public int getItemViewType(int position) {
         Object item = peek(position);
+        if (item == null) {
+            return mEnableGrid ? (mDenseImages ? PLACEHOLDER_GRID_DENSE : PLACEHOLDER_GRID) : PLACEHOLDER_LIST;
+        }
         if (item instanceof DownloadSeparatorEntity) return Download.HEADER;
         if (item instanceof DownloadEntity entity) {
             int status = entity.getFileStatus();
@@ -683,6 +859,34 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
                 } finally { Tracing.end(); }
             }
 
+            if (isPlaceholderType(viewType)) {
+                // The real row layout of the mode, its content hidden: the
+                // card keeps its size and ground, a skeleton until the row
+                // loads (its view type then changes, so RecyclerView makes a
+                // real holder for it).
+                View row = inflater.inflate(viewType == PLACEHOLDER_GRID_DENSE
+                        ? R.layout.fragment_download_item_grid_dense
+                        : viewType == PLACEHOLDER_GRID
+                                ? R.layout.fragment_download_item_grid
+                                : R.layout.fragment_download_item, parent, false);
+                View card = row.findViewById(R.id.item);
+                if (card instanceof ViewGroup group) {
+                    for (int i = 0; i < group.getChildCount(); i++) {
+                        group.getChildAt(i).setVisibility(View.INVISIBLE);
+                    }
+                }
+                if (card != null) {   // no ripple, no long-press, no D-pad stop
+                    card.setClickable(false);
+                    card.setLongClickable(false);
+                    card.setFocusable(false);
+                }
+                row.setClickable(false);
+                row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                row.setTag(R.id.download_pool_mode, viewType == PLACEHOLDER_GRID_DENSE ? RowPool.MODE_DENSE
+                        : viewType == PLACEHOLDER_GRID ? RowPool.MODE_GRID : RowPool.MODE_LIST);
+                return new EmptyViewHolder(row);
+            }
+
             if (viewType == Download.EMPTY) {
                 Tracing.begin("inflate:empty");
                 try {
@@ -700,7 +904,10 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
 
             Tracing.begin(isDense ? "inflate:row(dense)" : isGrid ? "inflate:row(grid)" : "inflate:row(list)");
             try {
-                return new DownloadViewHolder(inflater.inflate(layoutRes, parent, false), mOnItemClickListener, isDense);
+                View row = inflater.inflate(layoutRes, parent, false);
+                row.setTag(R.id.download_pool_mode,
+                        isDense ? RowPool.MODE_DENSE : isGrid ? RowPool.MODE_GRID : RowPool.MODE_LIST);
+                return new DownloadViewHolder(row, mOnItemClickListener, isDense);
             } finally { Tracing.end(); }
         } finally { Tracing.end(); }
     }
@@ -772,6 +979,21 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
                 }
             }
 
+            // Live-progress payload: a running row's progress views only.
+            if (!payloads.isEmpty()
+                    && Collections.frequency(payloads, PAYLOAD_PROGRESS) == payloads.size()
+                    && viewHolder instanceof DownloadViewHolder holder) {
+                Object item = peek(position);
+                int viewType = getItemViewType(position);
+                if (item instanceof DownloadEntity entity && getStatus(viewType) == Download.PROGRESS) {
+                    Tracing.begin("bind:progressOnly");
+                    try {
+                        bindProgress(holder, live(entity), isGridType(viewType));
+                    } finally { Tracing.end(); }
+                    return;
+                }
+            }
+
             // Aggregates-only payload: header subtitle text. Items ignore.
             if (!payloads.isEmpty()
                     && Collections.frequency(payloads, PAYLOAD_AGGREGATES) == payloads.size()) {
@@ -791,7 +1013,7 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         if (!(viewHolder instanceof HeaderViewHolder header)) return;
         Object item = peek(position);
         if (!(item instanceof DownloadSeparatorEntity sep)) return;
-        GroupAggregate agg = mAggregates.get(sep.getCategory());
+        GroupAggregate agg = headerTotals(sep.getCategory());
         if (agg != null) {
             header.subtitle.setVisibility(View.VISIBLE);
             header.subtitle.setText(formatGroupSubtitle(header.itemView.getContext(), agg));
@@ -823,7 +1045,7 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
                     header.text.setText(sep.getTitleText());
                 }
 
-                GroupAggregate agg = mAggregates.get(category);
+                GroupAggregate agg = headerTotals(category);
                 if (agg != null) {
                     header.subtitle.setVisibility(View.VISIBLE);
                     header.subtitle.setText(formatGroupSubtitle(header.itemView.getContext(), agg));
@@ -834,8 +1056,11 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
             } finally { Tracing.end(); }
         }
 
-        if (!(viewHolder instanceof DownloadViewHolder holder) || !(item instanceof DownloadEntity entity))
+        if (!(viewHolder instanceof DownloadViewHolder holder) || !(item instanceof DownloadEntity stored))
             return;
+        // A running row shows its live progress (LiveProgressStore), not the
+        // last row write.
+        DownloadEntity entity = live(stored);
 
         int viewType = getItemViewType(position);
         int status = getStatus(viewType);
@@ -1080,8 +1305,8 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         // The status line's ink is set by the per-status branch (all of them
         // paint the placeholder, so they already use mFallbackInks.status); a
         // FINISHED photo tile shows none. The ⋮ follows the same split.
-        if (holder.actionButton instanceof MaterialButton btn) {
-            btn.setIconTint(photo ? mActionIconTintGridCsl : mFallbackInks.action);
+        if (holder.actionButton instanceof ImageView btn) {
+            ImageViewCompat.setImageTintList(btn, photo ? mActionIconTintGridCsl : mFallbackInks.action);
         }
     }
 
@@ -1114,6 +1339,13 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
             if (holder.imageProgress != null) {
                 holder.imageProgress.setVisibility(View.VISIBLE);
                 holder.imageProgress.setIndeterminate(retrieving);
+                // No percentage (a live recording, an unknown length): the
+                // ring states the size as it grows, where a percentage goes,
+                // or an endless ring says nothing. Not as a caption line: it
+                // pushed the title up into the ring.
+                holder.imageProgress.setIndeterminateLabel(
+                        retrieving && !processing && entity.getFileSize() > 0
+                                ? Utils.readableFileSize(entity.getFileSize()) : null);
                 if (!retrieving) {
                     holder.imageProgress.setProgress(entity.getFileProgress());
                 }
@@ -1210,18 +1442,8 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
             // the section header carries it, in grid as in list. (mimeDuration
             // is absent in the dense tile, which shows no text at all.)
             //
-            // Size drops for EITHER of two independent reasons, which is why
-            // this is an OR and not one flag:
-            //   - an active filter chip (mSuppressMime) — the same redundancy
-            //     rule that hides the mime, one fact further down. Size isn't
-            //     what a grid is scanned for; it's on the list row and in the
-            //     item sheet, and under a chip the caption reads better as
-            //     title / duration.
-            //   - SORT_SIZE — the section header states the size bucket, the
-            //     setGroupingSort rule that the list row obeys too.
+            // Which facts drop, and when: DownloadFacts.grid.
             if (holder.mimeDuration != null) {
-                boolean dropSize = mSuppressMime || mGroupingSort == Sorting.SORT_SIZE;
-
                 // The " · " separator is prepended HERE rather than appended to
                 // the mime label, so neither token can leave a dangling
                 // separator: a non-FINISHED tile hides mimeDuration entirely
@@ -1229,8 +1451,8 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
                 // (mSuppressMime) leaves the facts without a leading "·".
                 // That's also why the layout gives mime_duration no start
                 // margin — the separator carries the gap.
-                String label = joinWithSize(secondary,
-                        dropSize ? 0 : entity.getFileSize());
+                String label = DownloadFacts.grid(secondary, entity.getFileSize(),
+                        mGroupingSort == Sorting.SORT_SIZE, mSuppressMime);
                 boolean mimeShown = holder.mimeText != null
                         && holder.mimeText.getVisibility() == View.VISIBLE;
                 String shown = TextUtils.isEmpty(label) ? ""
@@ -1238,7 +1460,7 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
                 // ── Cloud-backup mark, TRAILING this row (see CloudMark.trailing;
                 // the list's twin is the LEADING mark on its facts line). The
                 // row stays visible for the mark alone when every text fact
-                // dropped (SORT_SIZE under an active chip) — a backed-up file
+                // dropped (a filtered file of unknown size) — a backed-up file
                 // never loses its state to a display rule. gapBefore is off
                 // only when nothing at all precedes the glyph in the row.
                 if (isBackupInFlight(entity)) {
@@ -1295,7 +1517,8 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
                 holder.statusText.setText(mCloudMark.leading(holder.statusText, facts));
                 // The span is invisible to TalkBack; say the state out loud.
                 holder.statusText.setContentDescription(
-                        mContext.getString(R.string.cloud_backed_up_desc) + ", " + facts);
+                        mContext.getString(R.string.cloud_backed_up_desc)
+                                + (facts.isEmpty() ? "" : ", " + facts));
             } else {
                 holder.statusText.setText(facts);
                 holder.statusText.setContentDescription(null);
@@ -1377,33 +1600,12 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         }
         Tracing.begin("finishedLabel:miss");
         try {
-            // Built from PARTS rather than a fixed format, because size and
-            // date can each be dropped when the section header already groups
-            // by it (see setGroupingSort). The type's secondary metadatum
-            // (duration / resolution / language) is never dropped; nothing
-            // groups by it — and it LEADS the line, matching the grid caption's
-            // "duration · size" order: the two presentations of this screen
-            // used to state the same facts in opposite orders (grid
-            // "3:51 · 40,1 MB", list "40,1 MB · 3:51"). Identifying fact
-            // first, housekeeping after.
-            StringBuilder label = new StringBuilder();
-            String secondary = secondaryMetaLabel(entity, entity.getFileMimeType());
-            if (!TextUtils.isEmpty(secondary)) {
-                label.append(secondary);
-            }
-            if (!omitSize) {
-                if (label.length() > 0) {
-                    label.append(" · ");
-                }
-                label.append(Utils.getFileSize(size));
-            }
-            if (!omitDate) {
-                if (label.length() > 0) {
-                    label.append(" · ");
-                }
-                label.append(DateUtils.getFileDate(date));
-            }
-            String text = label.toString();
+            // Size and date each drop when the section header already groups
+            // by it (setGroupingSort). The duration / resolution / language
+            // LEADS, as in the grid caption: the two used to state the same
+            // facts in opposite orders.
+            String text = DownloadFacts.list(secondaryMetaLabel(entity, entity.getFileMimeType()),
+                    size, omitSize, omitDate ? null : DateUtils.getFileDate(date));
             holder.cachedFinishedKeyId = id;
             holder.cachedFinishedKeySize = size;
             holder.cachedFinishedKeyDate = date;
@@ -1524,24 +1726,6 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
     }
 
     /**
-     * "{secondary} · {size}" — the grid tile's meta-row facts after the mime
-     * chip. Either part may be absent (HLS captures can finish with no
-     * duration until the post-download refresh runs; size can be 0 for a
-     * live/chunked source) — the join degrades to whichever part exists,
-     * or null when neither does (caller keeps the view GONE).
-     */
-    private static @Nullable String joinWithSize(@Nullable String secondary, long size) {
-        String sizeText = size > 0 ? Utils.getFileSize(size) : null;
-        if (TextUtils.isEmpty(secondary)) {
-            return sizeText;
-        }
-        if (sizeText == null) {
-            return secondary;
-        }
-        return secondary + " · " + sizeText;
-    }
-
-    /**
      * The single secondary metadatum for an item, chosen by type: duration
      * (video/audio), resolution (image), or language (subtitle). Rendered as a
      * distinct element — the badge overlay in grid, appended to the finished
@@ -1558,10 +1742,10 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
     }
 
     private void setActionIcon(DownloadViewHolder holder, boolean isGrid, int iconRes) {
-        // Works for both AppCompatImageButton (list) and MaterialButton (grid)
-
-        if (holder.actionButton instanceof MaterialButton btn) {
-            btn.setIconResource(iconRes);
+        // The ⋮ is an AppCompatImageButton in both list and grid (it was a
+        // MaterialButton: see Theme.FireDown.More.ImageButton).
+        if (holder.actionButton instanceof ImageView btn) {
+            btn.setImageResource(iconRes);
             // Cached tint CSL — see mActionIconTintListCsl. Was a
             // MaterialColors.getColor + ColorStateList.valueOf on every
             // bind; both are tiny on their own, but the bind path runs
@@ -1570,13 +1754,78 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
             // The grid ⋮ follows the tile's ground (holder.photoTile — see
             // applyGridTileGround); this runs from the selection-payload rebind
             // too, where the ground pass does not, so it must not assume white.
-            btn.setIconTint(isGrid
+            ImageViewCompat.setImageTintList(btn, isGrid
                     ? (holder.photoTile ? mActionIconTintGridCsl : mFallbackInks.action)
                     : mActionIconTintListCsl);
         }
     }
 
     // ── ViewHolders ─────────────────────────────────────────────────────
+
+    /**
+     * The Downloads list's recycled-view pool: room for a screenful and more
+     * of each row type, instead of RecyclerView's 5.
+     *
+     * <p>Why: a grid screen shows ~14 tiles, split across several view types
+     * (finished, error, placeholder, …), each with its own pool of 5. A fling
+     * returns a screenful of tiles and asks for another, so the pool overflowed,
+     * spares were dropped, and the next screen INFLATED new tiles — 11.8 ms
+     * each on a Galaxy A42 (33 inflations in a warm ten-second fling trace,
+     * ~70% of the frames that missed their deadline), against ~4 ms to rebind
+     * a pooled one.
+     *
+     * <p>Sized as each type is seen, because the list is a ConcatAdapter that
+     * isolates (renumbers) view types: the numbers are only known at runtime.
+     * A row (real or placeholder) carries the mode it was inflated for
+     * ({@code R.id.download_pool_mode}); the pool keeps only the current
+     * mode's rows ({@link RowPool#setMode}: a grid/list/dense switch empties
+     * it, and the old mode's rows recycled after it are dropped, as a full
+     * pool drops — nothing asks for them again). A pooled tile holds no bitmap
+     * (onViewRecycled clears its Glide request), so the cost is views only.
+     * Headers get 8, banner holders the default.
+     */
+    public static RecyclerView.RecycledViewPool newRecycledViewPool() {
+        return new RowPool();
+    }
+
+    public static final class RowPool extends RecyclerView.RecycledViewPool {
+        public static final int MODE_LIST = 0;
+        public static final int MODE_GRID = 1;
+        public static final int MODE_DENSE = 2;
+        static final int ROWS = 30;
+        static final int HEADERS = 8;
+        static final int DEFAULT = 5;   // RecyclerView's own
+        /** The maximum set for each (runtime) type: re-applied whenever what a
+         *  type needs differs, so a renumbering can never leave a row type at
+         *  the header cap or the reverse. */
+        private final android.util.SparseIntArray mMax = new android.util.SparseIntArray();
+        private int mMode = -1;   // unknown: keep every mode
+
+        /** The list's current mode; a change empties the pool. */
+        public void setMode(int mode) {
+            if (mode != mMode) {
+                mMode = mode;
+                clear();
+            }
+        }
+
+        @Override
+        public void putRecycledView(RecyclerView.ViewHolder scrap) {
+            int want;
+            if (scrap.itemView.getTag(R.id.download_pool_mode) instanceof Integer mode) {
+                if (mMode >= 0 && mode != mMode) return;   // another mode's row: dropped
+                want = ROWS;
+            } else {
+                want = scrap instanceof HeaderViewHolder ? HEADERS : DEFAULT;
+            }
+            int type = scrap.getItemViewType();
+            if (mMax.get(type, -1) != want) {
+                mMax.put(type, want);
+                setMaxRecycledViews(type, want);
+            }
+            super.putRecycledView(scrap);
+        }
+    }
 
     static class DownloadViewHolder extends RecyclerView.ViewHolder
             implements View.OnClickListener, View.OnLongClickListener {

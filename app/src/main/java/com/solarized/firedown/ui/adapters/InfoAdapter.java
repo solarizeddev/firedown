@@ -13,6 +13,7 @@ import androidx.recyclerview.widget.ListAdapter;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.card.MaterialCardView;
+import com.solarized.firedown.phone.dialogs.InfoBottomSheetDialogFragment;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.entity.InfoEntity;
@@ -22,6 +23,9 @@ import com.solarized.firedown.utils.SheetGroups;
 import com.solarized.firedown.utils.Utils;
 
 public class InfoAdapter extends ListAdapter<InfoEntity, RecyclerView.ViewHolder> {
+
+    /** Lines the Description row shows before an ellipsis. */
+    static final int DESCRIPTION_MAX_LINES = 4;
 
 
     private final OnItemClickListener mOnItemClickListener;
@@ -139,10 +143,20 @@ public class InfoAdapter extends ListAdapter<InfoEntity, RecyclerView.ViewHolder
 
             int id = entity.getId();
 
+            // A description (a full post, an old row's paragraphs of video
+            // description) is capped so it can't push the sheet off screen;
+            // a tap copies all of it. Every other row shows in full (views
+            // are recycled, so the cap is set either way).
+            boolean capped = id == R.id.info_details_description;
+            holder.textView.setMaxLines(capped ? DESCRIPTION_MAX_LINES : Integer.MAX_VALUE);
+            holder.textView.setEllipsize(capped ? android.text.TextUtils.TruncateAt.END : null);
+
             if(id == R.id.info_details_name) {
                 holder.textView.setText(mDownloadEntity.getFileName());
             } else if(id == R.id.info_details_description) {
-                holder.textView.setText(decodeHtml(mDownloadEntity.getFileDescription()));
+                CharSequence description = decodeHtml(mDownloadEntity.getFileDescription());
+                holder.textView.setText(InfoBottomSheetDialogFragment.describe(mDownloadEntity,
+                        description != null ? description.toString() : null));
             } else if(id == R.id.info_details_size) {
                 holder.textView.setText(Utils.getFileSize(mDownloadEntity.getFileSize()));
             } else if(id == R.id.info_details_modified) {

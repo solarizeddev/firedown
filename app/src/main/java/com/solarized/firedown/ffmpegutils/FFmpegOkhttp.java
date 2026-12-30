@@ -10,6 +10,7 @@ import android.util.Log;
 
 import androidx.annotation.Keep;
 
+import com.solarized.firedown.utils.CredentialHeaders;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.di.NetworkModule;
 import com.solarized.firedown.utils.BrowserHeaders;
@@ -380,6 +381,7 @@ public class FFmpegOkhttp {
             // Strip headers that OkHttp manages internally to prevent
             // duplicates, wrong-host errors, and encoding conflicts.
             sanitizeHeaders(headers);
+            CredentialHeaders.apply(headers, mUrl);
 
             ensureDemuxerRequest(options);
 
