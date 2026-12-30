@@ -210,7 +210,7 @@ PY
     mutate "pair: each lane on its own clock" HlsRemuxer.java \
         'if (pairAdjuster == null || discontinuitySequence != pairDiscontinuity) {' 'if (true) {'
     mutate "pair: a missing sequence waited for" HlsDownloader.java \
-        'remuxer.absent(1 - lane, order);' ''
+        'remuxer.absent(1 - item.lane, item.order);' ''
     mutate "pair: discontinuity counts not compared" HlsDownloader.java \
         'if (v.sequences != a.sequences) {' 'if (false) {'
     mutate "an outage given up on after four attempts" Patience.java \
@@ -226,5 +226,13 @@ PY
             indexWritten = true;
         }
         try {'
+    mutate "read-ahead before the first sample" HlsDownloader.java \
+        'while (committed && !stopped && !crowded' 'while (!stopped && !crowded'
+    mutate "a busy server still asked for more at once" HlsDownloader.java \
+        'if (code == 429 || code == 503) {' 'if (false) {'
+    mutate "a fetched segment stays counted" HlsDownloader.java \
+        '                        cancel(item);' ''
+    mutate "a NAL unit's trailing start code missed" NalUnits.java \
+        '} else if (d[i] == 0 && d[i + 1] == 0) {' '} else if (d[i] == 0 && d[i + 1] == 0 && c == 1) {'
 fi
 exit $status

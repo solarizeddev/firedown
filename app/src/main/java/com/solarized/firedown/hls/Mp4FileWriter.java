@@ -61,6 +61,8 @@ final class Mp4FileWriter implements Closeable {
     private final File scratchDir;
     private final List<TrackState> tracks = new ArrayList<>();
     private final byte[] out = new byte[OUT_BUFFER];
+    private final NalUnits nals = new NalUnits();
+    private final byte[] nalLength = new byte[4];
     private int outLength;
     private long position;
     private final long reserveStart;
@@ -154,22 +156,26 @@ final class Mp4FileWriter implements Closeable {
     void writeSample(int trackIndex, byte[] data, int offset, int length, long presentationUs,
                      boolean keyframe) throws IOException {
         TrackState t = tracks.get(trackIndex);
-        byte[] bytes = data;
-        int off = offset;
-        int len = length;
         if (t.annexB) {
-            ByteBuffer avcc = FiredownBoxes.toAvcc(ByteBuffer.wrap(data, offset, length).slice());
-            bytes = new byte[avcc.remaining()];
-            avcc.get(bytes);
-            off = 0;
-            len = bytes.length;
+            nals.find(data, offset, offset + length);
         }
         if (trackIndex != lastTrack) {
             t.startChunk(position);
             lastTrack = trackIndex;
         }
-        writeBytes(bytes, off, len);
-        t.addSample(len, presentationUs, keyframe);
+        int size = length;
+        if (t.annexB) {
+            size = nals.avccSize();
+            for (int i = 0; i < nals.count(); i++) {
+                int unit = nals.length(i);
+                putInt(nalLength, 0, unit);
+                writeBytes(nalLength, 0, 4);
+                writeBytes(data, nals.start(i), unit);
+            }
+        } else {
+            writeBytes(data, offset, length);
+        }
+        t.addSample(size, presentationUs, keyframe);
         samples++;
     }
 

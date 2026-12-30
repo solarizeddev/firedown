@@ -12,9 +12,19 @@ import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 
 import javax.crypto.Cipher;
@@ -72,7 +82,16 @@ public final class HlsDownloader {
         /** A pair's segments whose clock jumped undeclared (see {@link HlsRemuxer#pairJumps}). */
         public final int pairJumps;
 
-        Result(boolean stopped, long durationUs, long samples, int droppedSequences, int pairJumps) {
+        /** Bytes fetched, how long the writer waited for them, and how long it all took. */
+        public final long bytes;
+        public final long waitMs;
+        public final long tookMs;
+
+        Result(boolean stopped, long durationUs, long samples, int droppedSequences, int pairJumps,
+               long bytes, long waitMs, long tookMs) {
+            this.bytes = bytes;
+            this.waitMs = waitMs;
+            this.tookMs = tookMs;
             this.pairJumps = pairJumps;
             this.stopped = stopped;
             this.durationUs = durationUs;
@@ -82,6 +101,12 @@ public final class HlsDownloader {
     }
 
     static final int MAX_ATTEMPTS = Patience.MAX_ATTEMPTS;
+    /** Segments fetched at the same time, and fetched or being fetched ahead. Mutable for the harness. */
+    static int PARALLEL = 3;
+    static final int AHEAD = 8;
+    /** What all downloads together may hold ahead of their writers. */
+    static long aheadBudget = Math.max(16L << 20, Runtime.getRuntime().maxMemory() / 4);
+    private static final AtomicLong AHEAD_BYTES = new AtomicLong();
     /** A pair's playlists may end this far apart (or 2 % of the video's length). */
     static final long MAX_PAIR_APART_US = 10_000_000;
     /**
@@ -103,17 +128,18 @@ public final class HlsDownloader {
 
     private final OkHttpClient client;
     private final Map<String, String> headers;
-    /** The playlist being read from; null while a playlist itself is loaded. */
-    @Nullable private Source source;
     /** A sample has been written: an outage is waited out ({@link Patience}). */
-    private boolean committed;
+    private volatile boolean committed;
+    /** The server asked for fewer requests (429, 503): nothing is fetched ahead any more. */
+    private volatile boolean crowded;
 
     @Nullable private File scratchDir;
     @Nullable private Map<String, String> tags;
     private boolean indexWritten;
 
     private volatile boolean stopped;
-    @Nullable private volatile Call currentCall;
+    /** What is being fetched now, for {@link #stop} to cancel. */
+    private final Set<Job> running = ConcurrentHashMap.newKeySet();
 
     public HlsDownloader(OkHttpClient client, Map<String, String> headers) {
         this.client = client;
@@ -138,9 +164,8 @@ public final class HlsDownloader {
     /** Stops the download: the current request is cancelled, and what was written is kept. */
     public void stop() {
         stopped = true;
-        Call c = currentCall;
-        if (c != null) {
-            c.cancel();
+        for (Job j : running) {
+            j.cancelCall();
         }
     }
 
@@ -153,7 +178,7 @@ public final class HlsDownloader {
         if (url == null) {
             throw new HlsUnsupportedException("not an http(s) URL");
         }
-        Fetched f = fetch(url, -1, -1, MAX_PLAYLIST_BYTES);
+        Fetched f = fetch(new Job(null), url, -1, -1, MAX_PLAYLIST_BYTES);
         String text = new String(f.bytes, StandardCharsets.UTF_8);
         HlsMediaPlaylist playlist;
         try {
@@ -232,14 +257,18 @@ public final class HlsDownloader {
         int next;
         /** The last sequence a segment of was fed. */
         int fed = -1;
+        /** Guarded by itself while a key is fetched: a single-use key is asked for once. */
         final Map<String, byte[]> keys = new HashMap<>();
+        final Object initLock = new Object();
         @Nullable String lastInitKey;
         @Nullable byte[] lastInit;
         /** A resource a server answered whole to a ranged request: the next ranges are cut from it. */
         @Nullable String wholeUri;
         @Nullable byte[] wholeBytes;
         /** The stream's TS segments are not whole packets on the server: no refetch for that. */
-        boolean oddLengthStream;
+        volatile boolean oddLengthStream;
+        /** The largest segment so far, to reckon with for the next ones. */
+        volatile long largest;
 
         Source(HlsMediaPlaylist playlist) {
             this.playlist = playlist;
@@ -256,6 +285,29 @@ public final class HlsDownloader {
                 sequence[i] = order;
             }
             sequences = order + 1;
+        }
+
+        synchronized void forgetWhole(String uri) {
+            if (uri.equals(wholeUri)) {
+                wholeUri = null;
+                wholeBytes = null;
+            }
+        }
+
+        synchronized void keepWhole(String uri, byte[] bytes) {
+            wholeUri = uri;
+            wholeBytes = bytes;
+        }
+
+        /** The kept resource, when it is this one and holds the range. */
+        @Nullable
+        synchronized byte[] whole(String uri, long offset, long length) {
+            return wholeBytes != null && uri.equals(wholeUri)
+                    && (length < 0 || offset + length <= wholeBytes.length) ? wholeBytes : null;
+        }
+
+        synchronized boolean keepsWhole() {
+            return wholeBytes != null;
         }
 
         /** Moves past gap segments. RFC 8216 4.4.4.7: a gap segment must not be loaded. */
@@ -288,6 +340,275 @@ public final class HlsDownloader {
         }
     }
 
+    /** One request at a time for a source, that {@link #stop} or the end of the download cuts short. */
+    private class Job {
+        /** Null while a playlist itself is loaded. */
+        @Nullable final Source source;
+        volatile boolean cancelled;
+        @Nullable volatile Call call;
+
+        Job(@Nullable Source source) {
+            this.source = source;
+        }
+
+        boolean halted() {
+            return stopped || cancelled;
+        }
+
+        void cancelCall() {
+            Call c = call;
+            if (c != null) {
+                c.cancel();
+            }
+        }
+    }
+
+    /** A segment on its way into the file. */
+    private final class Item extends Job implements Runnable {
+        final int lane;
+        final HlsMediaPlaylist.Segment segment;
+        /** Its sequence, by order. */
+        final int order;
+        /** A pair: the other lane has nothing in this sequence. */
+        final boolean otherAbsent;
+        @Nullable byte[] init;
+        @Nullable byte[] data;
+        @Nullable private Throwable error;
+        /** Null: fetched by the download thread when its turn comes. */
+        @Nullable Future<?> task;
+        private long reserved;
+        private boolean released;
+
+        Item(Source source, int lane, HlsMediaPlaylist.Segment segment, int order, boolean otherAbsent) {
+            super(source);
+            this.lane = lane;
+            this.segment = segment;
+            this.order = order;
+            this.otherAbsent = otherAbsent;
+        }
+
+        /** The same segment, not fetched yet. */
+        Item again() {
+            return new Item(source, lane, segment, order, otherAbsent);
+        }
+
+        void fetch() throws IOException {
+            init = segment.init != null ? initSection(this, segment.init) : null;
+            byte[] d = segment(this, segment);
+            data = d;
+            source.largest = Math.max(source.largest, d.length);
+        }
+
+        @Override
+        public void run() {
+            try {
+                fetch();
+                reserve(data.length);
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                error = e;
+                data = null;
+            }
+        }
+
+        /** Counts {@code size} bytes as this item's, in place of what it had. */
+        synchronized void reserve(long size) {
+            if (!released) {
+                AHEAD_BYTES.addAndGet(size - reserved);
+                reserved = size;
+            }
+        }
+
+        synchronized void release() {
+            reserve(0);
+            released = true;
+        }
+
+        void rethrow() throws IOException {
+            Throwable e = error;
+            if (e instanceof IOException) {
+                throw (IOException) e;
+            } else if (e instanceof RuntimeException) {
+                throw (RuntimeException) e;
+            } else if (e != null) {
+                throw (Error) e;
+            }
+        }
+    }
+
+    /**
+     * Hands the download thread the segments in the file's order, and has the
+     * next ones fetched while it writes: {@link #PARALLEL} at a time, up to
+     * {@link #AHEAD} waiting, within {@link #aheadBudget} bytes over all
+     * downloads together. In turn, a 4K download had
+     * its connection idle half the time.
+     *
+     * <p>Nothing is fetched ahead before the first sample is written (FFmpeg
+     * may still take the stream over), nor from a server that ignores Range
+     * (the whole file would come once per request) or has asked for fewer
+     * requests. An error waits for its segment's turn: all before it is
+     * written first.
+     */
+    private final class Ahead {
+        private final Source[] sources;
+        private final ArrayDeque<Item> queue = new ArrayDeque<>();
+        @Nullable private ExecutorService pool;
+        private boolean outOfMemory;
+
+        Ahead(Source[] sources) {
+            this.sources = sources;
+        }
+
+        /** The next segment with its bytes, or null at the end. */
+        @Nullable
+        Item next() throws IOException {
+            fill();
+            Item item = queue.poll();
+            if (item == null) {
+                item = plan();
+            }
+            if (item == null) {
+                return null;
+            }
+            if (item.task != null) {
+                boolean waited = false;
+                try {
+                    await(item);
+                    waited = true;
+                } finally {
+                    if (!waited) {
+                        // A stop ended the wait: it is off the queue already.
+                        cancel(item);
+                    }
+                }
+                item.release();
+                if (item.error instanceof OutOfMemoryError) {
+                    // Too much at once: from here on one at a time.
+                    outOfMemory = true;
+                    dropFetched();
+                    item = item.again();
+                }
+            }
+            if (item.task == null) {
+                item.fetch();
+            }
+            item.rethrow();
+            fill();
+            return item;
+        }
+
+        private void await(Item item) throws IOException {
+            try {
+                item.task.get();
+            } catch (InterruptedException e) {
+                InterruptedIOException i = new InterruptedIOException(stopped ? "stopped" : "interrupted");
+                i.initCause(e);
+                throw i;
+            } catch (ExecutionException e) {
+                throw new IOException(e.getCause());
+            }
+        }
+
+        private void fill() {
+            while (committed && !stopped && !crowded && !outOfMemory && queue.size() < AHEAD) {
+                for (Source s : sources) {
+                    if (s.keepsWhole()) {
+                        return;
+                    }
+                }
+                Source from = null;
+                for (Source s : sources) {
+                    if (!s.ended() && (from == null || s.largest > from.largest)) {
+                        from = s;
+                    }
+                }
+                if (from == null) {
+                    return;
+                }
+                long size = from.largest;
+                if (AHEAD_BYTES.get() + size > aheadBudget) {
+                    // A hard cap: the next one is then fetched in its turn.
+                    return;
+                }
+                Item item = plan();
+                if (item == null) {
+                    return;
+                }
+                if (pool == null) {
+                    pool = Executors.newFixedThreadPool(PARALLEL, r -> {
+                        Thread t = new Thread(r, "hls-ahead");
+                        t.setDaemon(true);
+                        return t;
+                    });
+                }
+                item.reserve(size);
+                try {
+                    item.task = pool.submit(item);
+                } catch (OutOfMemoryError e) {
+                    // No memory for a thread: in turn from here on.
+                    outOfMemory = true;
+                    item.release();
+                    item = item.again();
+                }
+                queue.add(item);
+            }
+        }
+
+        /** The next segment in the file's order. It depends on the playlists alone. */
+        @Nullable
+        private Item plan() {
+            boolean pair = sources.length == 2;
+            int lane = 0;
+            if (sources[0].ended()) {
+                lane = pair ? 1 : 0;
+            } else if (pair && !sources[1].ended() && sources[1].before(sources[0])) {
+                lane = 1;
+            }
+            Source source = sources[lane];
+            if (source.ended()) {
+                return null;
+            }
+            int order = source.nextSequence();
+            boolean absent = false;
+            if (pair) {
+                Source other = sources[1 - lane];
+                absent = other.fed != order && (other.ended() || other.nextSequence() > order);
+            }
+            Item item = new Item(source, lane, source.playlist.segments.get(source.next), order, absent);
+            source.next++;
+            source.fed = order;
+            return item;
+        }
+
+        /** Lets go of what was fetched ahead; each is fetched again when its turn comes. */
+        private void dropFetched() {
+            List<Item> planned = new ArrayList<>(queue);
+            queue.clear();
+            for (Item i : planned) {
+                cancel(i);
+                queue.add(i.again());
+            }
+        }
+
+        private void cancel(Item i) {
+            i.cancelled = true;
+            i.cancelCall();
+            i.release();
+            if (i.task != null) {
+                i.task.cancel(false);
+            }
+        }
+
+        void close() {
+            for (Item i : queue) {
+                cancel(i);
+            }
+            queue.clear();
+            if (pool != null) {
+                pool.shutdown();
+            }
+        }
+    }
+
     private Result run(Source[] sources, File output, @Nullable Listener listener)
             throws IOException, HlsUnsupportedException {
         indexWritten = false;
@@ -303,34 +624,18 @@ public final class HlsDownloader {
         HlsRemuxer remuxer = pair ? HlsRemuxer.pair(writer) : new HlsRemuxer(writer);
         long bytes = 0;
         long doneUs = 0;
+        long waitNs = 0;
+        long startNs = System.nanoTime();
         boolean ok = false;
+        Ahead ahead = new Ahead(sources);
         try {
             while (!stopped) {
-                int lane = 0;
-                if (sources[0].ended()) {
-                    lane = pair ? 1 : 0;
-                } else if (pair && !sources[1].ended() && sources[1].before(sources[0])) {
-                    lane = 1;
-                }
-                source = sources[lane];
-                if (source.ended()) {
-                    break;
-                }
-                int order = source.nextSequence();
-                if (pair) {
-                    Source other = sources[1 - lane];
-                    if (other.fed != order && (other.ended() || other.nextSequence() > order)) {
-                        remuxer.absent(1 - lane, order);
-                    }
-                }
-                HlsMediaPlaylist.Segment seg = source.playlist.segments.get(source.next);
                 // From the first sample on, giving up costs the file.
                 committed = remuxer.samplesWritten() > 0;
-                byte[] init;
-                byte[] data;
+                Item item;
+                long t0 = System.nanoTime();
                 try {
-                    init = seg.init != null ? initSection(seg.init) : null;
-                    data = segment(seg);
+                    item = ahead.next();
                 } catch (TooLargeException e) {
                     if (remuxer.samplesWritten() == 0) {
                         throw new HlsUnsupportedException(e.getMessage());
@@ -354,10 +659,20 @@ public final class HlsDownloader {
                     }
                     throw new IOException("out of memory reading a segment", e);
                 }
+                waitNs += System.nanoTime() - t0;
+                if (item == null) {
+                    break;
+                }
+                HlsMediaPlaylist.Segment seg = item.segment;
+                byte[] init = item.init;
+                byte[] data = item.data;
+                if (item.otherAbsent) {
+                    remuxer.absent(1 - item.lane, item.order);
+                }
                 bytes += data.length;
                 try {
                     if (pair) {
-                        remuxer.feed(lane, data, init, order);
+                        remuxer.feed(item.lane, data, init, item.order);
                     } else {
                         remuxer.feed(data, init, seg.discontinuitySequence, seg.startUs);
                     }
@@ -383,8 +698,6 @@ public final class HlsDownloader {
                     }
                     throw new IOException("MP4 writer: " + e, e);
                 }
-                source.next++;
-                source.fed = order;
                 doneUs = Math.max(doneUs, seg.startUs + seg.durationUs);
                 if (listener != null) {
                     listener.onProgress(doneUs, durationUs, bytes);
@@ -404,7 +717,8 @@ public final class HlsDownloader {
             remuxer.close();
             ok = true;
             return new Result(stopped, remuxer.writtenEndUs(), remuxer.samplesWritten(),
-                    remuxer.droppedSequences(), remuxer.pairJumps());
+                    remuxer.droppedSequences(), remuxer.pairJumps(), bytes,
+                    waitNs / 1_000_000, (System.nanoTime() - startNs) / 1_000_000);
         } catch (HlsUnsupportedException e) {
             remuxer.abandon();
             ok = true;
@@ -413,12 +727,11 @@ public final class HlsDownloader {
             }
             throw e;
         } finally {
+            ahead.close();
             if (!ok) {
                 closeQuietly(remuxer);
             }
             indexWritten = remuxer.indexWritten();
-            // Nothing of this download stays in memory with the object.
-            source = null;
             committed = false;
         }
     }
@@ -434,32 +747,33 @@ public final class HlsDownloader {
      * short with no error); a refetch of the same length is taken as the
      * segment as the server has it.
      */
-    private byte[] segment(HlsMediaPlaylist.Segment seg) throws IOException {
+    private byte[] segment(Job job, HlsMediaPlaylist.Segment seg) throws IOException {
+        Source source = job.source;
         HttpUrl url = HttpUrl.parse(seg.uri);
         if (url == null) {
             throw new IOException("bad segment URL");
         }
         int lastLength = -1;
         for (int attempt = 1; ; attempt++) {
-            byte[] raw = fetch(url, seg.byteOffset, seg.byteLength, maxSegmentBytes).bytes;
+            byte[] raw = fetch(job, url, seg.byteOffset, seg.byteLength, maxSegmentBytes).bytes;
             byte[] data = raw;
             if (seg.isEncrypted()) {
                 try {
-                    data = decrypt(raw, seg.key, seg.mediaSequence);
+                    data = decrypt(job, raw, seg.key, seg.mediaSequence);
                 } catch (DecryptException e) {
                     if (attempt >= MAX_ATTEMPTS) {
                         throw e;
                     }
-                    forgetWhole(seg.uri);
-                    sleepBackoff(attempt);
+                    source.forgetWhole(seg.uri);
+                    backoff(attempt, job::halted);
                     continue;
                 }
             }
             if (attempt < MAX_ATTEMPTS && !source.oddLengthStream && raw.length != lastLength
                     && SegmentBytes.truncated(data)) {
                 lastLength = raw.length;
-                forgetWhole(seg.uri);
-                sleepBackoff(attempt);
+                source.forgetWhole(seg.uri);
+                backoff(attempt, job::halted);
                 continue;
             }
             if (attempt > 1 && raw.length == lastLength) {
@@ -471,13 +785,6 @@ public final class HlsDownloader {
         }
     }
 
-    private void forgetWhole(String uri) {
-        if (uri.equals(source.wholeUri)) {
-            source.wholeUri = null;
-            source.wholeBytes = null;
-        }
-    }
-
     private void closeQuietly(HlsRemuxer remuxer) {
         try {
             remuxer.close();
@@ -486,7 +793,15 @@ public final class HlsDownloader {
         }
     }
 
-    private byte[] initSection(HlsMediaPlaylist.InitSection init) throws IOException {
+    private byte[] initSection(Job job, HlsMediaPlaylist.InitSection init) throws IOException {
+        Source source = job.source;
+        synchronized (source.initLock) {
+            return initSectionLocked(job, source, init);
+        }
+    }
+
+    private byte[] initSectionLocked(Job job, Source source, HlsMediaPlaylist.InitSection init)
+            throws IOException {
         HlsMediaPlaylist.Key key = init.isEncrypted() ? init.key : null;
         String id = init.uri + "@" + init.offset + ":" + init.length;
         if (key != null) {
@@ -500,33 +815,37 @@ public final class HlsDownloader {
             throw new IOException("bad init URL");
         }
         long offset = init.length >= 0 ? init.offset : (init.offset > 0 ? init.offset : -1);
-        byte[] data = fetch(url, offset, init.length, maxSegmentBytes).bytes;
+        byte[] data = fetch(job, url, offset, init.length, maxSegmentBytes).bytes;
         if (key != null) {
             // RFC 8216 4.3.2.5: the key in force at the EXT-X-MAP tag; its
             // IV is required there, the sequence number is only a fallback.
-            data = decrypt(data, key, init.sequence);
+            data = decrypt(job, data, key, init.sequence);
         }
         source.lastInitKey = id;
         source.lastInit = data;
         return data;
     }
 
-    private byte[] decrypt(byte[] data, @Nullable HlsMediaPlaylist.Key key, long sequence)
+    private byte[] decrypt(Job job, byte[] data, @Nullable HlsMediaPlaylist.Key key, long sequence)
             throws IOException {
         if (key == null || key.uri == null) {
             throw new IOException("AES-128 segment without a key URI");
         }
-        byte[] k = source.keys.get(key.uri);
-        if (k == null) {
-            HttpUrl url = HttpUrl.parse(key.uri);
-            if (url == null) {
-                throw new IOException("bad key URL");
+        byte[] k;
+        Map<String, byte[]> keys = job.source.keys;
+        synchronized (keys) {
+            k = keys.get(key.uri);
+            if (k == null) {
+                HttpUrl url = HttpUrl.parse(key.uri);
+                if (url == null) {
+                    throw new IOException("bad key URL");
+                }
+                k = fetch(job, url, -1, -1, 1024).bytes;
+                if (k.length != 16) {
+                    throw new IOException("AES key is " + k.length + " bytes, not 16");
+                }
+                keys.put(key.uri, k);
             }
-            k = fetch(url, -1, -1, 1024).bytes;
-            if (k.length != 16) {
-                throw new IOException("AES key is " + k.length + " bytes, not 16");
-            }
-            source.keys.put(key.uri, k);
         }
         byte[] iv = key.iv != null ? key.iv : sequenceIv(sequence);
         try {
@@ -558,18 +877,18 @@ public final class HlsDownloader {
      * transient failures. {@code offset} -1 = no Range; {@code length} -1 =
      * to the end.
      */
-    private Fetched fetch(HttpUrl url, long offset, long length, long max) throws IOException {
-        Source s = source;
-        if (offset >= 0 && s != null && s.wholeBytes != null && url.toString().equals(s.wholeUri)
-                && (length < 0 || offset + length <= s.wholeBytes.length)) {
-            return new Fetched(slice(s.wholeBytes, offset, length), url);
+    private Fetched fetch(Job job, HttpUrl url, long offset, long length, long max) throws IOException {
+        Source s = job.source;
+        byte[] whole = offset >= 0 && s != null ? s.whole(url.toString(), offset, length) : null;
+        if (whole != null) {
+            return new Fetched(slice(whole, offset, length), url);
         }
-        Patience patience = new Patience(committed, () -> stopped);
+        Patience patience = new Patience(committed, job::halted);
         // A server that answers, but not what was asked: waiting changes nothing.
-        Patience wrongAnswer = new Patience(false, () -> stopped);
+        Patience wrongAnswer = new Patience(false, job::halted);
         while (true) {
             IOException last;
-            if (stopped) {
+            if (job.halted()) {
                 throw new InterruptedIOException("stopped");
             }
             Request.Builder rb = new Request.Builder().url(url).headers(SafeHeaders.of(headers));
@@ -578,13 +897,17 @@ public final class HlsDownloader {
                 rb.header("Range", "bytes=" + offset + "-" + end);
             }
             Call call = client.newCall(rb.build());
-            currentCall = call;
-            if (stopped) {
-                // stop() may have read currentCall before it was set.
+            job.call = call;
+            running.add(job);
+            if (job.halted()) {
+                // stop() may have looked before the call was there.
                 call.cancel();
             }
             try (Response r = call.execute()) {
                 int code = r.code();
+                if (code == 429 || code == 503) {
+                    crowded = true;
+                }
                 if (code == 429 || code >= 500) {
                     last = new IOException("HTTP " + code + " for " + url);
                 } else if (code < 200 || code >= 300) {
@@ -603,8 +926,7 @@ public final class HlsDownloader {
                             throw new WrongRangeException("resource shorter than its byte range");
                         }
                         if (s != null) {
-                            s.wholeUri = url.toString();
-                            s.wholeBytes = bytes;
+                            s.keepWhole(url.toString(), bytes);
                         }
                         bytes = slice(bytes, offset, length);
                     } else if (offset >= 0 && code == 206 && rangeStart(r) >= 0
@@ -625,7 +947,7 @@ public final class HlsDownloader {
                 wrongAnswer.failed(e);
                 continue;
             } catch (IOException e) {
-                if (stopped) {
+                if (job.halted()) {
                     throw new InterruptedIOException("stopped");
                 }
                 last = e;
@@ -633,21 +955,18 @@ public final class HlsDownloader {
                 throw e;
             } catch (Exception e) {
                 // OkHttp is Kotlin: an InterruptedException reaches here undeclared.
-                if (stopped) {
+                if (job.halted()) {
                     throw new InterruptedIOException("stopped");
                 }
                 InterruptedIOException i = new InterruptedIOException("interrupted");
                 i.initCause(e);
                 throw i;
             } finally {
-                currentCall = null;
+                running.remove(job);
+                job.call = null;
             }
             patience.failed(last);
         }
-    }
-
-    private void sleepBackoff(int attempt) throws IOException {
-        backoff(attempt, () -> stopped);
     }
 
     /** Waits before retry {@code attempt} (1-based), checking {@code stopped} every 100 ms. */
@@ -669,6 +988,13 @@ public final class HlsDownloader {
 
     private static byte[] readCapped(ResponseBody body, long max, HttpUrl url) throws IOException {
         BufferedSource src = body.source();
+        long declared = body.contentLength();
+        if (declared >= 0) {
+            // Straight into the array: a segment is not held twice on the way.
+            byte[] bytes = new byte[(int) declared];
+            src.readFully(bytes);
+            return bytes;
+        }
         Buffer buf = new Buffer();
         while (src.read(buf, 64 * 1024) != -1) {
             if (buf.size() > max) {

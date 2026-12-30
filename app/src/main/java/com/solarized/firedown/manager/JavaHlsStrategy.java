@@ -144,6 +144,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
         if (BuildConfig.DEBUG) {
             Log.d(TAG, "done: samples=" + result.samples + " durationUs=" + result.durationUs
                     + " droppedSequences=" + result.droppedSequences
+                    + " bytes=" + result.bytes + " waitMs=" + result.waitMs + " tookMs=" + result.tookMs
                     + " stopped=" + result.stopped + " -> " + file);
         }
         callback.onImgResolved(file.getAbsolutePath());

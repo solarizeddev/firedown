@@ -185,6 +185,7 @@ public class JavaMergeStrategy implements DownloadStrategy {
             Log.d(TAG, "done: HLS pair samples=" + result.samples + " durationUs=" + result.durationUs
                     + " droppedSequences=" + result.droppedSequences
                     + " pairJumps=" + result.pairJumps
+                    + " bytes=" + result.bytes + " waitMs=" + result.waitMs + " tookMs=" + result.tookMs
                     + " stopped=" + result.stopped + " -> " + file);
         }
         finished(result.stopped, file, context, callback);

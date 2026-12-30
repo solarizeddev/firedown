@@ -78,7 +78,7 @@ public final class HlsHarness {
         work = Path.of(args[0]);
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", HlsHarness::serve);
-        server.setExecutor(Executors.newFixedThreadPool(4));
+        server.setExecutor(Executors.newCachedThreadPool());
         server.start();
         base = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
         setBackoff(5);
@@ -575,7 +575,9 @@ public final class HlsHarness {
         Path tf = download("fmp4/index.m3u8", "truncf.mp4");
         check("an fMP4 segment cut mid-box is fetched again (" + frames(tf, "v") + ")", frames(tf, "v") == 300 && truncOnce.isEmpty());
         hits.clear();
+        parallel(1); // the next one is asked for when this one's length is known
         Path oddOut = download("odd/index.m3u8", "odd.mp4");
+        parallel(3);
         int oddHits = hits.get("/odd/s1.ts").get();
         check("a segment that is not whole packets on every fetch is taken after one refetch (" + oddHits + " fetches)", oddHits == 2 && frames(oddOut, "v") == 300);
         int oddNext = hits.get("/odd/s2.ts").get();
@@ -664,6 +666,10 @@ public final class HlsHarness {
 
         ff("audio", "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 40 -c:a aac -b:a 96k -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename audio/l%d.ts audio/long.m3u8");
         pairs();
+
+        section("read-ahead");
+        readAhead();
+        nalUnits();
 
         section("outages");
         outages();
@@ -939,7 +945,39 @@ public final class HlsHarness {
         return out;
     }
 
+    /** Every answer takes this long, to see how many are asked for at once. */
+    static volatile long slowMs;
+    static final AtomicInteger inFlight = new AtomicInteger();
+    static final AtomicInteger mostInFlight = new AtomicInteger();
+    static final List<String> asked = Collections.synchronizedList(new ArrayList<>());
+    static final Set<String> busy429Once = ConcurrentHashMap.newKeySet();
+
     static void serve(HttpExchange ex) throws IOException {
+        long slow = slowMs;
+        if (slow == 0) {
+            serveNow(ex);
+            return;
+        }
+        String path = ex.getRequestURI().getPath();
+        int now = inFlight.incrementAndGet();
+        mostInFlight.accumulateAndGet(now, Math::max);
+        asked.add(path + " " + now);
+        try {
+            Thread.sleep(slow);
+            if (busy429Once.remove(path)) {
+                ex.sendResponseHeaders(429, -1);
+                ex.close();
+            } else {
+                serveNow(ex);
+            }
+        } catch (InterruptedException e) {
+            ex.close();
+        } finally {
+            inFlight.decrementAndGet();
+        }
+    }
+
+    static void serveNow(HttpExchange ex) throws IOException {
         String path = ex.getRequestURI().getPath();
         hits.computeIfAbsent(path, k -> new AtomicInteger()).incrementAndGet();
         if (notFound.contains(path)) {
@@ -1308,6 +1346,128 @@ public final class HlsHarness {
         List<Double> l = new ArrayList<>(ptsList(f, t));
         Collections.sort(l);
         return l;
+    }
+
+    // ---- read-ahead -----------------------------------------------------------
+
+    static void parallel(int n) throws Exception {
+        Field par = HlsDownloader.class.getDeclaredField("PARALLEL");
+        par.setAccessible(true);
+        par.setInt(null, n);
+    }
+
+    static void slowly(Path name, String playlist, long ms) throws Exception {
+        asked.clear();
+        mostInFlight.set(0);
+        slowMs = ms;
+        try {
+            HlsDownloader d = downloader();
+            d.download(d.load(base + playlist), name.toFile(), null);
+        } finally {
+            slowMs = 0;
+        }
+    }
+
+    static String digest(Path f) throws Exception {
+        return exec("ffmpeg", "-loglevel", "error", "-i", f.toString(), "-map", "0", "-c", "copy", "-f", "streamhash", "-hash", "md5", "-");
+    }
+
+    static void readAhead() throws Exception {
+        ff("many", "-f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440:sample_rate=44100 -t 24 -c:v libx264 -g 25 -bf 2 -pix_fmt yuv420p -preset ultrafast -c:a aac -b:a 96k -f hls -hls_time 1 -hls_playlist_type vod -hls_segment_filename many/m%d.ts many/index.m3u8");
+        parallel(1);
+        Path one = download("many/index.m3u8", "ahead-1.mp4");
+        parallel(3);
+        Path three = work.resolve("ahead-3.mp4");
+        slowly(three, "many/index.m3u8", 60);
+        check("three at once make the same file (" + frames(three, "v") + ", " + frames(three, "a") + ")",
+                frames(three, "v") == 600 && digest(one).equals(digest(three)));
+        check("three segments at a time, no more (" + mostInFlight.get() + ")", mostInFlight.get() == 3);
+        check("nothing beside the first segment (" + asked.subList(0, 3) + ")", asked.get(1).equals("/many/m0.ts 1"));
+        busy429Once.add("/many/m2.ts");
+        Path busy = work.resolve("ahead-busy.mp4");
+        slowly(busy, "many/index.m3u8", 20);
+        List<String> late = new ArrayList<>(asked.subList(asked.size() - 8, asked.size()));
+        check("a server that is busy (429) is asked one at a time from there on (" + late + ")",
+                frames(busy, "v") == 600 && late.stream().allMatch(l -> l.endsWith(" 1")));
+        ignoreRange = true;
+        slowly(work.resolve("ahead-whole.mp4"), "range/index.m3u8", 20);
+        ignoreRange = false;
+        int whole = 0;
+        for (String l : new ArrayList<>(asked)) if (l.startsWith("/range/index.ts")) whole++;
+        check("a server that ignores Range sends the whole file once (" + whole + ")", whole == 1);
+        HlsDownloader tagged = downloader();
+        tagged.setTags(Map.of("title", "Ein T\u00eftel", "artist", "Somebody"));
+        Path named = work.resolve("tagged.mp4");
+        tagged.download(tagged.load(base + "many/index.m3u8"), named.toFile(), null);
+        String tags = exec("ffprobe", "-v", "error", "-show_entries", "format_tags=title,artist", "-of", "csv=p=0", named.toString()).trim();
+        check("title and author are in the file (" + tags + ")", tags.contains("Ein T\u00eftel") && tags.contains("Somebody"));
+        // An error waits for its turn: what comes before it is in the file.
+        patience(300);
+        dropAlways.add("/many/m10.ts");
+        HlsDownloader d = downloader();
+        Path part = work.resolve("ahead-error.mp4");
+        try {
+            d.download(d.load(base + "many/index.m3u8"), part.toFile(), null);
+            bad("a dead segment must fail the download");
+        } catch (IOException e) {
+            check("an error ahead waits for its turn: ten seconds are kept (" + frames(part, "v") + ")",
+                    d.indexWritten() && frames(part, "v") >= 249 && frames(part, "v") <= 250);
+        }
+        dropAlways.clear();
+        patience(1000);
+        Field held = HlsDownloader.class.getDeclaredField("AHEAD_BYTES");
+        held.setAccessible(true);
+        check("nothing is still counted as held (" + held.get(null) + ")", ((java.util.concurrent.atomic.AtomicLong) held.get(null)).get() == 0);
+    }
+
+    /** NalUnits against Media3's converter, on streams of units and start codes of both lengths. */
+    static void nalUnits() throws Exception {
+        Class<?> n = Class.forName("com.solarized.firedown.hls.NalUnits");
+        var make = n.getDeclaredConstructor();
+        make.setAccessible(true);
+        Object nals = make.newInstance();
+        Method find = n.getDeclaredMethod("find", byte[].class, int.class, int.class);
+        Method count = n.getDeclaredMethod("count");
+        Method start = n.getDeclaredMethod("start", int.class);
+        Method length = n.getDeclaredMethod("length", int.class);
+        Method size = n.getDeclaredMethod("avccSize");
+        for (Method m : new Method[]{find, count, start, length, size}) m.setAccessible(true);
+        Random rnd = new Random(11);
+        int same = 0;
+        int runs = 4000;
+        for (int run = 0; run < runs; run++) {
+            java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+            int units = 1 + rnd.nextInt(5);
+            for (int u = 0; u < units; u++) {
+                for (int z = rnd.nextInt(3); z > 0; z--) b.write(0);
+                b.write(new byte[]{0, 0, 1});
+                int len = 1 + rnd.nextInt(40);
+                int zeros = 0;
+                for (int i = 0; i < len; i++) {
+                    // Mostly small values, so near-start-codes are common; 00 00 00..02 never inside a unit.
+                    int v = rnd.nextInt(3) == 0 ? rnd.nextInt(256) : rnd.nextInt(4);
+                    if (zeros >= 2 && v < 3) v = 3;
+                    if (i == len - 1 && v == 0) v = 0x80;
+                    zeros = v == 0 ? zeros + 1 : 0;
+                    b.write(v);
+                }
+            }
+            byte[] d = b.toByteArray();
+            int pad = rnd.nextInt(5);
+            byte[] at = new byte[pad + d.length + 3];
+            System.arraycopy(d, 0, at, pad, d.length);
+            java.nio.ByteBuffer want = androidx.media3.muxer.FiredownBoxes.toAvcc(java.nio.ByteBuffer.wrap(d));
+            byte[] w = new byte[want.remaining()];
+            want.get(w);
+            find.invoke(nals, at, pad, pad + d.length);
+            java.nio.ByteBuffer got = java.nio.ByteBuffer.allocate((Integer) size.invoke(nals));
+            for (int i = 0; i < (Integer) count.invoke(nals); i++) {
+                int l = (Integer) length.invoke(nals, i);
+                got.putInt(l).put(at, (Integer) start.invoke(nals, i), l);
+            }
+            if (Arrays.equals(w, got.array())) same++;
+        }
+        check("NAL units split as Media3 does (" + same + " of " + runs + ")", same == runs);
     }
 
     // ---- outages ------------------------------------------------------------

@@ -13329,7 +13329,7 @@ discontinuity tag (forward and back), sequences starting mid-GOP, connection
 drops and cut bodies (TS and fMP4), Finish (stop + interrupt), the size cap,
 a 3 h VOD in a JVM with a 40 MB heap (2700 untagged splices, every frame,
 moov at the front, clean decode), the fallbacks, 503 retry and 404, stop.
-The merge cases below run in the same harness: 260 checks in all; every
+The merge cases below run in the same harness: 269 checks in all; every
 fix has a mutant that must fail it. ~15 min with mutants (`MUTANTS=0`:
 ~5; `HLS_LONG=0` skips the 3 h VOD; `MUTANT_ONLY=<regex>` runs only the
 mutants it names); KEEP=1 keeps the files. Never edit a
@@ -13408,6 +13408,22 @@ MP4):
   cap and a wrong byte range do not wait. Past that the row is ERROR and the
   file is KEPT with its index (it plays up to there, as FFmpeg leaves it); a
   Retry starts over.
+- **Segments are fetched ahead of the writer** (`HlsDownloader.Ahead`): 3 at
+  a time, up to 8 waiting, a quarter of the heap over all downloads together
+  (`AHEAD_BYTES`, a hard cap: past it a segment is fetched in its turn),
+  written strictly in the file's order. The order is planned from the playlists alone (`plan`), so a pair's
+  two lanes stay in step whatever arrives first; an error waits for its
+  segment's turn, so all before it is in the file. Nothing is fetched ahead
+  before the first sample (FFmpeg may still take over), from a server that
+  ignores Range, or after a 429 or 503. A segment is still read WHOLE before
+  it is written, unlike FFmpeg, which muxes as bytes arrive: a cut or
+  undecryptable one is asked for again before any of it is in the file, and
+  several can come at once; the overlap is what makes up for the wait. The
+  log's `waitMs` is how long the writer waited for the network, `tookMs` the
+  whole download.
+- **Annex B is split by `hls/NalUnits`**, over the array with nothing
+  allocated; Media3's converter (ByteBuffer, four copies a frame) was 20 s of
+  a 50 s 4K download on an A42, and is only the harness's reference now.
 - DASH manifests (MPD) are later work.
 
 ### Per-site request quirks live in the parser, never the transport
