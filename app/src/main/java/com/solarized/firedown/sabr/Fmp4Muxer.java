@@ -3,6 +3,7 @@ package com.solarized.firedown.sabr;
 import android.util.Log;
 
 import com.solarized.firedown.BuildConfig;
+import com.solarized.firedown.hls.Mp4Tags;
 
 import java.io.Closeable;
 import java.util.Map;
@@ -917,35 +918,12 @@ public final class Fmp4Muxer implements SabrDownloader.SegmentSink, Closeable {
      * tags or on any error: never fails the header.
      */
     static byte[] tagsBox(Map<String, String> tags) {
-        if (tags == null || tags.isEmpty()) return new byte[0];
         try {
-            byte[] items = new byte[0];
-            String title = tags.get("title");
-            String artist = tags.get("artist");
-            if (title != null && !title.isEmpty()) items = concat(items, ilstItem("\u00A9nam", title));
-            if (artist != null && !artist.isEmpty()) items = concat(items, ilstItem("\u00A9ART", artist));
-            if (items.length == 0) return new byte[0];
-            byte[] hdlr = box("hdlr", concat(
-                    new byte[4],                         // version + flags
-                    new byte[4],                         // pre_defined
-                    new byte[]{'m', 'd', 'i', 'r'},      // handler_type
-                    new byte[]{'a', 'p', 'p', 'l'},      // reserved[0] (as FFmpeg)
-                    new byte[8],                         // reserved[1..2]
-                    new byte[1]));                       // empty name
-            byte[] meta = box("meta", concat(new byte[4], hdlr, box("ilst", items)));
-            return box("udta", meta);
+            return Mp4Tags.udta(tags);
         } catch (RuntimeException e) {
             Log.w(TAG, "tags not written", e);
             return new byte[0];
         }
-    }
-
-    private static byte[] ilstItem(String type, String value) {
-        byte[] text = value.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        byte[] head = new byte[8];
-        putU32(head, 0, 1);                              // well-known type 1: UTF-8
-        // locale 0 (bytes 4..7)
-        return box(type, box("data", concat(head, text)));
     }
 
     private static byte[] box(String type, byte[] payload) {

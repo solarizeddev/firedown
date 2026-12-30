@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 /**
  * A classic (non-fragmented) MP4 writer whose memory does not grow with the
@@ -68,6 +69,8 @@ final class Mp4FileWriter implements Closeable {
     private int lastTrack = -1;
     private boolean closed;
     private long samples;
+    /** The moov's udta (title, author), empty for none. */
+    private byte[] udta = new byte[0];
 
     /**
      * @param output the file, created or replaced
@@ -104,6 +107,22 @@ final class Mp4FileWriter implements Closeable {
 
     long samplesWritten() {
         return samples;
+    }
+
+    /**
+     * The title and author the file carries ({@link
+     * com.solarized.firedown.utils.MediaTags}), written into the moov at
+     * close; null or empty for none. A tag that cannot be built is left out,
+     * never a reason to lose the file.
+     */
+    void setTags(Map<String, String> tags) {
+        byte[] box;
+        try {
+            box = Mp4Tags.udta(tags);
+        } catch (RuntimeException e) {
+            box = new byte[0];
+        }
+        udta = box;
     }
 
     /**
@@ -577,7 +596,7 @@ final class Mp4FileWriter implements Closeable {
         for (TrackTables tt : tables) {
             size += trakSize(tt, co64);
         }
-        return size;
+        return size + udta.length;
     }
 
     private static boolean wide(long v) {
@@ -701,6 +720,7 @@ final class Mp4FileWriter implements Closeable {
         for (TrackTables tt : tables) {
             writeTrak(tt, co64);
         }
+        b.bytes(udta);
     }
 
     private void writeTrak(TrackTables tt, boolean co64) throws IOException {

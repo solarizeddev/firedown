@@ -25,6 +25,8 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 mkdir -p "$OUT/src/com/solarized/firedown/sabr"
 cp "$ROOT"/app/src/main/java/com/solarized/firedown/sabr/*.java "$OUT/src/com/solarized/firedown/sabr/"
+mkdir -p "$OUT/src/com/solarized/firedown/hls"
+cp "$ROOT"/app/src/main/java/com/solarized/firedown/hls/Mp4Tags.java "$OUT/src/com/solarized/firedown/hls/"
 cp "$HERE"/src/com/solarized/firedown/sabr/*.java "$OUT/src/com/solarized/firedown/sabr/"
 javac -nowarn -d "$OUT/classes" -cp "$HERE/stub" \
       $(find "$HERE/stub" "$OUT/src" -name '*.java')
