@@ -195,6 +195,12 @@ PY
         'if (MimeTypes.AUDIO_OPUS.equals(format.sampleMimeType)) {' 'if (false) {'
     mutate "WebM supplemental data written into the frame" TrackFileSource.java \
         'if ((flags & C.BUFFER_FLAG_HAS_SUPPLEMENTAL_DATA) != 0 && size >= 4) {' 'if (false) {'
+    mutate "merge: Opus from MP4 swapped" FiredownBoxes.java \
+        'if (head[8] == 0) {' 'if (false) {'
+    mutate "merge: no Range retry for a range-only server" HttpReader.java \
+        'if (offset == 0 && (e.code == 403 || e.code == 404 || e.code == 416)) {' 'if (false) {'
+    mutate "merge: a file cut mid-box taken as its end" TrackFileSource.java \
+        'throw new IOException("track file cut short at " + reader.position(), eof);' 'ended = true; break;'
     mutate "first segment written before codecs are checked" HlsRemuxer.java \
         '            held.add(sample);' '            writeNow(sample.data, 0, sample.data.length, timeUs + sequenceOffsetUs, flags);'
 fi

@@ -4,6 +4,7 @@ import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.muxer.FiredownBoxes;
 import androidx.media3.muxer.Mp4Muxer;
@@ -38,6 +39,8 @@ public final class TrackMerger {
 
     /** How far one track is written ahead of the other before switching. */
     static final long INTERLEAVE_US = 500_000;
+    /** Video frames looked through for the first keyframe before giving the file to FFmpeg. */
+    static final int MAX_LEADING_FRAMES = 300;
 
     public interface Listener {
         void onProgress(long bytes, long totalBytes);
@@ -117,6 +120,19 @@ public final class TrackMerger {
             a.open();
             v.advance();
             a.advance();
+            // The video starts at a keyframe: the frames before one refer to
+            // pictures the file lacks, and VP9/AV1 configuration is read from it.
+            for (int dropped = 0; v.peek() != null
+                    && (v.peek().flags & C.BUFFER_FLAG_KEY_FRAME) == 0; dropped++) {
+                if (dropped > MAX_LEADING_FRAMES) {
+                    throw new HlsUnsupportedException("no keyframe in the first "
+                            + MAX_LEADING_FRAMES + " video frames");
+                }
+                v.poll();
+                if (v.peek() == null) {
+                    v.advance();
+                }
+            }
             Format vf = v.format();
             Format af = a.format();
             if (vf == null || v.peek() == null) {
@@ -140,6 +156,10 @@ public final class TrackMerger {
             long origin = Math.min(v.peek().timeUs, a.peek().timeUs);
             Lane vl = new Lane(v, writer, vTrack, true, origin);
             Lane al = new Lane(a, writer, aTrack, false, origin);
+            if (af.sampleRate > 0) {
+                al.defaultStepUs = (MimeTypes.AUDIO_OPUS.equals(af.sampleMimeType) ? 960 : 1024)
+                        * 1_000_000L / af.sampleRate;
+            }
             long total = Math.max(0, v.length()) + Math.max(0, a.length());
             while (!stopped && !(vl.done() && al.done())) {
                 Lane behind;
@@ -194,27 +214,31 @@ public final class TrackMerger {
             ok = true;
             deleteQuietly(output);
             throw e;
-        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+        } catch (Exception | OutOfMemoryError e) {
+            // Exception, not IOException: OkHttp (Kotlin) can throw an
+            // undeclared InterruptedException out of a request.
+            long samples = writer != null ? writer.samplesWritten() : 0;
             if (stopped) {
                 // A stop that surfaced as an error (the cancelled request).
                 Thread.interrupted();
                 ok = true;
-                if (writer == null || writer.samplesWritten() == 0) {
+                if (samples == 0) {
                     if (writer != null) {
                         writer.abandon();
                     }
                     deleteQuietly(output);
                     return new Result(true, 0, 0);
                 }
-                long samples = writer.samplesWritten();
                 writer.close();
                 indexWritten = true;
                 return new Result(true, samples, 0);
             }
-            if (writer != null && writer.samplesWritten() == 0 && !stopped
-                    && !(e instanceof IOException)) {
-                // A codec box Media3 cannot build, memory: FFmpeg takes it.
-                writer.abandon();
+            if (samples == 0) {
+                // Nothing written: FFmpeg may read what this path could not
+                // (an odd container, a refused request, memory).
+                if (writer != null) {
+                    writer.abandon();
+                }
                 ok = true;
                 deleteQuietly(output);
                 throw new HlsUnsupportedException("merge: " + e);
@@ -264,6 +288,9 @@ public final class TrackMerger {
         boolean keyframeSeen;
         long keyUs = C.TIME_UNSET;
         long afterKey;
+        /** One audio frame when the stream has not shown its own step yet. */
+        long defaultStepUs = 21_333;
+        private boolean clamped;
 
         Lane(TrackFileSource source, Mp4FileWriter writer, int track, boolean isVideo, long origin) {
             this.source = source;
@@ -316,11 +343,15 @@ public final class TrackMerger {
                     }
                     afterKey++;
                 } else if (lastUs != C.TIME_UNSET && t <= lastUs) {
-                    t = lastUs + (stepUs == Long.MAX_VALUE ? 1 : stepUs);
+                    // Audio has no reordering: a sample at or before the last one
+                    // (laced Matroska frames sharing a block's time) goes right after it.
+                    t = lastUs + (stepUs == Long.MAX_VALUE ? defaultStepUs : stepUs);
+                    clamped = true;
                 }
-                if (lastUs != C.TIME_UNSET && t > lastUs && t - lastUs < stepUs) {
+                if (!clamped && lastUs != C.TIME_UNSET && t > lastUs && t - lastUs < stepUs) {
                     stepUs = t - lastUs;
                 }
+                clamped = false;
                 writer.writeSample(track, s.data, 0, s.data.length, t, key);
                 if (lastUs == C.TIME_UNSET || t > lastUs) {
                     lastUs = t;

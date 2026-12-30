@@ -61,6 +61,10 @@ public final class HlsHarness {
     static final Set<String> truncOnce = ConcurrentHashMap.newKeySet();
     /** Headers, then nothing for 30 s. */
     static final Set<String> stall = ConcurrentHashMap.newKeySet();
+    /** Answers 416 to a GET with no Range (a range-only streaming endpoint). */
+    static final Set<String> rangeOnly = ConcurrentHashMap.newKeySet();
+    /** Sends the first half with no length and closes cleanly, on every request. */
+    static final Set<String> cutClean = ConcurrentHashMap.newKeySet();
     static final Map<String, AtomicInteger> hits = new ConcurrentHashMap<>();
 
     public static void main(String[] args) throws Exception {
@@ -347,6 +351,8 @@ public final class HlsHarness {
         // WebM: VP9 and Opus.
         ff("mg", av.split(" -f lavfi -i sine")[0] + " -t 6 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 300k -g 50 mg/v.webm");
         ff("mg", "-f lavfi -i sine=frequency=440:sample_rate=48000 -t 6 -c:a libopus -b:a 64k mg/a.webm");
+        // Opus in MP4: Media3's MP4 parser hands the dOps body on big-endian.
+        ff("mg", "-f lavfi -i sine=frequency=440:sample_rate=48000 -t 6 -c:a libopus -b:a 64k mg/a_opus.mp4");
         // Cut from a live stream: both tracks start 10 h in; the audio 0.5 s after the video.
         // (ffmpeg's fragmented MP4 ignores -output_ts_offset: the tfdt base times are patched.)
         ff("mg", av.split(" -f lavfi -i sine")[0] + " -t 8 " + h264 + " -an -movflags frag_keyframe+empty_moov+default_base_moof mg/v_live.mp4");
@@ -581,6 +587,7 @@ public final class HlsHarness {
         mergeSameAsFfmpeg("DASH SegmentBase pair (fMP4 + sidx)", "mg/dash-stream0.mp4", "mg/dash-stream1.mp4");
         mergeSameAsFfmpeg("classic MP4 video with its moov at the end", "mg/v_end.mp4", "mg/a.m4a");
         mergeSameAsFfmpeg("WebM VP9 + Opus", "mg/v.webm", "mg/a.webm");
+        mergeSameAsFfmpeg("MP4 video + Opus in MP4", "mg/v_end.mp4", "mg/a_opus.mp4");
         double srcV = firstPts(work.resolve("mg/v_live.mp4"), "v");
         double srcA = firstPts(work.resolve("mg/a_live.m4a"), "a");
         check("fixture: the live-cut tracks start 10 h in (" + fmt(srcV) + " / " + fmt(srcA) + ")", srcV > 35999 && srcA > 35999);
@@ -593,6 +600,20 @@ public final class HlsHarness {
         dropOnce.add("/mg/dash-stream0.mp4");
         Path dropped = merge("mg/dash-stream0.mp4", "mg/dash-stream1.mp4", "mg_drop.mp4");
         check("merge: a connection dropped mid-file resumes, nothing lost (" + frames(dropped, "v") + ")", frames(dropped, "v") == 200 && dropOnce.isEmpty());
+        rangeOnly.add("/mg/v_end.mp4");
+        Path ro = merge("mg/v_end.mp4", "mg/a.m4a", "mg_rangeonly.mp4");
+        rangeOnly.clear();
+        check("merge: a server that refuses a plain GET is asked with Range: bytes=0- (" + frames(ro, "v") + ")", frames(ro, "v") == 200);
+        cutClean.add("/mg/dash-stream0.mp4");
+        try {
+            merge("mg/dash-stream0.mp4", "mg/dash-stream1.mp4", "mg_cut.mp4");
+            bad("merge: a track file closed cleanly mid-file must not finish as complete");
+        } catch (HlsUnsupportedException e) {
+            bad("merge: a cut file after samples were written is an error, not a fallback: " + e.getMessage());
+        } catch (IOException e) {
+            ok("merge: a track file closed cleanly mid-file is an error (" + e.getMessage() + ")");
+        }
+        cutClean.clear();
         ignoreRange = true;
         Path noRange = merge("mg/v_end.mp4", "mg/a.m4a", "mg_norange.mp4");
         ignoreRange = false;
@@ -920,6 +941,17 @@ public final class HlsHarness {
             return;
         }
         byte[] b = Files.readAllBytes(f);
+        if (rangeOnly.contains(path) && ex.getRequestHeaders().getFirst("Range") == null) {
+            ex.sendResponseHeaders(416, -1);
+            ex.close();
+            return;
+        }
+        if (cutClean.contains(path)) {
+            ex.sendResponseHeaders(200, 0);
+            ex.getResponseBody().write(b, 0, b.length / 2);
+            ex.close();
+            return;
+        }
         if (dropAlways.contains(path) || dropOnce.remove(path)) {
             ex.sendResponseHeaders(200, b.length);
             ex.getResponseBody().write(b, 0, b.length / 2);

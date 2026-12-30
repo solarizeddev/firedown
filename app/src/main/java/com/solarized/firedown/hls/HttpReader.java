@@ -55,7 +55,7 @@ final class HttpReader implements DataReader, Closeable {
         this.url = url;
     }
 
-    /** Opens at {@code offset}. */
+    /** Opens at {@code offset}, retrying a failed connect with backoff. */
     void open(long offset) throws IOException {
         closeBody();
         position = offset;
@@ -75,14 +75,37 @@ final class HttpReader implements DataReader, Closeable {
                 }
                 last = e;
             }
-            HlsDownloader.backoff(attempt, () -> stopped);
+            if (attempt < MAX_ATTEMPTS) {
+                HlsDownloader.backoff(attempt, () -> stopped);
+            }
         }
         throw last;
     }
 
+    /** Positions the reader at {@code offset} (the end of the file) with no request. */
+    void parkAt(long offset) {
+        closeBody();
+        position = offset;
+    }
+
     private void connect(long offset) throws IOException {
+        try {
+            connect(offset, offset > 0);
+        } catch (HlsDownloader.HttpStatusException e) {
+            if (offset == 0 && (e.code == 403 || e.code == 404 || e.code == 416)) {
+                // Some streaming endpoints serve only ranged requests (the
+                // browser sends Range: bytes=0-): asked once more with it, as
+                // the app's other HTTP paths do.
+                connect(0, true);
+                return;
+            }
+            throw e;
+        }
+    }
+
+    private void connect(long offset, boolean ranged) throws IOException {
         Request.Builder rb = new Request.Builder().url(url).headers(SafeHeaders.of(headers));
-        if (offset > 0) {
+        if (ranged) {
             rb.header("Range", "bytes=" + offset + "-");
         }
         rb.header("Accept-Encoding", "identity");
@@ -92,21 +115,31 @@ final class HttpReader implements DataReader, Closeable {
             c.cancel();
         }
         Response r = c.execute();
+        boolean kept = false;
+        try {
+            accept(r, offset);
+            kept = true;
+        } finally {
+            if (!kept) {
+                r.close();
+            }
+        }
+    }
+
+    private void accept(Response r, long offset) throws IOException {
         int code = r.code();
         if (code == 429 || code >= 500) {
-            r.close();
             throw new IOException("HTTP " + code + " for " + url);
         }
         if (code < 200 || code >= 300) {
-            r.close();
             throw new HlsDownloader.HttpStatusException(code, r.request().url());
         }
         ResponseBody b = r.body();
         InputStream in = b.byteStream();
         if (code == 206) {
             long start = HlsDownloader.rangeStart(r);
-            if (start >= 0 && start != offset) {
-                r.close();
+            if (start != offset && (start >= 0 || offset > 0)) {
+                // Another range, or (mid-file) no Content-Range to say which bytes these are.
                 throw new IOException("206 for another range: " + r.header("Content-Range"));
             }
             long total = rangeTotal(r.header("Content-Range"));
@@ -123,7 +156,6 @@ final class HttpReader implements DataReader, Closeable {
                 long n = in.skip(skip);
                 if (n <= 0) {
                     if (in.read() < 0) {
-                        r.close();
                         throw new IOException("file shorter than offset " + offset);
                     }
                     n = 1;
@@ -162,7 +194,9 @@ final class HttpReader implements DataReader, Closeable {
             }
             try {
                 if (body == null) {
-                    open(position);
+                    // One connect per attempt: this loop is the retry.
+                    closeBody();
+                    connect(position);
                 }
                 int n = body.read(buffer, offset, len);
                 if (n < 0) {

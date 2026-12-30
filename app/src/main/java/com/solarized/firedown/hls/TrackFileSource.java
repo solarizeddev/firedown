@@ -176,9 +176,9 @@ final class TrackFileSource implements Closeable {
             } catch (Unsupported u) {
                 throw u.reason;
             } catch (EOFException eof) {
-                // A file cut short: what was read stands.
-                ended = true;
-                break;
+                // The bytes ended inside a box or a block: a connection that
+                // closed cleanly mid-file, not the end of the track.
+                throw new IOException("track file cut short at " + reader.position(), eof);
             }
             if (result == Extractor.RESULT_END_OF_INPUT) {
                 ended = true;
@@ -190,11 +190,17 @@ final class TrackFileSource implements Closeable {
 
     private void seekTo(long to) throws IOException {
         long at = input.getPosition();
-        if (to >= at && to - at <= SKIP_LIMIT) {
+        if (to >= at && to - at <= SKIP_LIMIT && (reader.length() == C.LENGTH_UNSET || to < reader.length())) {
             input.skipFully((int) (to - at));
             return;
         }
-        reader.open(to);
+        if (reader.length() != C.LENGTH_UNSET && to >= reader.length()) {
+            // A seek to the end (a box running to the end of the file): no
+            // request, which a server would answer 416; the reader reads as ended.
+            reader.parkAt(to);
+        } else {
+            reader.open(to);
+        }
         input = new DefaultExtractorInput(reader, to, reader.length());
     }
 
@@ -215,6 +221,17 @@ final class TrackFileSource implements Closeable {
     @Nullable
     private static byte[] peekMoov(ExtractorInput in) throws IOException {
         try {
+            return peekMoovOrThrow(in);
+        } catch (EOFException e) {
+            return null;
+        } finally {
+            in.resetPeekPosition();
+        }
+    }
+
+    @Nullable
+    private static byte[] peekMoovOrThrow(ExtractorInput in) throws IOException {
+        {
             byte[] header = new byte[16];
             long peeked = 0;
             while (peeked < MOOV_PEEK_LIMIT) {
@@ -248,12 +265,15 @@ final class TrackFileSource implements Closeable {
                 if (type.equals("moof") || type.equals("mdat")) {
                     return null;
                 }
+                if (peeked + size > MOOV_PEEK_LIMIT) {
+                    // Peeking buffers what it passes: a large box before the
+                    // moov (uuid, free) is not held; the edit lists are skipped.
+                    return null;
+                }
                 in.advancePeekPosition((int) (size - headerSize));
                 peeked += size;
             }
             return null;
-        } finally {
-            in.resetPeekPosition();
         }
     }
 
@@ -292,9 +312,10 @@ final class TrackFileSource implements Closeable {
 
         @Override
         public void format(Format f) {
-            if (format != null && !sameCodec(format, f)) {
-                // A whole-track file with a second codec description: not one track.
-                throw new Unsupported(new HlsUnsupportedException("the track changes codec"));
+            if (format != null && !sameDescription(format, f)) {
+                // A whole-track file with a second sample description: the
+                // MP4 has one per track, written now it would be decoded wrong.
+                throw new Unsupported(new HlsUnsupportedException("the track changes its sample description"));
             }
             format = f;
         }
@@ -366,8 +387,19 @@ final class TrackFileSource implements Closeable {
         }
     }
 
-    private static boolean sameCodec(Format a, Format b) {
-        return a.sampleMimeType != null && a.sampleMimeType.equals(b.sampleMimeType);
+    private static boolean sameDescription(Format a, Format b) {
+        if (a.sampleMimeType == null || !a.sampleMimeType.equals(b.sampleMimeType)
+                || a.width != b.width || a.height != b.height
+                || a.sampleRate != b.sampleRate || a.channelCount != b.channelCount
+                || a.initializationData.size() != b.initializationData.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.initializationData.size(); i++) {
+            if (!Arrays.equals(a.initializationData.get(i), b.initializationData.get(i))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Reads past the tracks this source does not keep. */

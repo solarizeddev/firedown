@@ -50,10 +50,23 @@ public final class FiredownBoxes {
             throw new IllegalArgumentException("OpusHead is " + head.length + " bytes");
         }
         int channels = head[9] & 0xFF;
-        int preSkip = (head[10] & 0xFF) | ((head[11] & 0xFF) << 8);
-        long inputRate = (head[12] & 0xFFL) | ((head[13] & 0xFFL) << 8)
-                | ((head[14] & 0xFFL) << 16) | ((head[15] & 0xFFL) << 24);
-        int gain = (short) ((head[16] & 0xFF) | ((head[17] & 0xFF) << 8));
+        int preSkip;
+        long inputRate;
+        int gain;
+        if (head[8] == 0) {
+            // Version 0: Media3's Mp4 parsers give "OpusHead" + the dOps body
+            // as found, already big-endian.
+            preSkip = ((head[10] & 0xFF) << 8) | (head[11] & 0xFF);
+            inputRate = ((head[12] & 0xFFL) << 24) | ((head[13] & 0xFFL) << 16)
+                    | ((head[14] & 0xFFL) << 8) | (head[15] & 0xFFL);
+            gain = (short) (((head[16] & 0xFF) << 8) | (head[17] & 0xFF));
+        } else {
+            // Version 1: an RFC 7845 OpusHead (Ogg, Matroska), little-endian.
+            preSkip = (head[10] & 0xFF) | ((head[11] & 0xFF) << 8);
+            inputRate = (head[12] & 0xFFL) | ((head[13] & 0xFFL) << 8)
+                    | ((head[14] & 0xFFL) << 16) | ((head[15] & 0xFFL) << 24);
+            gain = (short) ((head[16] & 0xFF) | ((head[17] & 0xFF) << 8));
+        }
         int family = head[18] & 0xFF;
         int mappingBytes = family != 0 ? 2 + channels : 0;
         if (family != 0 && head.length < 21 + channels) {
