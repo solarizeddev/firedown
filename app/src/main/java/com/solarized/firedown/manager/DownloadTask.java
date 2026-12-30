@@ -337,9 +337,9 @@ public class DownloadTask implements DownloadCallback {
             return new SabrStrategy();
         }
 
-        // YouTube adaptive: separate video + audio URLs merged by FFmpeg
+        // Separate video + audio URLs: merged in Java (debug builds), else by FFmpeg
         if (request.hasAudioUrl()) {
-            return new FFmpegMergeStrategy();
+            return JavaHlsStrategy.ENABLED ? new JavaMergeStrategy() : new FFmpegMergeStrategy();
         }
 
         UrlType type = UrlType.getType(request.getFileType());

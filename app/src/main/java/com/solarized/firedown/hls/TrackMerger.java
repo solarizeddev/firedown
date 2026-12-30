@@ -1,0 +1,331 @@
+package com.solarized.firedown.hls;
+
+import androidx.annotation.Nullable;
+import androidx.annotation.OptIn;
+import androidx.media3.common.C;
+import androidx.media3.common.Format;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.muxer.FiredownBoxes;
+import androidx.media3.muxer.Mp4Muxer;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.List;
+import java.util.Map;
+
+import okhttp3.OkHttpClient;
+
+/**
+ * Merges a video track file and an audio track file (DASH SegmentBase, a
+ * page's separate {@code video.mp4} and {@code audio.m4a}) into one MP4 with
+ * no FFmpeg, streaming both: {@link TrackFileSource} reads each over its own
+ * HTTP connection, the source that is behind in time is read next, about
+ * {@link #INTERLEAVE_US} at a time, and {@link Mp4FileWriter} writes the file
+ * with memory that does not grow with it.
+ *
+ * <p>Timestamps are the files' own, both moved by one common origin (the
+ * earlier of the two first samples), so a pair cut from a live stream (a
+ * large base time) does not start with hours of empty edit and keeps its
+ * relative offset.
+ *
+ * <p>What it does not take ({@link HlsUnsupportedException}, before the first
+ * sample is written, so the caller can use FFmpeg): an HLS playlist or any
+ * container other than MP4/fMP4/WebM, a missing track, a codec the writer
+ * does not write, encrypted samples.
+ */
+@OptIn(markerClass = UnstableApi.class)
+public final class TrackMerger {
+
+    /** How far one track is written ahead of the other before switching. */
+    static final long INTERLEAVE_US = 500_000;
+
+    public interface Listener {
+        void onProgress(long bytes, long totalBytes);
+
+        default void onFinishing() {
+        }
+    }
+
+    public static final class Result {
+        public final boolean stopped;
+        public final long samples;
+        public final long durationUs;
+
+        Result(boolean stopped, long samples, long durationUs) {
+            this.stopped = stopped;
+            this.samples = samples;
+            this.durationUs = durationUs;
+        }
+    }
+
+    private final OkHttpClient client;
+    private final Map<String, String> headers;
+    @Nullable private File scratchDir;
+    @Nullable private volatile TrackFileSource video;
+    @Nullable private volatile TrackFileSource audio;
+    private volatile boolean stopped;
+    private boolean indexWritten;
+
+    public TrackMerger(OkHttpClient client, Map<String, String> headers) {
+        this.client = client;
+        this.headers = headers;
+    }
+
+    public void setScratchDir(@Nullable File dir) {
+        scratchDir = dir;
+    }
+
+    public boolean indexWritten() {
+        return indexWritten;
+    }
+
+    public boolean isStopped() {
+        return stopped;
+    }
+
+    /** Stops the merge: the requests are cancelled, what was written is kept. */
+    public void stop() {
+        stopped = true;
+        TrackFileSource v = video;
+        if (v != null) {
+            v.stop();
+        }
+        TrackFileSource a = audio;
+        if (a != null) {
+            a.stop();
+        }
+    }
+
+    /**
+     * Merges {@code videoUrl} and {@code audioUrl} into {@code output}. On
+     * {@link HlsUnsupportedException} nothing is left on disk.
+     */
+    public Result merge(String videoUrl, String audioUrl, File output, @Nullable Listener listener)
+            throws IOException, HlsUnsupportedException {
+        indexWritten = false;
+        TrackFileSource v = new TrackFileSource(client, headers, videoUrl, C.TRACK_TYPE_VIDEO);
+        TrackFileSource a = new TrackFileSource(client, headers, audioUrl, C.TRACK_TYPE_AUDIO);
+        video = v;
+        audio = a;
+        Mp4FileWriter writer = null;
+        boolean ok = false;
+        try {
+            if (stopped) {
+                throw new HlsUnsupportedException("stopped before start");
+            }
+            v.open();
+            a.open();
+            v.advance();
+            a.advance();
+            Format vf = v.format();
+            Format af = a.format();
+            if (vf == null || v.peek() == null) {
+                throw new HlsUnsupportedException("no video track in the video file");
+            }
+            if (af == null || a.peek() == null) {
+                throw new HlsUnsupportedException("no audio track in the audio file");
+            }
+            check(vf, Mp4Muxer.SUPPORTED_VIDEO_SAMPLE_MIME_TYPES);
+            check(af, Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES);
+            File scratch = scratchDir != null ? scratchDir : output.getAbsoluteFile().getParentFile();
+            writer = new Mp4FileWriter(output, scratch, 0);
+            int vTrack;
+            int aTrack;
+            try {
+                vTrack = writer.addTrack(FiredownBoxes.withCsdFromSample(vf, v.peek().data));
+                aTrack = writer.addTrack(HlsRemuxer.fixAacMain(af));
+            } catch (IllegalArgumentException e) {
+                throw new HlsUnsupportedException("MP4 writer refused a track: " + e.getMessage());
+            }
+            long origin = Math.min(v.peek().timeUs, a.peek().timeUs);
+            Lane vl = new Lane(v, writer, vTrack, true, origin);
+            Lane al = new Lane(a, writer, aTrack, false, origin);
+            long total = Math.max(0, v.length()) + Math.max(0, a.length());
+            while (!stopped && !(vl.done() && al.done())) {
+                Lane behind;
+                Lane other;
+                if (vl.done()) {
+                    behind = al;
+                    other = vl;
+                } else if (al.done()) {
+                    behind = vl;
+                    other = al;
+                } else if (vl.headUs() <= al.headUs()) {
+                    behind = vl;
+                    other = al;
+                } else {
+                    behind = al;
+                    other = vl;
+                }
+                long until = other.done() ? Long.MAX_VALUE : other.headUs() + INTERLEAVE_US;
+                behind.writeUntil(until);
+                if (listener != null) {
+                    listener.onProgress(v.bytesRead() + a.bytesRead(), total);
+                }
+            }
+            if (stopped) {
+                // The interrupt that came with the stop is ours.
+                Thread.interrupted();
+            }
+            if (writer.samplesWritten() == 0) {
+                if (stopped) {
+                    writer.abandon();
+                    deleteQuietly(output);
+                    return new Result(true, 0, 0);
+                }
+                throw new HlsUnsupportedException("nothing written");
+            }
+            if (listener != null && !stopped) {
+                listener.onFinishing();
+            }
+            long samples = writer.samplesWritten();
+            long end = Math.max(vl.lastUs, al.lastUs);
+            writer.close();
+            indexWritten = true;
+            ok = true;
+            return new Result(stopped, samples, end);
+        } catch (HlsUnsupportedException e) {
+            if (writer != null && writer.samplesWritten() > 0) {
+                throw new IOException("unsupported after start: " + e.getMessage(), e);
+            }
+            if (writer != null) {
+                writer.abandon();
+            }
+            ok = true;
+            deleteQuietly(output);
+            throw e;
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            if (stopped) {
+                // A stop that surfaced as an error (the cancelled request).
+                Thread.interrupted();
+                ok = true;
+                if (writer == null || writer.samplesWritten() == 0) {
+                    if (writer != null) {
+                        writer.abandon();
+                    }
+                    deleteQuietly(output);
+                    return new Result(true, 0, 0);
+                }
+                long samples = writer.samplesWritten();
+                writer.close();
+                indexWritten = true;
+                return new Result(true, samples, 0);
+            }
+            if (writer != null && writer.samplesWritten() == 0 && !stopped
+                    && !(e instanceof IOException)) {
+                // A codec box Media3 cannot build, memory: FFmpeg takes it.
+                writer.abandon();
+                ok = true;
+                deleteQuietly(output);
+                throw new HlsUnsupportedException("merge: " + e);
+            }
+            if (e instanceof IOException) {
+                throw (IOException) e;
+            }
+            throw new IOException("merge: " + e, e);
+        } finally {
+            if (!ok && writer != null) {
+                try {
+                    // The index is still written: what was merged plays.
+                    writer.close();
+                    indexWritten = true;
+                } catch (IOException | RuntimeException ignored) {
+                    // The error being thrown wins.
+                }
+            }
+            v.close();
+            a.close();
+            video = null;
+            audio = null;
+        }
+    }
+
+    private static void check(Format f, List<String> allowed) throws HlsUnsupportedException {
+        if (f.sampleMimeType == null || !allowed.contains(f.sampleMimeType)) {
+            throw new HlsUnsupportedException("codec the MP4 writer does not take: " + f.sampleMimeType);
+        }
+    }
+
+    private static void deleteQuietly(File f) {
+        if (f.exists() && !f.delete()) {
+            f.deleteOnExit();
+        }
+    }
+
+    /** One source's samples on their way to the writer. */
+    private final class Lane {
+        final TrackFileSource source;
+        final Mp4FileWriter writer;
+        final int track;
+        final boolean isVideo;
+        final long origin;
+        long lastUs = C.TIME_UNSET;
+        long stepUs = Long.MAX_VALUE;
+        boolean keyframeSeen;
+        long keyUs = C.TIME_UNSET;
+        long afterKey;
+
+        Lane(TrackFileSource source, Mp4FileWriter writer, int track, boolean isVideo, long origin) {
+            this.source = source;
+            this.writer = writer;
+            this.track = track;
+            this.isVideo = isVideo;
+            this.origin = origin;
+        }
+
+        boolean done() {
+            return source.ended();
+        }
+
+        /** The next sample's time on the output clock (call when not done). */
+        long headUs() {
+            TrackFileSource.Sample s = source.peek();
+            return s != null ? s.timeUs - origin : (lastUs == C.TIME_UNSET ? 0 : lastUs);
+        }
+
+        void writeUntil(long untilUs) throws IOException, HlsUnsupportedException {
+            while (!stopped) {
+                if (source.peek() == null) {
+                    source.advance();
+                    if (source.peek() == null) {
+                        return;
+                    }
+                }
+                TrackFileSource.Sample s = source.peek();
+                long t = s.timeUs - origin;
+                if (t > untilUs) {
+                    return;
+                }
+                source.poll();
+                if (t < 0) {
+                    // Before the common origin (a B-frame shown before the first sample).
+                    continue;
+                }
+                boolean key = (s.flags & C.BUFFER_FLAG_KEY_FRAME) != 0;
+                if (isVideo) {
+                    if (!keyframeSeen) {
+                        if (!key) {
+                            continue;
+                        }
+                        keyframeSeen = true;
+                        keyUs = t;
+                    } else if (t < keyUs && afterKey < 64) {
+                        // An open GOP's leading frames: they refer to a GOP the file lacks.
+                        afterKey++;
+                        continue;
+                    }
+                    afterKey++;
+                } else if (lastUs != C.TIME_UNSET && t <= lastUs) {
+                    t = lastUs + (stepUs == Long.MAX_VALUE ? 1 : stepUs);
+                }
+                if (lastUs != C.TIME_UNSET && t > lastUs && t - lastUs < stepUs) {
+                    stepUs = t - lastUs;
+                }
+                writer.writeSample(track, s.data, 0, s.data.length, t, key);
+                if (lastUs == C.TIME_UNSET || t > lastUs) {
+                    lastUs = t;
+                }
+            }
+        }
+    }
+}

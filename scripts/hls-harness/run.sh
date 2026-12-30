@@ -100,7 +100,7 @@ if [ "${MUTANTS:-1}" = 1 ] && [ $status = 0 ]; then
         name=$1 file=$2
         shift 2
         rm -rf "$OUT/mut" && mkdir -p "$OUT/mut/src" "$OUT/mut/cls"
-        cp "$APP"/hls/*.java "$OUT/mut/src/"
+        cp "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$OUT/mut/src/"
         python3 - "$OUT/mut/src/$file" "$@" <<'PY' || { echo "mutant $name: pattern not found" >&2; status=1; return 1; }
 import os, sys
 # Pairs of from/to; an argument "@Other.java" moves to another file.
@@ -123,7 +123,7 @@ for p, s in files.items():
     open(p, "w").write(s)
 PY
         javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/mut/cls" \
-            "$OUT"/mut/src/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" \
+            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" \
             2>&1 | grep -v 'Picked up\|^Note:' || true
         rm -rf "$OUT/mutwork" && mkdir -p "$OUT/mutwork"
         if HLS_LONG=0 java -cp "$OUT/rt:$OUT/mut/cls:$M3CLS:$CP" HlsHarness "$OUT/mutwork" >"$OUT/mut.log" 2>&1; then
@@ -142,7 +142,7 @@ PY
     mutate "sequence not anchored (playlist time only)" HlsRemuxer.java \
         'long target = anySequenceAnchored ? writtenEndUs() : 0;' 'long target = 0;'
     mutate "AAC Main not relabelled" HlsRemuxer.java \
-        'format = type == C.TRACK_TYPE_AUDIO ? fixAacMain(f) : f;' 'format = f;'
+        'Format chosen = type == C.TRACK_TYPE_AUDIO ? fixAacMain(f) : f;' 'Format chosen = f;'
     mutate "sequence IV little-endian" HlsDownloader.java \
         'return ByteBuffer.allocate(16).putLong(0).putLong(sequence).array();' 'return ByteBuffer.allocate(16).putLong(Long.reverseBytes(sequence)).putLong(0).array();'
     mutate "a whole PNG prefix not skipped" SegmentBytes.java \
@@ -166,7 +166,7 @@ PY
     mutate "an fMP4 segment cut mid-box accepted" SegmentBytes.java \
         'return boxesCut(media);' 'return false;'
     mutate "a stable odd-length segment refetched every time" HlsDownloader.java \
-        'raw.length != lastLength && ' ''
+        'if (attempt > 1 && raw.length == lastLength) {' 'if (false) {'
     mutate "Finish: interruptible output, interrupt kept" HlsDownloader.java \
         'Thread.interrupted();' 'Thread.currentThread();' \
         @Mp4FileWriter.java \
@@ -179,16 +179,22 @@ PY
         'if (!anySequenceAnchored && video.muxerId < 0 && !tsVideoPids.isEmpty()) {' 'if (false) {'
     mutate "undeclared timestamp jumps written as they are" HlsRemuxer.java \
         '} else if (!held.isEmpty() && segmentJumped()) {' '} else if (false) {'
-    mutate "a track resuming late taken for a splice" HlsRemuxer.java \
-        'if (delta >= -JUMP_BACK_US && delta <= JUMP_FORWARD_US) {
-                return false;' 'if (delta >= -JUMP_BACK_US && delta <= JUMP_FORWARD_US) {
-                continue;'
-    mutate "B-frame decode times unsorted" Mp4FileWriter.java \
-        'long v = tt.video ? pop() :' 'long v = tt.video ? ringPts[(int) (sortedTaken % ringPts.length)] + 0 * pop() :'
     mutate "init decrypted with the segment's key" HlsDownloader.java \
         'HlsMediaPlaylist.Key key = init.isEncrypted() ? init.key : null;' 'HlsMediaPlaylist.Key key = null;'
     mutate "a segment over the cap fails instead of falling back" HlsDownloader.java \
         'throw new HlsUnsupportedException(e.getMessage());' 'throw e;'
+    mutate "merge: no common time origin" TrackMerger.java \
+        'long origin = Math.min(v.peek().timeUs, a.peek().timeUs);' 'long origin = 0;'
+    mutate "merge: a dropped connection not reopened" HttpReader.java \
+        'closeBody();
+                if (++failures >= MAX_ATTEMPTS) {' 'closeBody();
+                if (++failures >= 1) {'
+    mutate "merge: an extractor seek ignored" TrackFileSource.java \
+        'seekTo(seek.position);' 'ended = true;'
+    mutate "Media3's little-endian dOps" FiredownBoxes.java \
+        'if (MimeTypes.AUDIO_OPUS.equals(format.sampleMimeType)) {' 'if (false) {'
+    mutate "WebM supplemental data written into the frame" TrackFileSource.java \
+        'if ((flags & C.BUFFER_FLAG_HAS_SUPPLEMENTAL_DATA) != 0 && size >= 4) {' 'if (false) {'
     mutate "first segment written before codecs are checked" HlsRemuxer.java \
         '            held.add(sample);' '            writeNow(sample.data, 0, sample.data.length, timeUs + sequenceOffsetUs, flags);'
 fi

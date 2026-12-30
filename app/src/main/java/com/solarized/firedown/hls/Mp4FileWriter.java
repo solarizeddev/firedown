@@ -405,6 +405,9 @@ final class Mp4FileWriter implements Closeable {
                 delayTicks = 0;
                 minPtsTicks = firstDts;
                 presentedDurationTicks = mediaDurationTicks;
+                // Opus priming (pre-skip) is NOT trimmed by the edit: the dOps
+                // box carries it and decoders apply it (FFmpeg writes it so);
+                // trimming it here too would skip it twice.
             }
             // Composition offsets, with the delay known: a second pass.
             if (video) {
@@ -594,7 +597,10 @@ final class Mp4FileWriter implements Closeable {
     }
 
     private static long editDurationMovie(TrackTables tt) {
-        return toMovie(tt.presentedDurationTicks, tt.timescale);
+        // Rounded up: an edit a fraction of a millisecond short would cut the
+        // last sample, which players then drop or clamp.
+        long movie = (tt.presentedDurationTicks * MOVIE_TIMESCALE + tt.timescale - 1) / tt.timescale;
+        return Math.max(1, movie);
     }
 
     private static long emptyEditMovie(TrackTables tt) {

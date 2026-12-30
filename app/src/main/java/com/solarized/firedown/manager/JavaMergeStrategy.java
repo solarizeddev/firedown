@@ -1,0 +1,166 @@
+package com.solarized.firedown.manager;
+
+import android.text.TextUtils;
+import android.util.Log;
+
+import com.solarized.firedown.BuildConfig;
+import com.solarized.firedown.data.Download;
+import com.solarized.firedown.data.di.NetworkModule;
+import com.solarized.firedown.hls.HlsDownloader;
+import com.solarized.firedown.hls.HlsUnsupportedException;
+import com.solarized.firedown.hls.TrackMerger;
+import com.solarized.firedown.utils.FileUriHelper;
+import com.solarized.firedown.utils.MessageHelper;
+
+import org.apache.commons.io.FilenameUtils;
+
+import java.io.File;
+import java.io.IOException;
+
+/**
+ * EXPERIMENTAL: a separate video and audio track merged with no FFmpeg (see
+ * {@link TrackMerger}): two whole-track files (MP4, fragmented MP4, WebM).
+ * Anything else, an HLS pair included for now, goes to
+ * {@link FFmpegMergeStrategy} before a byte of the output is written.
+ *
+ * <p>Off in release builds ({@link JavaHlsStrategy#ENABLED}).
+ */
+public class JavaMergeStrategy implements DownloadStrategy {
+
+    private static final String TAG = "JavaMerge";
+    private static final long PROGRESS_EVERY_MS = 500;
+
+    private volatile boolean stopped;
+    private volatile TrackMerger merger;
+    private volatile DownloadStrategy fallback;
+    private long lastProgress;
+
+    @Override
+    public void execute(DownloadRequest request, DownloadContext context, DownloadCallback callback)
+            throws IOException {
+        String videoUrl = request.getUrl();
+        String audioUrl = request.getAudioUrl();
+        if (TextUtils.isEmpty(videoUrl) || TextUtils.isEmpty(audioUrl)) {
+            callback.onError(MessageHelper.IOEXCEPTION);
+            return;
+        }
+        TrackMerger m = new TrackMerger(context.getOkHttpClient(), context.getHeaders());
+        if (context.getContext() != null) {
+            m.setScratchDir(context.getContext().getCacheDir());
+        }
+        merger = m;
+
+        callback.onMimeResolved(FileUriHelper.MIMETYPE_MP4);
+        File file = context.getOutputFile();
+        file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + ".mp4");
+        file = new File(callback.onFilePathResolved(file.getAbsolutePath()));
+        if (userStopped(context)) {
+            return;
+        }
+
+        TrackMerger.Result result;
+        try {
+            result = m.merge(videoUrl, audioUrl, file, new TrackMerger.Listener() {
+                @Override
+                public void onProgress(long bytes, long totalBytes) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastProgress >= PROGRESS_EVERY_MS) {
+                        lastProgress = now;
+                        int percent = totalBytes > 0 ? (int) Math.min(99, bytes * 100 / totalBytes) : 0;
+                        callback.onProgress(percent, bytes, totalBytes);
+                    }
+                }
+
+                @Override
+                public void onFinishing() {
+                    if (!userStopped(context)) {
+                        callback.onProcessing();
+                    }
+                }
+            });
+        } catch (HlsUnsupportedException e) {
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "to FFmpeg: " + e.getMessage());
+            }
+            FFmpegMergeStrategy f = new FFmpegMergeStrategy();
+            fallback = f;
+            if (userStopped(context)) {
+                return;
+            }
+            f.execute(request, context, callback);
+            return;
+        } catch (IOException | RuntimeException e) {
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "merge failed", e);
+            }
+            if (userStopped(context) && !context.isDeleted() && m.indexWritten() && file.length() > 0) {
+                callback.onImgResolved(file.getAbsolutePath());
+                callback.onFileSizeKnown(file.length());
+                return;
+            }
+            deleteQuietly(file);
+            if (!userStopped(context)) {
+                callback.onError(errorCode(e));
+            }
+            return;
+        } finally {
+            if (userStopped(context)) {
+                NetworkModule.evictIdleConnections();
+            }
+        }
+
+        if (context.isDeleted()) {
+            deleteQuietly(file);
+            return;
+        }
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "done: samples=" + result.samples + " durationUs=" + result.durationUs
+                    + " stopped=" + result.stopped + " -> " + file);
+        }
+        if (!file.exists() || file.length() == 0) {
+            return;
+        }
+        callback.onImgResolved(file.getAbsolutePath());
+        callback.onFileSizeKnown(file.length());
+        if (result.stopped || userStopped(context)) {
+            return;
+        }
+        callback.onStatusChanged(Download.FINISHED);
+    }
+
+    @Override
+    public void stop() {
+        stopped = true;
+        TrackMerger m = merger;
+        if (m != null) {
+            m.stop();
+        }
+        DownloadStrategy f = fallback;
+        if (f != null) {
+            f.stop();
+        }
+    }
+
+    private boolean userStopped(DownloadContext context) {
+        return stopped || context.isStopped() || context.isDeleted();
+    }
+
+    private static int errorCode(Throwable e) {
+        if (e instanceof HlsDownloader.HttpStatusException) {
+            return ((HlsDownloader.HttpStatusException) e).code;
+        }
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String msg = t.getMessage();
+            if (msg != null && (msg.contains("ENOSPC") || msg.contains("No space left"))) {
+                return MessageHelper.EXTERNAL_STORAGE;
+            }
+        }
+        return MessageHelper.IOEXCEPTION;
+    }
+
+    private static void deleteQuietly(File f) {
+        if (f.exists() && !f.delete() && BuildConfig.DEBUG) {
+            Log.w(TAG, "could not delete " + f);
+        }
+    }
+}

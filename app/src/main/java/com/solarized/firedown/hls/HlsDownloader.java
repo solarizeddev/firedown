@@ -15,6 +15,7 @@ import java.security.GeneralSecurityException;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
@@ -495,9 +496,14 @@ public final class HlsDownloader {
     }
 
     private void sleepBackoff(int attempt) throws IOException {
+        backoff(attempt, () -> stopped);
+    }
+
+    /** Waits before retry {@code attempt} (1-based), checking {@code stopped} every 100 ms. */
+    static void backoff(int attempt, BooleanSupplier stopped) throws IOException {
         long until = System.currentTimeMillis() + backoffBaseMs * (1L << (attempt - 1));
         while (System.currentTimeMillis() < until) {
-            if (stopped) {
+            if (stopped.getAsBoolean()) {
                 throw new InterruptedIOException("stopped");
             }
             try {

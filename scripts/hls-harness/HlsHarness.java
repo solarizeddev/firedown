@@ -1,6 +1,7 @@
 import com.solarized.firedown.hls.HlsDownloader;
 import com.solarized.firedown.hls.HlsMediaPlaylist;
 import com.solarized.firedown.hls.HlsUnsupportedException;
+import com.solarized.firedown.hls.TrackMerger;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -10,6 +11,7 @@ import java.io.RandomAccessFile;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -336,6 +338,22 @@ public final class HlsHarness {
         lp.append("#EXT-X-ENDLIST\n");
         Files.writeString(work.resolve("long/index.m3u8"), lp.toString());
 
+        // Separate track files, as the merge path gets them.
+        // DASH SegmentBase: one fragmented MP4 per track, with a sidx.
+        ff("mg", av + " -t 8 " + h264 + " " + aac + " -f dash -single_file 1 -seg_duration 2 -adaptation_sets ADAPT mg/dash.mpd");
+        // Classic MP4 tracks, the video's moov at the end (the reader must seek).
+        ff("mg", av.split(" -f lavfi -i sine")[0] + " -t 8 " + h264 + " -an mg/v_end.mp4");
+        ff("mg", "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 8 " + aac + " -movflags +faststart mg/a.m4a");
+        // WebM: VP9 and Opus.
+        ff("mg", av.split(" -f lavfi -i sine")[0] + " -t 6 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 300k -g 50 mg/v.webm");
+        ff("mg", "-f lavfi -i sine=frequency=440:sample_rate=48000 -t 6 -c:a libopus -b:a 64k mg/a.webm");
+        // Cut from a live stream: both tracks start 10 h in; the audio 0.5 s after the video.
+        // (ffmpeg's fragmented MP4 ignores -output_ts_offset: the tfdt base times are patched.)
+        ff("mg", av.split(" -f lavfi -i sine")[0] + " -t 8 " + h264 + " -an -movflags frag_keyframe+empty_moov+default_base_moof mg/v_live.mp4");
+        ff("mg", "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 7.5 " + aac + " -movflags frag_keyframe+empty_moov+default_base_moof mg/a_live.m4a");
+        shiftTfdt(work.resolve("mg/v_live.mp4"), 36000.0);
+        shiftTfdt(work.resolve("mg/a_live.m4a"), 36000.5);
+
         // ---- cases --------------------------------------------------------
         section("parse");
         parseChecks();
@@ -559,6 +577,58 @@ public final class HlsHarness {
             setMaxSegment(capBefore);
         }
 
+        section("merge: separate video and audio files");
+        mergeSameAsFfmpeg("DASH SegmentBase pair (fMP4 + sidx)", "mg/dash-stream0.mp4", "mg/dash-stream1.mp4");
+        mergeSameAsFfmpeg("classic MP4 video with its moov at the end", "mg/v_end.mp4", "mg/a.m4a");
+        mergeSameAsFfmpeg("WebM VP9 + Opus", "mg/v.webm", "mg/a.webm");
+        double srcV = firstPts(work.resolve("mg/v_live.mp4"), "v");
+        double srcA = firstPts(work.resolve("mg/a_live.m4a"), "a");
+        check("fixture: the live-cut tracks start 10 h in (" + fmt(srcV) + " / " + fmt(srcA) + ")", srcV > 35999 && srcA > 35999);
+        Path live = merge("mg/v_live.mp4", "mg/a_live.m4a", "mg_live.mp4");
+        double lv = firstPts(live, "v");
+        double la = firstPts(live, "a");
+        check("live-cut pair: starts near 0, not 10 h (" + fmt(Math.min(lv, la)) + ")", Math.min(lv, la) < 0.2);
+        check("live-cut pair: audio keeps its offset to the video (" + fmt(la - lv) + " vs " + fmt(srcA - srcV) + ")", Math.abs((la - lv) - (srcA - srcV)) < 0.03);
+        check("live-cut pair: decodes cleanly", decodeErrors(live).isEmpty());
+        dropOnce.add("/mg/dash-stream0.mp4");
+        Path dropped = merge("mg/dash-stream0.mp4", "mg/dash-stream1.mp4", "mg_drop.mp4");
+        check("merge: a connection dropped mid-file resumes, nothing lost (" + frames(dropped, "v") + ")", frames(dropped, "v") == 200 && dropOnce.isEmpty());
+        ignoreRange = true;
+        Path noRange = merge("mg/v_end.mp4", "mg/a.m4a", "mg_norange.mp4");
+        ignoreRange = false;
+        check("merge: a server that ignores Range still merges (" + frames(noRange, "v") + ")", frames(noRange, "v") == 200 && decodeErrors(noRange).isEmpty());
+        TrackMerger mStopper = merger();
+        File stoppedMerge = work.resolve("mg_stopped.mp4").toFile();
+        TrackMerger.Result mr = mStopper.merge(base + "mg/dash-stream0.mp4", base + "mg/dash-stream1.mp4", stoppedMerge,
+                (bytes, total) -> {
+                    if (bytes > total / 2) mStopper.stop();
+                });
+        double msd = duration(stoppedMerge.toPath());
+        check("merge: stopped halfway, the partial file plays (" + fmt(msd) + " s)", mr.stopped && msd > 2 && msd < 7 && decodeErrors(stoppedMerge.toPath()).isEmpty());
+        stall.add("/mg/dash-stream1.mp4");
+        TrackMerger staller = merger();
+        Thread t = new Thread(() -> {
+            try {
+                Thread.sleep(1500);
+            } catch (InterruptedException ignored) {
+            }
+            staller.stop();
+        });
+        t.start();
+        long mt0 = System.nanoTime();
+        TrackMerger.Result st = null;
+        try {
+            st = staller.merge(base + "mg/dash-stream0.mp4", base + "mg/dash-stream1.mp4", work.resolve("mg_stall.mp4").toFile(), null);
+        } catch (HlsUnsupportedException | IOException e) {
+            System.out.println("     stalled merge threw " + e);
+        }
+        t.join();
+        stall.clear();
+        long mms = (System.nanoTime() - mt0) / 1_000_000;
+        check("merge: a stop during a stalled read returns at once, stopped (" + mms + " ms)", st != null && st.stopped && mms < 4000);
+        mergeUnsupported("an HLS playlist is left to FFmpeg", "basic/index.m3u8", "mg/a.m4a");
+        mergeUnsupported("MP3 audio is left to FFmpeg", "mg/v_end.mp4", "mp3/s0.ts");
+
         section("long VOD, small heap");
         if ("0".equals(System.getenv("HLS_LONG"))) {
             System.out.println("     skipped (HLS_LONG=0)");
@@ -777,7 +847,7 @@ public final class HlsHarness {
     static void ff(String dir, String args) throws Exception {
         Files.createDirectories(work.resolve(dir));
         List<String> cmd = new ArrayList<>(List.of("ffmpeg", "-loglevel", "error", "-y"));
-        for (String a : args.split(" ")) if (!a.isEmpty()) cmd.add(a);
+        for (String a : args.split(" ")) if (!a.isEmpty()) cmd.add(a.equals("ADAPT") ? "id=0,streams=v id=1,streams=a" : a);
         exec(cmd.toArray(new String[0]));
     }
 
@@ -979,6 +1049,92 @@ public final class HlsHarness {
             return decodeErrors(f);
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    /** Adds {@code seconds} to every tfdt of a fragmented MP4 (version-1 tfdt, as ffmpeg writes). */
+    static void shiftTfdt(Path f, double seconds) throws IOException {
+        byte[] b = Files.readAllBytes(f);
+        ByteBuffer bb = ByteBuffer.wrap(b);
+        long timescale = 0;
+        int mdhd = indexOf(b, "mdhd", 0);
+        if (mdhd > 0) {
+            int version = b[mdhd + 4] & 0xFF;
+            timescale = bb.getInt(mdhd + 4 + 4 + (version == 1 ? 16 : 8)) & 0xFFFFFFFFL;
+        }
+        if (timescale <= 0) throw new IOException("no mdhd timescale in " + f);
+        long add = Math.round(seconds * timescale);
+        int n = 0;
+        for (int p = indexOf(b, "tfdt", 0); p > 0; p = indexOf(b, "tfdt", p + 4)) {
+            if ((b[p + 4] & 0xFF) != 1) throw new IOException("tfdt version 0 in " + f);
+            bb.putLong(p + 8, bb.getLong(p + 8) + add);
+            n++;
+        }
+        if (n == 0) throw new IOException("no tfdt in " + f);
+        Files.write(f, b);
+    }
+
+    static int indexOf(byte[] b, String type, int from) {
+        byte[] t = type.getBytes(StandardCharsets.ISO_8859_1);
+        outer:
+        for (int i = Math.max(from, 4); i + 4 <= b.length; i++) {
+            for (int k = 0; k < 4; k++) if (b[i + k] != t[k]) continue outer;
+            return i;
+        }
+        return -1;
+    }
+
+    static TrackMerger merger() {
+        OkHttpClient c = new OkHttpClient.Builder().readTimeout(5, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build();
+        return new TrackMerger(c, new HashMap<>(Map.of("User-Agent", "harness")));
+    }
+
+    static Path merge(String v, String a, String name) throws Exception {
+        Path out = work.resolve(name);
+        merger().merge(base + v, base + a, out.toFile(), null);
+        return out;
+    }
+
+    /** Our merge against ffmpeg's own copy-merge of the same two files. */
+    static void mergeSameAsFfmpeg(String label, String v, String a) throws Exception {
+        String name = "mg_" + v.replaceAll("[^A-Za-z0-9]", "_") + ".mp4";
+        Path out = merge(v, a, name);
+        Path ref = work.resolve("ref_" + name);
+        exec("ffmpeg", "-v", "error", "-y", "-i", v, "-i", a, "-map", "0:v", "-map", "1:a", "-c", "copy", ref.toString());
+        int fv = frames(out, "v");
+        int rv = frames(ref, "v");
+        int fa = frames(out, "a");
+        int ra = frames(ref, "a");
+        check(label + ": video frames " + fv + " = ffmpeg " + rv, fv == rv);
+        check(label + ": audio frames " + fa + " = ffmpeg " + ra, fa == ra);
+        double d = duration(out);
+        double rd = duration(ref);
+        check(label + ": duration " + fmt(d) + " vs ffmpeg " + fmt(rd), Math.abs(d - rd) < 0.1);
+        double off = firstPts(out, "a") - firstPts(out, "v");
+        double roff = firstPts(ref, "a") - firstPts(ref, "v");
+        check(label + ": A/V start offset " + fmt(off) + " vs ffmpeg " + fmt(roff), Math.abs(off - roff) < 0.03);
+        List<String> errs = decodeErrors(out);
+        check(label + ": decodes cleanly" + (errs.isEmpty() ? "" : " " + errs.subList(0, Math.min(3, errs.size()))), errs.isEmpty());
+        seekable(label, out, 4.3);
+        byte[] ob = Files.readAllBytes(out);
+        byte[] rb = Files.readAllBytes(ref);
+        int ourDops = indexOf(ob, "dOps", 0);
+        int refDops = indexOf(rb, "dOps", 0);
+        if (refDops > 0) {
+            String ours = ourDops > 0 ? HexFormat.of().formatHex(ob, ourDops + 4, ourDops + 15) : "none";
+            String theirs = HexFormat.of().formatHex(rb, refDops + 4, refDops + 15);
+            check(label + ": dOps (version, channels, pre-skip, rate, gain, family) " + ours + " = ffmpeg " + theirs, ours.equals(theirs));
+        }
+    }
+
+    static void mergeUnsupported(String label, String v, String a) throws Exception {
+        File out = work.resolve("mg_unsup.mp4").toFile();
+        try {
+            merger().merge(base + v, base + a, out, null);
+            bad(label + ": should hand over to FFmpeg");
+        } catch (HlsUnsupportedException e) {
+            ok(label + " (" + e.getMessage() + ")");
+            check(label + ": nothing left on disk", !out.exists());
         }
     }
 

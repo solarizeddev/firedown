@@ -1,0 +1,230 @@
+package com.solarized.firedown.hls;
+
+import androidx.annotation.Nullable;
+import androidx.annotation.OptIn;
+import androidx.media3.common.C;
+import androidx.media3.common.DataReader;
+import androidx.media3.common.util.UnstableApi;
+
+import com.solarized.firedown.okhttp.SafeHeaders;
+
+import java.io.Closeable;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.util.Map;
+
+import okhttp3.Call;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+/**
+ * A whole file over HTTP as a Media3 {@link DataReader}, streamed: the
+ * extractor's seeks become Range requests at that offset, and a connection
+ * that drops mid-body is opened again from the byte it stopped at (up to
+ * {@link #MAX_ATTEMPTS} times in a row without progress, with backoff).
+ *
+ * <p>A server that answers a ranged request with a 200 is read from the start
+ * and skipped up to the offset (a seek back then costs the bytes before it).
+ *
+ * <p>Single-threaded except {@link #stop()}.
+ */
+@OptIn(markerClass = UnstableApi.class)
+final class HttpReader implements DataReader, Closeable {
+
+    static final int MAX_ATTEMPTS = 4;
+
+    private final OkHttpClient client;
+    private final Map<String, String> headers;
+    private final String url;
+
+    @Nullable private Response response;
+    @Nullable private InputStream body;
+    @Nullable private volatile Call call;
+    private long position;
+    /** The file's length, from Content-Range or Content-Length; C.LENGTH_UNSET until known. */
+    private long length = C.LENGTH_UNSET;
+    private long bytesRead;
+    private volatile boolean stopped;
+
+    HttpReader(OkHttpClient client, Map<String, String> headers, String url) {
+        this.client = client;
+        this.headers = headers;
+        this.url = url;
+    }
+
+    /** Opens at {@code offset}. */
+    void open(long offset) throws IOException {
+        closeBody();
+        position = offset;
+        IOException last = null;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            if (stopped) {
+                throw new InterruptedIOException("stopped");
+            }
+            try {
+                connect(offset);
+                return;
+            } catch (HlsDownloader.HttpStatusException e) {
+                throw e;
+            } catch (IOException e) {
+                if (stopped) {
+                    throw new InterruptedIOException("stopped");
+                }
+                last = e;
+            }
+            HlsDownloader.backoff(attempt, () -> stopped);
+        }
+        throw last;
+    }
+
+    private void connect(long offset) throws IOException {
+        Request.Builder rb = new Request.Builder().url(url).headers(SafeHeaders.of(headers));
+        if (offset > 0) {
+            rb.header("Range", "bytes=" + offset + "-");
+        }
+        rb.header("Accept-Encoding", "identity");
+        Call c = client.newCall(rb.build());
+        call = c;
+        if (stopped) {
+            c.cancel();
+        }
+        Response r = c.execute();
+        int code = r.code();
+        if (code == 429 || code >= 500) {
+            r.close();
+            throw new IOException("HTTP " + code + " for " + url);
+        }
+        if (code < 200 || code >= 300) {
+            r.close();
+            throw new HlsDownloader.HttpStatusException(code, r.request().url());
+        }
+        ResponseBody b = r.body();
+        InputStream in = b.byteStream();
+        if (code == 206) {
+            long start = HlsDownloader.rangeStart(r);
+            if (start >= 0 && start != offset) {
+                r.close();
+                throw new IOException("206 for another range: " + r.header("Content-Range"));
+            }
+            long total = rangeTotal(r.header("Content-Range"));
+            if (total > 0) {
+                length = total;
+            }
+        } else {
+            // A 200: the whole file. Skip to the offset (Range ignored).
+            if (b.contentLength() > 0) {
+                length = b.contentLength();
+            }
+            long skip = offset;
+            while (skip > 0) {
+                long n = in.skip(skip);
+                if (n <= 0) {
+                    if (in.read() < 0) {
+                        r.close();
+                        throw new IOException("file shorter than offset " + offset);
+                    }
+                    n = 1;
+                }
+                skip -= n;
+            }
+        }
+        response = r;
+        body = in;
+    }
+
+    long position() {
+        return position;
+    }
+
+    long length() {
+        return length;
+    }
+
+    long bytesRead() {
+        return bytesRead;
+    }
+
+    @Override
+    public int read(byte[] buffer, int offset, int len) throws IOException {
+        if (len == 0) {
+            return 0;
+        }
+        if (length != C.LENGTH_UNSET && position >= length) {
+            return C.RESULT_END_OF_INPUT;
+        }
+        int failures = 0;
+        while (true) {
+            if (stopped) {
+                throw new InterruptedIOException("stopped");
+            }
+            try {
+                if (body == null) {
+                    open(position);
+                }
+                int n = body.read(buffer, offset, len);
+                if (n < 0) {
+                    if (length == C.LENGTH_UNSET || position >= length) {
+                        return C.RESULT_END_OF_INPUT;
+                    }
+                    // Ended before the length it announced: open again here.
+                    throw new IOException("body ended at " + position + " of " + length);
+                }
+                position += n;
+                bytesRead += n;
+                return n;
+            } catch (HlsDownloader.HttpStatusException e) {
+                throw e;
+            } catch (IOException e) {
+                if (stopped) {
+                    throw new InterruptedIOException("stopped");
+                }
+                closeBody();
+                if (++failures >= MAX_ATTEMPTS) {
+                    throw e;
+                }
+                HlsDownloader.backoff(failures, () -> stopped);
+            }
+        }
+    }
+
+    void stop() {
+        stopped = true;
+        Call c = call;
+        if (c != null) {
+            c.cancel();
+        }
+    }
+
+    private void closeBody() {
+        Response r = response;
+        response = null;
+        body = null;
+        if (r != null) {
+            r.close();
+        }
+    }
+
+    @Override
+    public void close() {
+        closeBody();
+    }
+
+    /** The total after the slash of a Content-Range, or -1. */
+    static long rangeTotal(@Nullable String cr) {
+        if (cr == null) {
+            return -1;
+        }
+        int slash = cr.lastIndexOf('/');
+        if (slash < 0) {
+            return -1;
+        }
+        try {
+            return Long.parseLong(cr.substring(slash + 1).trim());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+}
