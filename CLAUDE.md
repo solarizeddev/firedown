@@ -13318,10 +13318,65 @@ discontinuity tag (forward and back), sequences starting mid-GOP, connection
 drops and cut bodies (TS and fMP4), Finish (stop + interrupt), the size cap,
 a 3 h VOD in a JVM with a 40 MB heap (2700 untagged splices, every frame,
 moov at the front, clean decode), the fallbacks, 503 retry and 404, stop.
-179 checks; every fix has a mutant that must fail it.
-~10 min with mutants (`MUTANTS=0`: ~5); KEEP=1 keeps the files. Not covered:
-live, real CDNs, DASH (still FFmpeg), separate audio renditions (still
-`FFmpegMergeStrategy`).
+The merge cases below run in the same harness: 227 checks in all; every
+fix has a mutant that must fail it. ~15 min with mutants (`MUTANTS=0`:
+~5; `HLS_LONG=0` skips the 3 h VOD); KEEP=1 keeps the files. Never edit a
+source or `run.sh` while a mutant run is going: each mutant copies the
+current sources, and bash reads the script as it runs. Not covered: live,
+real CDNs, DASH manifests (still FFmpeg), an HLS audio rendition beside a
+video one (still `FFmpegMergeStrategy`).
+
+**Separate video and audio TRACK FILES are merged in Java too**
+(`manager/JavaMergeStrategy` → `hls/TrackMerger`, picked for every
+`hasAudioUrl` download while `JavaHlsStrategy.ENABLED`): the Bilibili /
+Instagram / Drive / YouTube-pair shape, each track one whole file. Each
+file is read by `hls/TrackFileSource` (Media3's `MatroskaExtractor` with
+`FLAG_DISABLE_SEEK_FOR_CUES`, `FragmentedMp4Extractor` with the edit-list
+workaround and `Mp4EditLists` from the peeked moov, or `Mp4Extractor`,
+chosen by sniffing) over `hls/HttpReader` (OkHttp with the capture's
+headers; a seek is a Range request). Written by `Mp4FileWriter`. Rules,
+each pinned by the harness against ffmpeg's own `-c copy` merge (DASH
+SegmentBase, MP4 with its moov at the end, WebM VP9 + Opus, MP4 + Opus in
+MP4):
+- **Pulled by time**: the merger reads from the track that is behind and
+  writes at most 500 ms ahead of the other, so memory does not depend on
+  the file's length or its interleaving.
+- **One time origin for both tracks** (the earlier of their first
+  samples), so their offset is kept; a live-cut file starting at 4000 s
+  starts at 0. Leading frames before the first video keyframe are dropped
+  before the track is added (at most 300).
+- **Opus reaches dOps big-endian whatever the container** (`FiredownBoxes`):
+  Media3's own `dOps` box copies OpusHead little-endian, against the spec.
+  Matroska hands OpusHead version 1 (little-endian, swapped here); Media3's
+  MP4 parser hands the dOps body behind "OpusHead" (version 0, already
+  big-endian, copied). The pre-skip is not trimmed in the edit list
+  (FFmpeg does not either; dOps carries it). VP9 and AV1 in WebM get their
+  codec record from the first keyframe.
+- **WebM supplemental data is not frame data**: a block's DiscardPadding /
+  BlockAdditions are stripped, or the last Opus packet came out a
+  duplicate of itself.
+- **The reader is the HTTP strategy's twin**: a server that refuses a bare
+  GET with 403/404/416 is asked again with `Range: bytes=0-`; a dropped
+  connection reopens at the current position, ONE reconnect per failure,
+  never nested; a 206 for another offset is refused; a 200 to a ranged
+  request is read by skipping; every Response is closed unless kept; a
+  seek to the end parks without a request.
+- **A file cut short is an error, not its end** (an EOF inside a box, or
+  before the moov peek ends; the peek is bounded). A sample description
+  that changes mid-file is refused.
+- **Laced audio** (Matroska lacing gives several frames one timestamp) is
+  spread by the codec's own frame (Opus 960, AAC 1024 samples) until a real
+  step is known; a clamped time never becomes the step.
+- **Fallback only before the first sample**: any failure up to then, an
+  OutOfMemoryError included, deletes the partial file and hands the
+  download to `FFmpegMergeStrategy`; after it, an error. A stop keeps a
+  playable file (the index is written), or deletes an empty one.
+- Agreed with Fable, not built yet: the HLS pair (an audio rendition beside
+  the video playlist) as ONE remuxer with two extractor sets, a shared
+  `TimestampAdjuster` per discontinuity sequence, anchored on the earliest
+  sample of both, undeclared-splice re-anchoring off, and a fallback when
+  the two playlists' discontinuity counts differ. DASH manifests (MPD) are
+  later work.
 
 ### Per-site request quirks live in the parser, never the transport
 
