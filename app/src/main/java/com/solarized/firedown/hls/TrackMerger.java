@@ -64,6 +64,7 @@ public final class TrackMerger {
     private final OkHttpClient client;
     private final Map<String, String> headers;
     @Nullable private File scratchDir;
+    @Nullable private Map<String, String> tags;
     @Nullable private volatile TrackFileSource video;
     @Nullable private volatile TrackFileSource audio;
     private volatile boolean stopped;
@@ -76,6 +77,11 @@ public final class TrackMerger {
 
     public void setScratchDir(@Nullable File dir) {
         scratchDir = dir;
+    }
+
+    /** The file's title and author (MediaTags), written into the moov; null for none. */
+    public void setTags(@Nullable Map<String, String> tags) {
+        this.tags = tags;
     }
 
     public boolean indexWritten() {
@@ -145,6 +151,7 @@ public final class TrackMerger {
             check(af, Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES);
             File scratch = scratchDir != null ? scratchDir : output.getAbsoluteFile().getParentFile();
             writer = new Mp4FileWriter(output, scratch, 0);
+            writer.setTags(tags);
             int vTrack;
             int aTrack;
             try {

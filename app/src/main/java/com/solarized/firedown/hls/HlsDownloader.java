@@ -109,6 +109,7 @@ public final class HlsDownloader {
     private boolean committed;
 
     @Nullable private File scratchDir;
+    @Nullable private Map<String, String> tags;
     private boolean indexWritten;
 
     private volatile boolean stopped;
@@ -122,6 +123,11 @@ public final class HlsDownloader {
     /** Where the MP4 writer spills its sample index (an app cache dir); default the output's dir. */
     public void setScratchDir(@Nullable File dir) {
         scratchDir = dir;
+    }
+
+    /** The file's title and author (MediaTags), written into the moov; null for none. */
+    public void setTags(@Nullable Map<String, String> tags) {
+        this.tags = tags;
     }
 
     /** Whether the last download closed its file with the index written (it plays). */
@@ -293,6 +299,7 @@ public final class HlsDownloader {
         }
         File scratch = scratchDir != null ? scratchDir : output.getAbsoluteFile().getParentFile();
         Mp4FileWriter writer = new Mp4FileWriter(output, scratch, durationUs);
+        writer.setTags(tags);
         HlsRemuxer remuxer = pair ? HlsRemuxer.pair(writer) : new HlsRemuxer(writer);
         long bytes = 0;
         long doneUs = 0;

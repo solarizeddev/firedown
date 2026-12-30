@@ -13301,6 +13301,13 @@ each pinned by `sh scripts/hls-harness/run.sh`:
   (`carryOver`). A synthetic AUD at every segment end was tried and gave an
   HEVC stream with no AUDs a keyframe with no timestamp.
 
+The file carries the capture's title and author (`MediaTags`, as the
+FFmpeg strategies write them): `Mp4FileWriter.setTags` puts a `udta`
+(`©nam`/`©ART`) in the moov, built by `hls/Mp4Tags`, which the SABR
+muxer's `tagsBox` also calls, so both write the same bytes. The
+strategies hand the tags to `HlsDownloader` / `TrackMerger`; all three
+paths (HLS, pair, two files) go through those two writer lines.
+
 Output is classic, not fragmented MP4, so a process death mid-download
 leaves no playable file (FFmpeg's path is the same).
 

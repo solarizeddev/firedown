@@ -11,6 +11,7 @@ import com.solarized.firedown.hls.HlsMediaPlaylist;
 import com.solarized.firedown.hls.HlsUnsupportedException;
 import com.solarized.firedown.hls.TrackMerger;
 import com.solarized.firedown.utils.FileUriHelper;
+import com.solarized.firedown.utils.MediaTags;
 import com.solarized.firedown.utils.MessageHelper;
 
 import org.apache.commons.io.FilenameUtils;
@@ -62,6 +63,9 @@ public class JavaMergeStrategy implements DownloadStrategy {
         File file = context.getOutputFile();
         file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + ".mp4");
         file = new File(callback.onFilePathResolved(file.getAbsolutePath()));
+        // The capture's title and author as the file's tags (MediaTags), as
+        // the FFmpeg strategies write them.
+        m.setTags(MediaTags.of(request.getTitle(), request.getDescription(), file.getAbsolutePath()));
         if (userStopped(context)) {
             return;
         }
@@ -136,6 +140,9 @@ public class JavaMergeStrategy implements DownloadStrategy {
         File file = context.getOutputFile();
         file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + ".mp4");
         file = new File(callback.onFilePathResolved(file.getAbsolutePath()));
+        // The capture's title and author as the file's tags (MediaTags), as
+        // the FFmpeg strategies write them.
+        d.setTags(MediaTags.of(request.getTitle(), request.getDescription(), file.getAbsolutePath()));
         if (userStopped(context)) {
             return;
         }
