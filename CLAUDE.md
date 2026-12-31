@@ -1543,6 +1543,42 @@ BEFORE `isOwnRequest`: the own-request marks match by prefix, and our pending
 `/channels/<slug>` mark would swallow the page's `/channels/<slug>/playback-url`.
 Pinned by `parsers-replay.mjs` (`kick home:`; the order mutant fails two).
 
+**A master of the generic catcher is read as text too, and FFmpeg
+is never asked**
+(`GeckoInspectTask.processMaster`). FFmpeg opens every rendition a master
+names and gives the whole master up when one fails; ours has no `webvtt`
+demuxer, so a master with a SUBTITLES rendition was dropped (Dec 2026, Fox News:
+Brightcove's masters; two test masters that differ only in that line: a tile
+without it, nothing with it). What stayed on the sheet were the renditions the
+player fetches one by one, so the "video" tile downloaded without its sound.
+Now the renditions are offered as video + audio playlist pairs, as for the
+parsers' masters. Before that the first one's playlist is read
+(`HlsPlaylistFacts`: it lists segments, no part of it needs a DRM key, its
+length); a segment is not opened, so a stream blocked at its segments gets a
+tile that fails at download. Every playlist the master names goes to
+`siblingUrls`, so the player's own requests for the parts fold into the tile,
+also under another token: Fox News' CDN signs the addresses anew each time it
+serves the master, so ours never equal the player's (`CaptureRenditions.isPart`:
+host and path, same visit, matching length). A name the page gives the sound or
+the subtitles ("en (Main)") is never the clip's (`isTrackOf`).
+A master that states no sizes gets bitrates as labels (measuring one takes
+FFmpeg). Media playlists and files are still probed by FFmpeg.
+**A page that names its master over http with one token while the player asks
+over https with another is one tile** (`CaptureRenditions.sameRenditions`: same
+visit and length, same rendition hosts and paths; not the same page: a player in
+a frame reports its own). Known limits: live streams have no length and stay two
+tiles, and two videos of one length whose rendition addresses differ only in the
+query are taken for one.
+**A group's audio** is its DEFAULT rendition, else its first, an audio
+description last (`M3U8Parser`; it used to be the last in the text); a DEFAULT
+without a URI is the sound inside the video, and no other language replaces it.
+Still open to the same failure: a master INSIDE a parser's or the bridge's
+variant list (`VariantProcessor` probes it with FFmpeg) and any download whose
+URL is a master. A native fix (the webvtt demuxer, or skipping a subtitle
+rendition in hls.c) would close those. Pinned by `HlsPlaylistFactsTest`,
+`M3U8ParserTest` and the capture harness's `text master:`, `same renditions:`
+and `parts:` checks.
+
 **Kick VODs are read from what the page declares, not from an API the
 parser calls** (`listenerKickVodDocument` / `listenerKickPlayback`). The
 player stopped asking `kick.com/api/v1/video/<uuid>` (the parser's old
