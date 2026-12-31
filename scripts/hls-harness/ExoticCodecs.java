@@ -19,6 +19,7 @@ import androidx.media3.extractor.ts.TsExtractor;
 import com.solarized.firedown.hls.HlsUnsupportedException;
 import com.solarized.firedown.hls.SourceSampleEntry;
 
+import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -34,9 +35,9 @@ import java.util.Map;
 
 /**
  * Codecs no writer here built before: AC-4, DTS (core, HD, Express), MPEG-H,
- * IAMF and Opus in fMP4 (the source's own sample entry), DTS and MPEG-H in TS
- * (entries built from the stream), Opus in TS (our reader), LATM and MPEG-4
- * part 2 in TS. Fixtures are Media3's own test streams (its test_data), and
+ * IAMF and Opus in fMP4 (the source's own sample entry), DTS, MPEG-H and AC-4
+ * in TS (entries built from the stream), Opus in TS (our reader), LATM and
+ * MPEG-4 part 2 in TS. Fixtures are Media3's own test streams (its test_data), and
  * the reference is Media3's extractor reading the source: our output, read
  * back by Media3's MP4 extractor, must hold the same samples, byte for byte,
  * at the same times, under the same MIME type.
@@ -65,6 +66,19 @@ final class ExoticCodecs {
         fmp4("MPEG-H LC mhm1 in fMP4", "mp4/sample_mhm1_lcbl_cicp1_fragmented.mp4");
         fmp4("IAMF in fMP4", "mp4/sample_fragmented_iamf.mp4");
         fmp4("Opus in fMP4", "mp4/sample_opus_fragmented.mp4");
+        // Fragmented by FFmpeg (-c copy; "unofficial" keeps dvvC) from Media3's plain MP4s.
+        fragmented("Dolby Vision 9 (avc1 + dvvC) in fMP4", "mp4/video_dovi_1920x1080_60fps_dvav_09.mp4");
+        fragmented("Dolby Vision 8 (hvc1 + dvvC) in fMP4", "mp4/dolbyVision-hdr.MOV");
+        fragmented("AV1 HDR10 in fMP4", "mp4/hdr10-av1.mp4");
+        fragmented("PCM ipcm 16-bit in fMP4", "mp4/sample_ipcm_16be.mp4");
+        fragmented("PCM ipcm 24-bit in fMP4", "mp4/sample_ipcm_24le.mp4");
+        fragmented("PCM fpcm 32-bit float in fMP4", "mp4/sample_fpcm_32le.mp4");
+        fragmented("PCM twos in fMP4", "mp4/sample_twos_pcm.mp4");
+        // Fragmented here: FFmpeg 6.1 has no tag for these.
+        ownFragmented("VVC in fMP4", "mp4/sample_vvc.mp4");
+        ownFragmented("APV in fMP4", "mp4/sample_with_apvc.mp4");
+        ownFragmented("Dolby Vision 10 (av01 + dvvC) in fMP4", "mp4/video_dovi_3840x2160_30fps_dav1_10.mp4");
+        ownFragmented("Dolby Vision 9, fragmented here", "mp4/video_dovi_1920x1080_60fps_dvav_09.mp4");
         // TS: entries built from the stream.
         ts("DTS core in TS", "ts/sample_dts.ts");
         ts("DTS-HD MA in TS", "ts/sample_dts_hd_ma.ts");
@@ -77,7 +91,8 @@ final class ExoticCodecs {
         ts("MPEG-4 part 2 in TS", "ts/sample_h263.ts");
         mhaCAsInMp4("MPEG-H in TS: mhaC", "ts/sample_mpegh_bl_cicp1_single.ts", "mp4/sample_mhm1_bl_cicp1.mp4");
         // What still has no writer: an error the row names, not FFmpeg.
-        refused("AC-4 in TS", "ts/sample_ac4.ts");
+        ac4Ts();
+        refused("AC-4 Immersive Stereo (presentation version 2) in TS", "ts/sample_ac4.ts");
         refused("DTS:X (UHD profile 2) in TS", "ts/sample_dts_uhd.ts");
         opusTs();
         ambiguousStreamType();
@@ -149,6 +164,19 @@ final class ExoticCodecs {
 
     // ---- fMP4 -----------------------------------------------------------------
 
+    /** A plain MP4 fragmented by FFmpeg, then downloaded as {@link #fmp4} does. */
+    static void fragmented(String label, String fixture) throws Exception {
+        Path f = HlsHarness.work.resolve("frag_" + Path.of(fixture).getFileName() + ".mp4");
+        try {
+            HlsHarness.exec("ffmpeg", "-v", "error", "-y", "-i", media.resolve(fixture).toString(), "-c", "copy",
+                    "-map", "0:v?", "-map", "0:a?", "-strict", "unofficial", "-movflags", "+frag_keyframe+empty_moov+default_base_moof", f.toString());
+        } catch (IOException e) {
+            HlsHarness.check(label + ": FFmpeg fragments the fixture (" + e.getMessage().split("\n")[0] + ")", false);
+            return;
+        }
+        fmp4(label, f.toString());
+    }
+
     static void fmp4(String label, String fixture) throws Exception {
         byte[] src = Files.readAllBytes(media.resolve(fixture));
         int moof = topLevel(src, "moof");
@@ -179,7 +207,7 @@ final class ExoticCodecs {
         Map<Integer, Track> srcTracks = read(new FragmentedMp4Extractor(SubtitleParser.Factory.UNSUPPORTED), src);
         for (SourceSampleEntry.Track t : s) {
             Track st = srcTracks.get(t.type);
-            if (t.type != C.TRACK_TYPE_AUDIO || st == null || !SourceSampleEntry.handles(st.mime)) {
+            if (st == null || !SourceSampleEntry.handles(st.mime)) {
                 continue;
             }
             byte[] got = null;
@@ -243,6 +271,108 @@ final class ExoticCodecs {
                 new TimestampAdjuster(0),
                 new DefaultTsPayloadReaderFactory(DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS),
                 TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES);
+    }
+
+    // ---- AC-4 in TS --------------------------------------------------------------
+
+    /**
+     * AC-4 in TS gets its dac4 built from the frame's TOC (Ac4Dsi). No TS of a
+     * version-1 presentation is in Media3's test data, so one is muxed here
+     * from sample_ac4_level4.mp4's frames (as Media3's MP4 extractor hands
+     * them, sync header included), registration descriptor "AC-4". The box
+     * must equal that MP4's own dac4 except the two fields no TOC holds: the
+     * bit rate mode (written "not specified") and the trailing byte with
+     * de_indicator (left out, which reads as not stated).
+     */
+    static void ac4Ts() throws Exception {
+        String fixture = "mp4/sample_ac4_level4.mp4";
+        byte[] mp4 = Files.readAllBytes(media.resolve(fixture));
+        Track src = read(new Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED), mp4).get(C.TRACK_TYPE_AUDIO);
+        if (src == null || src.samples.isEmpty()) {
+            HlsHarness.check("AC-4 v1 in TS: fixture frames", false);
+            return;
+        }
+        ByteArrayOutputStream ts = new ByteArrayOutputStream();
+        int pmtPid = 0x1000;
+        int pid = 0x101;
+        ts.write(psiPacket(0, section(0x00, 1, new byte[]{0, 1, (byte) (0xE0 | (pmtPid >> 8)), (byte) pmtPid})));
+        byte[] es = {0x06, (byte) (0xE0 | (pid >> 8)), (byte) pid, (byte) 0xF0, 6, 0x05, 4, 'A', 'C', '-', '4'};
+        byte[] pmt = new byte[4 + es.length];
+        pmt[0] = (byte) (0xE0 | (pid >> 8));
+        pmt[1] = (byte) pid;
+        pmt[2] = (byte) 0xF0;
+        pmt[3] = 0;
+        System.arraycopy(es, 0, pmt, 4, es.length);
+        ts.write(psiPacket(pmtPid, section(0x02, 1, pmt)));
+        Map<Integer, Integer> cc = new LinkedHashMap<>();
+        for (int i = 0; i < src.samples.size(); i++) {
+            byte[] frame = src.data.get(i);
+            long pts = 10 * 90_000L + src.samples.get(i).timeUs * 9 / 100;
+            byte[] pes = new byte[14 + frame.length];
+            pes[2] = 1;
+            pes[3] = (byte) 0xBD; // private_stream_1
+            int len = 8 + frame.length;
+            pes[4] = (byte) (len >> 8);
+            pes[5] = (byte) len;
+            pes[6] = (byte) 0x80;
+            pes[7] = (byte) 0x80; // PTS only
+            pes[8] = 5;
+            pes[9] = (byte) (0x21 | ((pts >> 29) & 0x0E));
+            pes[10] = (byte) (pts >> 22);
+            pes[11] = (byte) (((pts >> 14) & 0xFE) | 1);
+            pes[12] = (byte) (pts >> 7);
+            pes[13] = (byte) (((pts << 1) & 0xFE) | 1);
+            System.arraycopy(frame, 0, pes, 14, frame.length);
+            HlsHarness.packetize(ts, pid, pes, cc);
+        }
+        String name = serveTs("ac4_v1.ts", ts.toByteArray());
+        Path out;
+        try {
+            out = HlsHarness.download(name + "/index.m3u8", name + ".mp4");
+        } catch (Exception e) {
+            HlsHarness.check("AC-4 v1 in TS: downloads (" + e + ")", false);
+            return;
+        }
+        compare("AC-4 v1 in TS", read(new Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED), mp4),
+                read(new Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED), Files.readAllBytes(out)));
+        byte[] ref = HexFormat.of().parseHex(box(mp4, "dac4").substring(16));
+        byte[] expected = Arrays.copyOf(ref, ref.length - 1);
+        expected[3] &= (byte) ~0x60; // bit_rate_mode
+        expected[13] -= 1; // pres_bytes, without the de_indicator byte
+        String ours = box(Files.readAllBytes(out), "dac4");
+        ours = ours.equals("none") ? ours : ours.substring(16);
+        HlsHarness.check("AC-4 v1 in TS: dac4 " + ours + " = the MP4's " + HexFormat.of().formatHex(ref)
+                + " but bit rate mode and de_indicator", ours.equals(HexFormat.of().formatHex(expected)));
+    }
+
+    static byte[] psiPacket(int pid, byte[] section) {
+        byte[] p = new byte[188];
+        Arrays.fill(p, (byte) 0xFF);
+        p[0] = 0x47;
+        p[1] = (byte) (0x40 | (pid >> 8));
+        p[2] = (byte) pid;
+        p[3] = 0x10;
+        p[4] = 0; // pointer field
+        System.arraycopy(section, 0, p, 5, section.length);
+        return p;
+    }
+
+    static byte[] section(int tableId, int id, byte[] body) {
+        int len = 5 + body.length + 4;
+        byte[] s = new byte[3 + len];
+        s[0] = (byte) tableId;
+        s[1] = (byte) (0xB0 | (len >> 8));
+        s[2] = (byte) len;
+        s[3] = (byte) (id >> 8);
+        s[4] = (byte) id;
+        s[5] = (byte) 0xC1;
+        System.arraycopy(body, 0, s, 8, body.length);
+        int crc = HlsHarness.crc32Mpeg(s, 0, s.length - 4);
+        s[s.length - 4] = (byte) (crc >>> 24);
+        s[s.length - 3] = (byte) (crc >>> 16);
+        s[s.length - 2] = (byte) (crc >>> 8);
+        s[s.length - 1] = (byte) crc;
+        return s;
     }
 
     // ---- Opus in TS ---------------------------------------------------------------
@@ -321,6 +451,7 @@ final class ExoticCodecs {
     static final class Track {
         String mime;
         final List<Sample> samples = new ArrayList<>();
+        final List<byte[]> data = new ArrayList<>();
     }
 
     static void compare(String label, Map<Integer, Track> src, Map<Integer, Track> out) {
@@ -460,6 +591,7 @@ final class ExoticCodecs {
             int start = length - offset - size;
             if (track != null) {
                 track.samples.add(new Sample(timeUs, hash(buf, start, size)));
+                track.data.add(Arrays.copyOfRange(buf, start, start + size));
             }
             System.arraycopy(buf, start + size, buf, 0, offset);
             length = offset;
@@ -541,5 +673,265 @@ final class ExoticCodecs {
             }
         }
         return "none";
+    }
+
+    // ---- a plain MP4 made fragmented (for codecs FFmpeg 6.1 cannot copy) ----
+
+    /** A plain MP4 rewritten as one moov (empty tables + mvex) and one moof per track. */
+    static void ownFragmented(String label, String fixture) throws Exception {
+        byte[] plain = Files.readAllBytes(media.resolve(fixture));
+        byte[] frag;
+        try {
+            frag = Fragmenter.fragment(plain);
+        } catch (RuntimeException e) {
+            HlsHarness.check(label + ": the fixture fragments (" + e + ")", false);
+            return;
+        }
+        Path f = HlsHarness.work.resolve("own_" + Path.of(fixture).getFileName() + ".mp4");
+        Files.write(f, frag);
+        fmp4(label, f.toString());
+    }
+
+    /** ISO/IEC 14496-12: the sample tables of each trak turned into a trun. */
+    static final class Fragmenter {
+        static final class Box {
+            final String type;
+            final int start;
+            final int end;
+
+            Box(String type, int start, int end) {
+                this.type = type;
+                this.start = start;
+                this.end = end;
+            }
+        }
+
+        static final class Sample {
+            long offset;
+            int size;
+            int duration;
+            int cto;
+            boolean sync = true;
+        }
+
+        static List<Box> children(byte[] d, int from, int to) {
+            List<Box> out = new ArrayList<>();
+            for (int p = from; p + 8 <= to; ) {
+                long big = u32(d, p) & 0xFFFFFFFFL;
+                if (big == 1) {
+                    big = u64(d, p + 8);
+                }
+                if (big < 8 || p + big > to) {
+                    throw new IllegalArgumentException("bad box at " + p);
+                }
+                int s = (int) big;
+                out.add(new Box(new String(d, p + 4, 4, StandardCharsets.ISO_8859_1), p, p + s));
+                p += s;
+            }
+            return out;
+        }
+
+        static Box child(byte[] d, Box parent, String type, int skip) {
+            for (Box b : children(d, parent.start + 8 + skip, parent.end)) {
+                if (b.type.equals(type)) {
+                    return b;
+                }
+            }
+            return null;
+        }
+
+        static int u32(byte[] d, int p) {
+            return ((d[p] & 0xFF) << 24) | ((d[p + 1] & 0xFF) << 16) | ((d[p + 2] & 0xFF) << 8) | (d[p + 3] & 0xFF);
+        }
+
+        static long u64(byte[] d, int p) {
+            return ((long) u32(d, p) << 32) | (u32(d, p + 4) & 0xFFFFFFFFL);
+        }
+
+        static byte[] fragment(byte[] d) throws IOException {
+            List<Box> top = children(d, 0, d.length);
+            Box ftyp = null;
+            Box moov = null;
+            for (Box b : top) {
+                if (b.type.equals("ftyp")) {
+                    ftyp = b;
+                } else if (b.type.equals("moov")) {
+                    moov = b;
+                }
+            }
+            if (moov == null) {
+                throw new IllegalArgumentException("no moov");
+            }
+            ByteArrayOutputStream moovKids = new ByteArrayOutputStream();
+            ByteArrayOutputStream trex = new ByteArrayOutputStream();
+            List<Integer> ids = new ArrayList<>();
+            List<List<Sample>> samples = new ArrayList<>();
+            for (Box b : children(d, moov.start + 8, moov.end)) {
+                if (b.type.equals("mvex") || b.type.equals("udta") || b.type.equals("meta")) {
+                    continue;
+                }
+                if (!b.type.equals("trak")) {
+                    moovKids.write(d, b.start, b.end - b.start);
+                    continue;
+                }
+                Box tkhd = child(d, b, "tkhd", 0);
+                int id = u32(d, tkhd.start + (d[tkhd.start + 8] == 1 ? 28 : 20));
+                Box mdia = child(d, b, "mdia", 0);
+                Box minf = child(d, mdia, "minf", 0);
+                Box stbl = child(d, minf, "stbl", 0);
+                ids.add(id);
+                samples.add(samples(d, stbl));
+                trex.write(box("trex", cat(new byte[4], int32(id), int32(1), int32(0), int32(0), int32(0))));
+                moovKids.write(rebuild(d, b, new String[]{"mdia", "minf", "stbl"}, 0, stbl));
+            }
+            moovKids.write(box("mvex", trex.toByteArray()));
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            if (ftyp != null) {
+                out.write(d, ftyp.start, ftyp.end - ftyp.start);
+            }
+            out.write(box("moov", moovKids.toByteArray()));
+            int seq = 1;
+            for (int t = 0; t < ids.size(); t++) {
+                List<Sample> ss = samples.get(t);
+                if (ss.isEmpty()) {
+                    continue;
+                }
+                byte[] moof = moof(seq++, ids.get(t), ss, 0);
+                moof = moof(seq - 1, ids.get(t), ss, moof.length + 8);
+                ByteArrayOutputStream mdat = new ByteArrayOutputStream();
+                for (Sample s : ss) {
+                    mdat.write(d, (int) s.offset, s.size);
+                }
+                out.write(moof);
+                out.write(box("mdat", mdat.toByteArray()));
+            }
+            return out.toByteArray();
+        }
+
+        /** The trak with stbl replaced by stsd + empty stts/stsc/stsz/stco. */
+        static byte[] rebuild(byte[] d, Box b, String[] path, int depth, Box stbl) throws IOException {
+            if (b == stbl) {
+                Box stsd = child(d, stbl, "stsd", 0);
+                return box("stbl", cat(Arrays.copyOfRange(d, stsd.start, stsd.end),
+                        box("stts", new byte[8]), box("stsc", new byte[8]),
+                        box("stsz", new byte[12]), box("stco", new byte[8])));
+            }
+            ByteArrayOutputStream kids = new ByteArrayOutputStream();
+            for (Box c : children(d, b.start + 8, b.end)) {
+                if (c.type.equals("edts") && depth == 0) {
+                    kids.write(d, c.start, c.end - c.start);
+                } else if (depth < path.length && c.type.equals(path[depth])) {
+                    kids.write(rebuild(d, c, path, depth + 1, stbl));
+                } else {
+                    kids.write(d, c.start, c.end - c.start);
+                }
+            }
+            return box(b.type, kids.toByteArray());
+        }
+
+        static List<Sample> samples(byte[] d, Box stbl) {
+            Box stsz = child(d, stbl, "stsz", 0);
+            int fixed = u32(d, stsz.start + 12);
+            int count = u32(d, stsz.start + 16);
+            List<Sample> out = new ArrayList<>();
+            for (int i = 0; i < count; i++) {
+                Sample s = new Sample();
+                s.size = fixed != 0 ? fixed : u32(d, stsz.start + 20 + 4 * i);
+                out.add(s);
+            }
+            List<Long> chunks = new ArrayList<>();
+            Box stco = child(d, stbl, "stco", 0);
+            Box co64 = child(d, stbl, "co64", 0);
+            if (stco != null) {
+                for (int i = 0, n = u32(d, stco.start + 12); i < n; i++) {
+                    chunks.add(u32(d, stco.start + 16 + 4 * i) & 0xFFFFFFFFL);
+                }
+            } else {
+                for (int i = 0, n = u32(d, co64.start + 12); i < n; i++) {
+                    chunks.add(u64(d, co64.start + 16 + 8 * i));
+                }
+            }
+            Box stsc = child(d, stbl, "stsc", 0);
+            int entries = u32(d, stsc.start + 12);
+            int sample = 0;
+            for (int e = 0; e < entries; e++) {
+                int first = u32(d, stsc.start + 16 + 12 * e) - 1;
+                int per = u32(d, stsc.start + 20 + 12 * e);
+                int last = e + 1 < entries ? u32(d, stsc.start + 16 + 12 * (e + 1)) - 1 : chunks.size();
+                for (int c = first; c < last && sample < count; c++) {
+                    long off = chunks.get(c);
+                    for (int k = 0; k < per && sample < count; k++) {
+                        out.get(sample).offset = off;
+                        off += out.get(sample).size;
+                        sample++;
+                    }
+                }
+            }
+            Box stts = child(d, stbl, "stts", 0);
+            int i = 0;
+            for (int e = 0, n = u32(d, stts.start + 12); e < n; e++) {
+                int c = u32(d, stts.start + 16 + 8 * e);
+                int delta = u32(d, stts.start + 20 + 8 * e);
+                for (int k = 0; k < c && i < count; k++) {
+                    out.get(i++).duration = delta;
+                }
+            }
+            Box ctts = child(d, stbl, "ctts", 0);
+            if (ctts != null) {
+                i = 0;
+                for (int e = 0, n = u32(d, ctts.start + 12); e < n; e++) {
+                    int c = u32(d, ctts.start + 16 + 8 * e);
+                    int off = u32(d, ctts.start + 20 + 8 * e);
+                    for (int k = 0; k < c && i < count; k++) {
+                        out.get(i++).cto = off;
+                    }
+                }
+            }
+            Box stss = child(d, stbl, "stss", 0);
+            if (stss != null) {
+                for (Sample s : out) {
+                    s.sync = false;
+                }
+                for (int e = 0, n = u32(d, stss.start + 12); e < n; e++) {
+                    out.get(u32(d, stss.start + 16 + 4 * e) - 1).sync = true;
+                }
+            }
+            return out;
+        }
+
+        static byte[] moof(int seq, int trackId, List<Sample> ss, int dataOffset) throws IOException {
+            byte[] mfhd = box("mfhd", cat(new byte[4], int32(seq)));
+            byte[] tfhd = box("tfhd", cat(int32(0x020000), int32(trackId)));
+            byte[] tfdt = box("tfdt", cat(int32(0x01000000), int32(0), int32(0)));
+            ByteArrayOutputStream rows = new ByteArrayOutputStream();
+            for (Sample s : ss) {
+                rows.write(int32(s.duration));
+                rows.write(int32(s.size));
+                rows.write(int32(s.sync ? 0x02000000 : 0x01010000));
+                rows.write(int32(s.cto));
+            }
+            byte[] trun = box("trun", cat(int32(0x01000F01), int32(ss.size()), int32(dataOffset), rows.toByteArray()));
+            return box("moof", cat(mfhd, box("traf", cat(tfhd, tfdt, trun))));
+        }
+
+        static byte[] box(String type, byte[] body) {
+            byte[] out = new byte[8 + body.length];
+            System.arraycopy(int32(out.length), 0, out, 0, 4);
+            System.arraycopy(type.getBytes(StandardCharsets.ISO_8859_1), 0, out, 4, 4);
+            System.arraycopy(body, 0, out, 8, body.length);
+            return out;
+        }
+
+        static byte[] int32(int v) {
+            return new byte[]{(byte) (v >>> 24), (byte) (v >>> 16), (byte) (v >>> 8), (byte) v};
+        }
+
+        static byte[] cat(byte[]... parts) throws IOException {
+            ByteArrayOutputStream o = new ByteArrayOutputStream();
+            for (byte[] p : parts) {
+                o.write(p);
+            }
+            return o.toByteArray();
+        }
     }
 }

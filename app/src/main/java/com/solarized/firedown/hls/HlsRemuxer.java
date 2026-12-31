@@ -359,6 +359,17 @@ public final class HlsRemuxer implements Closeable {
     private void feed(Lane l, byte[] data, @Nullable DataReader rest, @Nullable byte[] init,
                       int discontinuitySequence, @Nullable SampleAes sampleAes)
             throws IOException, HlsUnsupportedException {
+        try {
+            feedLane(l, data, rest, init, discontinuitySequence, sampleAes);
+        } catch (UnsupportedRuntime u) {
+            // A refusal from outside an extractor run (a held sample's entry).
+            throw u.reason;
+        }
+    }
+
+    private void feedLane(Lane l, byte[] data, @Nullable DataReader rest, @Nullable byte[] init,
+                          int discontinuitySequence, @Nullable SampleAes sampleAes)
+            throws IOException, HlsUnsupportedException {
         if (closed) {
             throw new IllegalStateException("closed");
         }
@@ -488,10 +499,14 @@ public final class HlsRemuxer implements Closeable {
             return;
         }
         closing = true;
-        for (Lane l : lanes) {
-            if (!l.anchored) {
-                finishSequence(l);
+        try {
+            for (Lane l : lanes) {
+                if (!l.anchored) {
+                    finishSequence(l);
+                }
             }
+        } catch (UnsupportedRuntime u) {
+            throw u.reason;
         }
     }
 
@@ -1019,6 +1034,47 @@ public final class HlsRemuxer implements Closeable {
         return out;
     }
 
+    /**
+     * Whether a frame shown before its sequence's first keyframe decodes from
+     * that keyframe: an H.265 or VVC RADL picture (it references only the
+     * random-access picture and what follows it). RASL pictures, and leading
+     * frames of H.264 (which has no such marking), reference the GOP before
+     * and are dropped. The sample is Annex B, as Media3 hands it over.
+     */
+    static boolean decodableLeading(@Nullable Format f, byte[] data) {
+        if (f == null || f.sampleMimeType == null) {
+            return false;
+        }
+        boolean hevc = MimeTypes.VIDEO_H265.equals(f.sampleMimeType)
+                || (MimeTypes.VIDEO_DOLBY_VISION.equals(f.sampleMimeType) && f.codecs != null
+                && f.codecs.startsWith("dvh"));
+        boolean vvc = MimeTypes.VIDEO_H266.equals(f.sampleMimeType);
+        if (!hevc && !vvc) {
+            return false;
+        }
+        for (int i = 0; i + 4 < data.length; i++) {
+            if (data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 1) {
+                continue;
+            }
+            int h = i + 3;
+            if (hevc) {
+                int nalType = (data[h] >> 1) & 0x3F;
+                if (nalType < 32) {
+                    // RADL_N 6, RADL_R 7 (ITU-T H.265 Table 7-1).
+                    return nalType == 6 || nalType == 7;
+                }
+            } else {
+                int nalType = (data[h + 1] >> 3) & 0x1F;
+                if (nalType < 12) {
+                    // RADL_NUT 2 (ITU-T H.266 Table 5).
+                    return nalType == 2;
+                }
+            }
+            i = h;
+        }
+        return false;
+    }
+
     private static boolean sameInitData(Format a, Format b) {
         if (a.initializationData.size() != b.initializationData.size()) {
             return false;
@@ -1215,7 +1271,8 @@ public final class HlsRemuxer implements Closeable {
                 leadingDropped += leading.size();
                 leading.clear();
             } else if (type == C.TRACK_TYPE_VIDEO && sequenceKeyUs != C.TIME_UNSET
-                    && timeUs < sequenceKeyUs && samplesInSequence < 64) {
+                    && timeUs < sequenceKeyUs && samplesInSequence < 64
+                    && !decodableLeading(format, sample.data)) {
                 leadingDropped++;
                 return;
             }
@@ -1254,6 +1311,15 @@ public final class HlsRemuxer implements Closeable {
                         (flags & C.BUFFER_FLAG_KEY_FRAME) != 0);
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
+            } catch (IllegalArgumentException e) {
+                // An entry built from the first sample (AC-4's dac4, AC-3's dac3)
+                // that the stream cannot give: refused before anything is written.
+                if (samples == 0) {
+                    throw new UnsupportedRuntime(new HlsUnsupportedException(
+                            "MP4 writer refused the " + (format != null ? format.sampleMimeType : "?")
+                                    + " track: " + e.getMessage()));
+                }
+                throw e;
             }
             samples++;
         }

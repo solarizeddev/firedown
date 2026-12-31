@@ -19,13 +19,20 @@ import java.util.List;
  * no writer here builds a box for: AC-4 ({@code ac-4} + {@code dac4}), DTS
  * ({@code dtsc}, {@code dtsh}, {@code dtsl}, {@code dtse}, {@code dtsx} or
  * {@code mp4a} with a DTS object type), MPEG-H ({@code mha1}, {@code mhm1}),
- * VVC ({@code vvc1}, {@code vvi1}) and A-law / mu-law. The source's entry is
- * the codec's own description; nothing is lost re-deriving it.
+ * VVC ({@code vvc1}, {@code vvi1}), Dolby Vision (its base codec's entry or
+ * {@code dvh1}/{@code dvhe}/{@code dva1}/{@code dvav}/{@code dav1}, with
+ * {@code dvcC}/{@code dvvC}/{@code dvwC}), A-law / mu-law and PCM
+ * ({@code ipcm}/{@code fpcm} + {@code pcmC}, {@code lpcm}, {@code twos},
+ * {@code sowt}: Media3's writer takes 16-bit integer PCM only). The source's
+ * entry is the codec's own description; nothing is lost re-deriving it.
+ * Media3's own writer rebuilds a Dolby Vision configuration from the profile
+ * and level alone (the compatibility id and layer flags are lost) and refuses
+ * profile 10 (AV1).
  *
  * <p>The samples must then be the source's bytes, which is not what Media3's
  * extractor hands over for two of them: it prepends a 7-byte sync header to
- * each AC-4 frame and writes VVC NAL units with start codes. {@link #sampleStart}
- * and {@link #nalLengthSize} undo that.
+ * each AC-4 frame (the writer strips it, {@link Ac4Dsi#rawFrame}) and writes
+ * H.264, H.265 and VVC NAL units with start codes ({@link #nalLengthSize}).
  *
  * <p>An encrypted entry ({@code enca}, {@code encv}) is written as its original
  * format (the {@code frma} inside {@code sinf}) with {@code sinf} removed: the
@@ -52,7 +59,8 @@ public final class SourceSampleEntry {
     private static final List<String> MIMES = Arrays.asList(MimeTypes.AUDIO_AC4,
             MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_EXPRESS,
             MimeTypes.AUDIO_DTS_UHD_P2, MimeTypes.AUDIO_MPEGH_MHA1, MimeTypes.AUDIO_MPEGH_MHM1,
-            MimeTypes.VIDEO_H266, MimeTypes.AUDIO_ALAW, MimeTypes.AUDIO_MLAW);
+            MimeTypes.VIDEO_H266, MimeTypes.VIDEO_DOLBY_VISION, MimeTypes.AUDIO_ALAW,
+            MimeTypes.AUDIO_MLAW, MimeTypes.AUDIO_RAW);
 
     private static final int AUDIO_ENTRY_HEADER = 8 + 28;
     private static final int VIDEO_ENTRY_HEADER = 8 + 78;
@@ -159,24 +167,29 @@ public final class SourceSampleEntry {
     }
 
     /**
-     * Where the source's sample starts in what the extractor handed over: past
-     * the 7-byte sync header Media3 prepends to an AC-4 frame (0xAC40, then
-     * 0xFFFF and a 24-bit size).
-     */
-    public static int sampleStart(String mime, byte[] data, int offset, int length) {
-        if (MimeTypes.AUDIO_AC4.equals(mime) && length >= 7
-                && (data[offset] & 0xFF) == 0xAC && (data[offset + 1] & 0xFE) == 0x40
-                && (data[offset + 2] & 0xFF) == 0xFF && (data[offset + 3] & 0xFF) == 0xFF) {
-            return offset + 7;
-        }
-        return offset;
-    }
-
-    /**
      * The NAL length field size the entry's configuration declares, for a
-     * codec the extractor hands over with start codes (VVC); 0 for any other.
+     * codec the extractor hands over with start codes (H.264, H.265, VVC); 0
+     * for any other (AV1 is OBUs, audio is frames).
      */
     public static int nalLengthSize(byte[] entry) {
+        int avcC = find(entry, VIDEO_ENTRY_HEADER, entry.length, "avcC");
+        if (avcC >= 0) {
+            // AVCDecoderConfigurationRecord: lengthSizeMinusOne in the low
+            // two bits of its fifth byte (ISO/IEC 14496-15 5.3.3.1).
+            if (size(entry, avcC) < 8 + 5) {
+                throw new IllegalArgumentException("short avcC");
+            }
+            return (entry[avcC + 8 + 4] & 0x03) + 1;
+        }
+        int hvcC = find(entry, VIDEO_ENTRY_HEADER, entry.length, "hvcC");
+        if (hvcC >= 0) {
+            // HEVCDecoderConfigurationRecord: lengthSizeMinusOne in the low
+            // two bits of its 22nd byte (ISO/IEC 14496-15 8.3.3.1).
+            if (size(entry, hvcC) < 8 + 22) {
+                throw new IllegalArgumentException("short hvcC");
+            }
+            return (entry[hvcC + 8 + 21] & 0x03) + 1;
+        }
         String fourcc = type(entry, 0);
         if (!fourcc.equals("vvc1") && !fourcc.equals("vvi1")) {
             return 0;

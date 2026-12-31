@@ -213,10 +213,12 @@ final class Mp4FileWriter implements Closeable {
         if (t.entry == null) {
             t.entry = ExtraSampleEntries.build(t.format, Arrays.copyOfRange(data, offset, offset + length));
         }
-        if (t.sourceEntry) {
-            int start = SourceSampleEntry.sampleStart(t.format.sampleMimeType, data, offset, length);
-            length -= start - offset;
-            offset = start;
+        if (t.ac4) {
+            // An MP4 sample is the raw frame: no sync header (TS frames have
+            // one, Media3's MP4 extractor adds one), no CRC.
+            int[] raw = Ac4Dsi.rawFrame(data, offset, length);
+            offset = raw[0];
+            length = raw[1];
         }
         if (t.annexB) {
             nals.find(data, offset, offset + length);
@@ -1065,8 +1067,8 @@ final class Mp4FileWriter implements Closeable {
         final boolean annexB;
         /** The NAL length field written before each unit of an Annex B track. */
         final int nalLengthSize;
-        /** Whether the entry is the source's: AC-4 samples lose Media3's sync header. */
-        final boolean sourceEntry;
+        /** AC-4: each sample loses its sync header. */
+        final boolean ac4;
         final IndexFile index;
         long count;
         long[] chunkOffsets = new long[256];
@@ -1078,7 +1080,7 @@ final class Mp4FileWriter implements Closeable {
             this.id = id;
             this.format = format;
             this.entry = entry;
-            this.sourceEntry = sourceEntry;
+            this.ac4 = MimeTypes.AUDIO_AC4.equals(format.sampleMimeType);
             if (sourceEntry) {
                 // VVC from the extractor has start codes; the entry declares its field.
                 this.annexB = sourceNalLengthSize > 0;
