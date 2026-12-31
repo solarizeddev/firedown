@@ -137,6 +137,10 @@ public final class HlsHarness {
         // FFmpeg writes the sequence IV out; without it the client derives the same IV.
         Files.writeString(work.resolve("aes/noiv.m3u8"), Files.readString(work.resolve("aes/seq.m3u8")).replaceAll(",IV=0x[0-9a-fA-F]+", ""));
         Files.writeString(work.resolve("master.m3u8"), "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000\nbasic/index.m3u8\n");
+        // Live sources: 1 s segments, a keyframe at each, two programmes for a splice.
+        String gop1 = "-c:v libx264 -g 25 -keyint_min 25 -sc_threshold 0 -bf 2 -pix_fmt yuv420p -preset ultrafast";
+        ff("lv", av + " -t 20 " + gop1 + " " + aac + " -f hls -hls_time 1 -hls_playlist_type vod -hls_segment_filename lv/s%d.ts lv/index.m3u8");
+        ff("lw", "-f lavfi -i testsrc=size=320x240:rate=25 -f lavfi -i sine=frequency=880:sample_rate=44100 -t 10 " + gop1 + " " + aac + " -output_ts_offset 5000 -f hls -hls_time 1 -hls_playlist_type vod -hls_segment_filename lw/s%d.ts lw/index.m3u8");
         String basicText = Files.readString(work.resolve("basic/index.m3u8"));
         Files.writeString(work.resolve("basic/live.m3u8"), basicText.replace("#EXT-X-ENDLIST\n", "").replace("#EXT-X-PLAYLIST-TYPE:VOD\n", ""));
         Files.writeString(work.resolve("basic/sampleaes.m3u8"), basicText.replace("#EXTINF", "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"k\"\n#EXTINF"));
@@ -363,6 +367,12 @@ public final class HlsHarness {
         shiftTfdt(work.resolve("mg/a_live.m4a"), 36000.5);
 
         // ---- cases --------------------------------------------------------
+        if ("live".equals(System.getenv("HLS_ONLY"))) {
+            // A quicker loop while working on live recording.
+            section("live");
+            live();
+            return;
+        }
         section("parse");
         parseChecks();
 
@@ -667,6 +677,9 @@ public final class HlsHarness {
         ff("audio", "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 40 -c:a aac -b:a 96k -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename audio/l%d.ts audio/long.m3u8");
         pairs();
 
+        section("live");
+        live();
+
         section("read-ahead");
         readAhead();
         nalUnits();
@@ -815,6 +828,15 @@ public final class HlsHarness {
 
     /** Monotonic, gap-free video on one timeline. */
     static void continuous(String label, Path out, double expectedSeconds) throws Exception {
+        continuous(label, out, expectedSeconds, 0.1);
+    }
+
+    /**
+     * {@code maxStep}: the largest frame step allowed. A splice mid-stream
+     * places the next sequence after the longer track's end, which leaves
+     * the video up to an audio packet's overhang (~0.1 s) behind.
+     */
+    static void continuous(String label, Path out, double expectedSeconds, double maxStep) throws Exception {
         List<Double> pts = ptsList(out, "v");
         Collections.sort(pts);
         double maxGap = 0;
@@ -825,8 +847,8 @@ public final class HlsHarness {
             maxGap = Math.max(maxGap, g);
         }
         double dur = duration(out);
-        check(label + ": duration " + fmt(dur) + " ~ " + expectedSeconds, Math.abs(dur - expectedSeconds) < 0.25);
-        check(label + ": no timestamp jump (largest step " + fmt(maxGap) + " s)", maxGap < 0.1);
+        check(label + ": duration " + fmt(dur) + " ~ " + expectedSeconds, Math.abs(dur - expectedSeconds) < 0.25 + 4 * (maxStep - 0.1));
+        check(label + ": no timestamp jump (largest step " + fmt(maxGap) + " s)", maxGap < maxStep);
         check(label + ": no duplicate timestamps", dup == 0);
         List<String> errs = decodeErrors(out);
         check(label + ": decodes cleanly" + (errs.isEmpty() ? "" : " " + errs.subList(0, Math.min(3, errs.size()))), errs.isEmpty());
@@ -980,6 +1002,11 @@ public final class HlsHarness {
     static void serveNow(HttpExchange ex) throws IOException {
         String path = ex.getRequestURI().getPath();
         hits.computeIfAbsent(path, k -> new AtomicInteger()).incrementAndGet();
+        if (path.startsWith("/live/") || path.startsWith("/lsseg/")) {
+            if (serveLive(ex, path)) {
+                return;
+            }
+        }
         if (notFound.contains(path)) {
             ex.sendResponseHeaders(404, -1);
             ex.close();
@@ -1046,6 +1073,299 @@ public final class HlsHarness {
             ex.getResponseBody().write(b);
         }
         ex.close();
+    }
+
+    // ---- live -------------------------------------------------------------
+
+    /**
+     * A live playlist whose window slides as time passes: {@code initial}
+     * segments at the first request, then {@code rate} more per second,
+     * {@code window} listed at a time. Segment URIs are virtual
+     * (/lsseg/name/id.ts) so a restart can reuse names.
+     */
+    static final class LiveSim {
+        final String name;
+        final List<String> files = new ArrayList<>();
+        final Set<Integer> discBefore = new HashSet<>();
+        int initial = 4;
+        int window = 8;
+        double rate = 4;
+        boolean endList = true;
+        boolean discSeqTag = true;
+        /** MEDIA-SEQUENCE stays 0 while the window slides. */
+        boolean seqFrozen;
+        /** Segments ever produced; past it the playlist stops growing (no ENDLIST). */
+        int produce = Integer.MAX_VALUE;
+        /** From this content index on, the media sequence and URIs start over at 0. */
+        int restartAt = -1;
+        /** Serve the previous text once, at this request number. */
+        int staleAt = -1;
+        /** From this request number on, the playlist answers this status. */
+        int failFrom = -1;
+        int failStatus = 500;
+        long t0 = -1;
+        int requests;
+        final List<String> history = new ArrayList<>();
+
+        LiveSim(String name) {
+            this.name = name;
+        }
+
+        LiveSim add(String dir, int count) {
+            for (int i = 0; i < count; i++) files.add(dir + "/s" + i + ".ts");
+            return this;
+        }
+
+        int total() {
+            return Math.min(produce, files.size());
+        }
+
+        int available() {
+            if (t0 < 0) t0 = System.currentTimeMillis();
+            long ms = System.currentTimeMillis() - t0;
+            return (int) Math.min(total(), initial + ms * rate / 1000);
+        }
+
+        boolean restarted(int avail) {
+            return restartAt >= 0 && avail > restartAt;
+        }
+
+        long seq(int i, int avail) {
+            return restarted(avail) && i >= restartAt ? i - restartAt : i;
+        }
+
+        /** Content index of a URI id now. */
+        int content(int id) {
+            int avail = available();
+            if (restarted(avail) && restartAt + id < avail) return restartAt + id;
+            return id;
+        }
+
+        synchronized String text() {
+            requests++;
+            int avail = available();
+            int first = Math.max(0, avail - window);
+            if (restarted(avail) && first < restartAt) first = restartAt;
+            StringBuilder sb = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n");
+            sb.append("#EXT-X-MEDIA-SEQUENCE:").append(seqFrozen ? 0 : seq(first, avail)).append('\n');
+            if (discSeqTag) {
+                int d = 0;
+                for (int i = restarted(avail) ? restartAt + 1 : 1; i <= first; i++) if (discBefore.contains(i)) d++;
+                sb.append("#EXT-X-DISCONTINUITY-SEQUENCE:").append(d).append('\n');
+            }
+            for (int i = first; i < avail; i++) {
+                if (i > first && discBefore.contains(i)) sb.append("#EXT-X-DISCONTINUITY\n");
+                sb.append("#EXTINF:1.000,\n");
+                long id = restartAt >= 0 ? seq(i, avail) : i;
+                sb.append("/lsseg/").append(name).append('/').append(id).append(".ts\n");
+            }
+            if (endList && avail >= files.size()) sb.append("#EXT-X-ENDLIST\n");
+            String t = sb.toString();
+            if (requests == staleAt && history.size() >= 3) {
+                // An older copy, from another CDN edge.
+                return history.get(history.size() - 3);
+            }
+            history.add(t);
+            return t;
+        }
+    }
+
+    static final Map<String, LiveSim> liveSims = new ConcurrentHashMap<>();
+
+    /** Serves /live/name.m3u8 and /lsseg/name/id.ts; false when not one of ours. */
+    static boolean serveLive(HttpExchange ex, String path) throws IOException {
+        if (notFound.contains(path)) return false;
+        if (path.startsWith("/live/")) {
+            LiveSim sim = liveSims.get(path.substring(6).replace(".m3u8", ""));
+            if (sim == null) return false;
+            String text;
+            int status = 200;
+            synchronized (sim) {
+                text = sim.text();
+                if (sim.failFrom >= 0 && sim.requests >= sim.failFrom) status = sim.failStatus;
+            }
+            if (status != 200) {
+                ex.sendResponseHeaders(status, -1);
+                ex.close();
+                return true;
+            }
+            byte[] b = text.getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, b.length);
+            ex.getResponseBody().write(b);
+            ex.close();
+            return true;
+        }
+        String[] parts = path.split("/");
+        LiveSim sim = liveSims.get(parts[2]);
+        if (sim == null) return false;
+        int id = Integer.parseInt(parts[3].replace(".ts", ""));
+        int c;
+        synchronized (sim) {
+            c = sim.content(id);
+        }
+        if (c >= sim.files.size()) return false;
+        byte[] b = Files.readAllBytes(work.resolve(sim.files.get(c)));
+        ex.sendResponseHeaders(200, b.length);
+        ex.getResponseBody().write(b);
+        ex.close();
+        return true;
+    }
+
+    static HlsDownloader.Result record(LiveSim sim, String out, HlsDownloader dl) throws Exception {
+        liveSims.put(sim.name, sim);
+        dl.setRecordLive(true);
+        String url = base + "live/" + sim.name + ".m3u8";
+        // A recording that never ends on its own (a planted bug) must not
+        // hang the harness: stopped after a minute, it fails its check.
+        Thread watchdog = new Thread(() -> {
+            try {
+                Thread.sleep(60_000);
+                dl.stop();
+            } catch (InterruptedException ignored) {
+            }
+        });
+        watchdog.setDaemon(true);
+        watchdog.start();
+        try {
+            return dl.record(url, dl.load(url), work.resolve(out).toFile(), null);
+        } finally {
+            watchdog.interrupt();
+        }
+    }
+
+    static void setStatic(String name, long v) throws Exception {
+        Field f = HlsDownloader.class.getDeclaredField(name);
+        f.setAccessible(true);
+        f.setLong(null, v);
+    }
+
+    static void live() throws Exception {
+        int seg = frames(work.resolve("lv/s1.ts"), "v");
+        check("fixture: 1 s live segments (" + seg + " frames)", seg == 25);
+        setStatic("liveEndMs", 1000);
+        setStatic("liveSegmentOutageMs", 500);
+        patience(1000);
+
+        // From the edge (the last 3 of 4) to ENDLIST.
+        HlsDownloader.Result r = record(new LiveSim("plain").add("lv", 20), "live_plain.mp4", downloader());
+        Path p = work.resolve("live_plain.mp4");
+        check("live: from the edge to ENDLIST, every segment once (" + frames(p, "v") + " / 475, end " + r.liveEnd + ")",
+                frames(p, "v") == 475 && "endlist".equals(r.liveEnd));
+        continuous("live", p, 19);
+
+        // A splice: another programme, its own clock, with and without DISCONTINUITY-SEQUENCE.
+        for (boolean tag : new boolean[]{true, false}) {
+            LiveSim sim = new LiveSim(tag ? "splice" : "splicenoseq").add("lv", 10).add("lw", 10);
+            sim.discBefore.add(10);
+            sim.discSeqTag = tag;
+            sim.window = 4;
+            record(sim, "live_" + sim.name + ".mp4", downloader());
+            Path sp = work.resolve("live_" + sim.name + ".mp4");
+            check("live splice (DISCONTINUITY-SEQUENCE " + (tag ? "kept" : "dropped") + "): every frame (" + frames(sp, "v") + " / 475)",
+                    frames(sp, "v") == 475);
+            continuous("live splice " + (tag ? "kept" : "dropped"), sp, 19, 0.2);
+        }
+
+        // A stale copy from another edge: nothing twice.
+        LiveSim stale = new LiveSim("stale").add("lv", 20);
+        stale.staleAt = 4;
+        stale.rate = 1.5;
+        record(stale, "live_stale.mp4", downloader());
+        Path st = work.resolve("live_stale.mp4");
+        check("live: a stale reload adds nothing twice (" + frames(st, "v") + " / 475)", frames(st, "v") == 475);
+
+        // MEDIA-SEQUENCE never advances: segments found by URI.
+        LiveSim frozen = new LiveSim("frozen").add("lv", 20);
+        frozen.seqFrozen = true;
+        record(frozen, "live_frozen.mp4", downloader());
+        check("live: a MEDIA-SEQUENCE that never advances (" + frames(work.resolve("live_frozen.mp4"), "v") + " / 475)",
+                frames(work.resolve("live_frozen.mp4"), "v") == 475);
+
+        // A segment the server dropped: skipped, the next one placed right after.
+        LiveSim gone = new LiveSim("gone").add("lv", 20);
+        notFound.add("/lsseg/gone/7.ts");
+        HlsDownloader.Result gr = record(gone, "live_gone.mp4", downloader());
+        notFound.remove("/lsseg/gone/7.ts");
+        Path gp = work.resolve("live_gone.mp4");
+        check("live: a 404 segment is skipped (" + gr.liveSkipped + ", " + frames(gp, "v") + " / 450)",
+                gr.liveSkipped == 1 && frames(gp, "v") == 450);
+        continuous("live with a skipped segment", gp, 18, 0.2);
+
+        // The window slides past us: what is missed leaves no hole.
+        LiveSim fast = new LiveSim("fast").add("lv", 20);
+        fast.window = 2;
+        fast.rate = 6;
+        HlsDownloader.Result fr = record(fast, "live_fast.mp4", downloader());
+        Path fp = work.resolve("live_fast.mp4");
+        int ff = frames(fp, "v");
+        check("live: segments that slid out are counted (missed " + fr.liveMissed + ", " + ff + " frames)", fr.liveMissed > 0 && ff < 475 && ff > 0);
+        continuous("live with missed segments", fp, ff / 25.0, 0.2);
+
+        // No ENDLIST, the playlist stops growing: ends after the quiet time.
+        LiveSim quiet = new LiveSim("quiet").add("lv", 20);
+        quiet.produce = 12;
+        quiet.endList = false;
+        long q0 = System.currentTimeMillis();
+        HlsDownloader.Result qr = record(quiet, "live_quiet.mp4", downloader());
+        long qms = System.currentTimeMillis() - q0;
+        check("live: no new segment for the quiet time ends it (" + qr.liveEnd + ", " + qms + " ms, "
+                + frames(work.resolve("live_quiet.mp4"), "v") + " / 275)",
+                "quiet".equals(qr.liveEnd) && frames(work.resolve("live_quiet.mp4"), "v") == 275 && qms < 15_000);
+
+        // The playlist fails after media: the recording is what was recorded.
+        LiveSim broken = new LiveSim("broken").add("lv", 20);
+        broken.failFrom = 3;
+        HlsDownloader.Result br = record(broken, "live_broken.mp4", downloader());
+        Path bp = work.resolve("live_broken.mp4");
+        check("live: a playlist that fails after media ends the recording, the file kept (" + br.liveEnd + ")",
+                br.liveError != null && frames(bp, "v") > 0 && decodeErrors(bp).isEmpty());
+
+        LiveSim ended = new LiveSim("ended").add("lv", 20);
+        ended.failFrom = 3;
+        ended.failStatus = 404;
+        HlsDownloader.Result er = record(ended, "live_ended.mp4", downloader());
+        check("live: a playlist answering 404 twice ends it (" + er.liveEnd + ")",
+                er.liveEnd != null && er.liveEnd.contains("404") && er.liveError == null
+                        && frames(work.resolve("live_ended.mp4"), "v") > 0);
+
+        // An encoder restart: the sequence and the URIs start over.
+        LiveSim restart = new LiveSim("restart").add("lv", 10).add("lw", 10);
+        restart.restartAt = 10;
+        restart.rate = 2;
+        restart.window = 6;
+        HlsDownloader.Result rr = record(restart, "live_restart.mp4", downloader());
+        Path rp = work.resolve("live_restart.mp4");
+        int rf = frames(rp, "v");
+        check("live: a restart at sequence 0 is followed (restarts " + rr.liveRestarts + ", " + rf + " frames)",
+                rr.liveRestarts == 1 && rf > 9 * 25 + 4 * 25 && decodeErrors(rp).isEmpty());
+
+        // Finish mid-recording: the file plays.
+        LiveSim open = new LiveSim("open").add("lv", 20);
+        open.endList = false;
+        HlsDownloader sd = downloader();
+        Thread t = new Thread(() -> {
+            try {
+                Thread.sleep(1500);
+            } catch (InterruptedException ignored) {
+            }
+            sd.stop();
+        });
+        t.start();
+        HlsDownloader.Result or = record(open, "live_stop.mp4", sd);
+        t.join();
+        Path op = work.resolve("live_stop.mp4");
+        check("live: stopped mid-recording, the file plays (" + or.liveEnd + ", " + frames(op, "v") + " frames)",
+                or.stopped && frames(op, "v") > 0 && decodeErrors(op).isEmpty());
+
+        // A finished playlist through record(): a VOD.
+        HlsDownloader vd = downloader();
+        vd.setRecordLive(true);
+        HlsDownloader.Result vr = vd.record(base + "basic/index.m3u8", vd.load(base + "basic/index.m3u8"),
+                work.resolve("live_vod.mp4").toFile(), null);
+        check("record() of a finished playlist downloads it (" + vr.samples + ")",
+                vr.liveEnd == null && frames(work.resolve("live_vod.mp4"), "v") == 300);
+        setStatic("liveEndMs", 90_000);
+        setStatic("liveSegmentOutageMs", 30_000);
     }
 
     static final int LONG_REPEATS = 2700;

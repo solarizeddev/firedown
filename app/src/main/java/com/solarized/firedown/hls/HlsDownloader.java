@@ -16,6 +16,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -41,13 +42,15 @@ import okio.Buffer;
 import okio.BufferedSource;
 
 /**
- * Downloads a finished (VOD) HLS media playlist into one MP4 with no FFmpeg:
+ * Downloads a finished (VOD) HLS media playlist into one MP4 with no FFmpeg,
+ * or records a live one ({@link #record}):
  * the playlist and every segment come over the app's OkHttp client with the
  * capture's headers, AES-128 segments are decrypted with javax.crypto, and
  * {@link HlsRemuxer} writes the MP4 through Media3's extractors and muxer.
  *
  * <p>What it refuses, before writing anything, with
- * {@link HlsUnsupportedException}: a master playlist, a live playlist, a key
+ * {@link HlsUnsupportedException}: a master playlist, a live playlist (unless
+ * {@link #setRecordLive}), a key
  * method other than NONE or AES-128, a codec the MP4 writer does not take, a
  * segment that is neither MPEG-TS nor fragmented MP4. The caller then hands
  * the stream to FFmpeg. Once the first sample is written the download is
@@ -87,6 +90,15 @@ public final class HlsDownloader {
         public final long waitMs;
         public final long tookMs;
 
+        /** A live recording: why it ended ("endlist", "quiet", the error), else null. */
+        @Nullable public String liveEnd;
+        /** A live recording ended by an error after media was written. */
+        @Nullable public IOException liveError;
+        /** Live segments skipped (gone from the server, or failing) and missed between reloads. */
+        public long liveSkipped;
+        public long liveMissed;
+        public int liveRestarts;
+
         Result(boolean stopped, long durationUs, long samples, int droppedSequences, int pairJumps,
                long bytes, long waitMs, long tookMs) {
             this.bytes = bytes;
@@ -123,6 +135,30 @@ public final class HlsDownloader {
         return Math.max(16L << 20, Math.min(64L << 20, tenth));
     }
     static final long MAX_PLAYLIST_BYTES = 16L * 1024 * 1024;
+    /** A live recording starts this many segments from the end, as FFmpeg's live_start_index -3. */
+    static final int LIVE_EDGE_SEGMENTS = 3;
+    /**
+     * A live recording ends when no new segment has come for this long (or
+     * three target durations, when longer): the broadcast stopped without
+     * saying so. Mutable for the harness.
+     */
+    static long liveEndMs = 90_000;
+    /** The reload interval of a playlist that states no target duration. */
+    static final long DEFAULT_TARGET_MS = 6_000;
+    /** Reloads in a row older than what was recorded before it counts as the stream starting over. */
+    static final int MAX_BEHIND = 2;
+    /** Segment keys remembered against stale reloads. */
+    static final int MAX_SEEN = 4096;
+    /** AES keys remembered per playlist. */
+    static final int MAX_KEYS = 32;
+    /** Planned segments a live source keeps before it drops them. */
+    static final int DROP_CONSUMED = 256;
+    /** The longest a live segment is waited for: past it the server has dropped it. Mutable for the harness. */
+    static long liveSegmentOutageMs = 30_000;
+    /** Live segments the server refuses in a row (403, 404, 410) before the session counts as over. */
+    static final int MAX_GONE_IN_A_ROW = 3;
+    /** Live segments that fail in a row, for any reason, before the recording ends. */
+    static final int MAX_FAILED_IN_A_ROW = 10;
     /** Backoff before retry n (1-based), ms. Mutable for the harness. */
     static long backoffBaseMs = 1000;
 
@@ -134,6 +170,10 @@ public final class HlsDownloader {
     private volatile boolean crowded;
 
     @Nullable private File scratchDir;
+    /** Whether {@link #load} takes a live playlist (for {@link #record}). */
+    private boolean recordLive;
+    /** The last playlist text {@link #load} read. */
+    @Nullable private String lastText;
     @Nullable private Map<String, String> tags;
     private boolean indexWritten;
 
@@ -154,6 +194,27 @@ public final class HlsDownloader {
     /** The file's title and author (MediaTags), written into the moov; null for none. */
     public void setTags(@Nullable Map<String, String> tags) {
         this.tags = tags;
+    }
+
+    /** Lets {@link #load} take a live playlist, which {@link #record} then records. */
+    public void setRecordLive(boolean recordLive) {
+        this.recordLive = recordLive;
+    }
+
+    /** The text of the playlist {@link #load} last read (a live stream's preroll check). */
+    @Nullable
+    public String lastPlaylistText() {
+        return lastText;
+    }
+
+    /** Fetches a playlist's text, with the capture's headers and the usual retries. */
+    public String fetchText(String playlistUrl) throws IOException {
+        HttpUrl url = HttpUrl.parse(playlistUrl);
+        if (url == null) {
+            throw new IOException("not an http(s) URL");
+        }
+        return new String(fetch(new Job(null), url, -1, -1, MAX_PLAYLIST_BYTES).bytes,
+                StandardCharsets.UTF_8);
     }
 
     /** Whether the last download closed its file with the index written (it plays). */
@@ -180,23 +241,30 @@ public final class HlsDownloader {
         }
         Fetched f = fetch(new Job(null), url, -1, -1, MAX_PLAYLIST_BYTES);
         String text = new String(f.bytes, StandardCharsets.UTF_8);
+        lastText = text;
         HlsMediaPlaylist playlist;
         try {
             playlist = HlsMediaPlaylist.parse(text, f.url);
         } catch (IllegalArgumentException e) {
             throw new HlsUnsupportedException("not an HLS playlist: " + e.getMessage());
         }
+        if (!playlist.master && !playlist.isFinished() && !recordLive) {
+            throw new HlsUnsupportedException("live playlist");
+        }
+        checkShape(playlist);
+        if (playlist.segments.isEmpty()) {
+            throw new HlsUnsupportedException("no segments");
+        }
+        return playlist;
+    }
+
+    /** What this path does not take, in a playlist first loaded or reloaded. */
+    static void checkShape(HlsMediaPlaylist playlist) throws HlsUnsupportedException {
         if (playlist.master) {
             throw new HlsUnsupportedException("master playlist");
         }
-        if (!playlist.isFinished()) {
-            throw new HlsUnsupportedException("live playlist");
-        }
         if (playlist.iFramesOnly) {
             throw new HlsUnsupportedException("I-frame playlist");
-        }
-        if (playlist.segments.isEmpty()) {
-            throw new HlsUnsupportedException("no segments");
         }
         for (HlsMediaPlaylist.Segment seg : playlist.segments) {
             if (seg.byteLength > maxSegmentBytes) {
@@ -208,7 +276,6 @@ public final class HlsDownloader {
         if (method != null) {
             throw new HlsUnsupportedException("key method " + method);
         }
-        return playlist;
     }
 
     /**
@@ -218,6 +285,27 @@ public final class HlsDownloader {
     public Result download(HlsMediaPlaylist playlist, File output, @Nullable Listener listener)
             throws IOException, HlsUnsupportedException {
         return run(new Source[] {new Source(playlist)}, output, listener);
+    }
+
+    /**
+     * Records a live media playlist into {@code output}: from its last
+     * {@link #LIVE_EDGE_SEGMENTS} segments on, reloading it every target
+     * duration, until it ends (ENDLIST), {@link #stop()}, or no new segment
+     * for {@link #liveEndMs}. A recording is what was recorded: once a sample
+     * is written, a failure closes the file and ends the recording
+     * ({@link Result#liveError}) instead of failing it. {@code playlist} is
+     * {@link #load}ed from {@code playlistUrl} with {@link #setRecordLive}.
+     */
+    public Result record(String playlistUrl, HlsMediaPlaylist playlist, File output,
+                         @Nullable Listener listener) throws IOException, HlsUnsupportedException {
+        HttpUrl url = HttpUrl.parse(playlistUrl);
+        if (url == null) {
+            throw new HlsUnsupportedException("not an http(s) URL");
+        }
+        if (playlist.isFinished()) {
+            return download(playlist, output, listener);
+        }
+        return run(new Source[] {new Source(playlist, url)}, output, listener);
     }
 
     /**
@@ -248,17 +336,31 @@ public final class HlsDownloader {
         }
     }
 
-    /** One playlist on its way into the file, with what only its own requests share. */
+    /**
+     * One playlist on its way into the file, with what only its own requests
+     * share. A live one grows: each reload appends its new segments, placed
+     * on the recording's own clock (see {@link #append}).
+     */
     private static final class Source {
         final HlsMediaPlaylist playlist;
+        /** The segments to download, in order; a live recording appends to it. */
+        final List<HlsMediaPlaylist.Segment> segments = new ArrayList<>();
         /** Each segment's sequence by order, 0, 1, 2, whatever number the playlist starts at. */
-        final int[] sequence;
-        final int sequences;
+        final List<Integer> sequence = new ArrayList<>();
+        int sequences;
         int next;
         /** The last sequence a segment of was fed. */
         int fed = -1;
-        /** Guarded by itself while a key is fetched: a single-use key is asked for once. */
-        final Map<String, byte[]> keys = new HashMap<>();
+        /**
+         * Guarded by itself while a key is fetched: a single-use key is asked
+         * for once. Bounded: a live stream that rotates keys for hours.
+         */
+        final Map<String, byte[]> keys = new LinkedHashMap<String, byte[]>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, byte[]> eldest) {
+                return size() > MAX_KEYS;
+            }
+        };
         final Object initLock = new Object();
         @Nullable String lastInitKey;
         @Nullable byte[] lastInit;
@@ -270,21 +372,183 @@ public final class HlsDownloader {
         /** The largest segment so far, to reckon with for the next ones. */
         volatile long largest;
 
+        /** A live recording: the URL reloaded (as typed), null for a finished playlist. */
+        @Nullable final HttpUrl liveUrl;
+        /** The playlist said it ends (ENDLIST): no more reloads. */
+        boolean liveEnded;
+        long targetUs;
+        /** The last segment appended (URI and byte offset), to find it in the next reload. */
+        @Nullable String lastKey;
+        long lastMediaSequence = Long.MIN_VALUE;
+        /** Segments recently appended, by key: a stale copy of the playlist adds nothing. */
+        final Map<String, Boolean> seen = new LinkedHashMap<String, Boolean>(64, 0.75f, false) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                return size() > MAX_SEEN;
+            }
+        };
+        /** Reloads in a row whose newest segment is older than ours. */
+        int behind;
+        /** The recording's clock: where the next appended segment starts. */
+        long liveEndUs;
+        /** Segments that slid out of the server's window before a reload listed them. */
+        long missed;
+        /** Times the stream started over (a new media sequence, new segments). */
+        int restarts;
+
         Source(HlsMediaPlaylist playlist) {
             this.playlist = playlist;
-            int n = playlist.segments.size();
-            sequence = new int[n];
+            this.liveUrl = null;
+            this.liveEnded = true;
             int order = -1;
             int last = 0;
-            for (int i = 0; i < n; i++) {
-                int d = playlist.segments.get(i).discontinuitySequence;
+            for (int i = 0; i < playlist.segments.size(); i++) {
+                HlsMediaPlaylist.Segment seg = playlist.segments.get(i);
+                int d = seg.discontinuitySequence;
                 if (i == 0 || d != last) {
                     order++;
                     last = d;
                 }
-                sequence[i] = order;
+                segments.add(seg);
+                sequence.add(order);
             }
             sequences = order + 1;
+        }
+
+        /** A live recording, started on the last {@link #LIVE_EDGE_SEGMENTS} segments. */
+        Source(HlsMediaPlaylist playlist, HttpUrl url) {
+            this.playlist = playlist;
+            this.liveUrl = url;
+            finish(playlist, appendFrom(playlist, edge(playlist), false));
+            if (sequences == 0) {
+                sequences = 1;
+            }
+        }
+
+        private static int edge(HlsMediaPlaylist p) {
+            return Math.max(0, p.segments.size() - LIVE_EDGE_SEGMENTS);
+        }
+
+        static String key(HlsMediaPlaylist.Segment seg) {
+            return seg.uri + "@" + seg.byteOffset;
+        }
+
+        /**
+         * Appends what a reload lists after the last segment appended, on the
+         * recording's own clock (the playlist's startUs counts from its
+         * window, which slides). The last segment is found in the reload by
+         * its URI and byte offset, so a server whose MEDIA-SEQUENCE never
+         * advances is read too. A new sequence starts where the playlist's
+         * discontinuity number changes between two segments it lists, where
+         * the last segment is no longer listed (segments slid out between two
+         * reloads), and where the stream started over; the remuxer then
+         * places what follows right after what was written. A stale copy
+         * (an older playlist from another CDN edge) appends nothing.
+         *
+         * @return the segments appended
+         */
+        int append(HlsMediaPlaylist p) {
+            List<HlsMediaPlaylist.Segment> list = p.segments;
+            if (list.isEmpty()) {
+                return finish(p, 0);
+            }
+            long newest = list.get(list.size() - 1).mediaSequence;
+            if (lastMediaSequence != Long.MIN_VALUE && newest < lastMediaSequence) {
+                behind++;
+                if (behind > MAX_BEHIND) {
+                    // Older for several reloads: not a stale edge, the stream
+                    // started over (an encoder restart), maybe on the same URIs.
+                    behind = 0;
+                    restarts++;
+                    seen.clear();
+                    return finish(p, appendFrom(p, edge(p), true));
+                }
+                return finish(p, 0);
+            }
+            behind = 0;
+            int at = -1;
+            if (lastKey != null) {
+                for (int i = list.size() - 1; i >= 0; i--) {
+                    if (lastKey.equals(key(list.get(i)))) {
+                        at = i;
+                        break;
+                    }
+                }
+            }
+            if (at >= 0) {
+                return finish(p, appendFrom(p, at + 1, false));
+            }
+            int start = 0;
+            while (start < list.size() && seen.containsKey(key(list.get(start)))) {
+                start++;
+            }
+            if (start >= list.size()) {
+                return finish(p, 0);
+            }
+            HlsMediaPlaylist.Segment first = list.get(start);
+            if (lastMediaSequence != Long.MIN_VALUE && first.mediaSequence > lastMediaSequence + 1) {
+                missed += first.mediaSequence - lastMediaSequence - 1;
+            }
+            return finish(p, appendFrom(p, start, lastKey != null));
+        }
+
+        private int finish(HlsMediaPlaylist p, int added) {
+            if (p.targetDurationUs > 0) {
+                targetUs = p.targetDurationUs;
+            }
+            if (p.isFinished()) {
+                liveEnded = true;
+            }
+            return added;
+        }
+
+        /**
+         * Appends {@code p}'s segments from {@code start}; the first starts a
+         * new sequence when {@code split}, the others when the playlist's
+         * discontinuity number changes.
+         */
+        private int appendFrom(HlsMediaPlaylist p, int start, boolean split) {
+            List<HlsMediaPlaylist.Segment> list = p.segments;
+            int added = 0;
+            for (int i = start; i < list.size(); i++) {
+                HlsMediaPlaylist.Segment seg = list.get(i);
+                String key = key(seg);
+                if (seen.containsKey(key)) {
+                    continue;
+                }
+                boolean newSequence = i == start ? split
+                        : seg.discontinuitySequence != list.get(i - 1).discontinuitySequence;
+                int order = lastOrder < 0 ? 0 : lastOrder + (newSequence ? 1 : 0);
+                segments.add(seg.rebased(liveEndUs, order));
+                sequence.add(order);
+                lastOrder = order;
+                sequences = order + 1;
+                liveEndUs += seg.durationUs;
+                lastMediaSequence = seg.mediaSequence;
+                lastKey = key;
+                seen.put(key, Boolean.TRUE);
+                added++;
+            }
+            return added;
+        }
+
+        /** The sequence of the last segment appended, kept when consumed ones are dropped. */
+        int lastOrder = -1;
+
+        /**
+         * Lets go of the segments already planned: a recording of hours would
+         * otherwise keep every one. Items keep their own segment.
+         */
+        void dropConsumed() {
+            if (next >= DROP_CONSUMED) {
+                segments.subList(0, next).clear();
+                sequence.subList(0, next).clear();
+                next = 0;
+            }
+        }
+
+        boolean live() {
+            return liveUrl != null;
         }
 
         synchronized void forgetWhole(String uri) {
@@ -312,14 +576,14 @@ public final class HlsDownloader {
 
         /** Moves past gap segments. RFC 8216 4.4.4.7: a gap segment must not be loaded. */
         boolean ended() {
-            while (next < sequence.length && playlist.segments.get(next).gap) {
+            while (next < segments.size() && segments.get(next).gap) {
                 next++;
             }
-            return next >= sequence.length;
+            return next >= segments.size();
         }
 
         int nextSequence() {
-            return sequence[next];
+            return sequence.get(next);
         }
 
         /**
@@ -336,7 +600,7 @@ public final class HlsDownloader {
             if (begun != otherBegun) {
                 return !begun;
             }
-            return playlist.segments.get(next).startUs <= o.playlist.segments.get(o.next).startUs;
+            return segments.get(next).startUs <= o.segments.get(o.next).startUs;
         }
     }
 
@@ -346,9 +610,19 @@ public final class HlsDownloader {
         @Nullable final Source source;
         volatile boolean cancelled;
         @Nullable volatile Call call;
+        /**
+         * How long an outage is waited out for this request once committed,
+         * or -1 for {@link Patience#outageMs}. A live segment waits about as
+         * long as the server keeps it.
+         */
+        long outageMs = -1;
 
         Job(@Nullable Source source) {
             this.source = source;
+            if (source != null && source.live()) {
+                long target = source.targetUs > 0 ? source.targetUs / 1000 : DEFAULT_TARGET_MS;
+                outageMs = Math.min(liveSegmentOutageMs, 3 * target);
+            }
         }
 
         boolean halted() {
@@ -393,7 +667,18 @@ public final class HlsDownloader {
         }
 
         void fetch() throws IOException {
-            init = segment.init != null ? initSection(this, segment.init) : null;
+            if (segment.init != null && source.live()) {
+                try {
+                    init = initSection(this, segment.init);
+                } catch (InterruptedIOException e) {
+                    throw e;
+                } catch (IOException e) {
+                    // The segments after it need it: never skipped.
+                    throw new InitSectionException(e);
+                }
+            } else {
+                init = segment.init != null ? initSection(this, segment.init) : null;
+            }
             byte[] d = segment(this, segment);
             data = d;
             source.largest = Math.max(source.largest, d.length);
@@ -453,20 +738,51 @@ public final class HlsDownloader {
         private final ArrayDeque<Item> queue = new ArrayDeque<>();
         @Nullable private ExecutorService pool;
         private boolean outOfMemory;
+        /** A live recording's reloads, or null. */
+        @Nullable final LiveReload live;
 
         Ahead(Source[] sources) {
             this.sources = sources;
+            live = sources.length == 1 && sources[0].live() ? new LiveReload(sources[0]) : null;
         }
 
         /** The next segment with its bytes, or null at the end. */
         @Nullable
         Item next() throws IOException {
+            if (live != null && live.endReason == null && live.due()) {
+                // On schedule even while the writer is behind: what the
+                // reload lists is fetched ahead before it slides out.
+                try {
+                    live.reload();
+                } catch (LiveReloadException e) {
+                    // What is already listed is written first.
+                    live.deferred = e;
+                    live.endReason = e.getMessage();
+                }
+            }
             fill();
             Item item = queue.poll();
             if (item == null) {
                 item = plan();
             }
+            while (item == null && live != null && live.endReason == null && !stopped) {
+                live.waitUntilDue();
+                if (stopped) {
+                    break;
+                }
+                live.reload();
+                fill();
+                item = queue.poll();
+                if (item == null) {
+                    item = plan();
+                }
+            }
             if (item == null) {
+                if (live != null && live.deferred != null && !stopped) {
+                    LiveReloadException e = live.deferred;
+                    live.deferred = null;
+                    throw e;
+                }
                 return null;
             }
             if (item.task != null) {
@@ -573,9 +889,12 @@ public final class HlsDownloader {
                 Source other = sources[1 - lane];
                 absent = other.fed != order && (other.ended() || other.nextSequence() > order);
             }
-            Item item = new Item(source, lane, source.playlist.segments.get(source.next), order, absent);
+            Item item = new Item(source, lane, source.segments.get(source.next), order, absent);
             source.next++;
             source.fed = order;
+            if (source.live()) {
+                source.dropConsumed();
+            }
             return item;
         }
 
@@ -609,14 +928,147 @@ public final class HlsDownloader {
         }
     }
 
+    /**
+     * A live recording's reloads (RFC 8216 6.3.4): a target duration after a
+     * reload that added segments, half of one after a reload that did not.
+     * It also says when the recording ends: ENDLIST, the playlist gone (404
+     * or 410 twice in a row), or no new segment over {@link #endAfterMs}
+     * of reloads that answered. Time spent in an outage is not counted: that
+     * is {@link Patience}'s, on the playlist's own fetch.
+     */
+    private final class LiveReload {
+        final Source source;
+        long dueNs;
+        /** The wait before the next reload, counted as quiet when it adds nothing. */
+        long intervalMs;
+        long quietMs;
+        int goneReloads;
+        @Nullable String endReason;
+        /** A reload that failed while segments were still listed: thrown once they are written. */
+        @Nullable LiveReloadException deferred;
+
+        LiveReload(Source source) {
+            this.source = source;
+            intervalMs = targetMs();
+            dueNs = System.nanoTime() + intervalMs * 1_000_000;
+            if (source.liveEnded) {
+                endReason = "endlist";
+            }
+        }
+
+        long targetMs() {
+            return source.targetUs > 0 ? Math.max(500, source.targetUs / 1000) : DEFAULT_TARGET_MS;
+        }
+
+        long endAfterMs() {
+            return Math.max(liveEndMs, 6 * targetMs());
+        }
+
+        boolean due() {
+            return System.nanoTime() >= dueNs;
+        }
+
+        void waitUntilDue() throws IOException {
+            while (!stopped) {
+                long left = (dueNs - System.nanoTime()) / 1_000_000;
+                if (left <= 0) {
+                    return;
+                }
+                try {
+                    Thread.sleep(Math.min(100, left));
+                } catch (InterruptedException e) {
+                    if (stopped) {
+                        return;
+                    }
+                    Thread.currentThread().interrupt();
+                    throw new InterruptedIOException("interrupted");
+                }
+            }
+        }
+
+        void reload() throws IOException {
+            HlsMediaPlaylist p = fetchPlaylist();
+            if (p == null) {
+                schedule(false);
+                return;
+            }
+            try {
+                checkShape(p);
+            } catch (HlsUnsupportedException e) {
+                throw new LiveReloadException("reloaded playlist: " + e.getMessage(), e);
+            }
+            int added = source.append(p);
+            if (added > 0) {
+                quietMs = 0;
+            } else {
+                quietMs += intervalMs;
+            }
+            schedule(added > 0);
+            if (source.liveEnded) {
+                endReason = "endlist";
+            } else if (quietMs >= endAfterMs()) {
+                endReason = "quiet";
+            }
+        }
+
+        private void schedule(boolean changed) {
+            long target = targetMs();
+            intervalMs = changed ? target : Math.max(250, target / 2);
+            dueNs = System.nanoTime() + intervalMs * 1_000_000;
+        }
+
+        /** The reloaded playlist, or null for a 404/410 that is not yet the end. */
+        @Nullable
+        private HlsMediaPlaylist fetchPlaylist() throws IOException {
+            Patience notAPlaylist = new Patience(committed, () -> stopped);
+            while (true) {
+                Fetched f;
+                try {
+                    f = fetch(new Job(null), source.liveUrl, -1, -1, MAX_PLAYLIST_BYTES);
+                } catch (HttpStatusException e) {
+                    if (e.code == 404 || e.code == 410) {
+                        if (++goneReloads >= 2) {
+                            endReason = "playlist answered " + e.code;
+                        }
+                        return null;
+                    }
+                    throw new LiveReloadException("reload: " + e.getMessage(), e);
+                } catch (InterruptedIOException e) {
+                    throw e;
+                } catch (IOException e) {
+                    if (stopped) {
+                        throw new InterruptedIOException("stopped");
+                    }
+                    throw new LiveReloadException("reload: " + e.getMessage(), e);
+                }
+                goneReloads = 0;
+                try {
+                    return HlsMediaPlaylist.parse(new String(f.bytes, StandardCharsets.UTF_8), f.url);
+                } catch (IllegalArgumentException e) {
+                    // An HTML or empty 200 from a CDN edge: try again.
+                    try {
+                        notAPlaylist.failed(new IOException("reload is not a playlist: " + e.getMessage()));
+                    } catch (InterruptedIOException i) {
+                        throw i;
+                    } catch (IOException over) {
+                        throw new LiveReloadException(over.getMessage(), over);
+                    }
+                }
+            }
+        }
+    }
+
     private Result run(Source[] sources, File output, @Nullable Listener listener)
             throws IOException, HlsUnsupportedException {
         indexWritten = false;
         committed = false;
         boolean pair = sources.length == 2;
+        boolean live = !pair && sources[0].live();
         long durationUs = 0;
-        for (Source s : sources) {
-            durationUs = Math.max(durationUs, s.playlist.durationUs);
+        if (!live) {
+            for (Source s : sources) {
+                durationUs = Math.max(durationUs, s.playlist.durationUs);
+            }
         }
         File scratch = scratchDir != null ? scratchDir : output.getAbsoluteFile().getParentFile();
         Mp4FileWriter writer = new Mp4FileWriter(output, scratch, durationUs);
@@ -627,6 +1079,14 @@ public final class HlsDownloader {
         long waitNs = 0;
         long startNs = System.nanoTime();
         boolean ok = false;
+        // A live recording: an error after media ends it (liveError), a
+        // segment the server no longer has is skipped and the next one
+        // starts a new sequence (liveBump), so the file holds no hole.
+        IOException liveError = null;
+        int liveBump = 0;
+        long skipped = 0;
+        int goneInARow = 0;
+        int failedInARow = 0;
         Ahead ahead = new Ahead(sources);
         try {
             while (!stopped) {
@@ -640,6 +1100,10 @@ public final class HlsDownloader {
                     if (remuxer.samplesWritten() == 0) {
                         throw new HlsUnsupportedException(e.getMessage());
                     }
+                    if (live && endsRecording(remuxer, e)) {
+                        liveError = e;
+                        break;
+                    }
                     throw e;
                 } catch (DecryptException e) {
                     if (!stopped && remuxer.samplesWritten() == 0) {
@@ -647,9 +1111,26 @@ public final class HlsDownloader {
                         // the real one, this is the decoy. FFmpeg kept it.
                         throw new HlsUnsupportedException(e.getMessage());
                     }
+                    if (live && endsRecording(remuxer, e)) {
+                        liveError = e;
+                        break;
+                    }
                     throw e;
                 } catch (IOException e) {
                     if (stopped) {
+                        break;
+                    }
+                    if (live && skippable(e)) {
+                        skipped++;
+                        liveBump++;
+                        failedInARow++;
+                        goneInARow = e instanceof HttpStatusException ? goneInARow + 1 : 0;
+                        if (goneInARow < MAX_GONE_IN_A_ROW && failedInARow < MAX_FAILED_IN_A_ROW) {
+                            continue;
+                        }
+                    }
+                    if (live && endsRecording(remuxer, e)) {
+                        liveError = e;
                         break;
                     }
                     throw e;
@@ -670,37 +1151,51 @@ public final class HlsDownloader {
                     remuxer.absent(1 - item.lane, item.order);
                 }
                 bytes += data.length;
+                IOException fed = null;
                 try {
                     if (pair) {
                         remuxer.feed(item.lane, data, init, item.order);
                     } else {
-                        remuxer.feed(data, init, seg.discontinuitySequence, seg.startUs);
+                        remuxer.feed(data, init, seg.discontinuitySequence + liveBump, seg.startUs);
                     }
                 } catch (HlsUnsupportedException e) {
-                    if (remuxer.samplesWritten() > 0) {
-                        // Committed: half a file in Java and the rest in FFmpeg
-                        // would be two different files.
-                        throw new IOException("unsupported after start: " + e.getMessage(), e);
+                    if (remuxer.samplesWritten() == 0) {
+                        throw e;
                     }
-                    throw e;
+                    // Committed: half a file in Java and the rest in FFmpeg
+                    // would be two different files.
+                    fed = new IOException("unsupported after start: " + e.getMessage(), e);
                 } catch (IOException e) {
                     if (stopped) {
                         // Finish's interrupt surfaced in the extractor or a
                         // write: a stop, and what was written is kept.
                         break;
                     }
-                    throw e;
+                    fed = e;
                 } catch (OutOfMemoryError | RuntimeException e) {
                     // A codec box Media3 cannot build, or memory: before the
                     // first sample FFmpeg takes it, after it the download fails.
                     if (remuxer.samplesWritten() == 0) {
                         throw new HlsUnsupportedException("MP4 writer: " + e);
                     }
-                    throw new IOException("MP4 writer: " + e, e);
+                    fed = new IOException("MP4 writer: " + e, e);
                 }
-                doneUs = Math.max(doneUs, seg.startUs + seg.durationUs);
+                if (fed != null) {
+                    if (live && endsRecording(remuxer, fed)) {
+                        liveError = fed;
+                        break;
+                    }
+                    throw fed;
+                }
+                goneInARow = 0;
+                failedInARow = 0;
+                if (live) {
+                    doneUs = remuxer.writtenEndUs();
+                } else {
+                    doneUs = Math.max(doneUs, seg.startUs + seg.durationUs);
+                }
                 if (listener != null) {
-                    listener.onProgress(doneUs, durationUs, bytes);
+                    listener.onProgress(doneUs, live ? -1 : durationUs, bytes);
                 }
             }
             if (stopped) {
@@ -709,6 +1204,9 @@ public final class HlsDownloader {
                 Thread.interrupted();
             }
             if (remuxer.samplesWritten() == 0 && !stopped) {
+                if (liveError != null) {
+                    throw liveError;
+                }
                 throw new HlsUnsupportedException("no audio or video track");
             }
             if (listener != null) {
@@ -716,9 +1214,21 @@ public final class HlsDownloader {
             }
             remuxer.close();
             ok = true;
-            return new Result(stopped, remuxer.writtenEndUs(), remuxer.samplesWritten(),
+            Result result = new Result(stopped, remuxer.writtenEndUs(), remuxer.samplesWritten(),
                     remuxer.droppedSequences(), remuxer.pairJumps(), bytes,
                     waitNs / 1_000_000, (System.nanoTime() - startNs) / 1_000_000);
+            if (live) {
+                Source s = sources[0];
+                result.liveError = liveError;
+                result.liveEnd = stopped ? "stopped"
+                        : liveError != null ? liveError.getMessage()
+                        : ahead.live != null && ahead.live.endReason != null ? ahead.live.endReason
+                        : "ended";
+                result.liveSkipped = skipped;
+                result.liveMissed = s.missed;
+                result.liveRestarts = s.restarts;
+            }
+            return result;
         } catch (HlsUnsupportedException e) {
             remuxer.abandon();
             ok = true;
@@ -734,6 +1244,35 @@ public final class HlsDownloader {
             indexWritten = remuxer.indexWritten();
             committed = false;
         }
+    }
+
+    /**
+     * A live segment that can be left out: the server dropped it (403, 404,
+     * 410) or it kept failing past its short patience. Not a reload, an
+     * init section the next segments need, or a stop.
+     */
+    private static boolean skippable(IOException e) {
+        return !(e instanceof LiveReloadException) && !(e instanceof InitSectionException)
+                && !(e instanceof InterruptedIOException) && !(e instanceof TooLargeException)
+                && !(e instanceof DecryptException);
+    }
+
+    /**
+     * Whether an error after media ends a live recording as recorded: the
+     * file is closed with what it holds. Not when the disk is full (closing
+     * would fail too, and the row should say why).
+     */
+    private static boolean endsRecording(HlsRemuxer remuxer, IOException e) {
+        if (remuxer.samplesWritten() == 0) {
+            return false;
+        }
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String m = t.getMessage();
+            if (m != null && (m.contains("ENOSPC") || m.contains("No space left"))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Whether {@link #stop()} was called. */
@@ -883,7 +1422,9 @@ public final class HlsDownloader {
         if (whole != null) {
             return new Fetched(slice(whole, offset, length), url);
         }
-        Patience patience = new Patience(committed, job::halted);
+        Patience patience = job.outageMs >= 0
+                ? new Patience(committed, job.outageMs, job::halted)
+                : new Patience(committed, job::halted);
         // A server that answers, but not what was asked: waiting changes nothing.
         Patience wrongAnswer = new Patience(false, job::halted);
         while (true) {
@@ -1053,6 +1594,20 @@ public final class HlsDownloader {
     private static final class WrongRangeException extends IOException {
         WrongRangeException(String message) {
             super(message);
+        }
+    }
+
+    /** A live playlist could not be reloaded (past its retries) or no longer fits this path. */
+    static final class LiveReloadException extends IOException {
+        LiveReloadException(String message, @Nullable Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /** A live segment's init section could not be had. */
+    static final class InitSectionException extends IOException {
+        InitSectionException(IOException cause) {
+            super("init section: " + cause.getMessage(), cause);
         }
     }
 

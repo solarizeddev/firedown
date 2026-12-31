@@ -21,12 +21,19 @@ final class Patience {
     static long maxBackoffMs = 8_000;
 
     private final boolean waitOutages;
+    private final long outage;
     private final BooleanSupplier stopped;
     private int failures;
     private long firstFailureNs;
 
     Patience(boolean waitOutages, BooleanSupplier stopped) {
+        this(waitOutages, outageMs, stopped);
+    }
+
+    /** An outage waited out for {@code outage} ms at most (a live segment the server drops soon). */
+    Patience(boolean waitOutages, long outage, BooleanSupplier stopped) {
         this.waitOutages = waitOutages;
+        this.outage = outage;
         this.stopped = stopped;
     }
 
@@ -37,7 +44,7 @@ final class Patience {
             firstFailureNs = now;
         }
         boolean over = waitOutages
-                ? failures >= MAX_ATTEMPTS && (now - firstFailureNs) / 1_000_000 >= outageMs
+                ? failures >= MAX_ATTEMPTS && (now - firstFailureNs) / 1_000_000 >= outage
                 : failures >= MAX_ATTEMPTS;
         if (over) {
             throw error;

@@ -106,6 +106,12 @@ public final class HlsMediaPlaylist {
         public boolean isEncrypted() {
             return key != null && !key.isNone();
         }
+
+        /** This segment placed on another timeline: a live recording's own clock and splices. */
+        Segment rebased(long startUs, int discontinuitySequence) {
+            return new Segment(uri, durationUs, startUs, mediaSequence, discontinuitySequence,
+                    byteOffset, byteLength, key, init, gap);
+        }
     }
 
     public final List<Segment> segments;
@@ -116,9 +122,13 @@ public final class HlsMediaPlaylist {
     /** EXT-X-PLAYLIST-TYPE, or null. */
     @Nullable public final String playlistType;
     public final long durationUs;
+    /** EXT-X-TARGETDURATION, or 0 when the playlist states none. */
+    public final long targetDurationUs;
 
     private HlsMediaPlaylist(List<Segment> segments, boolean master, boolean endList,
-                             boolean iFramesOnly, @Nullable String playlistType, long durationUs) {
+                             boolean iFramesOnly, @Nullable String playlistType, long durationUs,
+                             long targetDurationUs) {
+        this.targetDurationUs = targetDurationUs;
         this.segments = Collections.unmodifiableList(segments);
         this.master = master;
         this.endList = endList;
@@ -172,6 +182,7 @@ public final class HlsMediaPlaylist {
         long mediaSequence = 0;
         int discontinuitySequence = 0;
         long timeUs = 0;
+        long targetUs = 0;
 
         long pendingDurationUs = -1;
         long pendingOffset = -1;
@@ -196,6 +207,8 @@ public final class HlsMediaPlaylist {
                     master = true;
                 } else if (line.startsWith("#EXTINF:")) {
                     pendingDurationUs = parseDurationUs(line.substring(8));
+                } else if (line.startsWith("#EXT-X-TARGETDURATION:")) {
+                    targetUs = Math.max(0, parseDurationUs(line.substring(22)));
                 } else if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
                     mediaSequence = parseLong(line.substring(22), 0);
                 } else if (line.startsWith("#EXT-X-DISCONTINUITY-SEQUENCE:")) {
@@ -259,7 +272,8 @@ public final class HlsMediaPlaylist {
             pendingLength = -1;
             pendingGap = false;
         }
-        return new HlsMediaPlaylist(segments, master, endList, iFramesOnly, playlistType, timeUs);
+        return new HlsMediaPlaylist(segments, master, endList, iFramesOnly, playlistType, timeUs,
+                targetUs);
     }
 
     private static Key parseKey(String attrs, HttpUrl base) {

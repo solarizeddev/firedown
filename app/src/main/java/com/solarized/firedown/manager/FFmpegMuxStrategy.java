@@ -379,8 +379,8 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
     @Override
     public void onFinished() {}
 
-    /** The real clock for {@link PrerollWait} (monotonic). */
-    private static final PrerollWait.Clock WALL = new PrerollWait.Clock() {
+    /** The real clock for {@link PrerollWait} (monotonic); JavaHlsStrategy uses it too. */
+    static final PrerollWait.Clock WALL = new PrerollWait.Clock() {
         @Override
         public long now() {
             return android.os.SystemClock.elapsedRealtime();

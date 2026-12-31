@@ -22,9 +22,11 @@ import java.io.IOException;
 /**
  * EXPERIMENTAL: an HLS download with no FFmpeg (see {@link HlsDownloader}).
  *
- * <p>It takes a finished media playlist of MPEG-TS or fragmented-MP4
- * segments, clear or AES-128, H.264/H.265/AV1/VP9 video and AAC/Opus audio.
- * Anything else (a master, a live playlist, SAMPLE-AES, MP3 or AC-3 audio, a
+ * <p>It takes a media playlist of MPEG-TS or fragmented-MP4 segments, clear
+ * or AES-128, H.264/H.265/AV1/VP9 video and AAC/Opus audio; a live one is
+ * recorded from its edge ({@link HlsDownloader#record}) after a stitched
+ * preroll is waited out, as on the FFmpeg path ({@link PrerollWait}).
+ * Anything else (a master, SAMPLE-AES, MP3 or AC-3 audio, a
  * DASH manifest, a progressive file, a network error on the playlist) goes to
  * {@link FFmpegMuxStrategy}, exactly as before, so turning this on can only
  * change the downloads it takes.
@@ -57,6 +59,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
             // The MP4 writer's sample index: scratch, never beside a public download.
             d.setScratchDir(context.getContext().getCacheDir());
         }
+        d.setRecordLive(true);
         downloader = d;
 
         HlsMediaPlaylist playlist;
@@ -71,6 +74,34 @@ public class JavaHlsStrategy implements DownloadStrategy {
             }
             runFallback("playlist fetch: " + e.getMessage(), request, context, callback);
             return;
+        }
+
+        boolean live = !playlist.isFinished();
+        if (live) {
+            // First: DownloadTask.isLive decides how the timeout seals the row.
+            callback.onLiveStream(true);
+            String text = d.lastPlaylistText();
+            if (text != null) {
+                PrerollWait.Result waited = PrerollWait.await(text, () -> d.fetchText(url),
+                        FFmpegMuxStrategy.WALL, () -> stopped || context.isInterrupted());
+                if (BuildConfig.DEBUG && waited.outcome != PrerollWait.Outcome.NO_AD) {
+                    Log.d(TAG, "preroll: " + waited);
+                }
+                if (waited.outcome == PrerollWait.Outcome.CLEARED
+                        || waited.outcome == PrerollWait.Outcome.TIMED_OUT) {
+                    try {
+                        playlist = d.load(url);
+                    } catch (HlsUnsupportedException | IOException e) {
+                        // The first copy: the recording's reloads catch up.
+                        if (BuildConfig.DEBUG) {
+                            Log.d(TAG, "reload after preroll: " + e.getMessage());
+                        }
+                    }
+                }
+            }
+            if (stopped || context.isInterrupted()) {
+                return;
+            }
         }
 
         String mime = FileUriHelper.MIMETYPE_MP4;
@@ -88,26 +119,27 @@ public class JavaHlsStrategy implements DownloadStrategy {
             return;
         }
 
+        HlsDownloader.Listener listener = new HlsDownloader.Listener() {
+            @Override
+            public void onProgress(long doneUs, long totalUs, long bytes) {
+                long now = System.currentTimeMillis();
+                if (now - lastProgress >= PROGRESS_EVERY_MS || (totalUs > 0 && doneUs >= totalUs)) {
+                    lastProgress = now;
+                    int percent = totalUs > 0 ? (int) Math.min(100, doneUs * 100 / totalUs) : 0;
+                    callback.onProgress(percent, doneUs, totalUs);
+                }
+            }
+
+            @Override
+            public void onFinishing() {
+                if (!userStopped(context)) {
+                    callback.onProcessing();
+                }
+            }
+        };
         HlsDownloader.Result result;
         try {
-            result = d.download(playlist, file, new HlsDownloader.Listener() {
-                @Override
-                public void onProgress(long doneUs, long totalUs, long bytes) {
-                    long now = System.currentTimeMillis();
-                    if (now - lastProgress >= PROGRESS_EVERY_MS || doneUs >= totalUs) {
-                        lastProgress = now;
-                        int percent = totalUs > 0 ? (int) Math.min(100, doneUs * 100 / totalUs) : 0;
-                        callback.onProgress(percent, doneUs, totalUs);
-                    }
-                }
-
-                @Override
-                public void onFinishing() {
-                    if (!userStopped(context)) {
-                        callback.onProcessing();
-                    }
-                }
-            });
+            result = live ? d.record(url, playlist, file, listener) : d.download(playlist, file, listener);
         } catch (HlsUnsupportedException e) {
             // Nothing was written: FFmpeg takes it from the start.
             deleteQuietly(file);
@@ -146,6 +178,11 @@ public class JavaHlsStrategy implements DownloadStrategy {
                     + " droppedSequences=" + result.droppedSequences
                     + " bytes=" + result.bytes + " waitMs=" + result.waitMs + " tookMs=" + result.tookMs
                     + " stopped=" + result.stopped + " -> " + file);
+            if (live) {
+                Log.d(TAG, "live: end=" + result.liveEnd + " skipped=" + result.liveSkipped
+                        + " missed=" + result.liveMissed + " restarts=" + result.liveRestarts,
+                        result.liveError);
+            }
         }
         callback.onImgResolved(file.getAbsolutePath());
         callback.onFileSizeKnown(file.length());

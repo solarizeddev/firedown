@@ -232,6 +232,28 @@ PY
         'if (code == 429 || code == 503) {' 'if (false) {'
     mutate "a fetched segment stays counted" HlsDownloader.java \
         '                        cancel(item);' ''
+    mutate "live: the first reload at the default interval" HlsDownloader.java \
+        'finish(playlist, appendFrom(playlist, edge(playlist), false));' 'appendFrom(playlist, edge(playlist), false);'
+    mutate "live: missed segments not a new sequence" HlsDownloader.java \
+        'return finish(p, appendFrom(p, start, lastKey != null));' 'return finish(p, appendFrom(p, start, false));'
+    mutate "live: a skipped segment not a new sequence" HlsDownloader.java \
+        '                        liveBump++;' ''
+    mutate "live: a gone segment fails the recording" HlsDownloader.java \
+        'if (live && skippable(e)) {' 'if (false) {'
+    mutate "live: an error after media fails the recording" HlsDownloader.java \
+        'if (remuxer.samplesWritten() == 0) {
+            return false;
+        }
+        for (Throwable t = e;' 'if (true) {
+            return false;
+        }
+        for (Throwable t = e;'
+    mutate "live: segments found by media sequence only" HlsDownloader.java \
+        'if (lastKey.equals(key(list.get(i)))) {' 'if (lastMediaSequence == list.get(i).mediaSequence) {'
+    mutate "live: a restart not followed" HlsDownloader.java \
+        'if (behind > MAX_BEHIND) {' 'if (false) {'
+    mutate "live: playlist 404s waited out" HlsDownloader.java \
+        'if (++goneReloads >= 2) {' 'if (++goneReloads >= 2000) {'
     mutate "a NAL unit's trailing start code missed" NalUnits.java \
         '} else if (d[i] == 0 && d[i + 1] == 0) {' '} else if (d[i] == 0 && d[i + 1] == 0 && c == 1) {'
 fi

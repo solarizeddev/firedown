@@ -13189,7 +13189,7 @@ javax.crypto, retries) → `hls/HlsRemuxer` (each segment read by Media3's own
 `TsExtractor` / `FragmentedMp4Extractor`, the way ExoPlayer reads it, every
 sample written by Media3's pure-Java `Mp4Muxer`, `media3-muxer`). Anything it
 does not take goes to `FFmpegMuxStrategy` unchanged, BEFORE a byte is
-committed (`HlsUnsupportedException`): a master playlist, a live playlist, a
+committed (`HlsUnsupportedException`): a master playlist, a live pair, a
 key method other than NONE/AES-128, a codec `Mp4Muxer` does not write (MP3,
 AC-3 in TS), a segment that is neither TS nor fMP4, any error loading the
 playlist. So turning it on can only change the downloads it takes. The rules,
@@ -13424,6 +13424,55 @@ MP4):
 - **Annex B is split by `hls/NalUnits`**, over the array with nothing
   allocated; Media3's converter (ByteBuffer, four copies a frame) was 20 s of
   a 50 s 4K download on an A42, and is only the harness's reference now.
+- **A live media playlist is RECORDED** (`HlsDownloader.record`, with
+  `setRecordLive`; design agreed with Fable, 2026-12). The strategy says
+  `onLiveStream(true)` first (`DownloadTask.isLive` decides how the 6 h
+  timeout seals the row), runs the same `PrerollWait` as the FFmpeg path,
+  loads the playlist again and records from its last 3 segments (FFmpeg's
+  `live_start_index -3`; an EVENT playlist too, from its edge). A live PAIR
+  (video + audio playlists) and a master still go to FFmpeg. Rules, each a
+  harness case and most a mutant (`-- live`, a simulated server whose
+  window slides with the clock):
+  - **Reloads** (`LiveReload`): a target duration after one that added
+    segments, half of one after one that did not (RFC 8216 6.3.4), on
+    schedule even while the writer is behind (what it lists is fetched
+    ahead before it slides out). The first is one target duration after the
+    load: the target is read from the first copy (it was read only from
+    reloads, and the first reload came 6 s late and missed segments).
+  - **New segments are found by URI + byte offset**, not media sequence:
+    the last one appended is looked up in the reload, so a server whose
+    MEDIA-SEQUENCE never advances is read too, and a stale copy from
+    another edge (all its segments seen, `seen`, 4096) adds nothing.
+  - **The file never holds a hole**: segments are placed on the recording's
+    own clock (`Segment.rebased`), and a new sequence starts where the
+    playlist's discontinuity number changes between two segments it lists,
+    where the last segment is no longer listed (missed, counted), after a
+    skipped segment (`liveBump`), and when the stream starts over (a reload
+    older than ours three times running: an encoder restart, same URIs or
+    not). The remuxer then places what follows right after what was
+    written, so a splice steps the video by up to an audio packet (~0.1 s).
+  - **A live segment waits about as long as the server keeps it** (3 target
+    durations, at most 30 s, `liveSegmentOutageMs`), then is skipped; three
+    403/404/410 in a row, or ten failures of any kind, end the recording.
+    An init section is never skipped. The playlist itself keeps the 3-min
+    `Patience`.
+  - **The end**: ENDLIST (the rest is written first); the playlist
+    answering 404/410 twice; no new segment over max(90 s, 6 target
+    durations) of reloads that answered (an outage is not counted);
+    Stop/Finish. **A recording is what was recorded**: once a sample is
+    written, any later failure (a reload past its retries, a codec change,
+    the session gone) closes the file and the row is FINISHED
+    (`Result.liveError`, logged), as SABR does; only a full disk is an
+    ERROR (the file kept when its index was written). A reload that fails
+    while segments are still listed is thrown once they are written.
+  - The file: no expected length, so a 64 KB reserve and the moov after
+    mdat; memory flat as for long VODs (segments already planned are
+    dropped, `DROP_CONSUMED`; AES keys bounded, `MAX_KEYS`). Progress has
+    no total (`-1`), so the row reads as live.
+  - Residual: the moov is written at close, so a process death (or a kill
+    during the 6 h timeout's unwind) loses the whole recording; FFmpeg's
+    classic MP4 has the same exposure. LL-HLS parts (EXT-X-PART) are not
+    read, only whole segments.
 - DASH manifests (MPD) are later work.
 
 ### Per-site request quirks live in the parser, never the transport
