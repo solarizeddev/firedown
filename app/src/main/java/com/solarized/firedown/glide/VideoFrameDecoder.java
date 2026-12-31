@@ -1,8 +1,10 @@
 package com.solarized.firedown.glide;
 
 import android.graphics.Bitmap;
+import android.graphics.Matrix;
+import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
-import android.os.ParcelFileDescriptor;
+import android.os.Build;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
@@ -15,110 +17,203 @@ import com.bumptech.glide.load.ResourceDecoder;
 import com.bumptech.glide.load.engine.Resource;
 import com.bumptech.glide.load.engine.bitmap_recycle.BitmapPool;
 import com.bumptech.glide.load.resource.bitmap.BitmapResource;
+import com.bumptech.glide.load.resource.bitmap.DownsampleStrategy;
 import com.bumptech.glide.load.resource.bitmap.VideoDecoder;
+import com.bumptech.glide.request.target.Target;
 import com.solarized.firedown.GlideRequestOptions;
-import com.solarized.firedown.utils.FileUriHelper;
 
 import java.io.IOException;
 
 /**
- * Glide's own video frame decoder, and another frame of the same file when
- * Glide's is one flat colour (black in the film, or never decoded:
- * {@link FlatFrame}) or when there is none: no keyframe at or after the
- * position (a short clip of one GOP, a Regenerate position past the last
- * keyframe), where Glide's decoder throws. Registered before Glide's, for a
- * finished download's video at a position ({@link GlideRequestOptions#FRAME});
- * every other request is Glide's, unchanged.
+ * The frame of a finished video download, read on ONE MediaMetadataRetriever:
+ * a file that crashes the phone's media service crashes it once per open, so
+ * the first read, the search for a frame that is not flat and the read before
+ * the position all share it. The only decoder of a video {@link MediaFile}.
+ *
+ * <p>The first read is Glide's ({@link VideoDecoder}'s decodeFrame): the
+ * request's frame and option, the size its downsample strategy gives on
+ * Android 8.1+, the full frame when that fails, and the HDR 180-degree fix.
+ * When the request names a position ({@link GlideRequestOptions#FRAME}, the
+ * list and the player's poster) a flat frame ({@link FlatFrame}) is replaced
+ * by another ({@link FrameSearch}), and no frame at all by the keyframe
+ * before the position (a short clip of one GOP, a Regenerate position past
+ * the last keyframe).
  */
-public final class VideoFrameDecoder implements ResourceDecoder<ParcelFileDescriptor, Bitmap> {
+public final class VideoFrameDecoder implements ResourceDecoder<MediaFile, Bitmap> {
 
-    private final ResourceDecoder<ParcelFileDescriptor, Bitmap> mGlide;
+    /** Glide's {@code DEFAULT_FRAME_OPTION}. */
+    private static final int DEFAULT_FRAME_OPTION = MediaMetadataRetriever.OPTION_CLOSEST_SYNC;
+
     private final BitmapPool mPool;
 
     public VideoFrameDecoder(BitmapPool pool) {
-        mGlide = VideoDecoder.parcel(pool);
         mPool = pool;
     }
 
     @Override
-    public boolean handles(@NonNull ParcelFileDescriptor source, @NonNull Options options) throws IOException {
-        Long frame = options.get(GlideRequestOptions.FRAME);
-        return frame != null && frame > 0 && FileUriHelper.isVideo(options.get(GlideRequestOptions.MIMETYPE))
-                && mGlide.handles(source, options);
+    public boolean handles(@NonNull MediaFile source, @NonNull Options options) {
+        return source.isVideo();
     }
 
     @Nullable
     @Override
-    public Resource<Bitmap> decode(@NonNull ParcelFileDescriptor source, int width, int height,
+    public Resource<Bitmap> decode(@NonNull MediaFile source, int width, int height,
                                    @NonNull Options options) throws IOException {
-        Resource<Bitmap> frame = null;
-        Exception failure = null;
-        try {
-            frame = mGlide.decode(source, width, height, options);
-        } catch (IOException | RuntimeException e) {
-            failure = e;
-        }
-        if (frame != null && !FlatFrame.is(frame.get())) {
-            return frame;
+        Long target = options.get(VideoDecoder.TARGET_FRAME);
+        long frameUs = target != null ? target : VideoDecoder.DEFAULT_FRAME;
+        Integer frameOption = options.get(VideoDecoder.FRAME_OPTION);
+        int option = frameOption != null ? frameOption : DEFAULT_FRAME_OPTION;
+        DownsampleStrategy strategy = options.get(DownsampleStrategy.OPTION);
+        if (strategy == null) {
+            strategy = DownsampleStrategy.DEFAULT;
         }
         Long position = options.get(GlideRequestOptions.FRAME);
-        Bitmap found = search(source, position != null ? position : 0L,
-                cover(width), cover(height), frame == null);
-        if (found != null) {
-            if (frame != null) {
-                frame.recycle();
-            }
-            return BitmapResource.obtain(found, mPool);
-        }
-        if (frame != null) {
-            return frame;
-        }
-        if (failure instanceof IOException io) {
-            throw io;
-        }
-        if (failure instanceof RuntimeException runtime) {
-            throw runtime;
-        }
-        return null;
-    }
+        boolean search = position != null && position > 0;
 
-    /**
-     * Twice the target: Glide's own frame covers the target box and
-     * {@code centerCrop} cuts it down, while MediaMetadataRetriever's scaled
-     * read fits INSIDE the box it is given (a portrait clip in a landscape
-     * tile came back a third of the tile's width and was stretched).
-     */
-    private static int cover(int size) {
-        return size > 0 ? size * 2 : size;
-    }
-
-    /**
-     * A frame that is not flat ({@link FrameSearch}); when Glide had none at
-     * all, also the keyframe BEFORE the position, flat or not: a picture beats
-     * the glyph.
-     */
-    @Nullable
-    private static Bitmap search(ParcelFileDescriptor source, long frameUs, int width, int height,
-                                 boolean anyFrame) {
         MediaMetadataRetriever mmr = new MediaMetadataRetriever();
         try {
-            // Glide's decoder read the descriptor before and left its offset.
-            Os.lseek(source.getFileDescriptor(), 0, OsConstants.SEEK_SET);
-            mmr.setDataSource(source.getFileDescriptor());
-            Bitmap found = FrameSearch.unflat(mmr, frameUs, width, height);
-            if (found == null && anyFrame) {
-                found = FrameSearch.grab(mmr, frameUs, MediaMetadataRetriever.OPTION_PREVIOUS_SYNC,
-                        width, height);
-            }
-            return found;
-        } catch (ErrnoException | RuntimeException e) {
-            return null;
-        } finally {
             try {
-                mmr.release();
-            } catch (IOException | RuntimeException ignored) {
-                // Nothing to do: the frame, if any, is already copied out.
+                Os.lseek(source.descriptor().getFileDescriptor(), 0, OsConstants.SEEK_SET);
+            } catch (ErrnoException e) {
+                throw new IOException("Cannot rewind the file", e);
             }
+            mmr.setDataSource(source.descriptor().getFileDescriptor());
+
+            int[] size = scaledSize(mmr, width, height, strategy);
+            Bitmap frame = null;
+            if (size != null) {
+                frame = FrameSearch.grab(mmr, frameUs, option, size[0], size[1]);
+            }
+            if (frame == null) {
+                frame = FrameSearch.grab(mmr, frameUs, option, 0, 0);
+            }
+            frame = correctHdr180(mmr, frame);
+            if (frame != null && !(search && FlatFrame.is(frame))) {
+                return BitmapResource.obtain(frame, mPool);
+            }
+            if (search) {
+                int searchWidth = size != null ? size[0] : 0;
+                int searchHeight = size != null ? size[1] : 0;
+                Bitmap found = FrameSearch.unflat(mmr, position, searchWidth, searchHeight);
+                if (found == null && frame == null) {
+                    found = FrameSearch.grab(mmr, position,
+                            MediaMetadataRetriever.OPTION_PREVIOUS_SYNC, searchWidth, searchHeight);
+                }
+                if (found != null) {
+                    if (frame != null) {
+                        frame.recycle();
+                    }
+                    return BitmapResource.obtain(correctHdr180(mmr, found), mPool);
+                }
+            }
+            if (frame != null) {
+                return BitmapResource.obtain(frame, mPool);
+            }
+            throw new IOException("No video frame could be read");
+        } catch (RuntimeException e) {
+            throw new IOException("The video could not be read", e);
+        } finally {
+            close(mmr);
+        }
+    }
+
+    /**
+     * The frame size Glide asks the retriever for: the video's size (width
+     * and height swapped for a 90 or 270 degree rotation) scaled by the
+     * downsample strategy. Null where Glide reads the full frame: before
+     * Android 8.1, an original-size target, no downsampling, or metadata it
+     * cannot read.
+     */
+    @Nullable
+    private static int[] scaledSize(MediaMetadataRetriever mmr, int width, int height,
+                                    DownsampleStrategy strategy) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1
+                || width == Target.SIZE_ORIGINAL || height == Target.SIZE_ORIGINAL
+                || width <= 0 || height <= 0
+                || strategy == DownsampleStrategy.NONE) {
+            return null;
+        }
+        try {
+            int videoWidth = Integer.parseInt(
+                    mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+            int videoHeight = Integer.parseInt(
+                    mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+            int rotation = Integer.parseInt(
+                    mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION));
+            if (rotation == 90 || rotation == 270) {
+                int swap = videoWidth;
+                videoWidth = videoHeight;
+                videoHeight = swap;
+            }
+            float scale = strategy.getScaleFactor(videoWidth, videoHeight, width, height);
+            int decodeWidth = Math.round(scale * videoWidth);
+            int decodeHeight = Math.round(scale * videoHeight);
+            if (decodeWidth <= 0 || decodeHeight <= 0) {
+                return null;
+            }
+            return new int[]{decodeWidth, decodeHeight};
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * MediaMetadataRetriever turns the frame of an HDR video with a 180
+     * degree rotation twice (upside down) on Android 11 and 12, and on the
+     * Android 13 Pixel builds without the platform fix. Adapted from Glide's
+     * VideoDecoder (Apache License 2.0).
+     */
+    @Nullable
+    private static Bitmap correctHdr180(MediaMetadataRetriever mmr, @Nullable Bitmap frame) {
+        if (frame == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !hdr180FixRequired()) {
+            return frame;
+        }
+        try {
+            int transfer = Integer.parseInt(
+                    mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COLOR_TRANSFER));
+            int standard = Integer.parseInt(
+                    mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COLOR_STANDARD));
+            boolean hdr = (transfer == MediaFormat.COLOR_TRANSFER_HLG
+                    || transfer == MediaFormat.COLOR_TRANSFER_ST2084)
+                    && standard == MediaFormat.COLOR_STANDARD_BT2020;
+            if (!hdr) {
+                return frame;
+            }
+            int rotation = Integer.parseInt(
+                    mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION));
+            if (Math.abs(rotation) != 180) {
+                return frame;
+            }
+        } catch (RuntimeException e) {
+            return frame;
+        }
+        Matrix matrix = new Matrix();
+        matrix.postRotate(180, frame.getWidth() / 2.0f, frame.getHeight() / 2.0f);
+        Bitmap rotated = Bitmap.createBitmap(frame, 0, 0, frame.getWidth(), frame.getHeight(),
+                matrix, true);
+        if (rotated != frame) {
+            frame.recycle();
+        }
+        return rotated;
+    }
+
+    private static boolean hdr180FixRequired() {
+        if (Build.MODEL.startsWith("Pixel") && Build.VERSION.SDK_INT == Build.VERSION_CODES.TIRAMISU) {
+            return Build.ID.startsWith("TP1A") || Build.ID.startsWith("TD1A.220804.031");
+        }
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU;
+    }
+
+    private static void close(MediaMetadataRetriever mmr) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                mmr.close();
+            } else {
+                mmr.release();
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // Nothing to do: the frame, if any, is already copied out.
         }
     }
 }

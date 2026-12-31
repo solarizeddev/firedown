@@ -97,6 +97,9 @@ public class VaultBackupWorker extends Worker {
     /** The exact thumbnail frame position (µs) the Downloads list uses for this
      *  download (GlideHelper.thumbnailFrameUs), so the stored preview matches. */
     public static final String KEY_FRAME_US = "frame_us";
+    /** The file is marked as having no picture: not opened for a preview. A
+     *  file only struck is (it may be collateral of another file's crash). */
+    public static final String KEY_NO_PREVIEW = "no_preview";
 
     /** Output-data keys read by the Downloads fragment to report a result. */
     public static final String KEY_STATUS = "status";
@@ -191,6 +194,7 @@ public class VaultBackupWorker extends Worker {
                 .putString(KEY_ORIGIN, origin)
                 .putLong(KEY_DOWNLOADED_AT, entity.getFileDate())
                 .putLong(KEY_FRAME_US, GlideHelper.thumbnailFrameUs(entity))
+                .putBoolean(KEY_NO_PREVIEW, entity.isFileThumbnailUnavailable())
                 .build();
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(VaultBackupWorker.class)
                 .setInputData(input)
@@ -331,7 +335,10 @@ public class VaultBackupWorker extends Worker {
         // thumbnail even after the local copy is deleted, on every phone sharing
         // the code. Context-aware: reads a RESTORED foreign-owned file via the
         // SAF grant.
-        String thumb = VaultThumbnail.generate(mContext, path, mime, frameUs);
+        // Not for a file marked as having no picture: one that crashes the
+        // phone's media service crashes it on every open.
+        String thumb = getInputData().getBoolean(KEY_NO_PREVIEW, false)
+                ? null : VaultThumbnail.generate(mContext, path, mime, frameUs);
         if (BuildConfig.DEBUG) {
             Log.d(TAG, "thumb for " + mime + ": "
                     + (thumb == null ? "NULL (row will fall back to the local file, "

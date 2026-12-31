@@ -50,7 +50,28 @@ public class DownloadEntityModelLoader implements ModelLoader<DownloadEntity, Pa
 
     @Override
     public boolean handles(@NonNull DownloadEntity downloadEntity) {
-        return !downloadEntity.isFileEncrypted();
+        // Video and audio are MediaFileModelLoader's: disjoint, or Glide would
+        // fall through to this loader (and its own video decoder) after a
+        // failed MediaFile decode.
+        return !downloadEntity.isFileEncrypted()
+                && !MediaFile.handles(downloadEntity.getFileMimeType());
+    }
+
+    /**
+     * The download's file opened read-only: the owned file directly when this
+     * install can read it, else through the persisted SAF restore grant for a
+     * foreign-owned RESTORED file (which a bare File open would EACCES). Null
+     * when neither works.
+     */
+    @Nullable
+    static ParcelFileDescriptor open(@NonNull Context context, @NonNull DownloadEntity entity) {
+        return RestoredFileAccess.openReadOnly(context, pathOf(entity));
+    }
+
+    /** The path {@link #open} reads, for an error message. */
+    static String pathOf(@NonNull DownloadEntity entity) {
+        String filePath = entity.getFilePath();
+        return !TextUtils.isEmpty(filePath) ? filePath : entity.getFileImg();
     }
 
 
@@ -70,19 +91,10 @@ public class DownloadEntityModelLoader implements ModelLoader<DownloadEntity, Pa
         @Override
         public void loadData(@NonNull Priority priority, @NonNull DataCallback<? super ParcelFileDescriptor> callback) {
 
-            String filePath = mDownloadEntity.getFilePath();
-
-            String fileImg = mDownloadEntity.getFileImg();
-
-            String path = !TextUtils.isEmpty(filePath) ? filePath : fileImg;
-
-            // openReadOnly opens the owned file directly when this install can
-            // read it, and falls back to the persisted SAF restore grant for a
-            // foreign-owned RESTORED file (which a bare File open would EACCES).
-            mParcelFileDescriptor = RestoredFileAccess.openReadOnly(mContext, path);
+            mParcelFileDescriptor = open(mContext, mDownloadEntity);
 
             if (mParcelFileDescriptor == null) {
-                FileNotFoundException e = new FileNotFoundException("Unreadable: " + path);
+                FileNotFoundException e = new FileNotFoundException("Unreadable: " + pathOf(mDownloadEntity));
                 Log.e(TAG, "loadData", e);
                 callback.onLoadFailed(e);
                 return;

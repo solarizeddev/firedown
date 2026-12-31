@@ -3,7 +3,6 @@ package com.solarized.firedown.glide;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
-import android.os.ParcelFileDescriptor;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
@@ -16,17 +15,18 @@ import com.bumptech.glide.load.ResourceDecoder;
 import com.bumptech.glide.load.engine.Resource;
 import com.bumptech.glide.load.engine.bitmap_recycle.BitmapPool;
 import com.bumptech.glide.load.resource.bitmap.BitmapResource;
-import com.solarized.firedown.GlideRequestOptions;
-import com.solarized.firedown.utils.FileUriHelper;
+import com.bumptech.glide.load.resource.bitmap.VideoDecoder;
 
 import java.io.IOException;
 
 /**
  * The cover art embedded in a finished audio download (ID3 APIC, MP4 covr,
  * FLAC PICTURE), read by the platform's MediaMetadataRetriever. A file with
- * none decodes to nothing and the tile shows the audio glyph.
+ * none gives the frame of a video track when it holds one (an mp4 labelled
+ * audio), else nothing and the tile shows the audio glyph. The only decoder
+ * of an audio {@link MediaFile}: one open per attempt.
  */
-public final class AudioArtDecoder implements ResourceDecoder<ParcelFileDescriptor, Bitmap> {
+public final class AudioArtDecoder implements ResourceDecoder<MediaFile, Bitmap> {
 
     private final BitmapPool mPool;
 
@@ -35,15 +35,40 @@ public final class AudioArtDecoder implements ResourceDecoder<ParcelFileDescript
     }
 
     @Override
-    public boolean handles(@NonNull ParcelFileDescriptor source, @NonNull Options options) {
-        return FileUriHelper.isAudio(options.get(GlideRequestOptions.MIMETYPE));
+    public boolean handles(@NonNull MediaFile source, @NonNull Options options) {
+        return source.isAudio();
     }
 
     @Nullable
     @Override
-    public Resource<Bitmap> decode(@NonNull ParcelFileDescriptor source, int width, int height,
+    public Resource<Bitmap> decode(@NonNull MediaFile source, int width, int height,
                                    @NonNull Options options) {
-        byte[] art = embeddedPicture(source);
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        try {
+            Os.lseek(source.descriptor().getFileDescriptor(), 0, OsConstants.SEEK_SET);
+            mmr.setDataSource(source.descriptor().getFileDescriptor());
+            Bitmap bitmap = art(mmr.getEmbeddedPicture(), width, height);
+            if (bitmap == null) {
+                // A download labelled audio that holds video (an mp4): its
+                // frame, from the same retriever.
+                Long target = options.get(VideoDecoder.TARGET_FRAME);
+                bitmap = FrameSearch.grab(mmr, target != null ? target : VideoDecoder.DEFAULT_FRAME,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC, width, height);
+            }
+            return bitmap != null ? BitmapResource.obtain(bitmap, mPool) : null;
+        } catch (ErrnoException | RuntimeException e) {
+            return null;
+        } finally {
+            try {
+                mmr.release();
+            } catch (IOException | RuntimeException ignored) {
+                // The picture, if any, is already copied out.
+            }
+        }
+    }
+
+    @Nullable
+    private static Bitmap art(@Nullable byte[] art, int width, int height) {
         if (art == null) {
             return null;
         }
@@ -55,26 +80,7 @@ public final class AudioArtDecoder implements ResourceDecoder<ParcelFileDescript
         }
         BitmapFactory.Options decode = new BitmapFactory.Options();
         decode.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, width, height);
-        Bitmap bitmap = BitmapFactory.decodeByteArray(art, 0, art.length, decode);
-        return bitmap != null ? BitmapResource.obtain(bitmap, mPool) : null;
-    }
-
-    @Nullable
-    private static byte[] embeddedPicture(ParcelFileDescriptor source) {
-        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
-        try {
-            Os.lseek(source.getFileDescriptor(), 0, OsConstants.SEEK_SET);
-            mmr.setDataSource(source.getFileDescriptor());
-            return mmr.getEmbeddedPicture();
-        } catch (ErrnoException | RuntimeException e) {
-            return null;
-        } finally {
-            try {
-                mmr.release();
-            } catch (IOException | RuntimeException ignored) {
-                // The picture, if any, is already copied out.
-            }
-        }
+        return BitmapFactory.decodeByteArray(art, 0, art.length, decode);
     }
 
     /** The largest power of two that keeps the picture at least the target size. */

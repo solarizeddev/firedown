@@ -89,7 +89,7 @@ public class BlankFrameDeviceTest {
             Bitmap own = VideoDecoder.parcel(new LruBitmapPool(8 << 20)).decode(pfd, 512, 320, o).get();
             Log.i("BlankFrame", "spliced, the platform's frame: blank=" + FlatFrame.is(own) + " "
                     + Integer.toHexString(own.getPixel(own.getWidth() / 2, own.getHeight() / 2)));
-            assertFalse(FlatFrame.is(new VideoFrameDecoder(new LruBitmapPool(8 << 20)).decode(pfd, 512, 320, o).get()));
+            assertFalse(FlatFrame.is(new VideoFrameDecoder(new LruBitmapPool(8 << 20)).decode(new MediaFile(pfd, true), 512, 320, o).get()));
         }
         Bitmap backup = com.solarized.firedown.sync.VaultThumbnail.generateBitmap(
                 sApp, sSpliced.getAbsolutePath(), "video/mp4", AT);
@@ -121,11 +121,11 @@ public class BlankFrameDeviceTest {
     public void theDecoder_findsThePicture() throws Exception {
         VideoFrameDecoder decoder = new VideoFrameDecoder(new LruBitmapPool(8 << 20));
         try (ParcelFileDescriptor pfd = open()) {
-            assertTrue(decoder.handles(pfd, options()));
-            assertFalse("a request with no position is Glide's own",
-                    decoder.handles(pfd, new Options().set(GlideRequestOptions.MIMETYPE, "video/mp4")));
+            assertTrue(decoder.handles(new MediaFile(pfd, true), options()));
+            assertFalse("an audio download is AudioArtDecoder's",
+                    decoder.handles(new MediaFile(pfd, false), options()));
             long t0 = SystemClock.elapsedRealtime();
-            Bitmap b = decoder.decode(pfd, 512, 320, options()).get();
+            Bitmap b = decoder.decode(new MediaFile(pfd, true), 512, 320, options()).get();
             Log.i("BlankFrame", "found in " + (SystemClock.elapsedRealtime() - t0) + " ms");
             assertFalse(FlatFrame.is(b));
         }
@@ -137,7 +137,7 @@ public class BlankFrameDeviceTest {
         try (ParcelFileDescriptor pfd = ParcelFileDescriptor.open(sSpliced, ParcelFileDescriptor.MODE_READ_ONLY)) {
             android.system.Os.lseek(pfd.getFileDescriptor(), 1_000_000, android.system.OsConstants.SEEK_SET);
             Options o = options().set(GlideRequestOptions.FILEPATH, "/nowhere/spliced.mp4");
-            assertFalse(FlatFrame.is(new VideoFrameDecoder(new LruBitmapPool(8 << 20)).decode(pfd, 512, 320, o).get()));
+            assertFalse(FlatFrame.is(new VideoFrameDecoder(new LruBitmapPool(8 << 20)).decode(new MediaFile(pfd, true), 512, 320, o).get()));
         }
     }
 

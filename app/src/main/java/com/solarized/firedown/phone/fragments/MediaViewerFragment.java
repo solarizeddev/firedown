@@ -865,11 +865,18 @@ public class MediaViewerFragment extends Fragment implements SubtitleSheetDialog
             presetVideoAspectRatio(playUri);
         }
 
+        // A file marked as having no picture is not opened for one: a file
+        // that crashes the phone's media service crashes it on every open.
+        boolean posterUnreadable = GlideHelper.isThumbnailUnreadable(mDownloadEntity);
+
         if (!adopting) {
             mExoPlayer.setPlayWhenReady(true);
         }
 
-        if(!mAvoidTransition){
+        if (!mAvoidTransition && posterUnreadable) {
+            mPhotoView.setImageDrawable(mFallbackDrawable);
+            startPostponedEnterTransition();
+        } else if (!mAvoidTransition) {
             long interval = mDownloadEntity.getThumbnailDuration();
             // A file opened by a VIEW intent has a path and no URL.
             String url = mDownloadEntity.getFileUrl() != null
@@ -2357,6 +2364,10 @@ public class MediaViewerFragment extends Fragment implements SubtitleSheetDialog
         float fromEntity = aspectFromResolution(mDownloadEntity.getFileResolution());
         if (fromEntity > 0f) {
             applyVideoAspect(fromEntity);
+            return;
+        }
+        if (GlideHelper.isThumbnailUnreadable(mDownloadEntity)) {
+            // ExoPlayer reports the size from its own (in-process) reader.
             return;
         }
         final Context appContext = App.getAppContext();

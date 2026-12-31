@@ -16,6 +16,8 @@ import com.caverock.androidsvg.SVG;
 import com.solarized.firedown.glide.ApkIconDecoder;
 import com.solarized.firedown.glide.DataUriModelLoader;
 import com.solarized.firedown.glide.DownloadEntityModelLoaderFactory;
+import com.solarized.firedown.glide.MediaFile;
+import com.solarized.firedown.glide.MediaFileModelLoader;
 import com.solarized.firedown.glide.FaviconModel;
 import com.solarized.firedown.glide.FaviconModelLoader;
 import com.solarized.firedown.glide.AudioArtDecoder;
@@ -72,6 +74,12 @@ public class GlideModule extends AppGlideModule {
         registry.register(SVG.class, PictureDrawable.class, new SvgDrawableTranscoder());
         registry.replace(GlideUrl.class, InputStream.class, new OkHttpUrlLoader.Factory(client));
         registry.append(DownloadEntity.class, ParcelFileDescriptor.class, new DownloadEntityModelLoaderFactory(context));
+        // Video and audio downloads are a MediaFile, read only by the two
+        // decoders below: a ParcelFileDescriptor would also go through Glide's
+        // own video decoder after ours failed (twice: the Bitmap and the
+        // BitmapDrawable decode paths), and a file that crashes the phone's
+        // media service crashes it on every open.
+        registry.append(DownloadEntity.class, MediaFile.class, new MediaFileModelLoader.Factory(context));
         // Backed-up objects in the backup FOLDER → decrypt-on-read InputStream,
         // so a preview can be shown from the encrypted file (Backups list /
         // stream viewer) even after the local copy is deleted. Built-in stream
@@ -91,15 +99,12 @@ public class GlideModule extends AppGlideModule {
         // DiskCacheStrategy.NONE — the store is the disk cache.
         registry.append(FaviconModel.class, InputStream.class,
                 new FaviconModelLoader.Factory(entryPoint.getFaviconStore(), client));
-        // Before Glide's own: a finished video whose frame is blank gets
-        // another one (FlatFrame, FrameSearch), and an audio file its
-        // embedded cover art (Glide's video decoder finds no frame in one).
-        // A frame the phone cannot decode leaves the type's glyph: there is
-        // no second decoder.
-        registry.prepend(Registry.BUCKET_BITMAP, ParcelFileDescriptor.class, Bitmap.class,
-                new VideoFrameDecoder(glide.getBitmapPool()));
-        registry.prepend(Registry.BUCKET_BITMAP, ParcelFileDescriptor.class, Bitmap.class,
-                new AudioArtDecoder(glide.getBitmapPool()));
+        // A video download's frame (another one when it is blank: FlatFrame,
+        // FrameSearch) and an audio download's embedded cover art. A frame
+        // the phone cannot decode leaves the type's glyph: there is no
+        // second decoder.
+        registry.append(MediaFile.class, Bitmap.class, new VideoFrameDecoder(glide.getBitmapPool()));
+        registry.append(MediaFile.class, Bitmap.class, new AudioArtDecoder(glide.getBitmapPool()));
         registry.append(ParcelFileDescriptor.class, Bitmap.class, new PdfDecoder(glide.getBitmapPool()));
         registry.prepend(Registry.BUCKET_BITMAP, InputStream.class, Bitmap.class, new ApkIconDecoder(context, glide.getBitmapPool()));
         registry.append(SVG.class, new SVGEncoder(glide.getArrayPool(), glide.getBitmapPool()));

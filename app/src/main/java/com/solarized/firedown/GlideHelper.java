@@ -990,8 +990,7 @@ public class GlideHelper {
                     && !FileUriHelper.canHaveEmbeddedArt(mimeType)) {
                 return true;
             }
-            return entity.isFileThumbnailUnavailable()
-                    || ThumbnailStrikes.SHARED.isStruck(entity.getId());
+            return isThumbnailUnreadable(entity);
         }
         if (FileUriHelper.isApk(mimeType)) {
             return false;
@@ -1042,8 +1041,7 @@ public class GlideHelper {
             }
             // Same negative-cache gate as load() — no point preloading
             // a chain we know will fail.
-            if (entity.isFileThumbnailUnavailable()
-                    || ThumbnailStrikes.SHARED.isStruck(entity.getId())) {
+            if (isThumbnailUnreadable(entity)) {
                 return null;
             }
             return videoAudioRequest(glide, entity, requestOptions);
@@ -1058,6 +1056,18 @@ public class GlideHelper {
         return null;
     }
 
+
+    /**
+     * Whether this download's file is not to be opened for a picture: marked
+     * as having none, or failed once this session and not yet checked. Other
+     * readers of the file (the player's poster and size probe, the backup
+     * preview) ask this too: a file that crashes the phone's media service
+     * crashes it on every open.
+     */
+    public static boolean isThumbnailUnreadable(@NonNull DownloadEntity entity) {
+        return entity.isFileThumbnailUnavailable()
+                || ThumbnailStrikes.SHARED.isStruck(entity.getId());
+    }
 
     /** The audio/video thumbnail request with the list's keys, for the
      *  preloader and the strike check. */

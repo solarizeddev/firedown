@@ -16518,9 +16518,10 @@ clean, Regenerate 0.27 s idle / 0.38 s after a fling.
 
 ## Thumbnails — the platform's decoders only, no FFmpeg (2026-12)
 
-Every thumbnail is decoded by Android: Glide's `VideoDecoder` (MediaMetadataRetriever)
-for video frames, `AudioArtDecoder` (MMR `getEmbeddedPicture`, prepended for
-an audio MIME) for an audio file's cover art, Glide's image decoders, AndroidSVG
+Every thumbnail is decoded by Android: `VideoFrameDecoder` (MediaMetadataRetriever,
+Glide's own read on one retriever) for a video download's frame, `AudioArtDecoder`
+(MMR `getEmbeddedPicture`) for an audio download's cover art, both reading a
+`MediaFile` (see the one-open rule below), Glide's image decoders, AndroidSVG
 for SVG, `PdfDecoder`. The FFmpeg fallbacks (`FFmpegPfdDecoder`,
 `FFmpegUriDecoder`, `FFmpegGlideUrlDecoder`, `FFmpegThumbnailer`, the
 `DownloadEntity → Uri` loader that only fed them,
@@ -16565,8 +16566,24 @@ either). Consequences, accepted:
   - Cost: after the one-time reset every audio file without cover art fails
     once and is checked, 3 s apart; a large library takes N × 3 s of
     background checks to be marked again.
-  - Pinned by `ThumbnailStrikesTest` (JVM). On-device unverified at write
-    time.
+  - Pinned by `ThumbnailStrikesTest` (JVM). Checked on the A42 (two such
+    files beside five good ones: the good ones keep their thumbnails, both
+    bad ones are marked, no further crash).
+  - **One open of the file per attempt** (Fable's design, 2026-12): a video
+    or audio download is a `glide/MediaFile` (`MediaFileModelLoader`; the
+    PFD loader no longer takes those mimes), decoded ONLY by
+    `VideoFrameDecoder` / `AudioArtDecoder`, and `VideoFrameDecoder` does
+    Glide's read (its sizing, full-frame fallback, HDR-180 fix), the flat
+    search and the keyframe-before on one MediaMetadataRetriever. Given a
+    ParcelFileDescriptor, Glide also ran its own video decoder after ours,
+    once in the Bitmap and once in the BitmapDrawable decode path, and the
+    search opened a second retriever: four opens, four crashes, per attempt
+    (16 for two files on the A42). Same source key, so cached thumbnails
+    stay. The player's poster and size probe and the backup preview skip a
+    file that is marked or struck (`GlideHelper.isThumbnailUnreadable`).
+    A download labelled audio with no cover art gets a frame from the same
+    retriever (an mp4 holding video). The backup preview skips only a
+    MARKED file: a struck one may be collateral of another file's crash.
 - **An audio file's cover art is not a video**: FFmpeg reports an MP4
   `covr` or an ID3 picture as a one-frame video stream, and the capture
   probe took an m4a with a cover for a 600p VIDEO saved as .mp4 (found on
@@ -16591,9 +16608,8 @@ list). Keep the offset **small**: a large one clamps the many short clips this
 app captures to the head frame.
 
 **A flat platform frame is never trusted** (`FlatFrame`: 48x27 point samples,
-under 1 in 50 further than 12 from the mean). `VideoFrameDecoder`, prepended
-before Glide's own decoder for a finished video at a position, takes Glide's
-frame unless it is flat, then asks `FrameSearch.unflat`: the EXACT frame
+under 1 in 50 further than 12 from the mean). `VideoFrameDecoder`, for a finished video at a position, takes Glide's
+read of the frame unless it is flat, then asks `FrameSearch.unflat`: the EXACT frame
 (`OPTION_CLOSEST`) at the position, then 3, 10, 30 and 60 s later, no step
 started after 2 s. When Glide has NO frame (no keyframe at or after the
 position: a short clip of one GOP, a Regenerate position past the last
