@@ -25,6 +25,7 @@ import com.solarized.firedown.data.repository.TaskRepository;
 import com.solarized.firedown.geckoview.GeckoRuntimeHelper;
 import com.solarized.firedown.utils.DebugLog;
 import com.solarized.firedown.utils.FileUriHelper;
+import com.solarized.firedown.utils.GalleryPublisher;
 import com.solarized.firedown.utils.MessageHelper;
 import com.solarized.firedown.utils.WebUtils;
 
@@ -757,9 +758,52 @@ public class DownloadEngine {
 		// the copy was read). task.resume() upserts it, which would bring a
 		// deleted row back and download it again. mDeletingIds covers a delete
 		// this engine has queued on the disk lane that has not landed yet.
-		if (mDeletingIds.contains(id) || mDownloadRepository.findByIdSync(id) == null) {
+		DownloadEntity stored = mDeletingIds.contains(id) ? null : mDownloadRepository.findByIdSync(id);
+		if (stored == null) {
 			Log.w(TAG, "resumeDownloadTaskToExecutor: row deleted, ignored: " + id);
 			return;
+		}
+		// Retry is offered on an errored row only. A second tap, or a copy
+		// read before the row finished or started again, starts nothing.
+		if (stored.getFileStatus() != Download.ERROR) {
+			Log.w(TAG, "resumeDownloadTaskToExecutor: row not errored, ignored: " + id
+					+ " status=" + stored.getFileStatus());
+			return;
+		}
+		// The stored row, not the caller's copy: it is the newer one.
+		downloadEntity = new DownloadEntity(stored);
+		filePath = downloadEntity.getFilePath();
+
+		// A live recording cannot be fetched again, so a Retry never writes
+		// over one that holds media: the row is finished as it is (its file is
+		// what was recorded) and the Retry records into a NEW row and file.
+		boolean newRecording = false;
+		if (downloadEntity.isFileRecording() && RecordingFiles.holdsMedia(filePath)) {
+			long size = new File(filePath).length();
+			if (!mDownloadRepository.finishRecordingSync(id, size)) {
+				Log.w(TAG, "resumeDownloadTaskToExecutor: recording no longer errored, ignored: " + id);
+				return;
+			}
+			// Finished like any download: in the gallery when the switch says
+			// so (shared storage only, never a Safe Folder file).
+			if (!stored.isFileSafe()) {
+				GalleryPublisher.publishIfEnabled(getContext(), filePath, stored.getFileMimeType());
+			}
+			id = DownloadTask.generateId();
+			downloadEntity.setId(id);
+			downloadEntity.setFileProgress(0);
+			downloadEntity.setFileSize(0);
+			downloadEntity.setFileDate(System.currentTimeMillis());
+			downloadEntity.setFileErrorType(0);
+			// The old file's frame is the old recording's; a poster the
+			// capture named stays.
+			if (filePath.equals(downloadEntity.getFileImg())) {
+				downloadEntity.setFileImg(null);
+			}
+			downloadEntity.setFileDuration(0);
+			downloadEntity.setFileDurationFormatted(null);
+			newRecording = true;
+			Log.d(TAG, "resumeDownloadTaskToExecutor: recording kept as FINISHED, new row " + id);
 		}
 
 		// A FRESH task per download — never a pooled one (see recycleTask).
@@ -777,7 +821,7 @@ public class DownloadEngine {
 		// path: its own partial file on disk and its own row are excluded.
 		synchronized (mQueuedFileTasks) {
 			DownloadEntity owner = mDownloadRepository.findByFilePath(filePath);
-			boolean ownedElsewhere = mQueuedFileTasks.contains(filePath)
+			boolean ownedElsewhere = newRecording || mQueuedFileTasks.contains(filePath)
 					|| (owner != null && owner.getId() != id);
 			if (ownedElsewhere) {
 				String fresh = filePath;
@@ -786,6 +830,10 @@ public class DownloadEngine {
 				} while (filePathInTasks(fresh, id));
 				Log.w(TAG, "resumeDownloadTaskToExecutor: path owned elsewhere, re-pathed to " + fresh);
 				filePath = fresh;
+				if (newRecording) {
+					// Its own name, or two rows read alike over two files.
+					downloadEntity.setFileName(new File(fresh).getName());
+				}
 			}
 			mQueuedFileTasks.add(filePath);
 		}

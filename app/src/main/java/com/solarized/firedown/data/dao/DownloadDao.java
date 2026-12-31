@@ -189,6 +189,14 @@ public interface DownloadDao {
     @Query("UPDATE download SET file_status = 1 WHERE uid = :id AND file_status IN (0, 2)")
     int finishIfUnfinishedSync(int id);
 
+    /** A Retry of an errored live recording whose file holds media: the row is
+     *  FINISHED as it is (its file is what was recorded), with the file's size;
+     *  the Retry records into a new row. Only while it is still ERROR (-1), so
+     *  a stale or second Retry changes nothing. */
+    @Query("UPDATE download SET file_status = 1, file_error_message = 0, file_size = :size "
+            + "WHERE uid = :id AND file_status = -1")
+    int finishRecordingSync(int id, long size);
+
     /** Links a subtitle to the video it was added from (see findPlayerCompanions). */
     @Query("UPDATE download SET file_parent_id = :videoId WHERE uid = :id")
     void setParentId(int id, int videoId);

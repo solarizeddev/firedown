@@ -111,6 +111,7 @@ public class DownloadTask {
         sealed.set(false);
         terminalMessageSent.set(false);
         entity.parseDownload(existing);
+        entity.setFileRecording(false);   // as the real resume: the strategy says it again
         runnable = new DownloadRunnable(this);
         claimPath(entity.getFilePath());
         repository.add(entity);

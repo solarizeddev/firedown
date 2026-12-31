@@ -31,6 +31,7 @@ import com.solarized.firedown.data.di.Qualifiers;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.WebHistoryDataRepository;
 import com.solarized.firedown.hls.Mp4Recovery;
+import com.solarized.firedown.manager.RecordingFiles;
 import com.solarized.firedown.phone.BrowserMainActivity;
 import com.solarized.firedown.sync.CloudBackupManager;
 import com.solarized.firedown.sync.SyncManager;
@@ -536,6 +537,11 @@ public class App extends Application implements Configuration.Provider{
      * between writing it and naming it.
      */
     private static boolean isRecoveredRecording(DownloadEntity e, File f) {
+        // A row a strategy marked as a recording (v16 on): its file is what
+        // was recorded whatever the container (an ICY MP3, MPEG-TS).
+        if (e.isFileRecording()) {
+            return RecordingFiles.holdsMedia(f.getPath());
+        }
         if (!e.getFileIsLive() || !f.isFile() || f.length() == 0) {
             return false;
         }

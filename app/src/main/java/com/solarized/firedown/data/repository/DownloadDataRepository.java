@@ -296,6 +296,16 @@ public class DownloadDataRepository {
         return mDatabase.downloadDao().findByIdSync(id);
     }
 
+    /** DownloadDao.finishRecordingSync. Off the main thread (the
+     *  download engine's): the caller acts on the answer. */
+    public boolean finishRecordingSync(int id, long size) {
+        boolean done = mDatabase.downloadDao().finishRecordingSync(id, size) > 0;
+        if (done) {
+            invalidateActivePagingSources();
+        }
+        return done;
+    }
+
     /** Finishes a row with no task, on the disk lane behind any queued
      *  delete (DownloadDao.finishIfUnfinishedSync). */
     public void finishIfUnfinished(int id) {

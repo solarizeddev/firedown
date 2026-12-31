@@ -74,6 +74,7 @@ public interface Download {
     int getFileType();
     int getFileStatus();
     boolean getFileIsLive();
+    boolean isFileRecording();
     boolean isFileEncrypted();
     boolean isFileSafe();
     long getThumbnailDuration();

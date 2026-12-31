@@ -55,6 +55,17 @@ public class DownloadDataRepository {
         snap.setFileStatus(com.solarized.firedown.data.Download.FINISHED);
         add(snap);
     }
+    /** Like the real one: UPDATE … SET FINISHED, size WHERE id AND status = ERROR — never inserts. */
+    public boolean finishRecordingSync(int id, long size) {
+        DownloadEntity row = findByIdSync(id);
+        if (row == null || row.getFileStatus() != com.solarized.firedown.data.Download.ERROR) return false;
+        DownloadEntity snap = new DownloadEntity(row);
+        snap.setFileStatus(com.solarized.firedown.data.Download.FINISHED);
+        snap.setFileErrorType(0);
+        snap.setFileSize(size);
+        add(snap);
+        return true;
+    }
     public boolean isDeleted(int id) {
         synchronized (deleted) { for (DownloadEntity d : deleted) if (d.getId() == id) return true; }
         synchronized (batchDeletes) { for (List<DownloadEntity> b : batchDeletes) for (DownloadEntity d : b) if (d.getId() == id) return true; }

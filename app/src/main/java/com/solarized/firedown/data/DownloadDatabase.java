@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase;
 import com.solarized.firedown.data.dao.DownloadDao;
 import com.solarized.firedown.data.entity.DownloadEntity;
 
-@Database(entities = {DownloadEntity.class}, version = 15, exportSchema = true)
+@Database(entities = {DownloadEntity.class}, version = 16, exportSchema = true)
 public abstract class DownloadDatabase extends RoomDatabase {
 
     public static final String DATABASE_NAME = "download-db";
@@ -222,6 +222,15 @@ public abstract class DownloadDatabase extends RoomDatabase {
         @Override
         public void migrate(@NonNull SupportSQLiteDatabase database) {
             database.execSQL("ALTER TABLE 'download' ADD COLUMN 'file_title' TEXT DEFAULT NULL");
+        }
+    };
+
+    /** A live recording (file_recording): only a strategy's onLiveStream sets
+     *  it, so a Retry can tell a recording from a file of unknown length. */
+    public static final Migration MIGRATION_15_16 = new Migration(15, 16) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE 'download' ADD COLUMN 'file_recording' INTEGER NOT NULL DEFAULT 0");
         }
     };
 }

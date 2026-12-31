@@ -140,6 +140,13 @@ public class DownloadEntity implements Download, Parcelable {
     @ColumnInfo(name = "file_title")
     public String fileTitle;
 
+    // A live RECORDING: set only when a strategy said so (onLiveStream).
+    // Not file_live, which also marks any download of unknown length, whose
+    // partial a Retry resumes. A Retry never writes over a recording's file
+    // (DownloadEngine.resumeDownloadTaskToExecutor). Rows from before v16 read 0.
+    @ColumnInfo(name = "file_recording", defaultValue = "0")
+    public boolean fileRecording;
+
 
     protected DownloadEntity(Parcel in) {
         uid = in.readInt();
@@ -168,6 +175,7 @@ public class DownloadEntity implements Download, Parcelable {
         fileLanguage = in.readString();
         fileResolution = in.readString();
         fileTitle = in.readString();
+        fileRecording = in.readByte() != 0;
     }
 
     public static final Creator<DownloadEntity> CREATOR = new Creator<>() {
@@ -429,6 +437,15 @@ public class DownloadEntity implements Download, Parcelable {
         this.fileTitle = title;
     }
 
+    @Override
+    public boolean isFileRecording() {
+        return fileRecording;
+    }
+
+    public void setFileRecording(boolean recording) {
+        this.fileRecording = recording;
+    }
+
     public DownloadEntity(Download download){
         parseDownload(download);
     }
@@ -460,6 +477,7 @@ public class DownloadEntity implements Download, Parcelable {
         this.fileLanguage = download.getFileLanguage();
         this.fileResolution = download.getFileResolution();
         this.fileTitle = download.getFileTitle();
+        this.fileRecording = download.isFileRecording();
     }
 
     public DownloadEntity(){
@@ -499,6 +517,7 @@ public class DownloadEntity implements Download, Parcelable {
         parcel.writeString(fileLanguage);
         parcel.writeString(fileResolution);
         parcel.writeString(fileTitle);
+        parcel.writeByte((byte) (fileRecording ? 1 : 0));
     }
 
 

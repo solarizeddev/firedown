@@ -6,7 +6,21 @@ public class DownloadEntity implements Parcelable {
     private int id;
     private String fileUrl = "", fileName = "", filePath, mimeType = "";
     private int fileStatus = Download.PROGRESS, fileErrorType, fileProgress;
-    private boolean fileSafe, fileLive;
+    private boolean fileSafe, fileLive, fileRecording;
+    private long fileSize, fileDate, fileDuration;
+    private String fileImg, fileDurationFormatted;
+    public boolean isFileRecording() { return fileRecording; }
+    public void setFileRecording(boolean r) { fileRecording = r; }
+    public long getFileSize() { return fileSize; }
+    public void setFileSize(long s) { fileSize = s; }
+    public long getFileDate() { return fileDate; }
+    public void setFileDate(long d) { fileDate = d; }
+    public String getFileImg() { return fileImg; }
+    public void setFileImg(String i) { fileImg = i; }
+    public long getFileDuration() { return fileDuration; }
+    public void setFileDuration(long d) { fileDuration = d; }
+    public String getFileDurationFormatted() { return fileDurationFormatted; }
+    public void setFileDurationFormatted(String d) { fileDurationFormatted = d; }
     public boolean getFileIsLive() { return fileLive; }
     public void setFilelive(boolean l) { fileLive = l; }
     public DownloadEntity() {}
@@ -14,6 +28,8 @@ public class DownloadEntity implements Parcelable {
     public void parseDownload(DownloadEntity o) {
         id = o.id; fileUrl = o.fileUrl; fileName = o.fileName; filePath = o.filePath; mimeType = o.mimeType;
         fileStatus = o.fileStatus; fileErrorType = o.fileErrorType; fileProgress = o.fileProgress; fileSafe = o.fileSafe; fileLive = o.fileLive;
+        fileRecording = o.fileRecording; fileSize = o.fileSize; fileDate = o.fileDate; fileImg = o.fileImg;
+        fileDuration = o.fileDuration; fileDurationFormatted = o.fileDurationFormatted;
     }
     public int getId() { return id; }
     public void setId(int id) { this.id = id; }

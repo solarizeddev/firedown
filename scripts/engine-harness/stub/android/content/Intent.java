@@ -15,6 +15,7 @@ public class Intent {
     public Intent putParcelableArrayListExtra(String k, ArrayList<?> v) { extras.put(k, v); return this; }
     public boolean hasExtra(String k) { return extras.containsKey(k); }
     public String getStringExtra(String k) { return (String) extras.get(k); }
+    public boolean getBooleanExtra(String k, boolean d) { Object v = extras.get(k); return v instanceof Boolean ? (Boolean) v : d; }
     @SuppressWarnings("unchecked")
     public <T> T getParcelableExtra(String k) { return (T) extras.get(k); }
     @SuppressWarnings("unchecked")

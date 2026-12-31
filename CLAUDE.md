@@ -13677,8 +13677,44 @@ MP4):
     of the running file taken every 150 ms: at most one moov in any, the
     longest plays and decodes clean, an unnamed one is named and plays,
     Media3 reads it) and four mutants. FFmpeg's classic MP4 loses the whole
-    recording to a kill. Residual: a Retry of an errored live row records
-    over its file (the writer truncates), as before.
+    recording to a kill. A row a strategy marked as a recording
+    (`file_recording`, below) is finished at startup whatever its container
+    (`RecordingFiles.holdsMedia`).
+  - **A Retry never writes over a recording** (design agreed with Fable,
+    2026-12). A live recording cannot be fetched again, and a Retry used to
+    record over its file. Now:
+    - `file_recording` (DB v16, `MIGRATION_15_16`) is set only by a
+      strategy's `onLiveStream(true)`. `file_live` cannot say it: it also
+      marks any download of unknown length, whose partial a Retry must keep
+      resuming. Rows from before v16 read 0 and behave as before.
+    - `DownloadEngine.resumeDownloadTaskToExecutor` reads the STORED row and
+      starts nothing unless it is ERROR, so a second tap or a stale copy does
+      nothing.
+    - A recording whose file holds media (`RecordingFiles.holdsMedia`: an
+      MP4 with an index per `Mp4Recovery.inspect`, any other container once
+      non-empty) is sealed FINISHED by a column UPDATE that only takes an
+      ERROR row (`DownloadDao.finishRecordingSync`; 0 rows changed = nothing
+      starts). It goes to the gallery like a finished download, unless it is
+      a Safe Folder file. The Retry then records into a NEW row (new id,
+      progress, size and duration reset, the picture too when it was the old
+      file's frame) and a new file beside the old one ("(1)", same
+      directory, so the Safe Folder and SD card hold), named after that new
+      file. `DownloadTask.resume` clears the flag on every Retry: the
+      strategy says it again when the run records live (a stream that has
+      since become a VOD must not carry it).
+    - A recording with no usable media (empty, an MP4 killed before its
+      first checkpoint) is recorded over on its own row, as before.
+    - Related: `HttpDownloadStrategy` starts the file over when a resume is
+      answered 200 (the server ignored the Range); it used to append the
+      whole body to the partial. An ICY stream keeps appending (its frames
+      continue).
+    - Pinned by the engine harness's section 18 (11 checks). Planted bugs
+      each fail it: no ERROR-only guard, an MP4 with no index counted as
+      media, `file_live` read as a recording, the new row keeping the old
+      name. Also by
+      `DownloadDatabaseMigrationTest#fileRecordingIsAddedFalseAndTheChainValidates`.
+      `16.json` was written by hand from 15.json; a real build regenerates
+      it with Room's identity hash.
   - LL-HLS parts (EXT-X-PART) are not read, only whole segments: for a
     recorder they buy a few seconds at a Finish, and delta playlists
     (`_HLS_skip`) are worse than useless here (Fable's review, 2026-12).

@@ -21,11 +21,15 @@ import com.solarized.firedown.manager.ItemLists;
 import com.solarized.firedown.manager.DownloadRequest;
 import com.solarized.firedown.manager.DownloadRunnable;
 import com.solarized.firedown.manager.DownloadTask;
+import com.solarized.firedown.utils.GalleryPublisher;
 import com.solarized.firedown.utils.MessageHelper;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -677,6 +681,124 @@ public class EngineHarness {
                 String.valueOf(taskRepo.safeProgress));
         host.await("idle");
 
+        // ── 18. a Retry never writes over a live recording ─
+        // A recording whose file holds media is finished as it is and the
+        // Retry records into a new row and file; anything else resumes the
+        // same row, as before.
+        freshEngine();
+        byte[] indexed = mp4(true);
+        File recFile = new File(dir, "live.mp4");
+        Files.write(recFile.toPath(), indexed);
+        DownloadEntity rec = erroredRow(1801, "https://live.example/a/index.m3u8", recFile, true, true);
+        GalleryPublisher.PUBLISHED.clear();
+        int rb18 = DownloadRunnable.ALL.size();
+        engine.dispatch(withEntity(IntentActions.DOWNLOAD_RESTART, rec), 1);
+        waitUntil(() -> DownloadRunnable.ALL.size() > rb18);
+        DownloadTask t18 = taskOf(lastRunnable());
+        DownloadEntity old18 = repo.latest(1801);
+        check("18a the recording's row is FINISHED with its file's size",
+                old18 != null && old18.getFileStatus() == Download.FINISHED
+                        && old18.getFileSize() == indexed.length && old18.getFileErrorType() == 0, String.valueOf(old18));
+        check("18b its file is untouched",
+                Arrays.equals(Files.readAllBytes(recFile.toPath()), indexed), "");
+        check("18c the Retry records into a NEW row and a new file beside it",
+                t18.getFileId() != 1801 && !recFile.getAbsolutePath().equals(t18.getFilePath())
+                        && new File(t18.getFilePath()).getParent().equals(recFile.getParent())
+                        && new File(t18.getFilePath()).getName().equals(t18.getName()),
+                "id=" + t18.getFileId() + " path=" + t18.getFilePath() + " name=" + t18.getName());
+        check("18d the new row starts afresh: not a recording until the strategy says so, no size",
+                !t18.entity().isFileRecording() && t18.entity().getFileSize() == 0
+                        && t18.entity().getFileStatus() == Download.PROGRESS, String.valueOf(t18.entity()));
+        check("18e the kept recording goes to the gallery like a finished download",
+                GalleryPublisher.PUBLISHED.contains(recFile.getAbsolutePath()), GalleryPublisher.PUBLISHED.toString());
+        int rb18b = DownloadRunnable.ALL.size();
+        engine.dispatch(withEntity(IntentActions.DOWNLOAD_RESTART, rec), 2);
+        host.settle();
+        check("18f a second Retry of the same (stale) copy starts nothing",
+                DownloadRunnable.ALL.size() == rb18b, "runnables+" + (DownloadRunnable.ALL.size() - rb18b));
+        lastRunnableOf(t18).finishNaturally();
+        host.await("idle");
+
+        // An MP4 with no index (killed before its first checkpoint) holds
+        // nothing playable: recorded over on the same row.
+        freshEngine();
+        File noIndex = new File(dir, "noindex.mp4");
+        Files.write(noIndex.toPath(), mp4(false));
+        DownloadEntity rec2 = erroredRow(1802, "https://live.example/b/index.m3u8", noIndex, true, true);
+        int rb18c = DownloadRunnable.ALL.size();
+        engine.dispatch(withEntity(IntentActions.DOWNLOAD_RESTART, rec2), 1);
+        waitUntil(() -> DownloadRunnable.ALL.size() > rb18c);
+        DownloadTask t18c = taskOf(lastRunnable());
+        check("18g a recording with no index is recorded over on the same row",
+                t18c.getFileId() == 1802 && noIndex.getAbsolutePath().equals(t18c.getFilePath()),
+                "id=" + t18c.getFileId() + " path=" + t18c.getFilePath());
+        lastRunnableOf(t18c).finishNaturally();
+        host.await("idle");
+
+        // Another container holds media once it holds a byte (an ICY MP3).
+        freshEngine();
+        File ts = new File(dir, "radio.mp3");
+        Files.write(ts.toPath(), new byte[]{(byte) 0xFF, (byte) 0xFB, 0x50, 0x00});
+        DownloadEntity rec3 = erroredRow(1803, "https://radio.example/stream", ts, true, true);
+        int rb18d = DownloadRunnable.ALL.size();
+        engine.dispatch(withEntity(IntentActions.DOWNLOAD_RESTART, rec3), 1);
+        waitUntil(() -> DownloadRunnable.ALL.size() > rb18d);
+        DownloadTask t18d = taskOf(lastRunnable());
+        check("18h a recorded MP3 is kept too: a new row records",
+                t18d.getFileId() != 1803 && repo.latest(1803).getFileStatus() == Download.FINISHED, "");
+        lastRunnableOf(t18d).finishNaturally();
+        host.await("idle");
+
+        // A download of unknown length carries file_live but is no recording:
+        // its partial is resumed on the same row.
+        freshEngine();
+        File partial = new File(dir, "nolength.bin");
+        Files.write(partial.toPath(), new byte[1000]);
+        DownloadEntity unknown = erroredRow(1804, "https://cdn.example/nolength.bin", partial, true, false);
+        int rb18e = DownloadRunnable.ALL.size();
+        engine.dispatch(withEntity(IntentActions.DOWNLOAD_RESTART, unknown), 1);
+        waitUntil(() -> DownloadRunnable.ALL.size() > rb18e);
+        DownloadTask t18e = taskOf(lastRunnable());
+        check("18i an unknown-length file (live flag, no recording) resumes on its own row",
+                t18e.getFileId() == 1804 && partial.getAbsolutePath().equals(t18e.getFilePath())
+                        && repo.latest(1804).getFileStatus() == Download.PROGRESS, String.valueOf(repo.latest(1804)));
+        lastRunnableOf(t18e).finishNaturally();
+        host.await("idle");
+
+        // A Safe Folder recording: the new file stays in the Safe Folder, and
+        // nothing goes to the gallery.
+        freshEngine();
+        File safeDir = new File(dir, "safe");
+        safeDir.mkdirs();
+        File safeRec = new File(safeDir, "vlive.mp4");
+        Files.write(safeRec.toPath(), indexed);
+        DownloadEntity rec5 = erroredRow(1805, "https://live.example/c/index.m3u8", safeRec, true, true);
+        rec5.setFileSafe(true);
+        repo.add(rec5);
+        GalleryPublisher.PUBLISHED.clear();
+        int rb18f = DownloadRunnable.ALL.size();
+        engine.dispatch(withEntity(IntentActions.DOWNLOAD_RESTART, rec5), 1);
+        waitUntil(() -> DownloadRunnable.ALL.size() > rb18f);
+        DownloadTask t18f = taskOf(lastRunnable());
+        check("18j a Safe Folder recording's new file stays in the Safe Folder, not in the gallery",
+                new File(t18f.getFilePath()).getParent().equals(safeDir.getAbsolutePath())
+                        && GalleryPublisher.PUBLISHED.isEmpty(), t18f.getFilePath() + " " + GalleryPublisher.PUBLISHED);
+        lastRunnableOf(t18f).finishNaturally();
+        host.await("idle");
+
+        // A Retry of a row that is not errored (a stale copy of one finished
+        // or running again) starts nothing.
+        freshEngine();
+        DownloadEntity done18 = erroredRow(1806, "https://cdn.example/d.mp4", new File(dir, "d18.mp4"), false, false);
+        DownloadEntity stale = new DownloadEntity(done18);
+        done18.setFileStatus(Download.FINISHED);
+        repo.add(done18);
+        int rb18g = DownloadRunnable.ALL.size();
+        engine.dispatch(withEntity(IntentActions.DOWNLOAD_RESTART, stale), 1);
+        check("18k a Retry of a row no longer errored starts nothing",
+                host.await("idle") != null && DownloadRunnable.ALL.size() == rb18g
+                        && repo.latest(1806).getFileStatus() == Download.FINISHED, "");
+
         // ── 14. filePathInTasks refuses the main thread ─
         final boolean[] threw = {false};
         Thread main = new Thread(() -> {
@@ -701,6 +823,45 @@ public class EngineHarness {
         check("15c shutdown ends the engine thread", awaitNoEngineThreads(WAIT_MS),
                 "alive=" + liveEngineThreads());
     }
+
+    /** An errored row the repository holds; {@code recording} is file_recording, {@code live} file_live. */
+    static DownloadEntity erroredRow(int id, String url, File f, boolean live, boolean recording) {
+        DownloadEntity e = new DownloadEntity();
+        e.setId(id);
+        e.setFileUrl(url);
+        e.setFileName(f.getName());
+        e.setFilePath(f.getAbsolutePath());
+        e.setFileStatus(Download.ERROR);
+        e.setFileErrorType(MessageHelper.IOEXCEPTION);
+        e.setFilelive(live);
+        e.setFileRecording(recording);
+        e.setFileSize(f.length());
+        repo.add(e);
+        return e;
+    }
+
+    /** A minimal MP4: ftyp and mdat, then a moov when {@code index}. */
+    static byte[] mp4(boolean index) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        box(out, "ftyp", new byte[]{'i', 's', 'o', 'm', 0, 0, 2, 0});
+        box(out, "mdat", new byte[64]);
+        if (index) {
+            box(out, "moov", new byte[16]);
+        }
+        return out.toByteArray();
+    }
+
+    static void box(ByteArrayOutputStream out, String type, byte[] body) {
+        int size = 8 + body.length;
+        out.write(size >>> 24);
+        out.write(size >>> 16);
+        out.write(size >>> 8);
+        out.write(size);
+        out.write(type.getBytes(StandardCharsets.ISO_8859_1), 0, 4);
+        out.write(body, 0, body.length);
+    }
+
+    static DownloadRunnable lastRunnableOf(DownloadTask t) { return t.getRunnable(); }
 
     static int liveEngineThreads() {
         int n = 0;

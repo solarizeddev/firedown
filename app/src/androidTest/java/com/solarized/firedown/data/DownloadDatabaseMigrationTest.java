@@ -167,6 +167,30 @@ public class DownloadDatabaseMigrationTest {
         }
     }
 
+    /** 15 -> 16 adds file_recording: an old row (live flag or not) is no
+     *  recording, so a Retry resumes it as before; the chain validates. */
+    @Test
+    public void fileRecordingIsAddedFalseAndTheChainValidates() throws Exception {
+        SupportSQLiteDatabase v15 = helper.createDatabase(DB, 15);
+        insertRow(v15, 1, "https://example.test/live.m3u8", "https://example.test/page",
+                "https://example.test/poster.jpg", "/storage/emulated/0/Download/Firedown/live.mp4");
+        v15.execSQL("UPDATE download SET file_live = 1 WHERE uid = 1");
+        v15.close();
+
+        SupportSQLiteDatabase v16 = helper.runMigrationsAndValidate(DB, 16, true,
+                DownloadDatabase.MIGRATION_15_16);
+        try {
+            assertEquals("https://example.test/live.m3u8", row(v16, 1)[0]);
+            try (Cursor c = v16.query("SELECT file_recording, file_live FROM download WHERE uid = 1")) {
+                assertTrue(c.moveToFirst());
+                assertEquals("an old row is no recording", 0, c.getInt(0));
+                assertEquals("its live flag is kept", 1, c.getInt(1));
+            }
+        } finally {
+            v16.close();
+        }
+    }
+
     // ---------------------------------------------------------------------
 
     private static void insertRow(SupportSQLiteDatabase db, int uid, String url, String origin,

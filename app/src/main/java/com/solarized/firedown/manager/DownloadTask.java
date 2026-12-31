@@ -196,6 +196,10 @@ public class DownloadTask implements DownloadCallback {
         mStatusBeforeFinishing = Integer.MIN_VALUE;
         mProbedFileDuration = 0;
         entity.parseDownload(existing);
+        // Said again by the strategy when this run records live: a stream that
+        // has since become a VOD must not carry the old run's flag (its next
+        // Retry would seal a partial FINISHED).
+        entity.setFileRecording(false);
         barProgress = entity.getFileIsLive() ? DownloadProgressGroup.UNKNOWN
                 : clampPercent(entity.getFileProgress());
 
@@ -582,6 +586,9 @@ public class DownloadTask implements DownloadCallback {
         liveRecording = isLive;
         if (sealed.get()) return;
         entity.setFilelive(isLive);
+        // Persisted apart from file_live, which also marks a download of
+        // unknown length: a Retry never writes over a recording.
+        entity.setFileRecording(isLive);
         persist();
         setBarProgress(isLive ? DownloadProgressGroup.UNKNOWN : clampPercent(entity.getFileProgress()));
     }

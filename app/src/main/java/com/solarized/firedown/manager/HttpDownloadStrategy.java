@@ -139,6 +139,14 @@ public class HttpDownloadStrategy implements DownloadStrategy {
             }
 
             body = httpResponse.body();
+            // A resume answered 200 is the whole resource from byte 0 (the
+            // server ignored the Range): appended to the partial it would make
+            // a corrupt file, so the file starts over. An ICY stream keeps
+            // what it has: its frames continue (a gap in time, nothing lost).
+            if (isResume && status == HttpURLConnection.HTTP_OK && !isIcyStream(httpResponse)) {
+                Log.w(TAG, "execute: resume answered 200 (Range ignored) — starting the file over");
+                downloadedLength = 0;
+            }
             long totalLength = body.contentLength() + downloadedLength;
 
             // Backstop: if the body is actually an HLS/DASH manifest, this URL is
