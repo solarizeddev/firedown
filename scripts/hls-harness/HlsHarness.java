@@ -11,6 +11,7 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -115,6 +116,11 @@ public final class HlsHarness {
         ff("ac351", "-f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 8 " + h264 + " -c:a ac3 -b:a 384k -ac 6 -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename ac351/s%d.ts ac351/index.m3u8");
         ff("eac3", av + " -t 8 " + h264 + " -c:a eac3 -b:a 192k -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename eac3/s%d.ts eac3/index.m3u8");
         ff("mp2", av + " -t 8 " + h264 + " -c:a mp2 -b:a 192k -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename mp2/s%d.ts mp2/index.m3u8");
+        // Lossless audio in fMP4 (FLAC 48 kHz 24-bit, FLAC 96 kHz, ALAC).
+        String fm = " -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 -hls_segment_filename ";
+        ff("flac", "-f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 8 " + h264 + " -c:a flac -sample_fmt s32 -bits_per_raw_sample 24" + fm + "flac/s%d.m4s flac/index.m3u8");
+        ff("flac96", "-f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440:sample_rate=96000 -t 8 " + h264 + " -c:a flac" + fm + "flac96/s%d.m4s flac96/index.m3u8");
+        ff("alac", av + " -t 8 " + h264 + " -c:a alac" + fm + "alac/s%d.m4s alac/index.m3u8");
         ff("mpeg2", av + " -t 8 -c:v mpeg2video -g 25 -bf 2 -b:v 2M " + aac + " -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename mpeg2/s%d.ts mpeg2/index.m3u8");
         ff("audio", "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 10 " + aac + " -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename audio/s%d.ts audio/index.m3u8");
         // An LC stream whose ADTS headers say Main, as some encoders write it.
@@ -416,6 +422,9 @@ public final class HlsHarness {
                 codec("AC-3 audio", "ac3/index.m3u8", "a", "ac3");
                 codec("AC-3 5.1 audio", "ac351/index.m3u8", "a", "ac3");
                 codec("E-AC-3 audio", "eac3/index.m3u8", "a", "eac3");
+                lossless("FLAC 24-bit in fMP4", "flac", "flac", "dfLa");
+                lossless("FLAC 96 kHz in fMP4", "flac96", "flac", "dfLa");
+                lossless("ALAC in fMP4", "alac", "alac", "alac");
                 codec("MPEG-2 video", "mpeg2/index.m3u8", "v", "mpeg2video");
             }
             return;
@@ -461,6 +470,9 @@ public final class HlsHarness {
         codec("AC-3 audio", "ac3/index.m3u8", "a", "ac3");
         codec("AC-3 5.1 audio", "ac351/index.m3u8", "a", "ac3");
         codec("E-AC-3 audio", "eac3/index.m3u8", "a", "eac3");
+        lossless("FLAC 24-bit in fMP4", "flac", "flac", "dfLa");
+        lossless("FLAC 96 kHz in fMP4", "flac96", "flac", "dfLa");
+        lossless("ALAC in fMP4", "alac", "alac", "alac");
         codec("MPEG-2 video", "mpeg2/index.m3u8", "v", "mpeg2video");
         String layout = probe(work.resolve("ac351_index.m3u8.mp4"), "a", "stream=channels").trim();
         check("AC-3 5.1: six channels from dac3 (" + layout + ")", layout.startsWith("6"));
@@ -888,6 +900,51 @@ public final class HlsHarness {
             String ours = at > 0 ? HexFormat.of().formatHex(ob, at + 4, Math.min(ob.length, at + 4 + size)) : "none";
             check(label + ": " + box + " " + ours + " = ffmpeg " + theirs, ours.equals(theirs));
         }
+    }
+
+    /**
+     * A lossless fMP4 rendition against its own segments (init + media
+     * concatenated, which is a valid fragmented MP4): every frame, the codec,
+     * and the codec box byte for byte. FFmpeg's remux of the playlist is not
+     * the reference here: it drops the last FLAC frame.
+     */
+    static void lossless(String label, String dir, String codecName, String box) throws Exception {
+        Path out = download(dir + "/index.m3u8", dir + "_lossless.mp4");
+        Path src = work.resolve(dir + "_source.mp4");
+        try (OutputStream o = Files.newOutputStream(src)) {
+            o.write(Files.readAllBytes(work.resolve(dir + "/init.mp4")));
+            for (String seg : segmentLines(dir + "/index.m3u8")) {
+                o.write(Files.readAllBytes(work.resolve(dir + "/" + seg)));
+            }
+        }
+        for (String t : new String[]{"v", "a"}) {
+            int want = frames(src, t);
+            int got = frames(out, t);
+            check(label + ": " + (t.equals("v") ? "video" : "audio") + " frames " + got + " = source " + want, want == got);
+        }
+        String got = probe(out, "a", "stream=codec_name").trim().split(",")[0];
+        check(label + ": read back as " + got, got.equals(codecName));
+        double offSrc = firstPts(src, "a") - firstPts(src, "v");
+        double offOut = firstPts(out, "a") - firstPts(out, "v");
+        check(label + ": A/V start offset " + fmt(offOut) + " vs source " + fmt(offSrc), Math.abs(offSrc - offOut) < 0.03);
+        List<String> errs = decodeErrors(out);
+        check(label + ": decodes cleanly" + (errs.isEmpty() ? "" : " " + errs.subList(0, Math.min(3, errs.size()))), errs.isEmpty());
+        // The codec box, inside the sample entry of the same name for ALAC.
+        byte[] ob = Files.readAllBytes(out);
+        byte[] sb = Files.readAllBytes(src);
+        int at = indexOf(ob, box, indexOf(ob, box, 0) + (box.equals("alac") ? 4 : 0));
+        int sat = indexOf(sb, box, indexOf(sb, box, 0) + (box.equals("alac") ? 4 : 0));
+        int size = ((sb[sat - 4] & 0xFF) << 24 | (sb[sat - 3] & 0xFF) << 16 | (sb[sat - 2] & 0xFF) << 8 | (sb[sat - 1] & 0xFF));
+        String theirs = HexFormat.of().formatHex(sb, sat - 4, sat - 4 + size);
+        String ours = at > 0 ? HexFormat.of().formatHex(ob, at - 4, Math.min(ob.length, at - 4 + size)) : "none";
+        check(label + ": " + box + " as in the source", ours.equals(theirs));
+        // The sample entry's fixed fields (channels, sample size, rate), its size left out.
+        String entry = box.equals("dfLa") ? "fLaC" : "alac";
+        int e = indexOf(ob, entry, 0);
+        int se = indexOf(sb, entry, 0);
+        String oe = HexFormat.of().formatHex(ob, e, e + 32);
+        String se2 = HexFormat.of().formatHex(sb, se, se + 32);
+        check(label + ": " + entry + " entry fields " + oe + " = source " + se2, oe.equals(se2));
     }
 
     static void sameAs(String label, String playlist, String refPlaylist) throws Exception {
@@ -1657,6 +1714,17 @@ public final class HlsHarness {
                         && "https://edge.example/k?t=abc123".equals(defined.segments.get(0).key.uri));
         check("EXT-X-DEFINE: an undefined name is left as written (" + defined.segments.get(1).uri + ")",
                 defined.segments.get(1).uri.contains("%7B$undefined%7D") || defined.segments.get(1).uri.contains("{$undefined}"));
+        // EXT-X-DEFINE IMPORT: a media playlist takes the variable its master defines.
+        HttpUrl mb = HttpUrl.parse("https://cdn.example/m/master.m3u8?sig=xyz");
+        HlsMasterResolver.Choice imp = HlsMasterResolver.resolve("#EXTM3U\n#EXT-X-DEFINE:NAME=\"edge\",VALUE=\"https://e7.example\"\n"
+                + "#EXT-X-DEFINE:QUERYPARAM=\"sig\"\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nv.m3u8\n", mb, null, "en");
+        HlsMediaPlaylist imported = HlsMediaPlaylist.parse("#EXTM3U\n#EXT-X-DEFINE:IMPORT=\"edge\"\n#EXT-X-DEFINE:IMPORT=\"sig\"\n"
+                + "#EXT-X-DEFINE:IMPORT=\"absent\"\n#EXTINF:4,\n{$edge}/s0.ts?sig={$sig}\n#EXTINF:4,\ns{$absent}.ts\n#EXT-X-ENDLIST\n",
+                HttpUrl.parse("https://cdn.example/m/v.m3u8"), imp.variables);
+        check("EXT-X-DEFINE IMPORT: the master's VALUE and QUERYPARAM reach the media playlist ("
+                + imported.segments.get(0).uri + ")", imported.segments.get(0).uri.equals("https://e7.example/s0.ts?sig=xyz"));
+        check("EXT-X-DEFINE IMPORT: a name the master does not define is left as written (" + imported.segments.get(1).uri + ")",
+                imported.segments.get(1).uri.contains("absent"));
         HttpUrl b = HttpUrl.parse("https://cdn.example/show/master.m3u8");
         HlsMasterResolver.Choice c = HlsMasterResolver.resolve(MASTER, b, "1280x720", "es");
         check("master: 720p picks the H.264 rung over the HEVC one (" + c.videoUrl + ")",

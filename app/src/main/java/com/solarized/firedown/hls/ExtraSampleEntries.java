@@ -17,7 +17,9 @@ import java.util.List;
  * layers I-III ({@code mp4a} + an {@code esds} with object type 0x6B or 0x69
  * and no decoder-specific info) and MPEG-1/2 video ({@code mp4v} + an
  * {@code esds} with object type 0x6A or 0x61 and the sequence header as its
- * decoder-specific info), laid out as FFmpeg's movenc writes them.
+ * decoder-specific info), FLAC ({@code fLaC} + {@code dfLa}, the FLAC-in-ISOBMFF
+ * spec) and ALAC ({@code alac} + {@code alac} with the magic cookie), laid out
+ * as FFmpeg's movenc writes them.
  *
  * <p>The AC-3 and E-AC-3 boxes carry fields of the bitstream (bsid, bsmod,
  * acmod, lfeon, the bit rate) that Media3's {@link Format} does not, so they
@@ -32,7 +34,7 @@ public final class ExtraSampleEntries {
     private static final List<String> MIMES = Arrays.asList(MimeTypes.AUDIO_AC3,
             MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC, MimeTypes.AUDIO_MPEG,
             MimeTypes.AUDIO_MPEG_L1, MimeTypes.AUDIO_MPEG_L2, MimeTypes.VIDEO_MPEG2,
-            MimeTypes.VIDEO_MPEG);
+            MimeTypes.VIDEO_MPEG, MimeTypes.AUDIO_FLAC, MimeTypes.AUDIO_ALAC);
 
     private ExtraSampleEntries() {
     }
@@ -69,6 +71,12 @@ public final class ExtraSampleEntries {
             // MPEG-1 rates (32, 44.1, 48 kHz) are 0x6B; the half rates of MPEG-2 0x69.
             int oti = format.sampleRate >= 32000 || format.sampleRate == Format.NO_VALUE ? 0x6B : 0x69;
             return audioEntry("mp4a", format, esds(oti, false, null, format));
+        }
+        if (MimeTypes.AUDIO_FLAC.equals(m)) {
+            return audioEntry("fLaC", format, flacBitsPerSample(format), dfLa(format));
+        }
+        if (MimeTypes.AUDIO_ALAC.equals(m)) {
+            return audioEntry("alac", format, alacBitDepth(format), alacBox(format));
         }
         if (MimeTypes.VIDEO_MPEG2.equals(m) || MimeTypes.VIDEO_MPEG.equals(m)) {
             if (format.initializationData.isEmpty()) {
@@ -273,7 +281,53 @@ public final class ExtraSampleEntries {
 
     // ---- sample entries ------------------------------------------------------
 
+    // ---- FLAC / ALAC ----------------------------------------------------------
+
+    /**
+     * dfLa: a FullBox (version 0) holding the FLAC metadata blocks, STREAMINFO
+     * first. Media3 hands them as "fLaC" followed by the blocks.
+     */
+    static byte[] dfLa(Format format) {
+        byte[] init = flacInit(format);
+        byte[] body = new byte[4 + init.length - 4];
+        System.arraycopy(init, 4, body, 4, init.length - 4);
+        return box("dfLa", body);
+    }
+
+    private static byte[] flacInit(Format format) {
+        if (format.initializationData.isEmpty() || format.initializationData.get(0).length < 4 + 4 + 34) {
+            throw new IllegalArgumentException("FLAC without its STREAMINFO");
+        }
+        return format.initializationData.get(0);
+    }
+
+    /** bits_per_sample from STREAMINFO (after "fLaC" and the block header). */
+    static int flacBitsPerSample(Format format) {
+        byte[] init = flacInit(format);
+        int si = 8;
+        return (((init[si + 12] & 0x01) << 4) | ((init[si + 13] & 0xF0) >> 4)) + 1;
+    }
+
+    /** The alac box: a FullBox (version 0) holding the 24-byte ALACSpecificConfig. */
+    static byte[] alacBox(Format format) {
+        if (format.initializationData.isEmpty() || format.initializationData.get(0).length < 24) {
+            throw new IllegalArgumentException("ALAC without its magic cookie");
+        }
+        byte[] cookie = format.initializationData.get(0);
+        byte[] body = new byte[4 + cookie.length];
+        System.arraycopy(cookie, 0, body, 4, cookie.length);
+        return box("alac", body);
+    }
+
+    static int alacBitDepth(Format format) {
+        return alacBox(format)[8 + 4 + 5] & 0xFF;
+    }
+
     private static byte[] audioEntry(String fourcc, Format format, byte[] codecBox) {
+        return audioEntry(fourcc, format, 16, codecBox);
+    }
+
+    private static byte[] audioEntry(String fourcc, Format format, int sampleSize, byte[] codecBox) {
         ByteArrayOutputStream c = new ByteArrayOutputStream();
         int32(c, 0);
         int16(c, 0);       // reserved
@@ -282,11 +336,12 @@ public final class ExtraSampleEntries {
         int32(c, 0);       // reserved
         int channels = format.channelCount != Format.NO_VALUE ? format.channelCount : 2;
         int16(c, channels);
-        int16(c, 16);      // sample size
+        int16(c, sampleSize);
         int16(c, 0);       // pre-defined
         int16(c, 0);       // reserved
         int rate = format.sampleRate != Format.NO_VALUE ? format.sampleRate : 48000;
-        int32(c, rate << 16);
+        // A 16.16 field: a rate over 65535 (96 kHz FLAC) is written as 0, as movenc does.
+        int32(c, rate <= 0xFFFF ? rate << 16 : 0);
         c.write(codecBox, 0, codecBox.length);
         return box(fourcc, c.toByteArray());
     }

@@ -137,6 +137,8 @@ PY
             echo "mutant killed: $name ($(grep -c '^FAIL' "$OUT/mut.log") checks fail)"
         fi
     }
+    mutate "FLAC: sample size fixed at 16 bits" ExtraSampleEntries.java \
+        'return audioEntry("fLaC", format, flacBitsPerSample(format), dfLa(format));' 'return audioEntry("fLaC", format, 16, dfLa(format));'
     mutate "single-use key: the probe's copy never tried" HlsDownloader.java \
         'data = decrypt(job, raw, seg.key, seg.mediaSequence);
                 } catch (DecryptException e) {

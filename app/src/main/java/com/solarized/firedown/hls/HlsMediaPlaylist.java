@@ -188,6 +188,14 @@ public final class HlsMediaPlaylist {
      * @throws IllegalArgumentException when the text is not an HLS playlist
      */
     public static HlsMediaPlaylist parse(String text, HttpUrl baseUrl) {
+        return parse(text, baseUrl, Collections.emptyMap());
+    }
+
+    /**
+     * {@link #parse(String, HttpUrl)} with the variables of the master that
+     * named this playlist, for its EXT-X-DEFINE IMPORT.
+     */
+    public static HlsMediaPlaylist parse(String text, HttpUrl baseUrl, Map<String, String> imported) {
         String[] lines = text.split("\r\n|\r|\n");
         int i = 0;
         while (i < lines.length && lines[i].trim().isEmpty()) {
@@ -229,7 +237,7 @@ public final class HlsMediaPlaylist {
                 continue;
             }
             if (line.startsWith("#EXT-X-DEFINE:")) {
-                define(line.substring(14), baseUrl, vars);
+                define(line.substring(14), baseUrl, vars, imported);
                 continue;
             }
             line = substitute(line, vars);
@@ -367,15 +375,24 @@ public final class HlsMediaPlaylist {
     }
 
     /**
-     * EXT-X-DEFINE (RFC 8216bis 4.4.2.3): NAME/VALUE, or QUERYPARAM from the
-     * playlist's own URL. IMPORT (a master's variable) is not known here and
-     * is left undefined, so its references stay as written.
+     * EXT-X-DEFINE (RFC 8216bis 4.4.2.3): NAME/VALUE, QUERYPARAM from the
+     * playlist's own URL, or IMPORT from the master's ({@code imported}); an
+     * IMPORT the master does not define is left undefined, so its references
+     * stay as written.
      */
-    static void define(String attrs, HttpUrl base, Map<String, String> vars) {
+    static void define(String attrs, HttpUrl base, Map<String, String> vars, Map<String, String> imported) {
         String name = attr(attrs, "NAME");
         String value = attr(attrs, "VALUE");
         if (name != null && value != null) {
             vars.put(name, value);
+            return;
+        }
+        String importName = attr(attrs, "IMPORT");
+        if (importName != null) {
+            String v = imported.get(importName);
+            if (v != null) {
+                vars.put(importName, v);
+            }
             return;
         }
         String query = attr(attrs, "QUERYPARAM");

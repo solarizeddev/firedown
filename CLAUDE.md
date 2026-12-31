@@ -13180,6 +13180,27 @@ patch the one byte on a PC.
 
 ### EXPERIMENTAL: HLS without FFmpeg (`hls/`, branch `claude/java-hls-experiment`)
 
+**Direction of this branch (off-topic rule, the maintainer's, 2026-12): its
+final form is Firedown with no FFmpeg.** Work on the branch replaces a use of
+FFmpeg; it never adds one. The HLS reader and MP4 writer are the first
+pieces. The next is a **metadata reader in Java over OkHttp**, in place of
+`FFmpegMetaDataReader` for captures. FFmpeg is a far broader tool than
+Firedown needs: on the internet it meets a small set of formats, and a
+probe only reads headers, as each FFmpeg demuxer's `read_probe` does when it
+scores how likely the bytes are its format. The Java reader follows that
+model:
+- Identify the format from the first bytes (magic numbers, box and element
+  types, sync patterns), scored the way FFmpeg's probes are.
+- Read duration, frame size and codecs from the container headers alone:
+  - an MP4 `moov` (Range requests for one at the end);
+  - WebM/Matroska EBML;
+  - MPEG-TS PAT/PMT and the first PES of each stream;
+  - ADTS, MP3, FLAC, Ogg;
+  - HLS and DASH text.
+- Never decode a frame to probe.
+Decoding (thumbnails, frame grabs) is the platform's job
+(MediaMetadataRetriever, MediaCodec), not a reason to keep FFmpeg.
+
 A finished (VOD) HLS media playlist can be downloaded with no FFmpeg at all:
 `manager/JavaHlsStrategy` (picked in `DownloadTask.selectStrategy` for every
 `usesFFmpeg()` type while `JavaHlsStrategy.ENABLED`, which is
@@ -13528,8 +13549,11 @@ MP4):
   Only a master with no variant is refused.
   A pair goes to `JavaMergeStrategy.executeHlsPair`, VOD or live.
   `HlsDownloader.MasterPlaylistException` + `lastPlaylistUrl()` carry it.
-- **EXT-X-DEFINE** (NAME/VALUE, QUERYPARAM) is substituted in URIs and
-  attributes, in media playlists and masters; IMPORT is not yet.
+- **EXT-X-DEFINE** (NAME/VALUE, QUERYPARAM, IMPORT) is substituted in URIs
+  and attributes, in media playlists and masters: the master's variables
+  (`Choice.variables`) go to its media playlists through
+  `HlsDownloader.setImportedVariables`, reloads included; an IMPORT the
+  master does not define stays as written.
 - **Broadcast codecs are written, not handed over** (`ExtraSampleEntries`,
   pure, harness `-- broadcast codecs`, each against FFmpeg's `-c copy`
   remux): AC-3 (`ac-3` + `dac3`) and E-AC-3 (`ec-3` + `dec3`) read their
@@ -13540,6 +13564,13 @@ MP4):
   MPEG-2 reader ends a frame on the next picture, so `TsTail` closes its
   PIDs with a picture start code (the last frame was lost). Whether a
   phone DECODES AC-3 or MPEG-2 is the phone's: many have neither decoder.
+  Lossless audio in fMP4 is written too: FLAC (`fLaC` + `dfLa`, the
+  metadata blocks Media3 hands behind "fLaC", the sample size from
+  STREAMINFO) and ALAC (`alac` + `alac` with the 24-byte cookie, the sample
+  size its bit depth); a rate over 65535 goes in the 16.16 field as 0, as
+  movenc writes it. Checked against the rendition's own segments
+  (`lossless`), not FFmpeg's remux, which drops the last FLAC frame. Still
+  an error, as nothing writes it here: DTS, AC-4, MPEG-H, Opus in TS.
 - **A pair whose renditions do not splice alike is paired by time, not
   handed to FFmpeg** (`HlsRemuxer.setPairByTime`, chosen in
   `downloadPair` when `checkPair` finds another number of
