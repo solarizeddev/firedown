@@ -91,7 +91,9 @@ public final class HlsMasterResolver {
             }
             String c = codecs.toLowerCase(Locale.ROOT);
             return c.contains("avc") || c.contains("hvc") || c.contains("hev") || c.contains("av01")
-                    || c.contains("vp09") || c.contains("vp8") || c.contains("dvh");
+                    || c.contains("vp09") || c.contains("vp8") || c.contains("dvh") || c.contains("dva")
+                    || c.contains("dav1") || c.contains("vvc1") || c.contains("vvi1")
+                    || c.contains("mp4v") || c.contains("apv1");
         }
 
         boolean avc() {

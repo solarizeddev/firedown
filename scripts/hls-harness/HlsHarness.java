@@ -102,6 +102,12 @@ public final class HlsHarness {
     }
 
     static void run() throws Exception {
+        if ("exotic".equals(System.getenv("HLS_ONLY"))) {
+            // Its own fixtures (Media3's test streams, a few FFmpeg ones).
+            section("exotic");
+            ExoticCodecs.run();
+            return;
+        }
         // ---- fixtures -----------------------------------------------------
         String av = "-f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440:sample_rate=44100";
         String h264 = "-c:v libx264 -g 50 -bf 2 -pix_fmt yuv420p -preset ultrafast";
@@ -412,6 +418,7 @@ public final class HlsHarness {
             if (only.equals("sampleaes")) sampleAes();
             if (only.equals("packed")) packed();
             if (only.equals("cenc")) commonEncryption();
+            if (only.equals("exotic")) ExoticCodecs.run();
             if (only.equals("stream")) {
                 streamed();
                 hugeSegment();
@@ -476,6 +483,9 @@ public final class HlsHarness {
         codec("MPEG-2 video", "mpeg2/index.m3u8", "v", "mpeg2video");
         String layout = probe(work.resolve("ac351_index.m3u8.mp4"), "a", "stream=channels").trim();
         check("AC-3 5.1: six channels from dac3 (" + layout + ")", layout.startsWith("6"));
+
+        section("exotic codecs");
+        ExoticCodecs.run();
 
         section("audio only");
         sameAsFfmpeg("audio", "audio/index.m3u8");

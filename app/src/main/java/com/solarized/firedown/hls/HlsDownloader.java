@@ -1465,6 +1465,7 @@ public final class HlsDownloader {
                     remuxer.absent(1 - item.lane, item.order);
                 }
                 IOException fed = null;
+                remuxer.setSegmentPosition(seg.byteLength >= 0 ? seg.byteOffset : 0);
                 try {
                     if (item.streamed) {
                         bytes += streamSegment(item, remuxer, pair,

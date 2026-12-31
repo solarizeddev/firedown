@@ -82,11 +82,13 @@ mkdir -p "$OUT/rt" "$OUT/cls"
 javac -nowarn -d "$OUT/rt" $(find "$HERE/stub/runtime" -name '*.java') -cp "$CP" \
     2>&1 | grep -v 'Picked up' || true
 javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/cls" \
-    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" \
+    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" \
     2>&1 | grep -v 'Picked up\|^Note:' || true
 [ -f "$OUT/cls/HlsHarness.class" ] || { echo "harness compile failed" >&2; exit 1; }
 
 mkdir -p "$OUT/work"
+# Media3's own test streams: the exotic-codec fixtures (AC-4, DTS, MPEG-H, IAMF...).
+export MEDIA3_MEDIA="$M3/libraries/test_data/src/test/assets/media"
 # The runtime stubs come first: android-all's Build, Log and VMRuntime reach native code.
 java -cp "$OUT/rt:$OUT/cls:$M3CLS:$CP" HlsHarness "$OUT/work" >"$OUT/run.log" 2>&1
 status=$?
@@ -125,7 +127,7 @@ for p, s in files.items():
     open(p, "w").write(s)
 PY
         javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/mut/cls" \
-            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" \
+            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" \
             2>&1 | grep -v 'Picked up\|^Note:' || true
         rm -rf "$OUT/mutwork" && mkdir -p "$OUT/mutwork"
         # The single huge segment (small heap) only for the streaming mutants.
@@ -368,5 +370,22 @@ PY
         'if (r.group.equals(v.audioGroup) && !r.describesVideo) {' 'if (r.group.equals(v.audioGroup)) {'
     mutate "a NAL unit's trailing start code missed" NalUnits.java \
         '} else if (d[i] == 0 && d[i + 1] == 0) {' '} else if (d[i] == 0 && d[i + 1] == 0 && c == 1) {'
+    mutate "exotic: AC-4 sync header kept" SourceSampleEntry.java \
+        'return offset + 7;' 'return offset;'
+    mutate "exotic: the source's sample entry never copied" HlsRemuxer.java \
+        'byte[] copied = SourceSampleEntry.handles(mime) ? sourceEntry : null;' 'byte[] copied = null;'
+    mutate "exotic: a byte-range segment's position ignored" HlsRemuxer.java \
+        'long base = container == CONTAINER_FMP4 ? segmentPosition : 0;' 'long base = 0;'
+    mutate "exotic: no end of stream for DTS and MPEG-4 part 2" HlsRemuxer.java \
+        '            endOfStream(l);' '            l.endOfStreamReaders.clear();'
+    mutate "exotic: Opus start trim not skipped" OpusTsReader.java \
+        '                trim = ((p[at] & 0x1F) << 8) | (p[at + 1] & 0xFF);
+                at += 2;' '                trim = ((p[at] & 0x1F) << 8) | (p[at + 1] & 0xFF);'
+    mutate "exotic: Opus private PES not recognised" HlsRemuxer.java \
+        'if (streamType == STREAM_TYPE_PRIVATE_PES || streamType == -1) {' 'if (streamType == STREAM_TYPE_PRIVATE_PES) {'
+    mutate "exotic: a 0x82 track asked for before DTS is found" HlsRemuxer.java \
+        'reader = new PesReader(new LazyTracks(new DtsReader(' 'reader = new PesReader((new DtsReader('
+    mutate "exotic: mhaC reference channel layout left 0" ExtraSampleEntries.java \
+        'body.write(referenceChannelLayout(config));' 'body.write(0);'
 fi
 exit $status

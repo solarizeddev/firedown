@@ -32,6 +32,12 @@ final class TsTail {
     private TsTail() {}
 
     /** Video elementary PIDs (H.264, H.265, MPEG-1/2) of the first program, by stream type; empty if not found. */
+    /** Whether {@link #packets} completes this stream type's last frame (the video types it knows). */
+    static boolean closesStreamType(int streamType) {
+        return streamType == STREAM_TYPE_H264 || streamType == STREAM_TYPE_H265
+                || streamType == STREAM_TYPE_MPEG1_VIDEO || streamType == STREAM_TYPE_MPEG2_VIDEO;
+    }
+
     static Map<Integer, Integer> videoPids(byte[] ts) {
         Map<Integer, Integer> out = new LinkedHashMap<>();
         int pmtPid = -1;
