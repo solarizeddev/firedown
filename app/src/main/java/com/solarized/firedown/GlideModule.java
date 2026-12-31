@@ -3,7 +3,6 @@ package com.solarized.firedown;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.drawable.PictureDrawable;
-import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 
 import androidx.annotation.NonNull;
@@ -17,7 +16,6 @@ import com.caverock.androidsvg.SVG;
 import com.solarized.firedown.glide.ApkIconDecoder;
 import com.solarized.firedown.glide.DataUriModelLoader;
 import com.solarized.firedown.glide.DownloadEntityModelLoaderFactory;
-import com.solarized.firedown.glide.DownloadEntityUriModelLoaderFactory;
 import com.solarized.firedown.glide.FaviconModel;
 import com.solarized.firedown.glide.FaviconModelLoader;
 import com.solarized.firedown.glide.AudioArtDecoder;
@@ -74,7 +72,6 @@ public class GlideModule extends AppGlideModule {
         registry.register(SVG.class, PictureDrawable.class, new SvgDrawableTranscoder());
         registry.replace(GlideUrl.class, InputStream.class, new OkHttpUrlLoader.Factory(client));
         registry.append(DownloadEntity.class, ParcelFileDescriptor.class, new DownloadEntityModelLoaderFactory(context));
-        registry.append(DownloadEntity.class, Uri.class, new DownloadEntityUriModelLoaderFactory(context));
         // Backed-up objects in the backup FOLDER → decrypt-on-read InputStream,
         // so a preview can be shown from the encrypted file (Backups list /
         // stream viewer) even after the local copy is deleted. Built-in stream

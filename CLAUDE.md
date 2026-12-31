@@ -16399,7 +16399,8 @@ Every thumbnail is decoded by Android: Glide's `VideoDecoder` (MediaMetadataRetr
 for video frames, `AudioArtDecoder` (MMR `getEmbeddedPicture`, prepended for
 an audio MIME) for an audio file's cover art, Glide's image decoders, AndroidSVG
 for SVG, `PdfDecoder`. The FFmpeg fallbacks (`FFmpegPfdDecoder`,
-`FFmpegUriDecoder`, `FFmpegGlideUrlDecoder`, `FFmpegThumbnailer`,
+`FFmpegUriDecoder`, `FFmpegGlideUrlDecoder`, `FFmpegThumbnailer`, the
+`DownloadEntity → Uri` loader that only fed them,
 `thumbnailer.c`, the `LENGTH`/`HEADERS` options and `streamPosition`) were
 removed with the GIF maker, Save frame and the zip tools (owner's call, Fable's
 review: a codec the phone cannot decode is one its own player cannot play
@@ -16431,7 +16432,14 @@ under 1 in 50 further than 12 from the mean). `VideoFrameDecoder`, prepended
 before Glide's own decoder for a finished video at a position, takes Glide's
 frame unless it is flat, then asks `FrameSearch.unflat`: the EXACT frame
 (`OPTION_CLOSEST`) at the position, then 3, 10, 30 and 60 s later, no step
-started after 2 s. Every read is `OPTION_CLOSEST` on purpose: in a file SPLICED
+started after 2 s. When Glide has NO frame (no keyframe at or after the
+position: a short clip of one GOP, a Regenerate position past the last
+keyframe, where Glide's decoder throws) it searches too and then takes the
+keyframe before the position, flat or not; the removed FFmpeg fallback used to
+cover that case, and without it the row was marked thumbnail-unavailable for
+good (Fable's review). Its reads ask for twice the target box: MMR's scaled
+read fits INSIDE the box, so a portrait clip came back a third of a landscape
+tile's width and was stretched by `centerCrop`. Every read is `OPTION_CLOSEST` on purpose: in a file SPLICED
 from two encodes (a rating card or an ad before a film: two sets of H.264
 parameters) the A53's MediaMetadataRetriever returned solid green for EVERY
 keyframe past the splice, while playback and the exact-frame read were right; a
