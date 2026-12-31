@@ -1,11 +1,11 @@
 package com.solarized.firedown.data.entity;
 import android.os.Parcelable;
 import com.solarized.firedown.data.Download;
-/** The fields the seven tasks read and write. Parcelable: the service gets a
+/** The fields the three tasks read and write. Parcelable: the service gets a
  *  copy, as it does through a real Intent. */
 public class DownloadEntity implements Parcelable {
     private int id;
-    private String fileName, filePath, mimeType, originUrl, img, durationFormatted, resolution;
+    private String fileName, filePath, mimeType, originUrl, img, durationFormatted, resolution, title, description;
     private long fileSize, fileDate, duration, thumbnailDuration;
     private int fileStatus = Download.FINISHED;
     private boolean fileSafe, encrypted, thumbnailUnavailable;
@@ -14,7 +14,7 @@ public class DownloadEntity implements Parcelable {
         id = o.id; fileName = o.fileName; filePath = o.filePath; mimeType = o.mimeType; originUrl = o.originUrl; img = o.img;
         durationFormatted = o.durationFormatted; resolution = o.resolution; fileSize = o.fileSize; fileDate = o.fileDate;
         duration = o.duration; thumbnailDuration = o.thumbnailDuration; fileStatus = o.fileStatus; fileSafe = o.fileSafe;
-        encrypted = o.encrypted; thumbnailUnavailable = o.thumbnailUnavailable;
+        encrypted = o.encrypted; thumbnailUnavailable = o.thumbnailUnavailable; title = o.title; description = o.description;
     }
     @Override public Parcelable parcelCopy() { return new DownloadEntity(this); }
     public int getId() { return id; }
@@ -33,6 +33,10 @@ public class DownloadEntity implements Parcelable {
     public void setFileDurationFormatted(String v) { durationFormatted = v; }
     public String getFileResolution() { return resolution; }
     public void setFileResolution(String v) { resolution = v; }
+    public String getFileTitle() { return title; }
+    public void setFileTitle(String v) { title = v; }
+    public String getFileDescription() { return description; }
+    public void setFileDescription(String v) { description = v; }
     public long getFileSize() { return fileSize; }
     public void setFileSize(long v) { fileSize = v; }
     public long getFileDate() { return fileDate; }

@@ -121,6 +121,12 @@ public final class HlsHarness {
             ExoticCodecs.run();
             return;
         }
+        if ("extract".equals(System.getenv("HLS_ONLY"))) {
+            // The audio extraction: its own fixtures, compared with FFmpeg's copy.
+            section("extract audio");
+            ExtractAudio.run();
+            return;
+        }
         // ---- fixtures -----------------------------------------------------
         String av = "-f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440:sample_rate=44100";
         String h264 = "-c:v libx264 -g 50 -bf 2 -pix_fmt yuv420p -preset ultrafast";
@@ -521,6 +527,9 @@ public final class HlsHarness {
 
         section("exotic codecs");
         ExoticCodecs.run();
+
+        section("extract audio");
+        ExtractAudio.run();
 
         section("audio only");
         sameAsFfmpeg("audio", "audio/index.m3u8");

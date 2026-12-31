@@ -1319,4 +1319,8 @@
     <string name="site_permissions_note">Obnovení zapomene vaši odpověď. Web se příště zeptá znovu.</string>
     <string name="shield_protection_on">Ochrana je zapnutá</string>
     <string name="shield_protection_off_site">Ochrana je pro tento web vypnutá</string>
+    <string name="task_audio_no_track">Toto video nemá zvukovou stopu</string>
+    <string name="task_audio_unsupported">Tento formát zvuku nelze extrahovat</string>
+    <string name="task_audio_read_failed">Video se nepodařilo přečíst</string>
+    <string name="task_audio_cut_short">Video končí předčasně. Zvuk do toho místa byl uložen</string>
 </resources>

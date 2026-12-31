@@ -16,7 +16,13 @@ import com.solarized.firedown.Keys;
 import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.TaskEvent;
 import com.solarized.firedown.data.entity.DownloadEntity;
-import com.solarized.firedown.ffmpegutils.FakeNative;
+import com.solarized.firedown.data.RestoredFileAccess;
+import com.solarized.firedown.hls.AudioExtractor;
+import com.solarized.firedown.hls.FakeExtractor;
+import com.solarized.firedown.manager.UrlParser;
+import com.solarized.firedown.manager.tasks.HarnessAccess;
+import com.solarized.firedown.utils.MediaTags;
+import android.os.ParcelFileDescriptor;
 import com.solarized.firedown.manager.ServiceActions;
 import com.solarized.firedown.manager.ItemLists;
 import com.solarized.firedown.manager.tasks.TaskManager;
@@ -41,7 +47,8 @@ import java.util.concurrent.TimeUnit;
  * The REAL TaskManager, TaskRunnable and the three tasks, driven through
  * intents delivered by a model of ActivityManager (android.app.Sys) and
  * observed through the real TaskRepository, the recording repositories, the
- * foreground notification and the fake JNI side. One group per JVM (run.sh).
+ * foreground notification and the fake AudioExtractor (stub/, hls). One
+ * group per JVM (run.sh).
  */
 public class TaskHarness {
 
@@ -50,7 +57,7 @@ public class TaskHarness {
     /** Per-case bookkeeping: everything created from here on is this case's. */
     static final class Case {
         final String id;
-        final int recIdx, nativeIdx, crash0;
+        final int recIdx, extractorIdx, pfdIdx, crash0;
         Case(String id) {
             quiesce(WAIT);
             this.id = id;
@@ -58,13 +65,15 @@ public class TaskHarness {
             resetFakes();
             clearLog();
             recIdx = sys.records.size();
-            nativeIdx = FakeNative.ALL.size();
+            extractorIdx = FakeExtractor.ALL.size();
+            pfdIdx = ParcelFileDescriptor.ALL.size();
             crash0 = crashCount();
         }
         Sys.Record rec() { return recordAt(recIdx); }
         Sys.Record rec(int n) { return recordAt(recIdx + n); }
         int records() { return sys.records.size() - recIdx; }
-        List<FakeNative.State> natives() { return FakeNative.since(nativeIdx); }
+        List<FakeExtractor.State> extractors() { return FakeExtractor.since(extractorIdx); }
+        List<ParcelFileDescriptor> descriptors() { return ParcelFileDescriptor.since(pfdIdx); }
         String newCrashes() {
             List<String> all = new ArrayList<>();
             synchronized (Looper.UNCAUGHT) { all.addAll(Looper.UNCAUGHT); }
@@ -90,6 +99,12 @@ public class TaskHarness {
             check(id + ".foreground-left", r != null && !anyForeground() && r.notification == null,
                     String.valueOf(r));
             check(id + ".wake-lock-released", !PowerManager.anyHeld(), "held=" + PowerManager.anyHeld());
+            List<String> open = new ArrayList<>();
+            for (ParcelFileDescriptor d : descriptors()) if (!d.closed) open.add(new File(d.path).getName());
+            List<String> unclosed = new ArrayList<>();
+            for (FakeExtractor.State x : extractors()) if (!x.closed) unclosed.add(x.toString());
+            check(id + ".source-descriptors-and-extractors-closed", open.isEmpty() && unclosed.isEmpty(),
+                    "descriptors open: " + open + ", extractors not closed: " + unclosed);
             boolean allStopped = true;
             for (int i = 0; i < records(); i++) if (!rec(i).destroyed) allStopped = false;
             check(id + ".service-stopped", settled && allStopped, records() + " instance(s): " + recordsText());
@@ -172,23 +187,27 @@ public class TaskHarness {
         switch (p.k) {
             case AUDIO -> {
                 if (!(res instanceof DownloadEntity e)) { pr.add("result " + res + " is not an entity"); break; }
+                pr.addAll(audioRowProblems(c, p, e, p.outputs.get(0), FakeExtractor.CFG.kind));
                 File out = p.outputs.get(0);
-                if (!out.getAbsolutePath().equals(e.getFilePath())) pr.add("path " + e.getFilePath() + " want " + out);
                 if (!out.isFile() || out.length() == 0) pr.add("output missing or empty");
-                if (e.getFileSize() != out.length()) pr.add("size " + e.getFileSize() + " vs file " + out.length());
-                if (e.getFileStatus() != Download.FINISHED) pr.add("status " + e.getFileStatus());
-                if (!"audio/aac".equals(e.getFileMimeType())) pr.add("mime " + e.getFileMimeType());
                 if (repo.added.size() != 1 || !out.getAbsolutePath().equals(repo.added.get(0).getFilePath())) pr.add("repo rows " + repo.added);
-                if (!GalleryPublisher.PUBLISHED.contains(out.getAbsolutePath())) pr.add("not published to the gallery");
-                if (!p.inputs.get(0).isFile()) pr.add("source removed");
-                List<FakeNative.State> st = c.natives();
-                if (st.size() != 1) { pr.add(st.size() + " native objects"); break; }
-                FakeNative.State s = st.get(0);
-                if (!p.inputs.get(0).getAbsolutePath().equals(s.in)) pr.add("native input " + s.in);
-                if (!out.getAbsolutePath().equals(s.out)) pr.add("native output " + s.out);
-                if (!s.completed) pr.add("native did not complete: " + s);
-                if (!s.freed) pr.add("native object not freed");
-                if (s.video != -1 || s.audio != -1) pr.add("streams " + s.video + "/" + s.audio);
+                boolean safeSource = p.entities.get(0).isFileSafe();
+                boolean published = GalleryPublisher.PUBLISHED.contains(out.getAbsolutePath());
+                if (published == safeSource) pr.add(safeSource ? "a Safe Folder file published to the gallery" : "not published to the gallery");
+                if (!sameBytes(p.inputs.get(0), p.inputBytes.get(0))) pr.add("source removed or changed");
+                List<FakeExtractor.State> st = c.extractors();
+                if (st.size() != 1) { pr.add(st.size() + " extractors"); break; }
+                FakeExtractor.State s = st.get(0);
+                if (!Arrays.equals(p.inputBytes.get(0), s.inBytes)) pr.add("the extractor read another file than the source");
+                if (!out.getAbsolutePath().equals(s.out)) pr.add("extractor output " + s.out);
+                if (!s.completed) pr.add("extraction did not complete: " + s);
+                if (s.openCalls != 1 || s.extractCalls != 1) pr.add("open=" + s.openCalls + " extract=" + s.extractCalls);
+                File scratch = new File(cache, "audio-extract");
+                if (!scratch.getAbsolutePath().equals(s.scratch) || !scratch.isDirectory()) pr.add("scratch " + s.scratch + " want " + scratch);
+                DownloadEntity src = p.entities.get(0);
+                Object want = MediaTags.of(src.getFileTitle(), src.getFileDescription(), out.getAbsolutePath());
+                if (want == null || !want.equals(s.tags)) pr.add("tags " + s.tags + " want " + want);
+                if (!"TaskManager".equals(s.extractThread)) pr.add("extracted on " + s.extractThread);
             }
             case LOCK, UNLOCK -> {
                 if (!Integer.valueOf(p.outputs.size()).equals(res)) pr.add("result " + res + " want " + p.outputs.size());
@@ -211,6 +230,43 @@ public class TaskHarness {
         return String.join("; ", pr);
     }
 
+    /** "" problems when {@code e} is the new audio row a successful (or cut
+     *  short) extraction writes: a NEW row copied from the source, at the
+     *  output, named after it, typed by the Kind; the source row untouched. */
+    static List<String> audioRowProblems(Case c, Plan p, DownloadEntity e, File out, AudioExtractor.Kind kind) {
+        return audioRowProblems(c, p, e, out, kind, false);
+    }
+
+    /** {@code cutShort}: the row of a source cut short, whose length is not
+     *  the video's (none); a whole extraction keeps the video's. */
+    static List<String> audioRowProblems(Case c, Plan p, DownloadEntity e, File out, AudioExtractor.Kind kind, boolean cutShort) {
+        List<String> pr = new ArrayList<>();
+        DownloadEntity src = p.entities.get(0);
+        if (!out.getAbsolutePath().equals(e.getFilePath())) pr.add("path " + e.getFilePath() + " want " + out);
+        if (!out.getName().equals(e.getFileName())) pr.add("name " + e.getFileName() + " want " + out.getName());
+        if (e.getFileSize() != out.length()) pr.add("size " + e.getFileSize() + " vs file " + out.length());
+        if (e.getFileStatus() != Download.FINISHED) pr.add("status " + e.getFileStatus());
+        if (!kind.mimeType.equals(e.getFileMimeType())) pr.add("mime " + e.getFileMimeType() + " want " + kind.mimeType);
+        if (e.getId() == src.getId()) pr.add("the source row's id reused: the video's row would be replaced");
+        if (e.getFileTitle() != null) pr.add("title " + e.getFileTitle());
+        if (e.getFileImg() != null) pr.add("img " + e.getFileImg());
+        if (e.getFileResolution() != null) pr.add("resolution " + e.getFileResolution());
+        if (e.isFileSafe() != src.isFileSafe()) pr.add("safe=" + e.isFileSafe() + " source safe=" + src.isFileSafe());
+        if (!String.valueOf(src.getOriginUrl()).equals(String.valueOf(e.getOriginUrl()))) pr.add("origin " + e.getOriginUrl());
+        if (cutShort) {
+            if (e.getDuration() != 0 || e.getDurationFormatted() != null) pr.add("a cut-short row claims the video's length "
+                    + e.getDuration() + " / " + e.getDurationFormatted());
+        } else if (e.getDuration() != src.getDuration()
+                || !String.valueOf(src.getDurationFormatted()).equals(String.valueOf(e.getDurationFormatted()))) {
+            pr.add("duration " + e.getDuration() + " / " + e.getDurationFormatted() + " want the source's " + src.getDuration());
+        }
+        if (!String.valueOf(src.getFileDescription()).equals(String.valueOf(e.getFileDescription()))) pr.add("description " + e.getFileDescription());
+        for (DownloadEntity row : new ArrayList<>(repo.added)) {
+            if (row.getId() == src.getId() || src.getFilePath().equals(row.getFilePath())) pr.add("the source row was rewritten: " + row);
+        }
+        return pr;
+    }
+
     /* ── 1. happy path ─────────────────────────────────────────────────── */
 
     static void group1() throws Exception {
@@ -222,6 +278,52 @@ public class TaskHarness {
         happy(K.AUDIO, 35, true);
         happy(K.LOCK, 35, false, 1);
         happy(K.UNLOCK, 35, false, 1);
+        audioKind(AudioExtractor.Kind.MP3);
+        audioKind(AudioExtractor.Kind.OPUS);
+        audioNameTaken();
+    }
+
+    /** The output's extension and the row's mime are the Kind the
+     *  extractor answers, never a fixed .aac / audio/aac. */
+    static void audioKind(AudioExtractor.Kind kind) throws Exception {
+        Case c = new Case("1k.audio." + kind.extension);
+        FakeExtractor.CFG.kind = kind;
+        Plan p = plan(K.AUDIO, "k", 1, 24 * 1024);
+        start(p);
+        awaitFinished(1, WAIT);
+        quiesce(WAIT);
+        Ev fin = first(TaskEvent.Finished.class);
+        File out = p.outputs.get(0);
+        List<String> pr = fin != null && fin.result() instanceof DownloadEntity e
+                ? audioRowProblems(c, p, e, out, kind) : List.of("result " + fin);
+        check(c.id + ".named-and-typed-by-kind", fin != null && fin.action() == K.AUDIO.ok && out.isFile() && pr.isEmpty(),
+                String.join("; ", pr) + " " + files(dl));
+        c.endState();
+    }
+
+    /** The output's name is taken, on disk and by a row (an errored
+     *  download still owns its path): the next free name, asked of both. */
+    static void audioNameTaken() throws Exception {
+        Case c = new Case("1n.audio.name-taken");
+        Plan p = plan(K.AUDIO, "nt", 1, 24 * 1024);
+        File first = p.outputs.get(0);
+        byte[] stranger = bytes(100);
+        file(dl, first.getName(), stranger);
+        String second = UrlParser.parseFilePath(first.getAbsolutePath());
+        repo.owned.add(second);
+        File want = new File(UrlParser.parseFilePath(second));
+        start(p);
+        awaitFinished(1, WAIT);
+        quiesce(WAIT);
+        Ev fin = first(TaskEvent.Finished.class);
+        List<String> pr = fin != null && fin.result() instanceof DownloadEntity e
+                ? audioRowProblems(c, p, e, want, FakeExtractor.CFG.kind) : List.of("result " + fin);
+        check(c.id + ".next-free-name", fin != null && fin.action() == K.AUDIO.ok && want.isFile() && pr.isEmpty(),
+                String.join("; ", pr) + " " + files(dl));
+        check(c.id + ".taken-file-untouched", sameBytes(first, stranger), files(dl));
+        check(c.id + ".row-owned-path-not-written", !new File(second).exists(), files(dl));
+        check(c.id + ".asked-the-rows", repo.lookups.contains(second), "lookups " + repo.lookups);
+        c.endState();
     }
 
     static void happy(K k, int sdk, boolean vaultSource) throws Exception {
@@ -234,6 +336,14 @@ public class TaskHarness {
         Build.VERSION.SDK_INT = sdk;
         Plan p = plan(k, "h", files, 48 * 1024);
         if (vaultSource) for (DownloadEntity e : p.entities) e.setFileSafe(true);
+        // The service-side entities renamed at the first Progress, as a task
+        // changing the entities it was handed would: the notification's line
+        // is the one computed when the start was accepted (M6).
+        AtomicReference<Integer> renamed = new AtomicReference<>(0);
+        if (k == K.AUDIO) {
+            onEvent = once(e -> e instanceof TaskEvent.Progress,
+                    () -> renamed.set(HarnessAccess.renameCurrentJobEntities("renamed-mid-task.mp4")));
+        }
         start(p);
         boolean done = awaitFinished(1, WAIT);
         quiesce(WAIT);
@@ -253,7 +363,8 @@ public class TaskHarness {
                 wl == null ? "none" : "timeout=" + wl.lastTimeoutMs + " threads=" + new HashSet<>(wl.threads));
         Sys.Record r = c.rec();
         String np = notificationProblems(r, k, p);
-        check(id + ".foreground", r != null && r.everForeground && st != null && st.fg() && np.isEmpty(), np);
+        check(id + ".foreground", r != null && r.everForeground && st != null && st.fg() && np.isEmpty()
+                && (k != K.AUDIO || renamed.get() == 1), np + (k == K.AUDIO ? " renamed=" + renamed.get() : ""));
         if (k.progress) {
             boolean determinate = false;
             if (r != null) synchronized (r.notifications) { for (Notification n : r.notifications) if (n.hasProgress && !n.progressIndeterminate) determinate = true; }
@@ -271,28 +382,110 @@ public class TaskHarness {
             cancelMidWork(k, false);
             cancelMidWork(k, true);
         }
-        errorResult(K.AUDIO);
+        // 2e: the failures that are not a cancel, each with its own message.
+        errorResult("2e.audio.no-audio-track", "task_audio_no_track", true,
+                () -> FakeExtractor.CFG.refuseAtOpen = AudioExtractor.Refused.NO_AUDIO);
+        errorResult("2e.audio.unsupported-codec", "task_audio_unsupported", true,
+                () -> FakeExtractor.CFG.refuseAtOpen = AudioExtractor.Refused.UNSUPPORTED);
+        errorResult("2e.audio.unsupported-mid-file", "task_audio_unsupported", true,
+                () -> FakeExtractor.CFG.refuseAtStep = 3);
+        errorResult("2e.audio.empty-track", "task_audio_no_track", true,
+                () -> FakeExtractor.CFG.emptyTrack = true);
+        errorResult("2e.audio.open-io-error", "task_audio_read_failed", true,
+                () -> FakeExtractor.CFG.openFailure = "read failed: EIO (I/O error)");
+        errorResult("2e.audio.constructor-io-error", "task_audio_read_failed", true,
+                () -> FakeExtractor.CFG.constructorFailure = "bad descriptor");
+        errorResult("2e.audio.read-error-before-a-sample", "task_audio_read_failed", true,
+                () -> FakeExtractor.CFG.failAtStep = 1);
+        // A failed write after samples is the output's: no file kept, not "cut short".
+        errorResult("2e.audio.write-error-mid-file", "task_audio_failed", true, () -> {
+            FakeExtractor.CFG.failAtStep = 3;
+            FakeExtractor.CFG.failMessage = "write failed: EIO (I/O error)";
+        });
+        errorResult("2e.audio.no-space", "error_no_space_left", true, () -> {
+            FakeExtractor.CFG.failAtStep = 1;
+            FakeExtractor.CFG.failMessage = "write failed: ENOSPC (No space left on device)";
+        });
+        // 2g: the source cannot be opened (a restored file with no grant):
+        // no extractor is built at all.
+        errorResult("2g.audio.unreadable-source", "task_audio_read_failed", false,
+                () -> RestoredFileAccess.UNREADABLE.add(new File(dl, "e.mp4").getAbsolutePath()));
+        // 2i: the video's folder takes no new file (a dangling symlink at the
+        // free name: exists() false, every open fails): the generic message,
+        // and nothing extracted.
+        errorResult("2i.audio.folder-takes-no-file", "task_audio_failed", true, () -> {
+            try {
+                Files.createSymbolicLink(new File(dl, "e." + FakeExtractor.CFG.kind.extension).toPath(),
+                        new File(dl, "no-such-dir/x").toPath());
+            } catch (IOException ex) {
+                throw new IllegalStateException(ex);
+            }
+        });
+        // 2h: an encrypted Safe Folder file: its bytes are not the video.
+        errorResult("2h.audio.encrypted-source", "task_audio_failed", false, null);
+        cutShort();
     }
 
-    /** A failure that is not a cancel: the native encode fails. */
-    static void errorResult(K k) throws Exception {
-        Case c = new Case("2e." + k.tag);
-        Plan p = plan(k, "e", 1, 32 * 1024);
-        FakeNative.ENC.failAtStep = 3;
+    /** A failure that is not a cancel: ONE Finished(ERROR) carrying the
+     *  message, no output left, no row, the source as it was. {@code built}:
+     *  whether an extractor is expected to exist (and be closed). */
+    static void errorResult(String id, String message, boolean built, Runnable script) throws Exception {
+        Case c = new Case(id);
+        if (script != null) script.run();
+        Plan p = plan(K.AUDIO, "e", 1, 32 * 1024);
+        if (id.startsWith("2h.")) p.entities.get(0).setFileEncrypted(true);
+        p.intent.putParcelableArrayListExtra(Keys.ITEM_LIST_ID, new ArrayList<>(p.entities));
         start(p);
         awaitFinished(1, WAIT);
         quiesce(WAIT);
-        Ev fin = first(TaskEvent.Finished.class);
-        check(c.id + ".error-result", fin != null && fin.action() == k.error, seq(evs()));
+        List<Ev> fins = all(TaskEvent.Finished.class);
+        Ev fin = fins.isEmpty() ? null : fins.get(0);
+        check(c.id + ".one-error-result", fins.size() == 1 && fin.action() == K.AUDIO.error, seq(evs()));
+        check(c.id + ".message", fin != null && Integer.valueOf(res("string", message)).equals(fin.result()),
+                "result " + (fin == null ? "-" : resultText(fin.result())) + " want R.string." + message
+                        + " (" + res("string", message) + ")");
         List<String> left = new ArrayList<>();
         for (File o : p.outputs) if (o.exists()) left.add(o.getName());
-        check(c.id + ".partial-output-deleted", left.isEmpty() && repo.added.isEmpty(), "left " + left + " rows " + repo.added.size());
-        check(c.id + ".source-intact", p.inputs.get(0).isFile(), files(dl));
+        check(c.id + ".partial-output-deleted", left.isEmpty() && repo.added.isEmpty() && GalleryPublisher.PUBLISHED.isEmpty(),
+                "left " + left + " rows " + repo.added.size() + " published " + GalleryPublisher.PUBLISHED);
+        check(c.id + ".source-intact", sameBytes(p.inputs.get(0), p.inputBytes.get(0)), files(dl));
+        List<FakeExtractor.State> st = c.extractors();
+        check(c.id + ".extractor", built ? st.size() <= 1 : st.isEmpty(), st.toString());
+        if (id.startsWith("2i.")) {
+            check(c.id + ".nothing-extracted", st.size() == 1 && st.get(0).extractCalls == 0, st.toString());
+        }
+        c.endState();
+    }
+
+    /** The source ends inside its data after some audio was written: the
+     *  output is kept and listed (it plays), and the failure is said, ONE
+     *  Finished(ERROR) with task_audio_cut_short, no success event. */
+    static void cutShort() throws Exception {
+        Case c = new Case("2f.audio.cut-short");
+        FakeExtractor.CFG.failAtStep = 4;
+        Plan p = plan(K.AUDIO, "cs", 1, 32 * 1024);
+        start(p);
+        awaitFinished(1, WAIT);
+        quiesce(WAIT);
+        List<Ev> fins = all(TaskEvent.Finished.class);
+        Ev fin = fins.isEmpty() ? null : fins.get(0);
+        check(c.id + ".one-error-result", fins.size() == 1 && fin.action() == K.AUDIO.error, seq(evs()));
+        check(c.id + ".message", fin != null && Integer.valueOf(res("string", "task_audio_cut_short")).equals(fin.result()),
+                "result " + (fin == null ? "-" : resultText(fin.result())));
+        File out = p.outputs.get(0);
+        List<FakeExtractor.State> st = c.extractors();
+        check(c.id + ".extractor-cut-short", st.size() == 1 && st.get(0).cutShort && !st.get(0).completed, st.toString());
+        check(c.id + ".output-kept", out.isFile() && out.length() > 0, files(dl));
+        List<String> pr = repo.added.size() == 1 ? audioRowProblems(c, p, repo.added.get(0), out, FakeExtractor.CFG.kind, true)
+                : List.of(repo.added.size() + " rows: " + repo.added);
+        check(c.id + ".row-inserted", pr.isEmpty(), String.join("; ", pr));
+        check(c.id + ".published", GalleryPublisher.PUBLISHED.contains(out.getAbsolutePath()), GalleryPublisher.PUBLISHED.toString());
+        check(c.id + ".source-intact", sameBytes(p.inputs.get(0), p.inputBytes.get(0)), files(dl));
         c.endState();
     }
 
     static void longWork() {
-        FakeNative.ENC.steps = 200; FakeNative.ENC.stepMs = 10;
+        FakeExtractor.CFG.steps = 200; FakeExtractor.CFG.stepMs = 10;
     }
 
     static void cancelMidWork(K k, boolean viaNotification) throws Exception {
@@ -329,9 +522,10 @@ public class TaskHarness {
         check(id + ".sources-intact", sources, "dl=" + files(dl) + " safe=" + files(safe));
         check(id + ".no-row-written", repo.added.isEmpty(), repo.added.toString());
         if (k == K.AUDIO) {
-            List<FakeNative.State> st = c.natives();
-            boolean ok = st.size() == 1 && st.get(0).interrupt && !st.get(0).completed && st.get(0).freed;
-            check(id + ".native-interrupted-and-freed", ok, st.toString());
+            List<FakeExtractor.State> st = c.extractors();
+            boolean ok = st.size() == 1 && st.get(0).stopCalls >= 1 && st.get(0).sawStop && !st.get(0).completed
+                    && st.get(0).closed;
+            check(id + ".extractor-stopped-and-closed", ok, st.toString());
         }
         List<String> fds = fdsUnder(new File(dl.getParentFile().getParentFile(), ""));
         check(id + ".no-open-file-descriptors", fds.isEmpty(), "open: " + fds);
@@ -343,12 +537,13 @@ public class TaskHarness {
     static void group3() throws Exception {
         for (K k : K.values()) cancelBeforeRun(k);
         for (K k : K.values()) cancelAtStarted(k);
-        cancelInNativeConstructor(K.AUDIO);
+        cancelInExtractor(K.AUDIO, false);
+        cancelInExtractor(K.AUDIO, true);
         for (K k : K.values()) emptyList(k);
     }
 
     /** A start with no entities: the task returns at once and run() still
-     *  calls stop() (AudioEncodeTask.stop used to NPE on the null encoder). */
+     *  calls stop() (AudioEncodeTask.stop() must not touch a null extractor). */
     static void emptyList(K k) throws Exception {
         Case c = new Case("3d." + k.tag + ".empty-list");
         Intent i = new Intent(ctx, TaskManager.class).setAction(k.start);
@@ -369,7 +564,7 @@ public class TaskHarness {
     /** "" when nothing of the task's work was done. */
     static String workDone(Case c, Plan p) {
         List<String> w = new ArrayList<>();
-        for (FakeNative.State s : c.natives()) if (s.completed || s.stepsDone > 0) w.add("native ran " + s.stepsDone + " step(s), completed=" + s.completed);
+        for (FakeExtractor.State s : c.extractors()) if (s.completed || s.stepsDone > 0 || s.extractCalls > 0) w.add("extractor ran " + s.stepsDone + " step(s), completed=" + s.completed);
         for (File o : p.outputs) if (o.exists()) w.add(o.getName() + " written");
         for (File in : p.inputs) if (!in.exists()) w.add(in.getName() + " moved");
         if (!repo.added.isEmpty()) w.add(repo.added.size() + " row(s)");
@@ -396,7 +591,8 @@ public class TaskHarness {
         c.endState();
     }
 
-    /** Before the native object exists: AudioEncodeTask.stop() used to NPE here. */
+    /** Before the extractor exists: AudioEncodeTask.stop() must not touch
+     *  its null field (the NPE shipped once, with the FFmpeg encoder). */
     static void cancelAtStarted(K k) throws Exception {
         Case c = new Case("3b." + k.tag);
         longWork();
@@ -408,33 +604,44 @@ public class TaskHarness {
         Ev fin = first(TaskEvent.Finished.class);
         check(c.id + ".no-exception-on-stop", c.clean(), c.newCrashes());
         check(c.id + ".ends-cancelled", endedCancelled(k, fin), seq(evs()));
-        check(c.id + ".no-native-work", c.natives().isEmpty() || workDone(c, p).isEmpty(), c.natives().toString());
+        check(c.id + ".no-extraction", c.extractors().isEmpty() || workDone(c, p).isEmpty(), c.extractors().toString());
         c.endState(false);
     }
 
-    /** The cancel lands while the task builds its native object: the task's
-     *  isStopped() check already passed and the field is still null, so
-     *  stop() has nothing to interrupt. */
-    static void cancelInNativeConstructor(K k) throws Exception {
-        Case c = new Case("3c." + k.tag);
-        FakeNative.Config cfg = FakeNative.ENC;
+    /** The cancel lands while the task builds its extractor ({@code inOpen}
+     *  false: inside AudioExtractor's constructor, the task's isStopped()
+     *  check already passed and its field still null, so stop() has nothing
+     *  to stop and the task must see the flag right after storing it), or
+     *  while the extractor reads the file up to its format ({@code inOpen}
+     *  true: the field is set, stop() reaches the extractor, open() throws
+     *  InterruptedIOException). */
+    static void cancelInExtractor(K k, boolean inOpen) throws Exception {
+        Case c = new Case("3c." + k.tag + (inOpen ? ".in-open" : ".in-constructor"));
+        FakeExtractor.Config cfg = FakeExtractor.CFG;
         cfg.steps = 100; cfg.stepMs = 10;
         Plan p = plan(k, "n", 1, 64 * 1024);
         AtomicLong cancelAt = new AtomicLong();
-        cfg.onInit = () -> {
+        Runnable hook = () -> {
             cfg.onInit = null;
+            cfg.onOpen = null;
             cancelAt.set(cancelAndWait(k.cancel, false));
         };
+        if (inOpen) cfg.onOpen = hook;
+        else cfg.onInit = hook;
         start(p);
         awaitFinished(1, WAIT);
         quiesce(WAIT);
         Ev fin = first(TaskEvent.Finished.class);
         long ms = fin != null && cancelAt.get() > 0 ? (fin.t() - cancelAt.get()) / 1_000_000L : -1;
-        List<FakeNative.State> st = c.natives();
-        check(c.id + ".ends-cancelled", endedCancelled(k, fin), seq(evs()));
+        List<FakeExtractor.State> st = c.extractors();
+        check(c.id + ".ends-cancelled", endedCancelled(k, fin) && count(Ev::finished) == 1, seq(evs()));
         check(c.id + ".output-deleted", !p.outputs.get(0).exists(), files(dl));
-        check(c.id + ".native-work-skipped", st.stream().noneMatch(s -> s.completed),
-                st + " (the whole " + cfg.steps * cfg.stepMs + " ms encode ran after the cancel)");
+        check(c.id + ".extraction-skipped", st.size() == 1 && st.get(0).extractCalls == 0 && st.get(0).stepsDone == 0,
+                st + " (the whole " + cfg.steps * cfg.stepMs + " ms extraction ran after the cancel)");
+        if (inOpen) {
+            check(c.id + ".stop-reaches-the-extractor", st.size() == 1 && st.get(0).stopCalls >= 1 && st.get(0).sawStop, st.toString());
+        }
+        check(c.id + ".no-row", repo.added.isEmpty(), repo.added.toString());
         check(c.id + ".prompt", ms >= 0 && ms < 300, ms + " ms from cancel to Finished");
         c.endState();
     }
@@ -467,14 +674,14 @@ public class TaskHarness {
         start(a);
         awaitFinished(2, WAIT);
         quiesce(WAIT);
-        List<FakeNative.State> st = c.natives();
-        FakeNative.State sa = st.size() > 0 ? st.get(0) : null, sb = st.size() > 1 ? st.get(1) : null;
-        check(c.id + ".A-own-input", sa != null && a.inputs.get(0).getAbsolutePath().equals(sa.in)
+        List<FakeExtractor.State> st = c.extractors();
+        FakeExtractor.State sa = st.size() > 0 ? st.get(0) : null, sb = st.size() > 1 ? st.get(1) : null;
+        check(c.id + ".A-own-input", sa != null && Arrays.equals(a.inputBytes.get(0), sa.inBytes)
                         && a.outputs.get(0).getAbsolutePath().equals(sa.out),
-                sa == null ? "no native call" : "A encoded " + new File(sa.in).getName() + " -> " + new File(sa.out).getName());
-        check(c.id + ".B-own-input", sb != null && b.inputs.get(0).getAbsolutePath().equals(sb.in)
+                sa == null ? "no extractor" : "A read " + inputName(sa, a, b) + " -> " + sa.out);
+        check(c.id + ".B-own-input", sb != null && Arrays.equals(b.inputBytes.get(0), sb.inBytes)
                         && b.outputs.get(0).getAbsolutePath().equals(sb.out),
-                sb == null ? "no native call" : "B encoded " + new File(sb.in).getName() + " -> " + new File(sb.out).getName());
+                sb == null ? "no extractor" : "B read " + inputName(sb, a, b) + " -> " + sb.out);
         List<Ev> fins = all(TaskEvent.Finished.class);
         check(c.id + ".each-result-its-own", fins.size() == 2
                         && fins.get(0).result() instanceof DownloadEntity ea && ea.getFilePath().equals(a.outputs.get(0).getAbsolutePath())
@@ -482,6 +689,12 @@ public class TaskHarness {
                         && a.outputs.get(0).isFile() && b.outputs.get(0).isFile(),
                 seq(evs()));
         c.endState();
+    }
+
+    /** Which plan's source an extractor read (it gets a channel, no path). */
+    static String inputName(FakeExtractor.State s, Plan... plans) {
+        for (Plan p : plans) if (Arrays.equals(p.inputBytes.get(0), s.inBytes)) return p.inputs.get(0).getName();
+        return s.inBytes == null ? "nothing" : "an unknown file";
     }
 
     static String movedText(Plan p) {
@@ -534,7 +747,7 @@ public class TaskHarness {
 
     static void cancelStopsCurrentNotQueued() throws Exception {
         Case c = new Case("4d.audio");
-        FakeNative.ENC.steps = 100; FakeNative.ENC.stepMs = 10;
+        FakeExtractor.CFG.steps = 100; FakeExtractor.CFG.stepMs = 10;
         Plan a = plan(K.AUDIO, "qA", 1, 32 * 1024);
         Plan b = plan(K.AUDIO, "qB", 1, 32 * 1024);
         onEvent = once(e -> e instanceof TaskEvent.Progress, () -> cancelAndWait(K.AUDIO.cancel, false));
@@ -546,10 +759,10 @@ public class TaskHarness {
         check(c.id + ".cancel-stops-the-running-task", fins.size() >= 1 && fins.get(0).action() == ServiceActions.CANCEL_AUDIO_ENCODE, seq(evs()));
         boolean bOk = fins.size() == 2 && fins.get(1).action() == ServiceActions.AUDIO_ENCODE
                 && fins.get(1).result() instanceof DownloadEntity e && e.getFilePath().equals(b.outputs.get(0).getAbsolutePath());
-        List<FakeNative.State> st = c.natives();
-        FakeNative.State sb = st.size() > 1 ? st.get(1) : null;
-        check(c.id + ".queued-task-runs-with-its-own-inputs", bOk && sb != null && b.inputs.get(0).getAbsolutePath().equals(sb.in) && sb.completed,
-                seq(evs()) + " B native=" + sb);
+        List<FakeExtractor.State> st = c.extractors();
+        FakeExtractor.State sb = st.size() > 1 ? st.get(1) : null;
+        check(c.id + ".queued-task-runs-with-its-own-inputs", bOk && sb != null && Arrays.equals(b.inputBytes.get(0), sb.inBytes) && sb.completed,
+                seq(evs()) + " B extractor=" + sb);
         check(c.id + ".cancelled-output-deleted", !a.outputs.get(0).exists() && a.inputs.get(0).isFile(), files(dl));
         c.endState();
     }
@@ -565,7 +778,7 @@ public class TaskHarness {
 
     /** S1 (a plain started service: its startForeground was refused) is
      *  destroyed by the system while its task is still in a step it cannot
-     *  be interrupted in (building the native encoder). The user taps a new
+     *  be interrupted in (building the extractor). The user taps a new
      *  task: Android creates S2. S2's onStartCommand sees the old runnable
      *  still current; that runnable's notification died with S1, so S2 must
      *  ask for the foreground now, while the app is on screen, and not only
@@ -575,8 +788,8 @@ public class TaskHarness {
         sys.refuseForeground = -1;
         Plan a = plan(K.AUDIO, "uA", 1, 32 * 1024);
         Plan b = plan(K.LOCK, "uB", 1, 32 * 1024);
-        FakeNative.ENC.onInit = () -> {
-            FakeNative.ENC.onInit = null;
+        FakeExtractor.CFG.onInit = () -> {
+            FakeExtractor.CFG.onInit = null;
             sys.systemStop(c.rec());
             try { sys.awaitMainIdle(3000); } catch (InterruptedException ignored) { }
             sys.refuseForeground = 0;       // the app is on screen: S2 may go foreground
@@ -765,7 +978,7 @@ public class TaskHarness {
 
     static void backgroundMidTask() throws Exception {
         Case c = new Case("7c.background-mid-task");
-        FakeNative.ENC.steps = 40; FakeNative.ENC.stepMs = 10;
+        FakeExtractor.CFG.steps = 40; FakeExtractor.CFG.stepMs = 10;
         Plan p = plan(K.AUDIO, "bg", 1, 32 * 1024);
         onEvent = once(e -> e instanceof TaskEvent.Progress, () -> sys.appInBackground = true);
         start(p);
@@ -781,7 +994,7 @@ public class TaskHarness {
 
     static void backgroundWithQueued() throws Exception {
         Case c = new Case("7d.background-queued");
-        FakeNative.ENC.steps = 40; FakeNative.ENC.stepMs = 10;
+        FakeExtractor.CFG.steps = 40; FakeExtractor.CFG.stepMs = 10;
         Plan a = plan(K.AUDIO, "bA", 1, 32 * 1024);
         Plan b = plan(K.LOCK, "bB", 1, 32 * 1024);
         onEvent = once(e -> e instanceof TaskEvent.Progress, () -> sys.appInBackground = true);
@@ -816,7 +1029,7 @@ public class TaskHarness {
 
     static void crossCancel() throws Exception {
         Case c = new Case("8h.cross-cancel");
-        FakeNative.ENC.steps = 50; FakeNative.ENC.stepMs = 10;
+        FakeExtractor.CFG.steps = 50; FakeExtractor.CFG.stepMs = 10;
         Plan a = plan(K.AUDIO, "x", 1, 32 * 1024);
         onEvent = once(e -> e instanceof TaskEvent.Progress, () -> cancelAndWait(K.LOCK.cancel, false));
         start(a);
@@ -869,7 +1082,7 @@ public class TaskHarness {
 
     static void otherIntentDuringTask() throws Exception {
         Case c = new Case("8f.other-intent-during-task");
-        FakeNative.ENC.steps = 30; FakeNative.ENC.stepMs = 10;
+        FakeExtractor.CFG.steps = 30; FakeExtractor.CFG.stepMs = 10;
         Plan a = plan(K.AUDIO, "oi", 1, 32 * 1024);
         AtomicReference<String> state = new AtomicReference<>("");
         onEvent = once(e -> e instanceof TaskEvent.Progress, () -> {
@@ -924,7 +1137,7 @@ public class TaskHarness {
      *  when Downloads closes, which is not the task's. */
     static void runningTask() throws Exception {
         Case c = new Case("11g.audio-running-task");
-        FakeNative.ENC.steps = 30; FakeNative.ENC.stepMs = 10;
+        FakeExtractor.CFG.steps = 30; FakeExtractor.CFG.stepMs = 10;
         Plan p = plan(K.AUDIO, "rt", 1, 32 * 1024);
         timeline.clear();
         onEvent = once(e -> e instanceof TaskEvent.Progress, () -> taskRepo.sendEvent(new TaskEvent.Cancelled()));

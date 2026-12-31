@@ -1290,4 +1290,8 @@
     <string name="site_permissions_note">Restablecer olvida tu respuesta. El sitio volverá a preguntar la próxima vez.</string>
     <string name="shield_protection_on">Protección activada</string>
     <string name="shield_protection_off_site">Protección desactivada en este sitio</string>
+    <string name="task_audio_no_track">Este vídeo no tiene pista de audio</string>
+    <string name="task_audio_unsupported">Este formato de audio no se puede extraer</string>
+    <string name="task_audio_read_failed">No se pudo leer el vídeo</string>
+    <string name="task_audio_cut_short">El vídeo termina antes de tiempo. Se guardó el audio hasta ese punto</string>
 </resources>

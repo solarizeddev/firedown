@@ -1321,4 +1321,8 @@
     <string name="site_permissions_note">Скидання видаляє вашу відповідь. Наступного разу сайт запитає знову.</string>
     <string name="shield_protection_on">Захист увімкнено</string>
     <string name="shield_protection_off_site">Захист вимкнено для цього сайту</string>
+    <string name="task_audio_no_track">У цьому відео немає звукової доріжки</string>
+    <string name="task_audio_unsupported">Цей аудіоформат неможливо витягти</string>
+    <string name="task_audio_read_failed">Не вдалося прочитати відео</string>
+    <string name="task_audio_cut_short">Відео обривається раніше. Звук до цього місця збережено</string>
 </resources>

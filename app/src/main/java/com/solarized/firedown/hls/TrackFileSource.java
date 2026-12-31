@@ -16,17 +16,26 @@ import androidx.media3.extractor.SeekMap;
 import androidx.media3.extractor.TrackOutput;
 import androidx.media3.extractor.mkv.MatroskaExtractor;
 import androidx.media3.extractor.mp4.FragmentedMp4Extractor;
+import androidx.media3.extractor.flv.FlvExtractor;
+import androidx.media3.extractor.mp3.Mp3Extractor;
 import androidx.media3.extractor.mp4.Mp4Extractor;
+import androidx.media3.extractor.ogg.OggExtractor;
 import androidx.media3.extractor.text.SubtitleParser;
+import androidx.media3.extractor.ts.AdtsExtractor;
+import androidx.media3.extractor.ts.TsExtractor;
 
 import com.google.common.collect.ImmutableList;
 
 import java.io.Closeable;
 import java.io.EOFException;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 
 import okhttp3.OkHttpClient;
@@ -49,6 +58,12 @@ import okhttp3.OkHttpClient;
  *
  * <p>fMP4 edit lists are applied here from the moov ({@link Mp4EditLists}),
  * as the HLS path does; Mp4Extractor applies its own.
+ *
+ * <p>A file on the phone ({@link #local}, the audio extraction) is read the
+ * same way through {@link LocalBytes}, with more containers (MPEG-TS, FLV,
+ * Ogg, raw MP3 and ADTS), the default-flagged track of the wanted type
+ * rather than the first, an fMP4 audio edit kept as the format's encoder
+ * delay instead of a shift, and each Opus block's DiscardPadding kept.
  */
 @OptIn(markerClass = UnstableApi.class)
 final class TrackFileSource implements Closeable {
@@ -65,38 +80,55 @@ final class TrackFileSource implements Closeable {
         final byte[] data;
         final long timeUs;
         final int flags;
+        /** Matroska DiscardPadding of an Opus block (nanoseconds), else 0. */
+        final long discardPaddingNs;
 
         Sample(byte[] data, long timeUs, int flags) {
+            this(data, timeUs, flags, 0);
+        }
+
+        Sample(byte[] data, long timeUs, int flags, long discardPaddingNs) {
             this.data = data;
             this.timeUs = timeUs;
             this.flags = flags;
+            this.discardPaddingNs = discardPaddingNs;
         }
     }
 
-    private final HttpReader reader;
+    private final TrackBytes reader;
     private final int wantType;
+    private final boolean local;
+    /** Every track of the wanted type, in the order the extractor named them. */
+    private final List<Track> candidates = new ArrayList<>();
+    @Nullable private Track chosen;
+    private long durationUs = C.TIME_UNSET;
+    /** The extractor has named every track. */
+    private boolean tracksEnded;
     private final ArrayDeque<Sample> queue = new ArrayDeque<>();
     @Nullable private Extractor extractor;
     private ExtractorInput input;
     private final PositionHolder seek = new PositionHolder();
     @Nullable private Format format;
     private long editOffsetUs;
-    @Nullable private byte[] sourceEntry;
-    private final OkHttpClient client;
-    private final Map<String, String> headers;
-    private final String url;
+    /** The moov's sample entries of the wanted type, in trak order; null when none was read. */
+    @Nullable private List<byte[]> sourceEntries;
     /** A classic MP4 whose moov was not at the start: looked for at the end once. */
     private boolean moovAtEndPending;
-    @Nullable private volatile HttpReader sideReader;
+    @Nullable private volatile TrackBytes sideReader;
     private boolean ended;
-    private boolean claimed;
 
     TrackFileSource(OkHttpClient client, Map<String, String> headers, String url, int wantType) {
-        this.reader = new HttpReader(client, headers, url);
+        this(new HttpReader(client, headers, url), wantType, false);
+    }
+
+    /**
+     * @param local a file on the phone: more containers, the default track
+     *              (see the class comment)
+     */
+    TrackFileSource(TrackBytes reader, int wantType, boolean local) {
+        this.reader = reader;
         this.wantType = wantType;
-        this.client = client;
-        this.headers = headers;
-        this.url = url;
+        this.local = local;
     }
 
     /**
@@ -106,7 +138,7 @@ final class TrackFileSource implements Closeable {
     void open() throws IOException, HlsUnsupportedException {
         reader.open(0);
         input = new DefaultExtractorInput(reader, 0, reader.length());
-        Extractor[] candidates = {
+        List<Extractor> sniffed = new ArrayList<>(Arrays.asList(
                 new MatroskaExtractor(SubtitleParser.Factory.UNSUPPORTED,
                         MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES
                                 | MatroskaExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA),
@@ -115,9 +147,18 @@ final class TrackFileSource implements Closeable {
                                 | FragmentedMp4Extractor.FLAG_EMIT_RAW_SUBTITLE_DATA,
                         null, null, ImmutableList.of(), null),
                 new Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED,
-                        Mp4Extractor.FLAG_EMIT_RAW_SUBTITLE_DATA),
-        };
-        for (Extractor e : candidates) {
+                        Mp4Extractor.FLAG_EMIT_RAW_SUBTITLE_DATA)));
+        if (local) {
+            // Containers a page serves as one file and a download keeps:
+            // only for a file on the phone (the HTTP merge reads MP4 and WebM).
+            // The raw audio sniffs come last: they scan for sync words.
+            sniffed.add(new TsExtractor());
+            sniffed.add(new FlvExtractor());
+            sniffed.add(new OggExtractor());
+            sniffed.add(new Mp3Extractor());
+            sniffed.add(new AdtsExtractor());
+        }
+        for (Extractor e : sniffed) {
             boolean match;
             try {
                 match = e.sniff(input);
@@ -132,7 +173,8 @@ final class TrackFileSource implements Closeable {
             }
         }
         if (extractor == null) {
-            throw HlsUnsupportedException.notHls("not MP4 or WebM");
+            throw HlsUnsupportedException.notHls(local ? "a container this path does not read"
+                    : "not MP4 or WebM");
         }
         if (extractor instanceof FragmentedMp4Extractor || extractor instanceof Mp4Extractor) {
             // A moov at the start (fragmented, or a classic file written for
@@ -140,7 +182,7 @@ final class TrackFileSource implements Closeable {
             // fragmented file its edit lists. A moov at the end is not peeked.
             byte[] moov = peekMoov(input);
             if (moov != null) {
-                sourceEntry = entryOf(moov);
+                sourceEntries = entriesOf(moov);
             } else if (extractor instanceof Mp4Extractor) {
                 moovAtEndPending = true;
             }
@@ -165,12 +207,57 @@ final class TrackFileSource implements Closeable {
     }
 
     /**
+     * The wanted track's duration as its container states it (an MP4 track's
+     * edit length), else the file's, else {@code C.TIME_UNSET}.
+     */
+    long durationUs() {
+        Track t = chosen;
+        if (t != null && t.ownDurationUs != C.TIME_UNSET && t.ownDurationUs > 0) {
+            return t.ownDurationUs;
+        }
+        return durationUs;
+    }
+
+    /**
+     * Whether the extractor appends Android's 4-byte sample count to each
+     * Vorbis packet (Matroska, Ogg); an MP4's Vorbis packets are as stored.
+     */
+    boolean vorbisSamplesCarryCount() {
+        return extractor instanceof MatroskaExtractor || extractor instanceof OggExtractor;
+    }
+
+    /** The file ended before its container named its tracks (an MP4 whose moov was lost). */
+    boolean endedBeforeTracks() {
+        return ended && !tracksEnded && candidates.isEmpty();
+    }
+
+    /**
+     * The file has no track of the wanted type: the extractor named its tracks
+     * without one, or the file ended.
+     */
+    boolean noWantedTrack() {
+        return candidates.isEmpty() && (tracksEnded || ended);
+    }
+
+    /**
      * The wanted track's sample entry in an MP4 whose moov is at the start
      * (encryption wrapper removed), else null.
      */
     @Nullable
     byte[] sourceEntry() {
-        return sourceEntry;
+        List<byte[]> entries = sourceEntries;
+        if (entries == null || entries.isEmpty()) {
+            return null;
+        }
+        // The chosen track's own entry: over HTTP always the first; locally
+        // the default track may be another, matched by its place among the
+        // tracks of the type (Mp4Extractor names them in trak order). When
+        // the counts differ (a trak Media3 skipped), only the first is sure.
+        int index = chosen != null ? candidates.indexOf(chosen) : 0;
+        if (index > 0 && entries.size() != candidates.size()) {
+            return null;
+        }
+        return index >= 0 && index < entries.size() ? entries.get(index) : null;
     }
 
     /**
@@ -180,24 +267,24 @@ final class TrackFileSource implements Closeable {
      */
     @Nullable
     byte[] sourceEntryReadingEnd() throws IOException {
-        if (sourceEntry == null && moovAtEndPending) {
+        if (sourceEntries == null && moovAtEndPending) {
             moovAtEndPending = false;
             byte[] moov = moovAtEnd();
             if (moov != null) {
-                sourceEntry = entryOf(moov);
+                sourceEntries = entriesOf(moov);
             }
         }
-        return sourceEntry;
+        return sourceEntry();
     }
 
-    @Nullable
-    private byte[] entryOf(byte[] moov) {
+    private List<byte[]> entriesOf(byte[] moov) {
+        List<byte[]> out = new ArrayList<>();
         for (SourceSampleEntry.Track t : SourceSampleEntry.tracks(moov)) {
             if (t.type == wantType) {
-                return t.entry;
+                out.add(t.entry);
             }
         }
-        return null;
+        return out;
     }
 
     /** A moov this path reads from the end at most (a long film's tables). */
@@ -209,7 +296,7 @@ final class TrackFileSource implements Closeable {
         if (length <= 0) {
             return null;
         }
-        HttpReader r = new HttpReader(client, headers, url);
+        TrackBytes r = reader.another();
         sideReader = r;
         try {
             byte[] h = new byte[16];
@@ -254,7 +341,7 @@ final class TrackFileSource implements Closeable {
         }
     }
 
-    private static boolean readFully(HttpReader r, byte[] b, int off, int len) throws IOException {
+    private static boolean readFully(TrackBytes r, byte[] b, int off, int len) throws IOException {
         while (len > 0) {
             int n = r.read(b, off, len);
             if (n < 0) {
@@ -296,6 +383,10 @@ final class TrackFileSource implements Closeable {
             throw new IllegalStateException("not open");
         }
         while (queue.isEmpty() && !ended) {
+            if (local && tracksEnded && candidates.isEmpty()) {
+                // Nothing of the wanted type: the rest of the file is not read.
+                return;
+            }
             int result;
             try {
                 result = e.read(input, seek);
@@ -332,7 +423,7 @@ final class TrackFileSource implements Closeable {
 
     void stop() {
         reader.stop();
-        HttpReader side = sideReader;
+        TrackBytes side = sideReader;
         if (side != null) {
             side.stop();
         }
@@ -419,35 +510,139 @@ final class TrackFileSource implements Closeable {
     private final class Output implements ExtractorOutput {
         @Override
         public TrackOutput track(int id, int type) {
-            if (type == wantType && !claimed) {
-                claimed = true;
-                return new Track();
+            if (type != wantType) {
+                return new Discard();
             }
-            return new Discard();
+            if (!local) {
+                // Over HTTP the first track of the type, as always.
+                if (!candidates.isEmpty()) {
+                    return new Discard();
+                }
+                Track t = new Track();
+                candidates.add(t);
+                chosen = t;
+                return t;
+            }
+            Track t = new Track();
+            candidates.add(t);
+            return t;
         }
 
         @Override
         public void endTracks() {
+            tracksEnded = true;
+            if (chosen != null || candidates.isEmpty()) {
+                return;
+            }
+            for (Track t : candidates) {
+                if (t.own == null) {
+                    // A format still to come (MPEG-TS finds it in the stream):
+                    // the first sample decides.
+                    return;
+                }
+            }
+            choose();
         }
 
         @Override
         public void seekMap(SeekMap seekMap) {
+            long d = seekMap.getDurationUs();
+            if (d != C.TIME_UNSET && d > 0) {
+                durationUs = d;
+            }
         }
     }
 
-    /** Collects the wanted track's samples. */
-    private final class Track implements TrackOutput {
+    /**
+     * The track to keep among the wanted type's: the one the container marks
+     * default, never one describing the video (an audio description) while
+     * another exists, else the first.
+     */
+    private void choose() {
+        // Only tracks whose format is known can be told apart (MPEG-TS sends
+        // a stream's format with its first frame): an audio description
+        // whose format is still to come is not taken for a plain track.
+        List<Track> known = new ArrayList<>();
+        for (Track t : candidates) {
+            if (t.own != null) {
+                known.add(t);
+            }
+        }
+        chosen = pick(known.isEmpty() ? candidates : known);
+        if (chosen.own != null) {
+            format = adjusted(chosen.own);
+        }
+    }
+
+    static <T extends HasFormat> T pick(List<T> tracks) {
+        T firstPlain = null;
+        for (T t : tracks) {
+            Format f = t.format();
+            boolean describes = f != null && (f.roleFlags & C.ROLE_FLAG_DESCRIBES_VIDEO) != 0;
+            if (describes) {
+                continue;
+            }
+            if (f != null && (f.selectionFlags & C.SELECTION_FLAG_DEFAULT) != 0) {
+                return t;
+            }
+            if (firstPlain == null) {
+                firstPlain = t;
+            }
+        }
+        return firstPlain != null ? firstPlain : tracks.get(0);
+    }
+
+    /** A track with a format, for {@link #pick}. */
+    interface HasFormat {
+        @Nullable
+        Format format();
+    }
+
+    /**
+     * The format as written: for a local fMP4 audio track whose edit list skips
+     * the start (AAC priming), that skip as the encoder delay, the samples
+     * kept (Mp4Extractor reports a classic MP4's the same way).
+     */
+    private Format adjusted(Format f) {
+        if (local && wantType == C.TRACK_TYPE_AUDIO && editOffsetUs < 0 && f.sampleRate > 0
+                && f.encoderDelay == 0) {
+            long delay = Math.round(-editOffsetUs * (double) f.sampleRate / C.MICROS_PER_SECOND);
+            if (delay > 0 && delay <= Integer.MAX_VALUE) {
+                return f.buildUpon().setEncoderDelay((int) delay).build();
+            }
+        }
+        return f;
+    }
+
+    /** Collects the samples of one track of the wanted type; only the chosen one keeps them. */
+    private final class Track implements TrackOutput, HasFormat {
         private byte[] data = new byte[64 * 1024];
         private int length;
+        @Nullable Format own;
+        long ownDurationUs = C.TIME_UNSET;
+
+        @Override
+        public void durationUs(long durationUs) {
+            ownDurationUs = durationUs;
+        }
+
+        @Override
+        @Nullable
+        public Format format() {
+            return own;
+        }
 
         @Override
         public void format(Format f) {
-            if (format != null && !sameDescription(format, f)) {
+            if (own != null && chosen == this && !sameDescription(own, f)) {
                 // A whole-track file with a second sample description: the
                 // MP4 has one per track, written now it would be decoded wrong.
                 throw new Unsupported(new HlsUnsupportedException("the track changes its sample description"));
             }
-            format = f;
+            own = f;
+            if (chosen == this) {
+                format = adjusted(f);
+            }
         }
 
         @Override
@@ -475,16 +670,26 @@ final class TrackFileSource implements Closeable {
         @Override
         public void sampleMetadata(long timeUs, int flags, int size, int offset,
                                    @Nullable CryptoData cryptoData) {
-            if (cryptoData != null || (flags & C.BUFFER_FLAG_ENCRYPTED) != 0) {
-                throw new Unsupported(new HlsUnsupportedException("encrypted samples"));
+            if (chosen == null) {
+                choose();
             }
             int start = length - offset - size;
             if (start < 0 || size < 0) {
                 throw new IllegalStateException("sample outside its data");
             }
+            if (chosen != this) {
+                // Another track of the type: read and dropped.
+                System.arraycopy(data, start + size, data, 0, offset);
+                length = offset;
+                return;
+            }
+            if (cryptoData != null || (flags & C.BUFFER_FLAG_ENCRYPTED) != 0) {
+                throw new Unsupported(new HlsUnsupportedException("encrypted samples"));
+            }
             if (timeUs != C.TIME_UNSET) {
                 int from = start;
                 int to = start + size;
+                long discardNs = 0;
                 if ((flags & C.BUFFER_FLAG_HAS_SUPPLEMENTAL_DATA) != 0 && size >= 4) {
                     // [4-byte frame size][frame][supplemental: WebM BlockAdditions
                     // or DiscardPadding]: only the frame goes into the MP4.
@@ -493,10 +698,20 @@ final class TrackFileSource implements Closeable {
                     if (frame >= 0 && frame <= size - 4) {
                         from = start + 4;
                         to = from + frame;
+                        if (wantType == C.TRACK_TYPE_AUDIO && start + size - to == 8) {
+                            // Matroska writes an Opus block's DiscardPadding so:
+                            // 8 bytes, little-endian nanoseconds.
+                            discardNs = ByteBuffer.wrap(data, to, 8)
+                                    .order(ByteOrder.LITTLE_ENDIAN).getLong();
+                        }
                     }
                 }
+                // Local audio keeps its own clock: an fMP4 edit became the
+                // encoder delay (adjusted), not a shift.
+                long shift = local && wantType == C.TRACK_TYPE_AUDIO ? 0 : editOffsetUs;
                 queue.addLast(new Sample(Arrays.copyOfRange(data, from, to),
-                        timeUs + editOffsetUs, flags & ~C.BUFFER_FLAG_HAS_SUPPLEMENTAL_DATA));
+                        timeUs + shift, flags & ~C.BUFFER_FLAG_HAS_SUPPLEMENTAL_DATA,
+                        Math.max(0, discardNs)));
             }
             System.arraycopy(data, start + size, data, 0, offset);
             length = offset;

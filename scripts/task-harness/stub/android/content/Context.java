@@ -22,7 +22,9 @@ public class Context {
         throw new IllegalArgumentException("Resources$NotFoundException: String resource ID #0x" + Integer.toHexString(id));
     }
     public Resources getResources() { return Resources.INSTANCE; }
-    /** AudioEncodeTask's scratch dir for a restored source's private copy. */
-    public File getCacheDir() { return new File(System.getProperty("java.io.tmpdir")); }
+    /** The app's cache dir (AudioEncodeTask's scratch dir is under it);
+     *  the harness points it at each case's own directory. */
+    public static volatile File cacheDir = new File(System.getProperty("java.io.tmpdir"));
+    public File getCacheDir() { return cacheDir; }
     public Object startService(Intent intent) { return Sys.get().startService(intent, false); }
 }

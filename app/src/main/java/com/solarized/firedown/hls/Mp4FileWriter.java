@@ -468,6 +468,19 @@ final class Mp4FileWriter implements Closeable {
     }
 
     /**
+     * Keeps an audio track's priming out of the presentation: the edit list
+     * starts at the format's {@code encoderDelay} and leaves out its
+     * {@code encoderPadding}, as the source MP4's edit did, and lasts no longer
+     * than {@code presentedUs} when that is above 0 (the source's edit length).
+     * For the audio extraction, which writes the samples as the source had them.
+     */
+    void keepGapless(int trackIndex, long presentedUs) {
+        TrackState t = tracks.get(trackIndex);
+        t.gapless = true;
+        t.gaplessPresentedUs = Math.max(0, presentedUs);
+    }
+
+    /**
      * At close, cuts every track at the time the earliest one ends: a pair
      * of renditions stopped (or ended live) while one lane is a segment
      * ahead of the other. The cut samples' bytes stay in mdat, unreferenced.
@@ -799,6 +812,23 @@ final class Mp4FileWriter implements Closeable {
                 // Opus priming (pre-skip) is NOT trimmed by the edit: the dOps
                 // box carries it and decoders apply it (FFmpeg writes it so);
                 // trimming it here too would skip it twice.
+                if (t.gapless && t.format.sampleRate > 0) {
+                    // AAC priming and padding, written with the samples: the
+                    // edit starts after the delay and ends before the padding,
+                    // as the source's own edit did (ticks are samples here).
+                    long delay = Math.round(t.format.encoderDelay * (double) timescale / t.format.sampleRate);
+                    long padding = Math.round(t.format.encoderPadding * (double) timescale / t.format.sampleRate);
+                    if (delay >= 0 && padding >= 0 && delay + padding < mediaDurationTicks) {
+                        delayTicks = delay;
+                        presentedDurationTicks = mediaDurationTicks - delay - padding;
+                        if (t.gaplessPresentedUs > 0) {
+                            // The source's edit length: its last frame's own
+                            // (shorter) duration is not in the sample times.
+                            presentedDurationTicks = Math.max(1,
+                                    Math.min(presentedDurationTicks, ticks(t.gaplessPresentedUs)));
+                        }
+                    }
+                }
             }
             // Composition offsets, with the delay known: a second pass.
             if (video) {
@@ -1322,6 +1352,10 @@ final class Mp4FileWriter implements Closeable {
         final boolean text;
         /** Still looking for HDR static metadata in the samples' SEI. */
         boolean hdrSearch;
+        /** Audio whose edit list skips the format's encoder delay and padding ({@link #keepGapless}). */
+        boolean gapless;
+        /** With {@link #gapless}: the presented length the source stated, or 0. */
+        long gaplessPresentedUs;
         /** The mdcv and clli boxes found in SEI so far. */
         final byte[][] hdrFound = new byte[2][];
         final IndexFile index;
@@ -1333,6 +1367,8 @@ final class Mp4FileWriter implements Closeable {
         /** A view of the first {@code keep} samples (a checkpoint's index), sharing the index file. */
         TrackState view(long keep) {
             TrackState v = new TrackState(id, format, entry(), index, false, 0);
+            v.gapless = gapless;
+            v.gaplessPresentedUs = gaplessPresentedUs;
             long left = keep;
             int chunks = 0;
             v.chunkOffsets = Arrays.copyOf(chunkOffsets, Math.max(1, chunkCount));

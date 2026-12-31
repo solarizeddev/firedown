@@ -1532,4 +1532,8 @@
     <string name="site_permissions_note">Reset forgets your answer. The site asks again next time.</string>
     <string name="shield_protection_on">Protection is on</string>
     <string name="shield_protection_off_site">Protection is off for this site</string>
+    <string name="task_audio_no_track">This video has no audio track</string>
+    <string name="task_audio_unsupported">This audio format can\'t be extracted</string>
+    <string name="task_audio_read_failed">Couldn\'t read the video</string>
+    <string name="task_audio_cut_short">The video ends early. The audio up to there was saved</string>
 </resources>

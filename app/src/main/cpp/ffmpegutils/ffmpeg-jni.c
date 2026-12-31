@@ -23,7 +23,6 @@
 #include "helpers.h"
 #include "downloader.h"
 #include "metadatareader.h"
-#include "encoder.h"
 #include "libavcodec/jni.h"
 
 /*for android logs*/
@@ -89,14 +88,6 @@ jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved)
 								metadatareader_methods,
 								NELEM(metadatareader_methods))) {
 		fprintf(stderr, "ERROR: Exif native MetadataReader registration failed\n");
-		goto bail;
-	}
-
-	if (!register_native_methods(env,
-								encoder_runnable_class_path_name,
-								encoder_methods,
-								NELEM(encoder_methods))) {
-		fprintf(stderr, "ERROR: Exif native Encoder registration failed\n");
 		goto bail;
 	}
 

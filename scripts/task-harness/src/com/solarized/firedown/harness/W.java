@@ -22,7 +22,8 @@ import com.solarized.firedown.data.TaskEvent;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
 import com.solarized.firedown.data.repository.TaskRepository;
-import com.solarized.firedown.ffmpegutils.FakeNative;
+import com.solarized.firedown.data.RestoredFileAccess;
+import com.solarized.firedown.hls.FakeExtractor;
 import com.solarized.firedown.manager.ServiceActions;
 import com.solarized.firedown.manager.tasks.HarnessAccess;
 import com.solarized.firedown.manager.tasks.TaskManager;
@@ -107,7 +108,7 @@ final class W {
      *  the event is stored in the LiveData. */
     static volatile Consumer<TaskEvent> onEvent;
     static final Context ctx = new Context();
-    static File root, dl, safe;
+    static File root, dl, safe, cache;
     static String CANCEL_CURRENT;
     static final int MANIFEST_TYPES = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC | ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING;
     static final Random rnd = new Random(7);
@@ -162,14 +163,18 @@ final class W {
         File base = new File(root, name.replaceAll("[^A-Za-z0-9.-]", "_"));
         dl = new File(base, "Download/Firedown");
         safe = new File(base, "files/safe");
+        cache = new File(base, "cache");
         dl.mkdirs();
         safe.mkdirs();
+        cache.mkdirs();
+        Context.cacheDir = cache;
         StoragePaths.downloadDir = dl.getAbsolutePath();
         StoragePaths.safeDir = safe.getAbsolutePath();
     }
 
     static void resetFakes() {
-        FakeNative.ENC.reset();
+        FakeExtractor.CFG.reset();
+        RestoredFileAccess.UNREADABLE.clear();
         PowerManager.onAcquire = null;
         onEvent = null;
         sys.refuseForeground = 0;
@@ -272,8 +277,18 @@ final class W {
                 byte[] b = bytes(size);
                 File f = file(dl, tag + ".mp4", b);
                 p.inputs.add(f); p.inputBytes.add(b);
-                p.entities.add(entity(f, "video/mp4", false));
-                p.outputs.add(new File(dl, tag + ".aac"));
+                DownloadEntity e = entity(f, "video/mp4", false);
+                e.setFileTitle("A title for " + tag);
+                e.setFileDescription("@author_" + tag);
+                e.setFileImg("https://example.com/poster/" + tag + ".jpg");
+                e.setFileResolution("1920x1080");
+                e.setFileDuration(61_000);
+                e.setFileDurationFormatted("00:01:01");
+                p.entities.add(e);
+                // Beside the source, named after it, with the extension of
+                // the Kind the extractor answers (M4A unless a case scripts
+                // another before planning).
+                p.outputs.add(new File(dl, tag + "." + FakeExtractor.CFG.kind.extension));
             }
             case LOCK, UNLOCK -> {
                 File from = k == K.LOCK ? dl : safe;

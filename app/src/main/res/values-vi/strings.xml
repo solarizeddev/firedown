@@ -1250,4 +1250,8 @@
     <string name="site_permissions_note">Đặt lại sẽ xóa câu trả lời của bạn. Lần sau trang web sẽ hỏi lại.</string>
     <string name="shield_protection_on">Bảo vệ đang bật</string>
     <string name="shield_protection_off_site">Bảo vệ đã tắt cho trang này</string>
+    <string name="task_audio_no_track">Video này không có rãnh âm thanh</string>
+    <string name="task_audio_unsupported">Không thể trích xuất định dạng âm thanh này</string>
+    <string name="task_audio_read_failed">Không thể đọc video</string>
+    <string name="task_audio_cut_short">Video kết thúc sớm. Âm thanh đến đoạn đó đã được lưu</string>
 </resources>

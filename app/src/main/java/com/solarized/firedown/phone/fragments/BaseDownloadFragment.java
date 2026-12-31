@@ -918,14 +918,14 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
              * directly, sidestepping the active filter. */
             offerViewAction(obj);
         } else if (action == ServiceActions.ERROR_AUDIO_ENCODE) {
-            /* Native encoder rejected the input (jni_encoder_start
-             * prepare error) — most commonly because the source has no
-             * audio stream or uses a codec FFmpeg can't decode. Flip
-             * the strip's title so it doesn't slide away mid-progress,
-             * and pop a snackbar so the failure is actually noticed. */
+            /* The extraction failed; the result names why (no audio track,
+             * a format it can't copy, a read error, a file cut short whose
+             * audio up to there was kept). Flip the strip's title so it
+             * doesn't slide away mid-progress, and pop a snackbar so the
+             * failure is actually noticed. */
             mBottomProgressView.setTitle(R.string.task_audio_failed);
             mBottomProgressView.setActionButtonVisibility(View.GONE);
-            showErrorSnackbar(R.string.task_audio_failed);
+            showErrorSnackbar(obj instanceof Integer ? (Integer) obj : R.string.task_audio_failed);
         } else if (action == ServiceActions.CANCEL_AUDIO_ENCODE) {
             /* User-initiated cancel — brief acknowledgment in the bar
              * itself before the existing slide-down hides it. No

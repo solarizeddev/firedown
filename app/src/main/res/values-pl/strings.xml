@@ -1320,4 +1320,8 @@
     <string name="site_permissions_note">Reset usuwa Twoją odpowiedź. Strona zapyta ponownie następnym razem.</string>
     <string name="shield_protection_on">Ochrona jest włączona</string>
     <string name="shield_protection_off_site">Ochrona jest wyłączona dla tej strony</string>
+    <string name="task_audio_no_track">Ten film nie ma ścieżki dźwiękowej</string>
+    <string name="task_audio_unsupported">Tego formatu dźwięku nie można wyodrębnić</string>
+    <string name="task_audio_read_failed">Nie udało się odczytać filmu</string>
+    <string name="task_audio_cut_short">Film kończy się przedwcześnie. Dźwięk do tego miejsca został zapisany</string>
 </resources>

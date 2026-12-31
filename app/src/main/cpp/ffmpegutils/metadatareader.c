@@ -903,6 +903,7 @@ int metadata_report_info_multi(JNIEnv *env, jobject thiz, struct MetadataReader 
             AVDictionary *metadata = stream->metadata;
             int selected_stream = 0;
             int fps = 0;
+            int cover = 0;
 
 
             jobject stream_info = (*env)->NewObject(env, stream_info_class,
@@ -939,6 +940,15 @@ int metadata_report_info_multi(JNIEnv *env, jobject thiz, struct MetadataReader 
                 codec_type = CODEC_TYPE_DATA;
             }
 
+            /* An audio file's cover art (an MP4 covr, an ID3 APIC) is a
+             * one-frame video stream to FFmpeg: reported as an attachment,
+             * or an m4a with a cover is taken for a video. */
+            cover = codec->codec_type == AVMEDIA_TYPE_VIDEO
+                    && (stream->disposition & AV_DISPOSITION_ATTACHED_PIC) != 0;
+            if (cover) {
+                codec_type = CODEC_TYPE_ATTACHMENT;
+            }
+
 
             jobject codec_name = (*env)->NewStringUTF(env, avcodec_get_name(codec->codec_id));
 
@@ -966,7 +976,7 @@ int metadata_report_info_multi(JNIEnv *env, jobject thiz, struct MetadataReader 
             }
 
 
-            if (codec->codec_type == AVMEDIA_TYPE_VIDEO) {
+            if (codec->codec_type == AVMEDIA_TYPE_VIDEO && !cover) {
 
                 fps = (int)av_q2d(stream->r_frame_rate);
 

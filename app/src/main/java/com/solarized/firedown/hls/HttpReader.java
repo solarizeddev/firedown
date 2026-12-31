@@ -32,7 +32,7 @@ import okhttp3.ResponseBody;
  * <p>Single-threaded except {@link #stop()}.
  */
 @OptIn(markerClass = UnstableApi.class)
-final class HttpReader implements DataReader, Closeable {
+final class HttpReader implements TrackBytes {
 
     private final OkHttpClient client;
     private final Map<String, String> headers;
@@ -55,12 +55,14 @@ final class HttpReader implements DataReader, Closeable {
     }
 
     /** A sample has been written: giving up now costs the file (see {@link Patience}). */
-    void waitOutages() {
+    @Override
+    public void waitOutages() {
         waitOutages = true;
     }
 
     /** Opens at {@code offset}, retrying a failed connect with backoff. */
-    void open(long offset) throws IOException {
+    @Override
+    public void open(long offset) throws IOException {
         closeBody();
         position = offset;
         Patience patience = new Patience(waitOutages, () -> stopped);
@@ -83,7 +85,8 @@ final class HttpReader implements DataReader, Closeable {
     }
 
     /** Positions the reader at {@code offset} (the end of the file) with no request. */
-    void parkAt(long offset) {
+    @Override
+    public void parkAt(long offset) {
         closeBody();
         position = offset;
     }
@@ -167,16 +170,24 @@ final class HttpReader implements DataReader, Closeable {
         body = in;
     }
 
-    long position() {
+    @Override
+    public long position() {
         return position;
     }
 
-    long length() {
+    @Override
+    public long length() {
         return length;
     }
 
-    long bytesRead() {
+    @Override
+    public long bytesRead() {
         return bytesRead;
+    }
+
+    @Override
+    public TrackBytes another() {
+        return new HttpReader(client, headers, url);
     }
 
     @Override
@@ -221,7 +232,8 @@ final class HttpReader implements DataReader, Closeable {
         }
     }
 
-    void stop() {
+    @Override
+    public void stop() {
         stopped = true;
         Call c = call;
         if (c != null) {

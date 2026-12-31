@@ -1,7 +1,9 @@
 #!/bin/sh
 # Drives the REAL TaskManager (the media/vault task service), TaskRunnable,
 # TaskRepository and all three tasks (audio extraction, vault lock, vault
-# unlock) on a plain JVM. JDK only.
+# unlock) on a plain JVM. JDK only. The audio task's AudioExtractor is the
+# harness's own (stub/com/solarized/firedown/hls: the real class's public API
+# and contract, scripted by FakeExtractor): Media3 is not on this classpath.
 #
 #   sh scripts/task-harness/run.sh                      # the suite + the mutants
 #   sh scripts/task-harness/run.sh stress [sec] [seed]  # randomized storm (default 20 s, seed 1)
@@ -13,16 +15,34 @@
 #      the produced entity, the output on disk, TaskRepository in flight
 #      during and not after, foreground with the right title/icon/type and
 #      a Cancel that starts TaskManager, the file's name (or the count, for
-#      anything in the Safe Folder) on every re-post, left at the end, a partial wake lock
-#      held during and released after, stopped by stopSelfResult(newest id)
+#      anything in the Safe Folder) on every re-post, left at the end (the
+#      running job's entity renamed at the first Progress, which the line
+#      must not follow), a partial wake lock held during and released after,
+#      stopped by stopSelfResult(newest id). The audio result is a NEW row
+#      beside the source, named after it with the extractor's Kind (.m4a /
+#      audio/mp4 by default; 1k mp3 and opus), the source file and row as
+#      they were, the extractor fed the source's bytes, its output, the
+#      scratch dir and MediaTags' tags, published unless in the Safe Folder;
+#      1n the output name taken on disk and by a row: the next free one.
+#      Every case: every source ParcelFileDescriptor and extractor closed
 #   2  each task cancelled mid-work, by its own cancel action and by the
 #      notification's CANCEL_CURRENT: prompt, the cancel result, partial
 #      output deleted, sources intact, no row, no fd left open, end state;
-#      2e the ERROR result of a native encode failure
+#      2e the ERROR result of each extraction failure, ONE Finished with its
+#      message (no audio track / unsupported codec, at open and mid-file /
+#      a track with no samples / an IOException in the constructor, open or
+#      before the first sample / no space left); 2f a source cut short after
+#      some audio: ONE Finished(ERROR, task_audio_cut_short), the output kept
+#      and listed with no duration; 2g an unreadable source (openReadOnly
+#      null): read_failed, no extractor; 2h an encrypted Safe Folder source;
+#      2i the video's folder takes no new file: task_audio_failed, nothing
+#      extracted
 #   3  cancels in the windows before the work: before run() (as runJob takes
-#      the wake lock), at Started (before the native object exists:
-#      AudioEncodeTask.stop used to NPE), inside the native constructor;
-#      3d an empty entity list (run()'s own stop() after an early return)
+#      the wake lock), at Started (before the extractor exists:
+#      AudioEncodeTask.stop() must not touch the null field), inside
+#      AudioExtractor's constructor (the field still null) and inside open()
+#      (stop() reaches the extractor); 3d an empty entity list (run()'s own
+#      stop() after an early return)
 #   4  input snapshots: a second start accepted after the first became the
 #      current task, before it read its file list (4a audio, 4b lock), and
 #      mid-copy (4c unlock), does not change the first one's files; 4d a
@@ -46,17 +66,20 @@
 #   M1 the static current runnable as an instance field  -> 5b/5c must fail
 #   M2 getQueueList reading the LATEST start's file list -> 4a/4b must fail
 #   M3 TaskRunnable.run() resetting the stop flag         -> 3a must fail
-#   M4 AudioEncodeTask.stop() without its null check      -> 3b/3d audio must fail
+#   M4 AudioEncodeTask.stop() without its null check on
+#      the extractor                                      -> 3b/3d audio must fail
 #   M5 a Safe Folder file's name in the notification       -> 1 vault cases must fail
 #   M6 the notification line read at every re-post        -> 1.audio foreground must fail
 #   M7 a UI Cancelled clearing the running task            -> 11g must fail
+#   M8 a source cut short also announced as a success     -> 2f must fail
+#   M9 the source's ParcelFileDescriptor never closed     -> 1 audio must fail
+#   M10 the audio row keeping the video row's id          -> 1 audio must fail
 #
 # The system side (android.app.Sys) models ActivityManager for one service:
 # startIds handed out on startService, delivery later on a main looper,
 # stopSelfResult only on the newest id, startForeground refused from the
-# background, a parcelled copy of every intent. The JVM runs from / like an
-# Android app process: Utils.changeExtension resolves FilenameUtils.getPath,
-# which drops the leading '/', against the working directory.
+# background, a parcelled copy of every intent. The JVM runs from /, like an
+# Android app process.
 # COMMONS_IO_JAR=<jar> picks the commons-io jar; COMMONS_IO_STUB=1 forces the
 # fallback stub (stub-commons-io/).
 set -u
@@ -166,6 +189,12 @@ run_mutants() {
     "the notification's file line read at every re-post"
   mutant M7 cancel-clears-running "11" "11g\.audio-running-task\.ui-cancelled-keeps-it" \
     "the browser's Cancelled clearing the running task"
+  mutant M8 cutshort-announces "2" "2f\.audio\.cut-short\.one-error-result" \
+    "a source cut short announced as a success too"
+  mutant M9 pfd-leak "1" "1\.audio(\.sdk34|\.vault-source)?\.source-descriptors-and-extractors-closed" \
+    "the source's ParcelFileDescriptor never closed"
+  mutant M10 audio-same-id "1" "1\.audio\.result|1k\.audio\." \
+    "the audio row keeping the video row's id"
 }
 
 summary() {

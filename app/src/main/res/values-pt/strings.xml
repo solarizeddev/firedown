@@ -1292,4 +1292,8 @@
     <string name="site_permissions_note">Redefinir esquece sua resposta. O site pergunta de novo na próxima vez.</string>
     <string name="shield_protection_on">Proteção ativada</string>
     <string name="shield_protection_off_site">Proteção desativada neste site</string>
+    <string name="task_audio_no_track">Este vídeo não tem faixa de áudio</string>
+    <string name="task_audio_unsupported">Não é possível extrair este formato de áudio</string>
+    <string name="task_audio_read_failed">Não foi possível ler o vídeo</string>
+    <string name="task_audio_cut_short">O vídeo termina antes do fim. O áudio até esse ponto foi salvo</string>
 </resources>
