@@ -1464,6 +1464,10 @@ public final class HlsDownloader {
                 Thread.interrupted();
             }
             if (remuxer.samplesWritten() == 0 && !stopped) {
+                // A start still waiting for its first keyframe is written now.
+                remuxer.endOfInput();
+            }
+            if (remuxer.samplesWritten() == 0 && !stopped) {
                 if (liveError != null) {
                     throw liveError;
                 }

@@ -300,6 +300,14 @@ public final class HlsHarness {
         nk.append("#EXT-X-ENDLIST\n");
         Files.writeString(work.resolve("nokey/late.m3u8"), nk.toString());
         Files.writeString(work.resolve("nosps/late.m3u8"), nk.toString());
+        // Keyframes every 2 s in 1 s segments, the first segment left out: the
+        // stream starts a second before a keyframe (a live window's edge).
+        ff("keylate", av + " -t 8 -c:v libx264 -g 50 -keyint_min 50 -sc_threshold 0 -bf 2 -pix_fmt yuv420p -preset ultrafast " + aac
+                + " -f hls -hls_time 1 -hls_flags split_by_time -hls_playlist_type vod -hls_segment_filename keylate/k%d.ts keylate/index.m3u8");
+        List<String> keySegs = segmentLines("keylate/index.m3u8");
+        StringBuilder kl = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-PLAYLIST-TYPE:VOD\n");
+        for (String l : keySegs.subList(1, keySegs.size())) kl.append("#EXTINF:1.0,\n").append(l).append('\n');
+        Files.writeString(work.resolve("keylate/late.m3u8"), kl.append("#EXT-X-ENDLIST\n").toString());
 
         // Splices with no EXT-X-DISCONTINUITY: the timestamps leap forward
         // (A then B, B starts 5000 s later) or back (B then A).
@@ -608,8 +616,26 @@ public final class HlsHarness {
         int wantMg = 150 + (frames(work.resolve("gop/index.m3u8"), "v") - 75);
         check("a sequence starting mid-GOP: frames before its keyframe left out (" + frames(mg, "v") + " / " + wantMg + ")", frames(mg, "v") == wantMg);
         check("a sequence starting mid-GOP: decodes cleanly " + decodeErrors(mg), decodeErrors(mg).isEmpty());
-        unsupported("no keyframe in the first segment", "nokey/late.m3u8");
-        unsupported("video with no parameter sets in the first segment", "nosps/late.m3u8");
+        Path klOut = download("keylate/late.m3u8", "keylate.mp4");
+        List<Double> klv = ptsList(klOut, "v");
+        List<Double> kla = ptsList(klOut, "a");
+        Collections.sort(klv);
+        Collections.sort(kla);
+        int wantKl = frames(work.resolve("keylate/index.m3u8"), "v") - 50;
+        check("a stream starting a second before a keyframe waits for it (" + klv.size() + " / " + wantKl + " frames)",
+                klv.size() == wantKl);
+        check("... and starts at the picture: sound and picture begin together (video " + fmt(klv.get(0)) + ", audio "
+                + fmt(kla.get(0)) + ")", Math.abs(klv.get(0)) < 0.001 && Math.abs(kla.get(0) - klv.get(0)) < 0.03);
+        check("... decodes cleanly " + decodeErrors(klOut), decodeErrors(klOut).isEmpty());
+        Path nkOut = download("nokey/late.m3u8", "nokey.mp4");
+        // Frames with no keyframe before them: ffprobe warns as it counts, so quietly.
+        int wantNk = framesQuiet(work.resolve("nokey/late.m3u8"), "v");
+        int gotNk = framesQuiet(nkOut, "v");
+        check("no keyframe anywhere: written from the first frame, as FFmpeg does (" + gotNk + " / " + wantNk + ")",
+                gotNk == wantNk && framesQuiet(nkOut, "a") > 0);
+        Path ns = download("nosps/late.m3u8", "nosps.mp4");
+        check("video with no parameter sets anywhere: the sound is kept (" + frames(ns, "a") + " audio, "
+                + frames(ns, "v") + " video)", frames(ns, "a") > 0 && frames(ns, "v") == 0);
 
         section("undeclared splice");
         Path ua = download("discont/untagged.m3u8", "untaggedAB.mp4");
@@ -986,6 +1012,12 @@ public final class HlsHarness {
         if (s.isEmpty()) return 0;
         // Side data can add fields after the count ("230,").
         return Integer.parseInt(s.split("\n")[0].trim().split(",")[0].trim());
+    }
+
+    static int framesQuiet(Path f, String t) throws Exception {
+        String s = exec("ffprobe", "-v", "quiet", "-select_streams", t, "-count_packets",
+                "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", f.toString()).trim();
+        return s.isEmpty() ? 0 : Integer.parseInt(s.split("\n")[0].trim().split(",")[0].trim());
     }
 
     static double duration(Path f) throws Exception {
@@ -1784,6 +1816,15 @@ public final class HlsHarness {
                             maxGap < 0.04 && span > 11.8 && span < 12.1);
                 }
                 check(label + ": decodes cleanly", decodeErrors(out).isEmpty());
+                if (name.equals("id3")) {
+                    long media = 0;
+                    for (String line : Files.readAllLines(work.resolve(dir + "/list.csv"))) {
+                        if (!line.isBlank()) media += Files.size(work.resolve(dir + "/" + line.split(",")[0]));
+                    }
+                    // The index reserve is sized for sound, not for video (1000 bytes a second).
+                    check(label + ": no video-sized index reserve (" + Files.size(out) + " bytes for " + media + ")",
+                            Files.size(out) < media + 64 * 1024 + 12 * 400);
+                }
             }
             if (!k[2].equals("mp3")) {
                 Path clear = work.resolve(dir + "_id3.mp4");

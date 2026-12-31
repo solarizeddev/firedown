@@ -53,8 +53,10 @@ final class Mp4FileWriter implements Closeable {
     static final int REORDER_WINDOW = 256;
     private static final int RECORD_BYTES = 4 + 8 + 1;
     private static final int OUT_BUFFER = 256 * 1024;
-    /** Index bytes reserved per second of expected media (~900 needed at 60 fps + AAC). */
+    /** Index bytes reserved per second of expected media with video (~900 needed at 60 fps + AAC). */
     private static final long RESERVE_PER_SECOND = 1000;
+    /** Per audio frame of a sound-only file: a size, its share of stts and chunk offsets (~4.5 used). */
+    private static final long RESERVE_PER_AUDIO_FRAME = 6;
     /** 12 h at 60 fps still gets its index at the front. */
     private static final long RESERVE_MAX = 48L * 1024 * 1024;
 
@@ -67,8 +69,10 @@ final class Mp4FileWriter implements Closeable {
     private int outLength;
     private long position;
     private final long reserveStart;
-    private final long reserveSize;
-    private final long mdatStart;
+    private final long expectedSeconds;
+    /** Sized and written at the first sample, once the tracks are known. */
+    private long reserveSize;
+    private long mdatStart = -1;
     private int lastTrack = -1;
     private boolean closed;
     /** Cut every track at the earliest track's end when closing (see {@link #endTracksTogether}). */
@@ -92,8 +96,30 @@ final class Mp4FileWriter implements Closeable {
         file.setLength(0);
         writeBytes(ftyp());
         reserveStart = position;
-        long seconds = Math.max(0, expectedDurationUs) / 1_000_000;
-        reserveSize = Math.min(RESERVE_MAX, 64 * 1024 + seconds * RESERVE_PER_SECOND);
+        expectedSeconds = Math.max(0, expectedDurationUs) / 1_000_000;
+    }
+
+    /**
+     * Writes the reserve and opens mdat, before the first sample: sized for
+     * the tracks there are (a sound-only file needs a fraction of a video
+     * file's index). A moov that does not fit goes after mdat.
+     */
+    private void startMdat() throws IOException {
+        long perSecond = 0;
+        boolean anyVideo = false;
+        for (TrackState t : tracks) {
+            if (MimeTypes.isVideo(t.format.sampleMimeType)) {
+                anyVideo = true;
+            } else {
+                // 1024 samples a frame (AAC); shorter frames (Opus) overflow to a moov after mdat.
+                int rate = t.format.sampleRate > 0 ? t.format.sampleRate : 48_000;
+                perSecond += (rate / 1024 + 1) * RESERVE_PER_AUDIO_FRAME;
+            }
+        }
+        if (anyVideo) {
+            perSecond = RESERVE_PER_SECOND;
+        }
+        reserveSize = Math.min(RESERVE_MAX, 64 * 1024 + expectedSeconds * perSecond);
         // A free box over the whole reserve, rewritten at close.
         byte[] reserve = new byte[(int) Math.min(reserveSize, 1 << 20)];
         putInt(reserve, 0, (int) reserveSize);
@@ -167,6 +193,9 @@ final class Mp4FileWriter implements Closeable {
     /** Writes one sample (Annex B for H.264/H.265; the bytes are not kept). */
     void writeSample(int trackIndex, byte[] data, int offset, int length, long presentationUs,
                      boolean keyframe) throws IOException {
+        if (mdatStart < 0) {
+            startMdat();
+        }
         TrackState t = tracks.get(trackIndex);
         if (t.entry == null) {
             t.entry = ExtraSampleEntries.build(t.format, Arrays.copyOfRange(data, offset, offset + length));

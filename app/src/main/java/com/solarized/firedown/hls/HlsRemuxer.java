@@ -102,6 +102,12 @@ public final class HlsRemuxer implements Closeable {
      * frames are written from the first one held.
      */
     static final int MAX_LEADING_FRAMES = 250;
+    /**
+     * Segments a stream's start waits for a video keyframe, or for the
+     * parameter sets of a video stream its PMT names, before it is written
+     * as it is (frames from the first, or sound only).
+     */
+    static final int MAX_START_WAIT_SEGMENTS = 8;
     /** Seeks one segment may ask for before it is taken as a loop. */
     static final int MAX_SEEKS_PER_SEGMENT = 16;
 
@@ -129,6 +135,10 @@ public final class HlsRemuxer implements Closeable {
     @Nullable private TimestampAdjuster pairAdjuster;
 
     private boolean closed;
+    /** close() is finishing the last sequence: a start still waiting is written as it is. */
+    private boolean closing;
+    /** The start waited past a segment with no video keyframe (its sound is cut to the picture). */
+    private boolean startWaited;
     private boolean anySequenceAnchored;
     private int implicitSplices;
     private int pairJumps;
@@ -188,6 +198,9 @@ public final class HlsRemuxer implements Closeable {
         boolean has(LogicalTrack t) {
             return t.lane == this;
         }
+
+        /** Segments the stream's start has waited for a keyframe or parameter sets. */
+        int startSegmentsWaited;
 
         long earliestHeld() {
             long earliest = Long.MAX_VALUE;
@@ -346,6 +359,7 @@ public final class HlsRemuxer implements Closeable {
             return;
         }
         closed = true;
+        closing = true;
         boolean ok = false;
         try {
             for (Lane l : lanes) {
@@ -364,6 +378,22 @@ public final class HlsRemuxer implements Closeable {
                 } catch (IOException | RuntimeException ignored) {
                     // The error being thrown wins.
                 }
+            }
+        }
+    }
+
+    /**
+     * The input has ended: a start still waiting for a keyframe or parameter
+     * sets is written as it is (see {@link #MAX_START_WAIT_SEGMENTS}).
+     */
+    void endOfInput() throws IOException, HlsUnsupportedException {
+        if (anySequenceAnchored) {
+            return;
+        }
+        closing = true;
+        for (Lane l : lanes) {
+            if (!l.anchored) {
+                finishSequence(l);
             }
         }
     }
@@ -593,15 +623,25 @@ public final class HlsRemuxer implements Closeable {
      */
     private void anchor(Lane l) throws HlsUnsupportedException {
         if (!l.anchored) {
-            if (!anySequenceAnchored && l.has(video) && video.muxerId >= 0 && !video.keyframeInSequence) {
-                // A first segment with video but no keyframe Media3 recognizes:
-                // FFmpeg writes such streams as they are.
-                throw new HlsUnsupportedException("no video keyframe in the first segment");
-            }
-            if (!anySequenceAnchored && l.has(video) && video.muxerId < 0 && !l.tsVideoPids.isEmpty()) {
-                // The PMT names a video stream, and the first segment has no SPS
-                // to make a track of: written now, the file would be audio only.
-                throw new HlsUnsupportedException("video without parameter sets in the first segment");
+            if (!anySequenceAnchored && l.has(video)) {
+                // A stream that starts mid-GOP (no keyframe Media3 recognizes yet),
+                // or whose PMT names video with no SPS to make a track of yet:
+                // the next segments are read first, everything held.
+                boolean noKey = video.muxerId >= 0 && !video.keyframeInSequence;
+                boolean noSps = video.muxerId < 0 && !l.tsVideoPids.isEmpty();
+                if ((noKey || noSps) && !closing && ++l.startSegmentsWaited <= MAX_START_WAIT_SEGMENTS) {
+                    startWaited = true;
+                    return;
+                }
+                if (noKey) {
+                    // None came: the stream is written from its first frame, as FFmpeg does.
+                    video.promoteLeading();
+                }
+                if (startWaited && !isPair() && video.sequenceKeyUs != C.TIME_UNSET) {
+                    // The file starts at the picture: the sound held from before it goes.
+                    long key = video.sequenceKeyUs;
+                    l.held.removeIf(h -> h.track == audio && h.timeUs < key);
+                }
             }
             if (isPair()) {
                 anchorPair(l);
@@ -821,6 +861,20 @@ public final class HlsRemuxer implements Closeable {
             leading.clear();
         }
 
+        /** The held leading frames are written from the first, marked as the sync point. */
+        void promoteLeading() {
+            if (leading.isEmpty()) {
+                return;
+            }
+            keyframeInSequence = true;
+            Held first = leading.get(0);
+            sequenceKeyUs = first.timeUs;
+            leading.set(0, new Held(this, first.data, first.timeUs,
+                    first.flags | C.BUFFER_FLAG_KEY_FRAME));
+            lane.held.addAll(leading);
+            leading.clear();
+        }
+
         long endUs() {
             if (maxUs == C.TIME_UNSET) {
                 return 0;
@@ -902,13 +956,7 @@ public final class HlsRemuxer implements Closeable {
                     if (leading.size() > MAX_LEADING_FRAMES) {
                         // No keyframe Media3 flags (recovery-point I-frames):
                         // the frames decode from here, the first is the sync point.
-                        keyframeInSequence = true;
-                        Held first = leading.get(0);
-                        sequenceKeyUs = first.timeUs;
-                        leading.set(0, new Held(this, first.data, first.timeUs,
-                                first.flags | C.BUFFER_FLAG_KEY_FRAME));
-                        lane.held.addAll(leading);
-                        leading.clear();
+                        promoteLeading();
                     }
                     return;
                 }

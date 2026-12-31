@@ -169,6 +169,10 @@ PY
         'l.encryptedAudio = sampleAes != null;' 'l.encryptedAudio = false;'
     mutate "master: an unlisted size rounds up, not down" HlsMasterResolver.java \
         'return below != null ? below : above;' 'return above != null ? above : below;'
+    mutate "start: no wait for a keyframe past the first segment" HlsRemuxer.java \
+        '++l.startSegmentsWaited <= MAX_START_WAIT_SEGMENTS' '++l.startSegmentsWaited <= 0'
+    mutate "start: sound from before the first keyframe kept" HlsRemuxer.java \
+        'l.held.removeIf(h -> h.track == audio && h.timeUs < key);' ''
     mutate "no closing packet (last frame lost)" HlsRemuxer.java \
         'if (l.extractorContainer == CONTAINER_TS && !l.tsVideoPids.isEmpty()) {' 'if (false) {'
     mutate "a segment's last frame put on the next segment's clock" HlsRemuxer.java \

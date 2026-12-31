@@ -13246,9 +13246,13 @@ each pinned by `sh scripts/hls-harness/run.sh`:
   first keyframe reference pictures the file does not have and are dropped
   (`leadingFramesDropped`), and so are an open GOP's leading B-frames (shown
   before that keyframe). Past 250 frames with no keyframe Media3 flags
-  (recovery-point I-frames) they are written from the first. A first segment with video and no keyframe, or a
-  PMT naming video with no SPS in the first segment (written now, the file
-  would be audio only), goes to FFmpeg.
+  (recovery-point I-frames) they are written from the first. A stream
+  whose first segment has no keyframe (a live window's edge mid-GOP), or
+  whose PMT names video with no SPS yet, waits up to
+  `MAX_START_WAIT_SEGMENTS` (8) segments with everything held, then starts
+  at the keyframe with the sound from before it cut; none at all by the end
+  is written from the first frame (FFmpeg's result), video that never
+  brings its SPS leaves the file sound only. No FFmpeg handover.
 - **A splice with no EXT-X-DISCONTINUITY** is a segment whose EVERY track
   starts more than 0.5 s before, or 30 s after, where that track ends: it is
   anchored afresh, like a sequence. One track resuming late (video back
@@ -13283,8 +13287,11 @@ each pinned by `sh scripts/hls-harness/run.sh`:
   limit. Ours spills each sample's size, time and keyframe flag to an
   index file that is unlinked as soon as it is open (a kill leaves
   nothing, a cache purge cannot take it) and builds the tables at close
-  by streaming over it. Layout: `ftyp`, a `free` reserve (1000 B per
-  expected second, at most 48 MB: 12 h at 60 fps), `mdat` (64-bit size),
+  by streaming over it. Layout: `ftyp`, a `free` reserve sized at the
+  first sample, once the tracks are known (1000 B per expected second with
+  video, at most 48 MB: 12 h at 60 fps; sound only, 6 B per audio frame:
+  1000 B/s left a sound-only VOD 1.7 MB of padding beside 1.1 MB of
+  audio), `mdat` (64-bit size),
   and the `moov` in the reserve when it fits, else after `mdat`. The moov
   is written as `free`, its size checked, then renamed: a failed close
   leaves no half index. Video decode times are the presentation times
