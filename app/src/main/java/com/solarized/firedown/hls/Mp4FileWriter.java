@@ -166,11 +166,24 @@ final class Mp4FileWriter implements Closeable {
      * any sample is written.
      */
     int addTrack(Format format) throws IOException {
+        return addTrack(format, null);
+    }
+
+    /**
+     * Adds a track whose sample entry is the source's own ({@link SourceSampleEntry}),
+     * for a codec no writer here builds; with {@code sourceEntry} null, as
+     * {@link #addTrack(Format)}.
+     */
+    int addTrack(Format format, @Nullable byte[] sourceEntry) throws IOException {
         if (closed) {
             throw new IllegalStateException("closed");
         }
         byte[] entryBytes;
-        if (ExtraSampleEntries.handles(format.sampleMimeType)) {
+        int nalLengthSize = 0;
+        if (sourceEntry != null) {
+            entryBytes = sourceEntry;
+            nalLengthSize = SourceSampleEntry.nalLengthSize(sourceEntry);
+        } else if (ExtraSampleEntries.handles(format.sampleMimeType)) {
             // AC-3/E-AC-3 read their box from the first sync frame.
             entryBytes = ExtraSampleEntries.needsFirstSample(format)
                     ? null : ExtraSampleEntries.build(format, null);
@@ -185,7 +198,7 @@ final class Mp4FileWriter implements Closeable {
             entry.get(entryBytes);
         }
         TrackState t = new TrackState(tracks.size() + 1, format, entryBytes,
-                new IndexFile(scratchDir));
+                new IndexFile(scratchDir), sourceEntry != null, nalLengthSize);
         tracks.add(t);
         return tracks.size() - 1;
     }
@@ -200,6 +213,11 @@ final class Mp4FileWriter implements Closeable {
         if (t.entry == null) {
             t.entry = ExtraSampleEntries.build(t.format, Arrays.copyOfRange(data, offset, offset + length));
         }
+        if (t.sourceEntry) {
+            int start = SourceSampleEntry.sampleStart(t.format.sampleMimeType, data, offset, length);
+            length -= start - offset;
+            offset = start;
+        }
         if (t.annexB) {
             nals.find(data, offset, offset + length);
         }
@@ -209,11 +227,11 @@ final class Mp4FileWriter implements Closeable {
         }
         int size = length;
         if (t.annexB) {
-            size = nals.avccSize();
+            size = nals.avccSize() + (t.nalLengthSize - 4) * nals.count();
             for (int i = 0; i < nals.count(); i++) {
                 int unit = nals.length(i);
-                putInt(nalLength, 0, unit);
-                writeBytes(nalLength, 0, 4);
+                putLength(nalLength, t.nalLengthSize, unit);
+                writeBytes(nalLength, 0, t.nalLengthSize);
                 writeBytes(data, nals.start(i), unit);
             }
         } else {
@@ -1045,20 +1063,33 @@ final class Mp4FileWriter implements Closeable {
         /** The stsd entry; null until the first sample for a codec built from it. */
         @Nullable byte[] entry;
         final boolean annexB;
+        /** The NAL length field written before each unit of an Annex B track. */
+        final int nalLengthSize;
+        /** Whether the entry is the source's: AC-4 samples lose Media3's sync header. */
+        final boolean sourceEntry;
         final IndexFile index;
         long count;
         long[] chunkOffsets = new long[256];
         int[] chunkSamples = new int[256];
         int chunkCount;
 
-        TrackState(int id, Format format, byte[] entry, IndexFile index) {
+        TrackState(int id, Format format, byte[] entry, IndexFile index, boolean sourceEntry,
+                   int sourceNalLengthSize) {
             this.id = id;
             this.format = format;
             this.entry = entry;
-            this.annexB = format.sampleMimeType != null
-                    && (format.sampleMimeType.equals(MimeTypes.VIDEO_H264)
-                    || format.sampleMimeType.equals(MimeTypes.VIDEO_H265))
-                    && FiredownBoxes.isAnnexB(format);
+            this.sourceEntry = sourceEntry;
+            if (sourceEntry) {
+                // VVC from the extractor has start codes; the entry declares its field.
+                this.annexB = sourceNalLengthSize > 0;
+                this.nalLengthSize = sourceNalLengthSize;
+            } else {
+                this.annexB = format.sampleMimeType != null
+                        && (format.sampleMimeType.equals(MimeTypes.VIDEO_H264)
+                        || format.sampleMimeType.equals(MimeTypes.VIDEO_H265))
+                        && FiredownBoxes.isAnnexB(format);
+                this.nalLengthSize = 4;
+            }
             this.index = index;
         }
 
@@ -1240,6 +1271,13 @@ final class Mp4FileWriter implements Closeable {
         putFourcc(b, 24, "avc1");
         putFourcc(b, 28, "mp41");
         return b;
+    }
+
+    /** A big-endian length field of 1 to 4 bytes. */
+    private static void putLength(byte[] b, int bytes, int v) {
+        for (int i = 0; i < bytes; i++) {
+            b[i] = (byte) (v >>> (8 * (bytes - 1 - i)));
+        }
     }
 
     private static void putInt(byte[] b, int at, int v) {

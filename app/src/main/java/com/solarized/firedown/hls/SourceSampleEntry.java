@@ -1,0 +1,235 @@
+package com.solarized.firedown.hls;
+
+import androidx.annotation.Nullable;
+import androidx.annotation.OptIn;
+import androidx.media3.common.C;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.util.ParsableByteArray;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.extractor.VvcConfig;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * The sample entry an fMP4 source carries, copied into the output for a codec
+ * no writer here builds a box for: AC-4 ({@code ac-4} + {@code dac4}), DTS
+ * ({@code dtsc}, {@code dtsh}, {@code dtsl}, {@code dtse}, {@code dtsx} or
+ * {@code mp4a} with a DTS object type), MPEG-H ({@code mha1}, {@code mhm1}),
+ * VVC ({@code vvc1}, {@code vvi1}) and A-law / mu-law. The source's entry is
+ * the codec's own description; nothing is lost re-deriving it.
+ *
+ * <p>The samples must then be the source's bytes, which is not what Media3's
+ * extractor hands over for two of them: it prepends a 7-byte sync header to
+ * each AC-4 frame and writes VVC NAL units with start codes. {@link #sampleStart}
+ * and {@link #nalLengthSize} undo that.
+ *
+ * <p>An encrypted entry ({@code enca}, {@code encv}) is written as its original
+ * format (the {@code frma} inside {@code sinf}) with {@code sinf} removed: the
+ * samples arrive decrypted.
+ *
+ * <p>Pure Java over bytes: the JDK harness runs the real class.
+ */
+@OptIn(markerClass = UnstableApi.class)
+public final class SourceSampleEntry {
+
+    /** One track of an init section. */
+    public static final class Track {
+        /** {@link C#TRACK_TYPE_AUDIO}, {@link C#TRACK_TYPE_VIDEO} or another type. */
+        public final int type;
+        /** The first sample entry, cleaned ({@link #clean}). */
+        public final byte[] entry;
+
+        Track(int type, byte[] entry) {
+            this.type = type;
+            this.entry = entry;
+        }
+    }
+
+    private static final List<String> MIMES = Arrays.asList(MimeTypes.AUDIO_AC4,
+            MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_EXPRESS,
+            MimeTypes.AUDIO_DTS_UHD_P2, MimeTypes.AUDIO_MPEGH_MHA1, MimeTypes.AUDIO_MPEGH_MHM1,
+            MimeTypes.VIDEO_H266, MimeTypes.AUDIO_ALAW, MimeTypes.AUDIO_MLAW);
+
+    private static final int AUDIO_ENTRY_HEADER = 8 + 28;
+    private static final int VIDEO_ENTRY_HEADER = 8 + 78;
+
+    private SourceSampleEntry() {
+    }
+
+    /** Whether a track of this codec is written with its source's entry. */
+    public static boolean handles(@Nullable String mime) {
+        return mime != null && MIMES.contains(mime);
+    }
+
+    /** The tracks of an init section in {@code trak} order; empty when there is no moov. */
+    public static List<Track> tracks(byte[] init) {
+        List<Track> out = new ArrayList<>();
+        int moov = find(init, 0, init.length, "moov");
+        if (moov < 0) {
+            return out;
+        }
+        int end = moov + size(init, moov);
+        for (int p = moov + 8; p + 8 <= end; p += Math.max(8, size(init, p))) {
+            if (!type(init, p).equals("trak")) {
+                continue;
+            }
+            int trakEnd = p + size(init, p);
+            int mdia = find(init, p + 8, trakEnd, "mdia");
+            if (mdia < 0) {
+                continue;
+            }
+            int mdiaEnd = mdia + size(init, mdia);
+            int hdlr = find(init, mdia + 8, mdiaEnd, "hdlr");
+            int minf = find(init, mdia + 8, mdiaEnd, "minf");
+            int stbl = minf < 0 ? -1 : find(init, minf + 8, minf + size(init, minf), "stbl");
+            int stsd = stbl < 0 ? -1 : find(init, stbl + 8, stbl + size(init, stbl), "stsd");
+            if (hdlr < 0 || stsd < 0 || stsd + 16 + 8 > init.length) {
+                continue;
+            }
+            String handler = hdlr + 20 <= init.length ? new String(init, hdlr + 16, 4,
+                    StandardCharsets.ISO_8859_1) : "";
+            int trackType = handler.equals("soun") ? C.TRACK_TYPE_AUDIO
+                    : handler.equals("vide") ? C.TRACK_TYPE_VIDEO : C.TRACK_TYPE_UNKNOWN;
+            int entry = stsd + 16;
+            int entrySize = size(init, entry);
+            if (entrySize < 8 || entry + entrySize > stsd + size(init, stsd)) {
+                continue;
+            }
+            byte[] e = Arrays.copyOfRange(init, entry, entry + entrySize);
+            try {
+                out.add(new Track(trackType, clean(e, trackType)));
+            } catch (IllegalArgumentException ignored) {
+                // A malformed entry: that track is not copied.
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The entry with an encryption wrapper removed: {@code enca}/{@code encv}
+     * renamed to the format {@code frma} names, and the {@code sinf} box dropped.
+     */
+    static byte[] clean(byte[] entry, int trackType) {
+        String fourcc = type(entry, 0);
+        if (!fourcc.equals("enca") && !fourcc.equals("encv")) {
+            return entry;
+        }
+        int header = fourcc.equals("encv") ? VIDEO_ENTRY_HEADER : audioHeader(entry);
+        if (entry.length < header) {
+            throw new IllegalArgumentException("short entry");
+        }
+        ByteArrayOutputStream children = new ByteArrayOutputStream();
+        String original = null;
+        for (int p = header; p + 8 <= entry.length; ) {
+            int s = size(entry, p);
+            if (s < 8 || p + s > entry.length) {
+                throw new IllegalArgumentException("bad child box");
+            }
+            if (type(entry, p).equals("sinf")) {
+                int frma = find(entry, p + 8, p + s, "frma");
+                if (frma >= 0 && frma + 12 <= entry.length) {
+                    original = type(entry, frma + 4);
+                }
+            } else {
+                children.write(entry, p, s);
+            }
+            p += s;
+        }
+        if (original == null) {
+            throw new IllegalArgumentException("no original format");
+        }
+        byte[] kids = children.toByteArray();
+        byte[] out = new byte[header + kids.length];
+        System.arraycopy(entry, 0, out, 0, header);
+        System.arraycopy(kids, 0, out, header, kids.length);
+        putInt(out, 0, out.length);
+        byte[] name = original.getBytes(StandardCharsets.ISO_8859_1);
+        System.arraycopy(name, 0, out, 4, 4);
+        return out;
+    }
+
+    /** The audio entry's header: QuickTime versions 1 and 2 add 16 and 36 bytes. */
+    private static int audioHeader(byte[] entry) {
+        int version = entry.length >= 18 ? ((entry[16] & 0xFF) << 8) | (entry[17] & 0xFF) : 0;
+        return AUDIO_ENTRY_HEADER + (version == 1 ? 16 : version == 2 ? 36 : 0);
+    }
+
+    /**
+     * Where the source's sample starts in what the extractor handed over: past
+     * the 7-byte sync header Media3 prepends to an AC-4 frame (0xAC40, then
+     * 0xFFFF and a 24-bit size).
+     */
+    public static int sampleStart(String mime, byte[] data, int offset, int length) {
+        if (MimeTypes.AUDIO_AC4.equals(mime) && length >= 7
+                && (data[offset] & 0xFF) == 0xAC && (data[offset + 1] & 0xFE) == 0x40
+                && (data[offset + 2] & 0xFF) == 0xFF && (data[offset + 3] & 0xFF) == 0xFF) {
+            return offset + 7;
+        }
+        return offset;
+    }
+
+    /**
+     * The NAL length field size the entry's configuration declares, for a
+     * codec the extractor hands over with start codes (VVC); 0 for any other.
+     */
+    public static int nalLengthSize(byte[] entry) {
+        String fourcc = type(entry, 0);
+        if (!fourcc.equals("vvc1") && !fourcc.equals("vvi1")) {
+            return 0;
+        }
+        int vvcC = find(entry, VIDEO_ENTRY_HEADER, entry.length, "vvcC");
+        if (vvcC < 0) {
+            throw new IllegalArgumentException("VVC entry without vvcC");
+        }
+        ParsableByteArray box = new ParsableByteArray(
+                Arrays.copyOfRange(entry, vvcC, vvcC + size(entry, vvcC)));
+        box.setPosition(8);
+        try {
+            return VvcConfig.parse(box).nalUnitLengthFieldLength;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("bad vvcC: " + e.getMessage(), e);
+        }
+    }
+
+    // ---- boxes -----------------------------------------------------------------
+
+    /** The first box of a type in [from, to), or -1. */
+    static int find(byte[] d, int from, int to, String fourcc) {
+        for (int p = from; p + 8 <= to; ) {
+            int s = size(d, p);
+            if (s < 8 || p + s > to) {
+                return -1;
+            }
+            if (type(d, p).equals(fourcc)) {
+                return p;
+            }
+            p += s;
+        }
+        return -1;
+    }
+
+    static int size(byte[] d, int p) {
+        if (p + 4 > d.length) {
+            return 0;
+        }
+        return ((d[p] & 0xFF) << 24) | ((d[p + 1] & 0xFF) << 16) | ((d[p + 2] & 0xFF) << 8) | (d[p + 3] & 0xFF);
+    }
+
+    static String type(byte[] d, int p) {
+        if (p + 8 > d.length) {
+            return "";
+        }
+        return new String(d, p + 4, 4, StandardCharsets.ISO_8859_1);
+    }
+
+    private static void putInt(byte[] d, int p, int v) {
+        d[p] = (byte) (v >>> 24);
+        d[p + 1] = (byte) (v >>> 16);
+        d[p + 2] = (byte) (v >>> 8);
+        d[p + 3] = (byte) v;
+    }
+}

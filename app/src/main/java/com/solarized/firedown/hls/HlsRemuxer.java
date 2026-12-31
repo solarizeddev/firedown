@@ -24,6 +24,8 @@ import androidx.media3.extractor.text.SubtitleParser;
 import androidx.media3.extractor.ts.Ac3Extractor;
 import androidx.media3.extractor.ts.AdtsExtractor;
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
+import androidx.media3.extractor.ts.DtsReader;
+import androidx.media3.extractor.ts.PesReader;
 import androidx.media3.extractor.ts.TsPayloadReader;
 import androidx.media3.extractor.ts.TsExtractor;
 import androidx.media3.muxer.Mp4Muxer;
@@ -149,6 +151,17 @@ public final class HlsRemuxer implements Closeable {
     private int implicitSplices;
     private int pairJumps;
 
+    /** Where the next segment starts in its resource ({@link #setSegmentPosition}). */
+    private long segmentPosition;
+
+    /**
+     * Where the next segment fed starts in the resource it was read from: its
+     * EXT-X-BYTERANGE offset, 0 for a whole file. Consumed by that segment.
+     */
+    void setSegmentPosition(long position) {
+        segmentPosition = Math.max(0, position);
+    }
+
     HlsRemuxer(Mp4FileWriter muxer) {
         this(muxer, false);
     }
@@ -171,6 +184,10 @@ public final class HlsRemuxer implements Closeable {
         int extractorDiscontinuity = Integer.MIN_VALUE;
         int extractorContainer;
         @Nullable byte[] extractorInit;
+        /** The current TS extractor's readers that need an end of stream (endOfStream). */
+        final List<TsPayloadReader> endOfStreamReaders = new ArrayList<>();
+        /** The fMP4 init section's tracks, for a codec written with the source's entry. */
+        List<SourceSampleEntry.Track> initTracks = Collections.emptyList();
         /** Video PIDs of the current TS sequence, for the closing packets (see {@link TsTail}). */
         Map<Integer, Integer> tsVideoPids = Collections.emptyMap();
         final List<SegmentTrack> segmentTracks = new ArrayList<>();
@@ -401,12 +418,15 @@ public final class HlsRemuxer implements Closeable {
                 && video.samplesInSequence > 0;
         l.previousSampleAes = newExtractor ? null : l.sampleAes;
         l.sampleAes = sampleAes;
+        // Only fMP4 addresses its samples by position.
+        long base = container == CONTAINER_FMP4 ? segmentPosition : 0;
+        segmentPosition = 0;
         if (rest == null) {
-            run(l, data);
+            run(l, data, base);
         } else {
             l.streaming = true;
             try {
-                runStream(l, new ConcatReader(data, rest));
+                runStream(l, new ConcatReader(data, rest), base);
             } finally {
                 l.streaming = false;
             }
@@ -510,15 +530,40 @@ public final class HlsRemuxer implements Closeable {
         if (l.extractorContainer == CONTAINER_TS && !l.tsVideoPids.isEmpty()) {
             run(l, TsTail.packets(l.tsVideoPids));
         }
+        if (l.extractorContainer == CONTAINER_TS) {
+            endOfStream(l);
+        }
         anchor(l);
         e.release();
         l.extractor = null;
         l.tsVideoPids = Collections.emptyMap();
     }
 
+    /**
+     * The end of the stream for the TS readers TsTail does not close: Media3's
+     * DTS and MPEG-4 part 2 readers emit their last frame only on the empty
+     * payload-unit start the TS extractor sends at the end of input, which it
+     * never sends in HLS mode (a segment is not the end of the stream). The
+     * extractor is discarded after this, so the readers' state does not matter.
+     */
+    private void endOfStream(Lane l) throws IOException, HlsUnsupportedException {
+        try {
+            for (TsPayloadReader r : l.endOfStreamReaders) {
+                r.consume(new ParsableByteArray(), TsPayloadReader.FLAG_PAYLOAD_UNIT_START_INDICATOR);
+            }
+        } catch (UnsupportedRuntime u) {
+            throw u.reason;
+        } catch (UncheckedIOException w) {
+            throw w.getCause();
+        } finally {
+            l.endOfStreamReaders.clear();
+        }
+    }
+
     private void startExtractor(Lane l, int container, @Nullable byte[] init,
                                 int discontinuitySequence) throws IOException, HlsUnsupportedException {
         finishSequence(l);
+        l.endOfStreamReaders.clear();
         TimestampAdjuster adjuster;
         boolean newSequence = true;
         if (isPair()) {
@@ -594,17 +639,28 @@ public final class HlsRemuxer implements Closeable {
         l.extractorDiscontinuity = discontinuitySequence;
         l.extractorContainer = container;
         l.extractorInit = init;
+        l.initTracks = container == CONTAINER_FMP4 && init != null
+                ? SourceSampleEntry.tracks(init) : Collections.emptyList();
         if (container == CONTAINER_FMP4 && init != null) {
             run(l, init);
         }
     }
 
     private void run(Lane l, byte[] data) throws IOException, HlsUnsupportedException {
+        run(l, data, 0);
+    }
+
+    /**
+     * @param base where {@code data} starts in its resource: an fMP4 fragment
+     *     can address its samples from the file's start (a tfhd base data
+     *     offset, FFmpeg's default), which a byte-range segment then needs.
+     */
+    private void run(Lane l, byte[] data, long base) throws IOException, HlsUnsupportedException {
         Extractor e = l.extractor;
         if (e == null) {
             throw new IllegalStateException("no extractor");
         }
-        ExtractorInput input = new DefaultExtractorInput(new BytesReader(data, 0), 0, data.length);
+        ExtractorInput input = new DefaultExtractorInput(new BytesReader(data, 0), base, base + data.length);
         PositionHolder seek = new PositionHolder();
         int seeks = 0;
         try {
@@ -616,11 +672,11 @@ public final class HlsRemuxer implements Closeable {
                 if (result == Extractor.RESULT_SEEK) {
                     // The whole segment is in memory: a seek inside it (an
                     // fMP4 sidx or mfra scan) is a new input at that offset.
-                    long to = seek.position;
+                    long to = seek.position - base;
                     if (to < 0 || to > data.length || ++seeks > MAX_SEEKS_PER_SEGMENT) {
                         throw new HlsUnsupportedException("extractor seek to " + to + " of " + data.length);
                     }
-                    input = new DefaultExtractorInput(new BytesReader(data, (int) to), to, data.length);
+                    input = new DefaultExtractorInput(new BytesReader(data, (int) to), base + to, base + data.length);
                 }
             }
         } catch (UnsupportedRuntime u) {
@@ -636,12 +692,12 @@ public final class HlsRemuxer implements Closeable {
      * {@link #run} over a stream: the extractor's seeks may only go forward
      * (they skip), as a stream cannot go back.
      */
-    private void runStream(Lane l, ConcatReader reader) throws IOException, HlsUnsupportedException {
+    private void runStream(Lane l, ConcatReader reader, long base) throws IOException, HlsUnsupportedException {
         Extractor e = l.extractor;
         if (e == null) {
             throw new IllegalStateException("no extractor");
         }
-        ExtractorInput input = new DefaultExtractorInput(reader, 0, C.LENGTH_UNSET);
+        ExtractorInput input = new DefaultExtractorInput(reader, base, C.LENGTH_UNSET);
         PositionHolder seek = new PositionHolder();
         int seeks = 0;
         try {
@@ -651,12 +707,12 @@ public final class HlsRemuxer implements Closeable {
                     break;
                 }
                 if (result == Extractor.RESULT_SEEK) {
-                    long to = seek.position;
+                    long to = seek.position - base;
                     if (to < reader.position() || ++seeks > MAX_SEEKS_PER_SEGMENT) {
                         throw new HlsUnsupportedException("a seek back to " + to + " in a streamed segment");
                     }
                     reader.skipTo(to);
-                    input = new DefaultExtractorInput(reader, to, C.LENGTH_UNSET);
+                    input = new DefaultExtractorInput(reader, base + to, C.LENGTH_UNSET);
                 }
             }
         } catch (UnsupportedRuntime u) {
@@ -997,6 +1053,8 @@ public final class HlsRemuxer implements Closeable {
         Lane lane;
         int muxerId = -1;
         @Nullable Format format;
+        /** The source's sample entry the track was added with, or null. */
+        @Nullable byte[] sourceEntry;
         long samples;
         /** Sequences whose samples were dropped for a format the track cannot carry. */
         int droppedSequences;
@@ -1071,15 +1129,24 @@ public final class HlsRemuxer implements Closeable {
          *
          * @return whether the sequence's samples on this track are written
          */
-        boolean setFormat(Format f) {
-            if (muxerId >= 0) {
-                return compatible(format, f);
-            }
+        boolean setFormat(Format f, @Nullable byte[] sourceEntry) {
             String mime = f.sampleMimeType;
             List<String> allowed = type == C.TRACK_TYPE_VIDEO
                     ? Mp4Muxer.SUPPORTED_VIDEO_SAMPLE_MIME_TYPES
                     : Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES;
-            if (mime == null || (!allowed.contains(mime) && !ExtraSampleEntries.handles(mime))) {
+            // The source's own entry (fMP4) for the codecs whose box no writer
+            // here builds in full: it describes the stream better than a box
+            // rebuilt from the Format would.
+            byte[] copied = SourceSampleEntry.handles(mime) ? sourceEntry : null;
+            boolean written = copied != null
+                    || (mime != null && (allowed.contains(mime) || ExtraSampleEntries.handles(mime)));
+            if (muxerId >= 0) {
+                if (this.sourceEntry != null) {
+                    return copied != null && Arrays.equals(this.sourceEntry, copied);
+                }
+                return compatible(format, f);
+            }
+            if (!written) {
                 throw new UnsupportedRuntime(new HlsUnsupportedException(
                         "codec the MP4 writer does not take: " + mime));
             }
@@ -1089,7 +1156,7 @@ public final class HlsRemuxer implements Closeable {
                 chosen = chosen.buildUpon().setDrmInitData(null).build();
             }
             try {
-                muxerId = muxer.addTrack(chosen);
+                muxerId = muxer.addTrack(chosen, copied);
             } catch (IllegalArgumentException e) {
                 throw new UnsupportedRuntime(new HlsUnsupportedException(
                         "MP4 writer refused the " + mime + " track: " + e.getMessage()));
@@ -1097,6 +1164,7 @@ public final class HlsRemuxer implements Closeable {
                 throw new UncheckedIOException(e);
             }
             format = chosen;
+            this.sourceEntry = copied;
             return true;
         }
 
@@ -1221,7 +1289,7 @@ public final class HlsRemuxer implements Closeable {
         public void format(Format format) {
             if (target != null) {
                 Format before = target.format;
-                dropped = !target.setFormat(format);
+                dropped = !target.setFormat(format, sourceEntry());
                 if (dropped && !dropCounted) {
                     dropCounted = true;
                     target.droppedSequences++;
@@ -1238,6 +1306,17 @@ public final class HlsRemuxer implements Closeable {
                     }
                 }
             }
+        }
+
+        /** The first init-section track of this type: the one {@code claim} feeds. */
+        @Nullable
+        private byte[] sourceEntry() {
+            for (SourceSampleEntry.Track t : lane.initTracks) {
+                if (t.type == trackType) {
+                    return t.entry;
+                }
+            }
+            return null;
         }
 
         @Override
@@ -1352,6 +1431,11 @@ public final class HlsRemuxer implements Closeable {
      * lane notes which tracks need decrypting (the readers only parse what
      * SAMPLE-AES leaves clear).
      */
+    /** PES packets with private data (ISO/IEC 13818-1 Table 2-34): the descriptors say what. */
+    private static final int STREAM_TYPE_PRIVATE_PES = 0x06;
+    /** The largest DTS-HD extension substream header, as Media3's factory gives DtsReader. */
+    private static final int DTS_HEADER_MAX = 4096;
+
     private static final class SampleAesStreamTypes implements TsPayloadReader.Factory {
         private final Lane lane;
         private final DefaultTsPayloadReaderFactory delegate;
@@ -1378,7 +1462,30 @@ public final class HlsRemuxer implements Closeable {
                 }
                 streamType = SampleAes.clearStreamType(streamType);
             }
-            return delegate.createPayloadReader(streamType, esInfo);
+            // Opus: a registration descriptor Media3's PMT reader does not map
+            // (it hands private PES over as the descriptors' type, -1 here).
+            TsPayloadReader reader = null;
+            if (streamType == STREAM_TYPE_PRIVATE_PES || streamType == -1) {
+                OpusTsReader opus = OpusTsReader.forDescriptors(esInfo.descriptorBytes);
+                if (opus != null) {
+                    reader = new PesReader(opus);
+                }
+            }
+            if (reader == null && streamType == TsExtractor.TS_STREAM_TYPE_HDMV_DTS) {
+                // 0x82 is DTS on Blu-ray and SCTE-27 subtitles elsewhere, which
+                // is why Media3 leaves it off. A track appears only once the
+                // reader has found DTS in it (LazyTracks), so a subtitle stream
+                // never takes the place of the real audio.
+                reader = new PesReader(new LazyTracks(new DtsReader(esInfo.language,
+                        esInfo.getRoleFlags(), DTS_HEADER_MAX, MimeTypes.VIDEO_MP2T)));
+            }
+            if (reader == null) {
+                reader = delegate.createPayloadReader(streamType, esInfo);
+            }
+            if (reader != null && !TsTail.closesStreamType(streamType)) {
+                lane.endOfStreamReaders.add(reader);
+            }
+            return reader;
         }
     }
 

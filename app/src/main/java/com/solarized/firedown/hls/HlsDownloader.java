@@ -17,6 +17,7 @@ import java.security.GeneralSecurityException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -186,7 +187,9 @@ public final class HlsDownloader {
     private boolean indexWritten;
 
     private volatile boolean stopped;
-    /** The segment being read in pieces, for {@link #stop()}. */
+    /** The variables of the master that named the playlists, for their IMPORT. */
+    private volatile Map<String, String> importedVariables = Collections.emptyMap();
+    /** The segment being read as a stream, for {@link #stop()}. */
     @Nullable private volatile HttpReader streaming;
     /** What is being fetched now, for {@link #stop} to cancel. */
     private final Set<Job> running = ConcurrentHashMap.newKeySet();
@@ -233,6 +236,11 @@ public final class HlsDownloader {
                 StandardCharsets.UTF_8);
     }
 
+    /** The master's EXT-X-DEFINE variables, for the media playlists' IMPORT (set before {@link #load}). */
+    public void setImportedVariables(Map<String, String> variables) {
+        importedVariables = variables != null ? variables : Collections.emptyMap();
+    }
+
     /** Whether the last download closed its file with the index written (it plays). */
     public boolean indexWritten() {
         return indexWritten;
@@ -271,7 +279,7 @@ public final class HlsDownloader {
         lastUrl = f.url;
         HlsMediaPlaylist playlist;
         try {
-            playlist = HlsMediaPlaylist.parse(text, f.url);
+            playlist = HlsMediaPlaylist.parse(text, f.url, importedVariables);
         } catch (IllegalArgumentException e) {
             throw HlsUnsupportedException.notHls("not an HLS playlist: " + e.getMessage());
         }
@@ -1345,7 +1353,8 @@ public final class HlsDownloader {
                 }
                 goneReloads = 0;
                 try {
-                    return HlsMediaPlaylist.parse(new String(f.bytes, StandardCharsets.UTF_8), f.url);
+                    return HlsMediaPlaylist.parse(new String(f.bytes, StandardCharsets.UTF_8), f.url,
+                            importedVariables);
                 } catch (IllegalArgumentException e) {
                     // An HTML or empty 200 from a CDN edge: try again.
                     try {
@@ -1456,6 +1465,7 @@ public final class HlsDownloader {
                     remuxer.absent(1 - item.lane, item.order);
                 }
                 IOException fed = null;
+                remuxer.setSegmentPosition(seg.byteLength >= 0 ? seg.byteOffset : 0);
                 try {
                     if (item.streamed) {
                         bytes += streamSegment(item, remuxer, pair,

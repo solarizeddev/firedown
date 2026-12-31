@@ -3,6 +3,7 @@ package com.solarized.firedown.hls;
 import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -46,6 +47,8 @@ public final class HlsMasterResolver {
         public final String why;
         /** The variant's CODECS name no video codec: a sound-only stream (named .m4a). */
         public final boolean audioOnly;
+        /** The master's EXT-X-DEFINE variables, for its media playlists' IMPORT. */
+        public Map<String, String> variables = Collections.emptyMap();
 
         Choice(String videoUrl, @Nullable String audioUrl, String why, boolean audioOnly) {
             this.videoUrl = videoUrl;
@@ -88,7 +91,9 @@ public final class HlsMasterResolver {
             }
             String c = codecs.toLowerCase(Locale.ROOT);
             return c.contains("avc") || c.contains("hvc") || c.contains("hev") || c.contains("av01")
-                    || c.contains("vp09") || c.contains("vp8") || c.contains("dvh");
+                    || c.contains("vp09") || c.contains("vp8") || c.contains("dvh") || c.contains("dva")
+                    || c.contains("dav1") || c.contains("vvc1") || c.contains("vvi1")
+                    || c.contains("mp4v") || c.contains("apv1");
         }
 
         boolean avc() {
@@ -129,7 +134,7 @@ public final class HlsMasterResolver {
                                  @Nullable String language) throws HlsUnsupportedException {
         List<Variant> variants = new ArrayList<>();
         List<Rendition> audio = new ArrayList<>();
-        parse(text, base, variants, audio);
+        Map<String, String> vars = parse(text, base, variants, audio);
         if (variants.isEmpty()) {
             throw new HlsUnsupportedException("master playlist with no variant");
         }
@@ -162,8 +167,10 @@ public final class HlsMasterResolver {
         }
         String audioUrl = audioFor(pick, audio, language);
         boolean audioOnly = pick.codecs != null && !pick.hasVideo() && audioUrl == null;
-        return new Choice(pick.uri, audioUrl, why + " (" + pick.width + "x" + pick.height + ", "
+        Choice c = new Choice(pick.uri, audioUrl, why + " (" + pick.width + "x" + pick.height + ", "
                 + pick.bandwidth + " bit/s" + (pick.codecs != null ? ", " + pick.codecs : "") + ")", audioOnly);
+        c.variables = vars;
+        return c;
     }
 
     /** The best variant whose short side is within {@code slack} rows of the wanted one's. */
@@ -321,7 +328,8 @@ public final class HlsMasterResolver {
         }
     }
 
-    static void parse(String text, HttpUrl base, List<Variant> variants, List<Rendition> audio) {
+    /** @return the master's variables (EXT-X-DEFINE) */
+    static Map<String, String> parse(String text, HttpUrl base, List<Variant> variants, List<Rendition> audio) {
         String[] lines = text.split("\r\n|\r|\n");
         String pendingInf = null;
         Map<String, String> vars = new HashMap<>();
@@ -331,7 +339,7 @@ public final class HlsMasterResolver {
                 continue;
             }
             if (line.startsWith("#EXT-X-DEFINE:")) {
-                HlsMediaPlaylist.define(line.substring(14), base, vars);
+                HlsMediaPlaylist.define(line.substring(14), base, vars, Collections.emptyMap());
                 continue;
             }
             line = HlsMediaPlaylist.substitute(line, vars);
@@ -373,6 +381,7 @@ public final class HlsMasterResolver {
                         HlsMediaPlaylist.attr(inf, "AUDIO")));
             }
         }
+        return vars;
     }
 
     private static long parseLong(@Nullable String s) {

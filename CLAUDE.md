@@ -13216,6 +13216,27 @@ patch the one byte on a PC.
 
 ### EXPERIMENTAL: HLS without FFmpeg (`hls/`, branch `claude/java-hls-experiment`)
 
+**Direction of this branch (off-topic rule, the maintainer's, 2026-12): its
+final form is Firedown with no FFmpeg.** Work on the branch replaces a use of
+FFmpeg; it never adds one. The HLS reader and MP4 writer are the first
+pieces. The next is a **metadata reader in Java over OkHttp**, in place of
+`FFmpegMetaDataReader` for captures. FFmpeg is a far broader tool than
+Firedown needs: on the internet it meets a small set of formats, and a
+probe only reads headers, as each FFmpeg demuxer's `read_probe` does when it
+scores how likely the bytes are its format. The Java reader follows that
+model:
+- Identify the format from the first bytes (magic numbers, box and element
+  types, sync patterns), scored the way FFmpeg's probes are.
+- Read duration, frame size and codecs from the container headers alone:
+  - an MP4 `moov` (Range requests for one at the end);
+  - WebM/Matroska EBML;
+  - MPEG-TS PAT/PMT and the first PES of each stream;
+  - ADTS, MP3, FLAC, Ogg;
+  - HLS and DASH text.
+- Never decode a frame to probe.
+Decoding (thumbnails, frame grabs) is the platform's job
+(MediaMetadataRetriever, MediaCodec), not a reason to keep FFmpeg.
+
 A finished (VOD) HLS media playlist can be downloaded with no FFmpeg at all:
 `manager/JavaHlsStrategy` (picked in `DownloadTask.selectStrategy` for every
 `usesFFmpeg()` type while `JavaHlsStrategy.ENABLED`, which is
@@ -13564,8 +13585,11 @@ MP4):
   Only a master with no variant is refused.
   A pair goes to `JavaMergeStrategy.executeHlsPair`, VOD or live.
   `HlsDownloader.MasterPlaylistException` + `lastPlaylistUrl()` carry it.
-- **EXT-X-DEFINE** (NAME/VALUE, QUERYPARAM) is substituted in URIs and
-  attributes, in media playlists and masters; IMPORT is not yet.
+- **EXT-X-DEFINE** (NAME/VALUE, QUERYPARAM, IMPORT) is substituted in URIs
+  and attributes, in media playlists and masters: the master's variables
+  (`Choice.variables`) go to its media playlists through
+  `HlsDownloader.setImportedVariables`, reloads included; an IMPORT the
+  master does not define stays as written.
 - **Broadcast codecs are written, not handed over** (`ExtraSampleEntries`,
   pure, harness `-- broadcast codecs`, each against FFmpeg's `-c copy`
   remux): AC-3 (`ac-3` + `dac3`) and E-AC-3 (`ec-3` + `dec3`) read their
@@ -13576,6 +13600,63 @@ MP4):
   MPEG-2 reader ends a frame on the next picture, so `TsTail` closes its
   PIDs with a picture start code (the last frame was lost). Whether a
   phone DECODES AC-3 or MPEG-2 is the phone's: many have neither decoder.
+  Lossless audio in fMP4 is written too: FLAC (`fLaC` + `dfLa`, the
+  metadata blocks Media3 hands behind "fLaC", the sample size from
+  STREAMINFO) and ALAC (`alac` + `alac` with the 24-byte cookie, the sample
+  size its bit depth); a rate over 65535 goes in the 16.16 field as 0, as
+  movenc writes it. Checked against the rendition's own segments
+  (`lossless`), not FFmpeg's remux, which drops the last FLAC frame.
+- **Media3 is extended, never forked** (2026-12): its writer through our
+  own `Mp4FileWriter` + the `FiredownBoxes` bridge + `ExtraSampleEntries`,
+  its TS reader through the payload-reader factory we already wrap
+  (`SampleAesStreamTypes`). Patching Media3's sources would be a fork per
+  release, the FFmpeg-patch cost again. The codecs this adds, each checked
+  by `-- exotic codecs` (`ExoticCodecs.java`) on Media3's own test streams:
+  our output, read back by Media3's MP4 extractor, has the source's samples
+  byte for byte, at its times, under its MIME type (Media3's extractor
+  reading the source is the reference):
+  - **fMP4: the source's own sample entry** (`SourceSampleEntry`) for the
+    codecs no writer here builds in full: AC-4, DTS (core, HD, Express,
+    UHD), MPEG-H (`mha1`, `mhm1`), VVC, A-law / mu-law. The entry comes
+    from the init section (first `trak` of the type, `claim`'s rule), an
+    `enca`/`encv` becomes its `frma` with `sinf` dropped (samples arrive
+    clear), and a later sequence with another entry is dropped like any
+    format change. Media3 hands two of these as other bytes than the
+    source's: an AC-4 frame with a 7-byte sync header in front (stripped,
+    `sampleStart`), VVC with start codes (written back with the vvcC's own
+    length size). Checked: AC-4 (two levels), DTS-HD MA, DTS Express,
+    MPEG-H (incl. a config change), each entry equal to the source's. VVC
+    has no fragmented fixture: unchecked.
+  - **TS: boxes from the stream** (`ExtraSampleEntries`): DTS core / HD as
+    `mp4a` + `esds` 0xA9 (movenc's layout; Media3 reads HD from the
+    samples), DTS Express 0xAC, MPEG-H as `mhm1` + `mhaC` from the MHAS
+    config packet in the first frame (equal byte for byte to the mhaC of
+    Fraunhofer's MP4 of the same content; none when the first frame has no
+    config, which `mhm1` allows). Stream type 0x82 (DTS on Blu-ray, SCTE-27
+    subtitles elsewhere, off in Media3) is read through `LazyTracks`: its
+    track appears only once DTS is found, so a subtitle stream there never
+    takes the place of the audio (the harness's `0x82` fixture: E-AC-3
+    kept). Media3's DTS and MPEG-4 part 2 readers emit their last frame only
+    on an end-of-input PUSI the TS extractor never sends in HLS mode:
+    `endOfStream` sends it to every reader `TsTail` does not close.
+  - **Opus in TS** (`OpusTsReader`, the mapping FFmpeg's mpegts muxer
+    writes): stream type 0x06 + registration "Opus" (Media3 hands it over
+    as type -1), the channel configuration from the DVB extension
+    descriptor, control headers parsed per access unit, OpusHead built per
+    RFC 7845 with the first packet's start trim as pre-skip. Checked
+    against FFmpeg's own demux: every packet, size and time, mono, stereo,
+    5.1 and with video.
+  - **A byte-range fMP4 segment is read at its position in the file**
+    (`HlsRemuxer.setSegmentPosition`): a fragment can address its samples
+    from the file's start (tfhd base data offset, FFmpeg's default for
+    fragmented MP4), as ExoPlayer's HLS reads it. Read at 0, every sample
+    was shifted.
+  - LATM AAC and MPEG-4 part 2 in TS were already written; now checked.
+  - **Still an error, with the stream-format message:** AC-4 in TS (its
+    `dac4` is a summary of the frame's TOC, which needs ETSI TS 103 190-2
+    to build honestly), DTS:X profile 2 (UHD) in TS (its `udts` carries a
+    channel mask from the metadata chunk; Media3 itself guesses 2
+    channels). Both are covered in fMP4, the shape streaming services use.
 - **A pair whose renditions do not splice alike is paired by time, not
   handed to FFmpeg** (`HlsRemuxer.setPairByTime`, chosen in
   `downloadPair` when `checkPair` finds another number of

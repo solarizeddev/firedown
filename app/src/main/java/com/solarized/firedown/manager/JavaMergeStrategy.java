@@ -18,7 +18,9 @@ import org.apache.commons.io.FilenameUtils;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * EXPERIMENTAL: a separate video and audio track merged with no FFmpeg (see
@@ -51,7 +53,7 @@ public class JavaMergeStrategy implements DownloadStrategy {
             return;
         }
         if (isPlaylist(videoUrl) && isPlaylist(audioUrl)) {
-            mergeHls(request, videoUrl, audioUrl, context, callback);
+            mergeHls(request, videoUrl, audioUrl, Collections.emptyMap(), context, callback);
             return;
         }
         TrackMerger m = new TrackMerger(context.getOkHttpClient(), context.getHeaders());
@@ -114,19 +116,21 @@ public class JavaMergeStrategy implements DownloadStrategy {
         finished(result.stopped, file, context, callback);
     }
 
-    /** A video playlist and an audio playlist, both finished (VOD). */
     /**
      * Two HLS media playlists, named by a master {@link JavaHlsStrategy}
      * resolved: their URLs need not say ".m3u8" (content decides).
      */
     void executeHlsPair(DownloadRequest request, String videoUrl, String audioUrl,
-                        DownloadContext context, DownloadCallback callback) throws IOException {
-        mergeHls(request, videoUrl, audioUrl, context, callback);
+                        Map<String, String> masterVariables, DownloadContext context,
+                        DownloadCallback callback) throws IOException {
+        mergeHls(request, videoUrl, audioUrl, masterVariables, context, callback);
     }
 
     private void mergeHls(DownloadRequest request, String videoUrl, String audioUrl,
-                          DownloadContext context, DownloadCallback callback) throws IOException {
+                          Map<String, String> masterVariables, DownloadContext context,
+                          DownloadCallback callback) throws IOException {
         HlsDownloader d = new HlsDownloader(context.getOkHttpClient(), context.getHeaders());
+        d.setImportedVariables(masterVariables);
         if (context.getContext() != null) {
             d.setScratchDir(context.getContext().getCacheDir());
         }

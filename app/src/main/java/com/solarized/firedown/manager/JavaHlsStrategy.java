@@ -87,6 +87,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
                 Log.d(TAG, "master: " + choice.why + " -> " + choice.videoUrl
                         + (choice.audioUrl != null ? " + " + choice.audioUrl : ""));
             }
+            d.setImportedVariables(choice.variables);
             if (choice.audioUrl != null) {
                 // Its audio is a playlist of its own: the HLS pair path.
                 DownloadRequest pair = request.toBuilder().url(choice.videoUrl)
@@ -96,7 +97,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
                 if (stopped || context.isInterrupted()) {
                     return;
                 }
-                m.executeHlsPair(pair, choice.videoUrl, choice.audioUrl, context, callback);
+                m.executeHlsPair(pair, choice.videoUrl, choice.audioUrl, choice.variables, context, callback);
                 return;
             }
             mediaUrl = choice.videoUrl;
