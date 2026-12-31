@@ -98,6 +98,8 @@ public final class HlsDownloader {
         public long liveSkipped;
         public long liveMissed;
         public int liveRestarts;
+        /** A pair paired by time, and why (its playlists do not splice alike); null otherwise. */
+        @Nullable public String pairByTime;
 
         Result(boolean stopped, long durationUs, long samples, int droppedSequences, int pairJumps,
                long bytes, long waitMs, long tookMs) {
@@ -396,11 +398,23 @@ public final class HlsDownloader {
      */
     public Result downloadPair(HlsMediaPlaylist video, HlsMediaPlaylist audio, File output,
                                @Nullable Listener listener) throws IOException, HlsUnsupportedException {
-        checkPair(video, audio);
-        return run(new Source[] {new Source(video), new Source(audio)}, output, listener);
+        Source v = new Source(video);
+        Source a = new Source(audio);
+        try {
+            checkPair(video, audio);
+        } catch (HlsUnsupportedException e) {
+            // They do not splice alike: paired by time instead of sequence by sequence.
+            v.byTime = true;
+            v.byTimeReason = e.getMessage();
+            a.byTime = true;
+        }
+        return run(new Source[] {v, a}, output, listener);
     }
 
-    /** Refuses two playlists that do not splice alike, or are not equally long. */
+    /**
+     * Whether two playlists splice alike and are equally long: then they are
+     * paired sequence by sequence, else by time (see {@link HlsRemuxer#setPairByTime}).
+     */
     public static void checkPair(HlsMediaPlaylist video, HlsMediaPlaylist audio)
             throws HlsUnsupportedException {
         Source v = new Source(video);
@@ -708,12 +722,19 @@ public final class HlsDownloader {
             return sequence.get(next);
         }
 
+        /** A pair that does not splice alike: ordered by playlist time alone. */
+        boolean byTime;
+        @Nullable String byTimeReason;
+
         /**
          * Whether this source's next segment goes before the other's: the
          * earlier sequence first, then the source that has not begun it (the
          * remuxer places a sequence when it has seen both), then by time.
          */
         boolean before(Source o) {
+            if (byTime) {
+                return segments.get(next).startUs <= o.segments.get(o.next).startUs;
+            }
             if (nextSequence() != o.nextSequence()) {
                 return nextSequence() < o.nextSequence();
             }
@@ -1087,7 +1108,7 @@ public final class HlsDownloader {
             }
             int order = source.nextSequence();
             boolean absent = false;
-            if (pair) {
+            if (pair && !source.byTime) {
                 Source other = sources[1 - lane];
                 absent = other.fed != order && (other.ended() || other.nextSequence() > order);
             }
@@ -1331,6 +1352,9 @@ public final class HlsDownloader {
         Mp4FileWriter writer = new Mp4FileWriter(output, scratch, durationUs);
         writer.setTags(tags);
         HlsRemuxer remuxer = pair ? HlsRemuxer.pair(writer) : new HlsRemuxer(writer);
+        if (pair && sources[0].byTime) {
+            remuxer.setPairByTime();
+        }
         long bytes = 0;
         long doneUs = 0;
         long waitNs = 0;
@@ -1414,7 +1438,7 @@ public final class HlsDownloader {
                 IOException fed = null;
                 try {
                     if (pair) {
-                        remuxer.feed(item.lane, data, init, item.order, item.sampleAes);
+                        remuxer.feed(item.lane, data, init, item.order, item.sampleAes, seg.startUs);
                     } else {
                         remuxer.feed(data, init, seg.discontinuitySequence + liveBump, item.sampleAes);
                     }
@@ -1485,6 +1509,7 @@ public final class HlsDownloader {
             Result result = new Result(stopped, remuxer.writtenEndUs(), remuxer.samplesWritten(),
                     remuxer.droppedSequences(), remuxer.pairJumps(), bytes,
                     waitNs / 1_000_000, (System.nanoTime() - startNs) / 1_000_000);
+            result.pairByTime = pair && sources[0].byTime ? sources[0].byTimeReason : null;
             if (live) {
                 Source s = sources[0];
                 result.liveError = liveError;

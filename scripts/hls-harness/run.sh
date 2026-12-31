@@ -173,6 +173,12 @@ PY
         '++l.startSegmentsWaited <= MAX_START_WAIT_SEGMENTS' '++l.startSegmentsWaited <= 0'
     mutate "start: sound from before the first keyframe kept" HlsRemuxer.java \
         'l.held.removeIf(h -> h.track == audio && h.timeUs < key);' ''
+    mutate "pair by time: a jump not placed by the playlist" HlsRemuxer.java \
+        'if (pairByTime) {
+                placeByTime(l);' 'if (false) {
+                placeByTime(l);'
+    mutate "pair by time: a new sequence right after the lane, playlist ignored" HlsRemuxer.java \
+        'long target = l.playlistStartUs != C.TIME_UNSET ? Math.max(end, l.playlistStartUs) : end;' 'long target = end;'
     mutate "no closing packet (last frame lost)" HlsRemuxer.java \
         'if (l.extractorContainer == CONTAINER_TS && !l.tsVideoPids.isEmpty()) {' 'if (false) {'
     mutate "a segment's last frame put on the next segment's clock" HlsRemuxer.java \

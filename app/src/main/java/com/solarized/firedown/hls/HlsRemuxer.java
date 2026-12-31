@@ -140,6 +140,8 @@ public final class HlsRemuxer implements Closeable {
     /** The start waited past a segment with no video keyframe (its sound is cut to the picture). */
     private boolean startWaited;
     private boolean anySequenceAnchored;
+    /** A pair paired by time (see {@link #setPairByTime}). */
+    private boolean pairByTime;
     private int implicitSplices;
     private int pairJumps;
 
@@ -201,6 +203,8 @@ public final class HlsRemuxer implements Closeable {
 
         /** Segments the stream's start has waited for a keyframe or parameter sets. */
         int startSegmentsWaited;
+        /** A pair's segment being read: where its playlist puts it, or C.TIME_UNSET. */
+        long playlistStartUs = C.TIME_UNSET;
 
         long earliestHeld() {
             long earliest = Long.MAX_VALUE;
@@ -274,6 +278,17 @@ public final class HlsRemuxer implements Closeable {
      */
     void feed(int lane, byte[] data, @Nullable byte[] init, int discontinuitySequence,
               @Nullable SampleAes sampleAes) throws IOException, HlsUnsupportedException {
+        feed(lane, data, init, discontinuitySequence, sampleAes, C.TIME_UNSET);
+    }
+
+    /**
+     * {@link #feed(int, byte[], byte[], int, SampleAes)} with the segment's
+     * start on its playlist's timeline, which a pair by time places a new
+     * sequence of a lane by (see {@link #setPairByTime}).
+     */
+    void feed(int lane, byte[] data, @Nullable byte[] init, int discontinuitySequence,
+              @Nullable SampleAes sampleAes, long playlistStartUs) throws IOException, HlsUnsupportedException {
+        lanes[lane].playlistStartUs = playlistStartUs;
         feed(lanes[lane], data, init, discontinuitySequence, sampleAes);
     }
 
@@ -383,6 +398,16 @@ public final class HlsRemuxer implements Closeable {
     }
 
     /**
+     * Pairs the lanes by time: the playlists do not splice alike (another
+     * number of discontinuities, or lengths apart). The two start together on
+     * one clock as usual; after that each lane places a new sequence right
+     * after what it has written itself, on a clock of its own.
+     */
+    void setPairByTime() {
+        pairByTime = true;
+    }
+
+    /**
      * The input has ended: a start still waiting for a keyframe or parameter
      * sets is written as it is (see {@link #MAX_START_WAIT_SEGMENTS}).
      */
@@ -448,11 +473,18 @@ public final class HlsRemuxer implements Closeable {
             // One clock for both lanes. A new init section inside a sequence
             // stays on it, and keeps the place the sequence was given.
             newSequence = discontinuitySequence != l.extractorDiscontinuity;
-            if (pairAdjuster == null || discontinuitySequence != pairDiscontinuity) {
-                pairDiscontinuity = discontinuitySequence;
-                pairAdjuster = new TimestampAdjuster(PAIR_BASE_US);
+            if (pairByTime && anySequenceAnchored) {
+                // By time, a later sequence of one lane need not be the other's:
+                // a clock of its own (a new init section keeps the lane's).
+                adjuster = newSequence || l.adjuster == null
+                        ? new TimestampAdjuster(PAIR_BASE_US) : l.adjuster;
+            } else {
+                if (pairAdjuster == null || discontinuitySequence != pairDiscontinuity) {
+                    pairDiscontinuity = discontinuitySequence;
+                    pairAdjuster = new TimestampAdjuster(PAIR_BASE_US);
+                }
+                adjuster = pairAdjuster;
             }
-            adjuster = pairAdjuster;
         } else {
             // The adjuster only unwraps the sequence's timestamps (its first
             // sample reads 0); anchor() places the sequence on the timeline.
@@ -659,6 +691,9 @@ public final class HlsRemuxer implements Closeable {
             implicitSplices++;
         } else if (isPair() && !l.held.isEmpty() && segmentJumped(l)) {
             pairJumps++;
+            if (pairByTime) {
+                placeByTime(l);
+            }
         }
         writeHeld(l);
     }
@@ -666,6 +701,16 @@ public final class HlsRemuxer implements Closeable {
     /** Places a pair's sequence, once the first segment of both lanes is in. */
     private void anchorPair(Lane l) throws HlsUnsupportedException {
         Lane other = lanes[l == lanes[VIDEO_LANE] ? AUDIO_LANE : VIDEO_LANE];
+        if (pairByTime && anySequenceAnchored) {
+            // A later sequence of a pair by time, on its own clock.
+            if (l.held.isEmpty()) {
+                return;
+            }
+            placeByTime(l);
+            l.anchored = true;
+            writeHeld(l);
+            return;
+        }
         if (other.readyDiscontinuity != l.extractorDiscontinuity) {
             return;
         }
@@ -689,9 +734,7 @@ public final class HlsRemuxer implements Closeable {
                 throw new HlsUnsupportedException(
                         video.muxerId < 0 ? "no video in the video playlist" : "no audio in the audio playlist");
             }
-            if (!oneClock) {
-                throw new HlsUnsupportedException("the two playlists are not on one clock");
-            }
+            // First samples far apart (!oneClock): each lane starts at zero, below.
         }
         long target = anySequenceAnchored ? writtenEndUs() : 0;
         long earliest = Math.min(mine, theirs);
@@ -716,6 +759,20 @@ public final class HlsRemuxer implements Closeable {
             }
         }
         l.held.clear();
+    }
+
+    /**
+     * A pair by time: the lane's segment goes where its playlist puts it (the
+     * playlists' timeline is what the two renditions share when their tags
+     * disagree), never before what the lane has written.
+     */
+    private void placeByTime(Lane l) {
+        long end = 0;
+        for (LogicalTrack t : l.tracks) {
+            end = Math.max(end, t.endUs());
+        }
+        long target = l.playlistStartUs != C.TIME_UNSET ? Math.max(end, l.playlistStartUs) : end;
+        l.sequenceOffsetUs = target - l.earliestHeld();
     }
 
     private boolean segmentJumped(Lane l) {

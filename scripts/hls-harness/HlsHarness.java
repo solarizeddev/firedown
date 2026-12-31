@@ -2602,9 +2602,53 @@ public final class HlsHarness {
         check("a sequence the audio has no segment of: together after it (" + fmt(offset(v, 300, a, nA)) + ")", Math.abs(offset(v, 300, a, nA)) < 0.03);
 
         spliceRendition("pTwo/a.m3u8", "a", "pA", "pC");
-        pairRefused("other splices in the audio", "pAds/v.m3u8", "pTwo/a.m3u8", "discontinuities differ");
-        pairRefused("two clocks", "pA/v.m3u8", "pLate/a.m3u8", "not on one clock");
-        pairRefused("other lengths", "basic/index.m3u8", "audio/long.m3u8", "durations differ");
+        // Pairs that do not splice alike are paired by time, not refused.
+        // The realistic case: one timeline, one rendition without the tag.
+        spliceRendition("pTwoV/v.m3u8", "v", "pA", "pC");
+        Files.writeString(work.resolve("pTwo/untagged.m3u8"),
+                Files.readString(work.resolve("pTwo/a.m3u8")).replace("#EXT-X-DISCONTINUITY\n", ""));
+        Path tag = pair("pTwoV/v.m3u8", "pTwo/untagged.m3u8", "pair-untagged.mp4");
+        v = sorted(tag, "v");
+        a = sorted(tag, "a");
+        check("pair, audio without the tag: every frame kept (" + v.size() + ", " + a.size() + " / " + (nA + nC) + ")",
+                v.size() == 300 && a.size() == nA + nC);
+        check("pair, audio without the tag: together at the start (" + fmt(offset(v, 0, a, 0)) + ")", Math.abs(offset(v, 0, a, 0)) < 0.03);
+        check("pair, audio without the tag: together after the splice (" + fmt(offset(v, 150, a, nA)) + ")",
+                Math.abs(offset(v, 150, a, nA)) < 0.05);
+        check("pair, audio without the tag: decodes cleanly", decodeErrors(tag).isEmpty());
+
+        // Both with a 4 s hole (EXT-X-GAP) before the programme, the audio again
+        // untagged: only the playlists' time says the programme starts at 10 s.
+        spliceRendition("pHoleV/v.m3u8", "v", "pA", null, "pC");
+        spliceRendition("pHoleA/a.m3u8", "a", "pA", null, "pC");
+        Files.writeString(work.resolve("pHoleA/untagged.m3u8"),
+                Files.readString(work.resolve("pHoleA/a.m3u8")).replace("#EXT-X-DISCONTINUITY\n", ""));
+        Path hole = pair("pHoleV/v.m3u8", "pHoleA/untagged.m3u8", "pair-hole.mp4");
+        v = sorted(hole, "v");
+        a = sorted(hole, "a");
+        check("pair by time across a hole: the programme where the playlists put it (video " + fmt(v.get(150))
+                        + ", audio " + fmt(a.get(nA)) + ")",
+                v.size() == 300 && a.size() == nA + nC && Math.abs(v.get(150) - 10.0) < 0.1 && Math.abs(a.get(nA) - 10.0) < 0.1);
+
+        Path other = pair("pAds/v.m3u8", "pTwo/a.m3u8", "pair-other-splices.mp4");
+        v = sorted(other, "v");
+        a = sorted(other, "a");
+        check("pair, the audio without the video's ad: every frame kept, each where its playlist puts it ("
+                        + v.size() + ", " + a.size() + "; programme sound at " + fmt(a.get(nA)) + ")",
+                v.size() == 450 && a.size() == nA + nC && Math.abs(a.get(nA) - 6.0) < 0.1);
+        check("pair, the audio without the video's ad: decodes cleanly", decodeErrors(other).isEmpty());
+
+        Path clocks = pair("pA/v.m3u8", "pLate/a.m3u8", "pair-two-clocks.mp4");
+        v = sorted(clocks, "v");
+        a = sorted(clocks, "a");
+        check("pair on two clocks: each starts at zero (video " + fmt(v.get(0)) + ", audio " + fmt(a.get(0)) + ")",
+                v.size() == 150 && Math.abs(v.get(0)) < 0.03 && Math.abs(a.get(0)) < 0.03);
+
+        Path lengths = pair("basic/index.m3u8", "audio/long.m3u8", "pair-lengths.mp4");
+        v = sorted(lengths, "v");
+        a = sorted(lengths, "a");
+        check("pair of other lengths: both whole (video to " + fmt(v.get(v.size() - 1)) + ", audio to "
+                + fmt(a.get(a.size() - 1)) + ")", v.size() == 300 && a.get(a.size() - 1) > 39 && Math.abs(a.get(0)) < 0.03);
         pairRefused("no audio in the audio playlist", "pA/v.m3u8", "pA/v.m3u8", "no audio");
     }
 

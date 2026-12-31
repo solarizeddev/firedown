@@ -13519,6 +13519,21 @@ MP4):
   MPEG-2 reader ends a frame on the next picture, so `TsTail` closes its
   PIDs with a picture start code (the last frame was lost). Whether a
   phone DECODES AC-3 or MPEG-2 is the phone's: many have neither decoder.
+- **A pair whose renditions do not splice alike is paired by time, not
+  handed to FFmpeg** (`HlsRemuxer.setPairByTime`, chosen in
+  `downloadPair` when `checkPair` finds another number of
+  discontinuities or lengths apart; `Result.pairByTime` says why). Both
+  lanes start together on one clock; after that a lane's new sequence, or
+  an undeclared jump, goes where its playlist puts it (`placeByTime`: the
+  segment's EXTINF start, never before what the lane has written) on a
+  clock of its own, and the plan orders segments by playlist time. The
+  realistic case is one timeline with a tag missing from one rendition;
+  where the playlists truly disagree (an ad in one only), each part lands
+  where its own playlist says. A pair whose first samples are far apart
+  starts each lane at zero instead of refusing. The audio track's
+  backward clamp hides a placement that ignores the playlist, so the
+  harness pins it with a 4 s EXT-X-GAP hole both renditions share (only
+  playlist time knows the programme starts at 10 s); two mutants.
 - **A pair stopped (Finish) or recorded live ends both tracks together**
   (`Mp4FileWriter.endTracksTogether`): at close every track is cut at the
   last sample time of the track that ends first, since one lane can be a

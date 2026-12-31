@@ -140,9 +140,6 @@ public class JavaMergeStrategy implements DownloadStrategy {
             video = d.load(videoUrl);
             audio = d.load(audioUrl);
             live = !video.isFinished() || !audio.isFinished();
-            if (!live) {
-                HlsDownloader.checkPair(video, audio);
-            }
         } catch (HlsUnsupportedException | IOException | RuntimeException e) {
             if (!userStopped(context)) {
                 runFallback("playlist: " + e.getMessage(), request, context, callback);
@@ -204,7 +201,7 @@ public class JavaMergeStrategy implements DownloadStrategy {
         if (BuildConfig.DEBUG && !context.isDeleted()) {
             Log.d(TAG, "done: HLS pair samples=" + result.samples + " durationUs=" + result.durationUs
                     + " droppedSequences=" + result.droppedSequences
-                    + " pairJumps=" + result.pairJumps
+                    + " pairJumps=" + result.pairJumps + " byTime=" + result.pairByTime
                     + " bytes=" + result.bytes + " waitMs=" + result.waitMs + " tookMs=" + result.tookMs
                     + " stopped=" + result.stopped + " -> " + file);
             if (live) {
