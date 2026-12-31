@@ -111,6 +111,10 @@ public class BrowserDownloadRepository {
         // capture again.
         if (CaptureRenditions.listsUrl(oldEntity, newUrl)) return true;
 
+        // The same renditions, or one of them, under another scheme or token.
+        if (CaptureRenditions.sameRenditions(oldEntity, newEntity)) return true;
+        if (CaptureRenditions.isPart(oldEntity, newEntity)) return true;
+
         String oldMimeType = oldEntity.getMimeType();
         String newMimeType = newEntity.getMimeType();
 
@@ -274,7 +278,8 @@ public class BrowserDownloadRepository {
      * changed.
      */
     private boolean fillPageNameLocked(BrowserDownloadEntity listed, BrowserDownloadEntity named) {
-        if (listed.isFileNameForced() || !named.isNamedByPage()) {
+        if (listed.isFileNameForced() || !named.isNamedByPage()
+                || CaptureRenditions.isTrackOf(listed, named)) {
             return false;
         }
         boolean image = FileUriHelper.isImage(listed.getMimeType());
@@ -434,7 +439,8 @@ public class BrowserDownloadRepository {
             if (!CaptureRenditions.covers(rich, entity)) {
                 continue;
             }
-            if (named == null && entity.isNamedByPage() && !entity.isPageTitled()) {
+            if (named == null && entity.isNamedByPage() && !entity.isPageTitled()
+                    && !CaptureRenditions.isTrackOf(rich, entity)) {
                 named = entity;
             }
             it.remove();

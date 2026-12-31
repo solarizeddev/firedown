@@ -21,6 +21,7 @@ import com.solarized.firedown.utils.CredentialHeaders;
 import com.solarized.firedown.utils.BrowserHeaders;
 import com.solarized.firedown.utils.DebugLog;
 import com.solarized.firedown.utils.FileUriHelper;
+import com.solarized.firedown.utils.HlsPlaylistFacts;
 import com.solarized.firedown.utils.JsonHelper;
 import com.solarized.firedown.utils.M3U8Parser;
 import com.solarized.firedown.utils.UrlStringUtils;
@@ -400,10 +401,55 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
 
         if (metadata == null || !metadata.isValidMedia()) {
             Log.w(TAG, "processFFmpeg error");
-            return false;
+            // Not for a parser's master: processHlsMaster read its text already.
+            return mUrlType != UrlType.HLS_MASTER && processRefusedMaster(entity);
         }
 
         parseMetadata(entity, metadata);
+        return true;
+    }
+
+    /**
+     * A master playlist FFmpeg would not open, read as text instead. FFmpeg
+     * opens every rendition a master names and gives the whole master up when
+     * one of them fails: ours has no WebVTT demuxer, so a master with a
+     * subtitle rendition (Brightcove's, for one) was dropped, and what was left
+     * on the sheet were the renditions the player fetched one by one, a video
+     * without its sound among them.
+     *
+     * <p>The renditions are offered as {@link #processHlsMaster} offers a
+     * parser's, each video with its audio playlist. The first one's playlist is
+     * read as well: it must list segments (a dead link stays off the sheet), its
+     * keys must not need DRM, and it says how long the video is.
+     */
+    private boolean processRefusedMaster(BrowserDownloadEntity entity) {
+        if (isCancelled() || !mUrl.toLowerCase(Locale.US).contains(".m3u8")) {
+            return false;
+        }
+        String master = readText(mUrl, mRequestHeaders);
+        ArrayList<FFmpegEntity> variants =
+                JsonHelper.parseVariants(M3U8Parser.parseMaster(master, mUrl), null);
+        if (variants == null || variants.isEmpty() || HlsPlaylistFacts.of(master).drm || isCancelled()) {
+            return false;
+        }
+        String first = variants.get(0).getStreamUrl();
+        // The master's Authorization is for its own host.
+        Map<String, String> headers = new HashMap<>(mRequestHeaders);
+        if (!CredentialHeaders.sameHost(mUrl, first)) {
+            CredentialHeaders.dropAuthorization(headers);
+        }
+        HlsPlaylistFacts facts = HlsPlaylistFacts.of(readText(first, headers));
+        if (!facts.media || facts.drm || isCancelled()) {
+            Log.w(TAG, "master refused by FFmpeg: media=" + facts.media + " drm=" + facts.drm);
+            return false;
+        }
+        Log.d(TAG, "master refused by FFmpeg, read as text: " + variants.size() + " rendition(s)");
+        if (facts.durationUs > 0) {
+            entity.setFileDuration(facts.durationUs);
+        }
+        // The player's own requests for the parts are this capture again.
+        entity.setSiblingUrls(new ArrayList<>(M3U8Parser.playlists(master, mUrl)));
+        offerRenditions(entity, variants, true);
         return true;
     }
 
@@ -572,6 +618,19 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             return processFFmpeg(entity, mUrl);
         }
 
+        offerRenditions(entity, variants, mMeasure);
+        return true;
+    }
+
+    /** A playlist's text; asked for once more when nothing came (one lost request must not cost the capture). */
+    private String readText(String url, Map<String, String> headers) {
+        String text = WebUtils.getString(url, headers);
+        return TextUtils.isEmpty(text) && !isCancelled() ? WebUtils.getString(url, headers) : text;
+    }
+
+    /** Lists a master's renditions, read from its text, as the capture's qualities. */
+    private void offerRenditions(BrowserDownloadEntity entity, ArrayList<FFmpegEntity> variants,
+                                 boolean measure) {
         // Represent the capture by its first (best) rendition, matching the
         // variant-message convention (entity url = a playable rendition, not the
         // master). skipProbe = true: trust the parsed metadata, don't decrypt.
@@ -590,13 +649,13 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             CredentialHeaders.dropAuthorization(mRequestHeaders);
         }
         // A master that states no sizes (Pluto TV): open each rendition once
-        // for its size, and the clip's length with it. Only for the page-state
-        // bridge's generic captures (`measure`): opening a rendition fetches
-        // its key, and a site with single-use keys (niconico) has a parser,
-        // whose host the bridge never posts.
-        if (mMeasure) processor.measureUnsized(entity, variants, this::isCancelled);
+        // for its size, and the clip's length with it. Only for generic
+        // captures (the page-state bridge's `measure`, a master FFmpeg
+        // refused): opening a rendition fetches its key, and a site with
+        // single-use keys (niconico) has a parser, whose host the bridge never
+        // posts and the catcher never takes.
+        if (measure) processor.measureUnsized(entity, variants, this::isCancelled);
         processor.process(entity, variants);
-        return true;
     }
 
     // ========================================================================
