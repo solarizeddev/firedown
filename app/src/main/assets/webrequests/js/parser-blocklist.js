@@ -152,6 +152,9 @@ const PARSER_BLOCKLIST = {
   rumble: [
     'rumble\\.com\\/hls-vod\\/.*\\.m3u8',
     'rumble\\.cloud\\/.*\\.mp4',
+    // One .tar holds a quality's playlist and pieces, each asked for with
+    // r_file= and r_range=. The master names the playlist; a piece is no clip.
+    'rumble\\.cloud\\/.*\\.tar(?:[?#]|$)',
     // Live streams: the master the parser emits (named by the page's card or
     // by embedJS) and the chunklists it lists.
     'rumble\\.com\\/live-hls(?:-dvr)?\\/[A-Za-z0-9_-]{6,64}\\/playlist\\.m3u8',

@@ -1107,9 +1107,10 @@ const { __setVimeoMasterGraceMs } = await import(pathToFileURL(join(parserDir, "
         JSON.stringify(hls.emits.map(s => s.msg.type)));
     if (hls.emits.length === 1) {
         const m = hls.emits[0].msg;
-        check("rumble: watch permalink origin + author + duration",
-            m.origin === "https://rumble.com/v123abc-sample.html" && m.name === "Sample Channel" && m.duration === 62000,
-            JSON.stringify([m.origin, m.name, m.duration]));
+        check("rumble: watch permalink origin + duration, named by its title, the channel beside it",
+            m.origin === "https://rumble.com/v123abc-sample.html" && m.name === "Sample video title"
+                && m.description === "Sample Channel" && m.duration === 62000,
+            JSON.stringify([m.origin, m.name, m.description, m.duration]));
     }
 
     // No HLS → structured MP4 fallback (heights from the keys, skipProbe).
@@ -1123,7 +1124,8 @@ const { __setVimeoMasterGraceMs } = await import(pathToFileURL(join(parserDir, "
         }));
     check("rumble: mp4 fallback emits labelled variants best-first",
         mp4.emits.length === 1 && JSON.stringify(mp4.emits[0].msg.variants.map(v => v.height)) === "[1080,480]"
-            && mp4.emits[0].msg.skipProbe === true,
+            && mp4.emits[0].msg.skipProbe === true && mp4.emits[0].msg.name === "MP4 only"
+            && mp4.emits[0].msg.description === "Sample Channel",
         JSON.stringify(mp4.emits.map(s => s.msg.variants?.map(v => v.height))));
 
     // Shorts feed: per-item emit with its own metadata.
@@ -1134,7 +1136,7 @@ const { __setVimeoMasterGraceMs } = await import(pathToFileURL(join(parserDir, "
               videos: [{ type: "mp4", url: "https://ak2.rmbl.example/short1/720.mp4", res: 720 }] },
         ] } }));
     check("rumble: shorts.feed item emits with its own title",
-        shorts.emits.length === 1 && shorts.emits[0].msg.description === "Short one"
+        shorts.emits.length === 1 && shorts.emits[0].msg.name === "Short one" && shorts.emits[0].msg.description === "Shorts Author"
             && shorts.emits[0].msg.origin === "https://rumble.com/shorts/v999one",
         JSON.stringify(shorts.emits.map(s => [s.msg.description, s.msg.origin])));
 }
@@ -1167,8 +1169,8 @@ const { __setVimeoMasterGraceMs } = await import(pathToFileURL(join(parserDir, "
     };
     const named = await live("https://rumble.com/live-hls-dvr/CardLive01/playlist.m3u8?esp=hd", 60, "rl1");
     check("rumble live: a feed preview's master is named by its card (title, channel, watch URL, poster)",
-        named.length === 1 && named[0].msg.type === "hls-master" && named[0].msg.description === "Morning Live Show"
-            && named[0].msg.name === "Sample Channel" && named[0].msg.origin === "https://rumble.com/v7abc12-morning-live.html",
+        named.length === 1 && named[0].msg.type === "hls-master" && named[0].msg.name === "Morning Live Show"
+            && named[0].msg.description === "Sample Channel" && named[0].msg.origin === "https://rumble.com/v7abc12-morning-live.html",
         JSON.stringify(named.map(e => [e.msg.name, e.msg.description, e.msg.origin])));
     const again = await live("https://rumble.com/live-hls-dvr/CardLive01/playlist.m3u8?esp=hd", 60, "rl2");
     check("rumble live: the same stream fetched again is not sent again", again.length === 0, again.length);
