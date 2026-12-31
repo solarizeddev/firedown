@@ -1666,9 +1666,12 @@ public final class HlsDownloader {
                     fed = e;
                 } catch (OutOfMemoryError | RuntimeException e) {
                     // A codec box Media3 cannot build, or memory: before the
-                    // first sample FFmpeg takes it, after it the download fails.
+                    // first sample the stream's format is refused, after it
+                    // the download fails.
                     if (remuxer.samplesWritten() == 0) {
-                        throw new HlsUnsupportedException("MP4 writer: " + e);
+                        HlsUnsupportedException u = new HlsUnsupportedException("MP4 writer: " + e);
+                        u.initCause(e);
+                        throw u;
                     }
                     fed = new IOException("MP4 writer: " + e, e);
                 }

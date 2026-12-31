@@ -423,6 +423,14 @@ PY
         'reader = new PesReader(new LazyTracks(new DtsReader(' 'reader = new PesReader((new DtsReader('
     mutate "exotic: mhaC reference channel layout left 0" ExtraSampleEntries.java \
         'body.write(referenceChannelLayout(config));' 'body.write(0);'
+    mutate "ps: a PES with no PTS left at time 0" ProgramStreams.java \
+        'if (!hasPts && previous != null' 'if (false && previous != null'
+    mutate "ps: the DVD substream header left in the AC-3 data" ProgramStreams.java \
+        'payloadStart = headerEnd + AC3_SUBSTREAM_HEADER;' 'payloadStart = headerEnd;'
+    mutate "ps: a second AC-3 language mixed in" ProgramStreams.java \
+        'if (!ac3 || id != substream[0] ||' 'if (!ac3 ||'
+    mutate "ps: one extractor fed across segments" HlsRemuxer.java \
+        '} else if (packed || container == CONTAINER_PS) {' '} else if (packed) {'
     mutate "merge: a video file's own entry never used" TrackMerger.java \
         'byte[] vEntry = SourceSampleEntry.handles(vf.sampleMimeType) ? v.sourceEntryReadingEnd() : null;' 'byte[] vEntry = null;'
     mutate "merge: an audio file's own entry never used" TrackMerger.java \

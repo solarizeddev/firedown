@@ -26,6 +26,7 @@ import androidx.media3.extractor.ts.AdtsExtractor;
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
 import androidx.media3.extractor.ts.DtsReader;
 import androidx.media3.extractor.ts.PesReader;
+import androidx.media3.extractor.ts.PsExtractor;
 import androidx.media3.extractor.ts.TsPayloadReader;
 import androidx.media3.extractor.ts.TsExtractor;
 import androidx.media3.muxer.Mp4Muxer;
@@ -87,6 +88,10 @@ public final class HlsRemuxer implements Closeable {
     /** A segment's container, from its first bytes. */
     static final int CONTAINER_TS = 1;
     static final int CONTAINER_FMP4 = 2;
+    /** MPEG program stream (.mpg/.vob segments): FFmpeg's HLS reads any container. */
+    static final int CONTAINER_PS = 10;
+    /** An MPEG-1 system stream: recognized, and refused by name. */
+    static final int CONTAINER_MPEG1_PS = 11;
     /** Packed audio (RFC 8216 3.4): ADTS AAC, MP3, AC-3 / E-AC-3 frames behind an ID3 tag. */
     static final int CONTAINER_PACKED_AAC = 2 + PackedAudio.AAC;
     static final int CONTAINER_PACKED_MP3 = 2 + PackedAudio.MP3;
@@ -215,6 +220,8 @@ public final class HlsRemuxer implements Closeable {
         @Nullable TimestampAdjuster anchoredAdjuster;
         long anchoredOffsetUs = Long.MIN_VALUE;
         int extractorContainer;
+        /** A program stream's AC-3 substream kept (ProgramStreams), 0 before one is seen. */
+        final int[] psSubstream = {0};
         @Nullable byte[] extractorInit;
         /** The current TS extractor's readers that need an end of stream (endOfStream). */
         final List<TsPayloadReader> endOfStreamReaders = new ArrayList<>();
@@ -414,7 +421,13 @@ public final class HlsRemuxer implements Closeable {
             container = sniff(data);
         }
         if (container == 0) {
-            throw new HlsUnsupportedException("segment is neither MPEG-TS, fragmented MP4 nor packed audio");
+            throw new HlsUnsupportedException("segment is neither MPEG-TS, fragmented MP4, MPEG-PS nor packed audio");
+        }
+        if (container == CONTAINER_MPEG1_PS) {
+            throw new HlsUnsupportedException("an MPEG-1 system stream segment");
+        }
+        if (container == CONTAINER_PS) {
+            data = ProgramStreams.prepare(data, l.psSubstream);
         }
         boolean packed = isPacked(container);
         long packedTimestamp = PackedAudio.NO_TIMESTAMP;
@@ -429,13 +442,17 @@ public final class HlsRemuxer implements Closeable {
                 || !sameBytes(init, l.extractorInit);
         if (newExtractor) {
             startExtractor(l, container, init, discontinuitySequence);
-        } else if (packed) {
-            // A packed segment is its own stream: a fresh extractor, times from 0.
+        } else if (packed || container == CONTAINER_PS) {
+            // A packed segment is its own stream: a fresh extractor, times from
+            // 0. So is a program stream segment: Media3's PsExtractor flushes
+            // its readers at each input's end (which keeps a segment's last
+            // frame), so one fed across segments loses its place; a fresh one
+            // per segment, on the sequence's clock, starts at its pack header.
             Extractor old = l.extractor;
             if (old != null) {
                 old.release();
             }
-            Extractor e = packedExtractor(container);
+            Extractor e = packed ? packedExtractor(container) : new PsExtractor(l.adjuster);
             e.init(new Output(l));
             l.extractor = e;
         }
@@ -640,6 +657,7 @@ public final class HlsRemuxer implements Closeable {
         l.adjuster = adjuster;
         l.packedEndUs = 0;
         l.packedLastUs = C.TIME_UNSET;
+        l.psSubstream[0] = 0;
         if (newSequence) {
             l.anchored = false;
         }
@@ -661,6 +679,8 @@ public final class HlsRemuxer implements Closeable {
                     TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES);
         } else if (isPacked(container)) {
             e = packedExtractor(container);
+        } else if (container == CONTAINER_PS) {
+            e = new PsExtractor(adjuster);
         } else {
             // Edit lists are applied here (Mp4EditLists): the extractor
             // handles only single-entry ones.
@@ -710,7 +730,11 @@ public final class HlsRemuxer implements Closeable {
         if (e == null) {
             throw new IllegalStateException("no extractor");
         }
-        ExtractorInput input = new DefaultExtractorInput(new BytesReader(data, 0), base, base + data.length);
+        // A program stream given its length first scans it for its duration
+        // (two seeks inside the segment, for a seek map nothing here uses):
+        // with no length it just reads.
+        long length = l.extractorContainer == CONTAINER_PS ? C.LENGTH_UNSET : base + data.length;
+        ExtractorInput input = new DefaultExtractorInput(new BytesReader(data, 0), base, length);
         PositionHolder seek = new PositionHolder();
         int seeks = 0;
         try {
@@ -726,7 +750,7 @@ public final class HlsRemuxer implements Closeable {
                     if (to < 0 || to > data.length || ++seeks > MAX_SEEKS_PER_SEGMENT) {
                         throw new HlsUnsupportedException("extractor seek to " + to + " of " + data.length);
                     }
-                    input = new DefaultExtractorInput(new BytesReader(data, (int) to), base + to, base + data.length);
+                    input = new DefaultExtractorInput(new BytesReader(data, (int) to), base + to, length);
                 }
             }
         } catch (UnsupportedRuntime u) {
@@ -795,6 +819,11 @@ public final class HlsRemuxer implements Closeable {
     }
 
     private static int sniff(byte[] b) {
+        if (SegmentBytes.isProgramStream(b, 0)) {
+            // MPEG-2 only: an MPEG-1 system stream's pack header starts '0010'
+            // and its PES headers are another layout, which Media3 cannot read.
+            return b.length > 4 && (b[4] & 0xC0) == 0x40 ? CONTAINER_PS : CONTAINER_MPEG1_PS;
+        }
         if (b.length >= 189 && b[0] == 0x47 && b[188] == 0x47) {
             return CONTAINER_TS;
         }
@@ -1664,8 +1693,9 @@ public final class HlsRemuxer implements Closeable {
 
         @Override
         public TrackOutput track(int id, int type) {
-            if (isPacked(lane.extractorContainer)) {
-                // Each packed segment's extractor writes on the sequence's track.
+            if (isPacked(lane.extractorContainer) || lane.extractorContainer == CONTAINER_PS) {
+                // Each packed or program stream segment's extractor writes on
+                // the sequence's track.
                 for (SegmentTrack t : lane.segmentTracks) {
                     if (t.trackType == type) {
                         return t;

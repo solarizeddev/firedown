@@ -141,6 +141,17 @@ public final class HlsHarness {
         ff("flac96", "-f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440:sample_rate=96000 -t 8 " + h264 + " -c:a flac" + fm + "flac96/s%d.m4s flac96/index.m3u8");
         ff("alac", av + " -t 8 " + h264 + " -c:a alac" + fm + "alac/s%d.m4s alac/index.m3u8");
         ff("mpeg2", av + " -t 8 -c:v mpeg2video -g 25 -bf 2 -b:v 2M " + aac + " -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename mpeg2/s%d.ts mpeg2/index.m3u8");
+        // MPEG program stream segments (FFmpeg's HLS reads any container it knows).
+        // preload=0: with the VOB muxer's default 0.5 s preload, the segment
+        // muxer starts every file after the first 0.5 s early (overlapping).
+        String ps = " -f segment -segment_format vob -segment_format_options preload=0 -segment_time 4"
+                + " -segment_list_type m3u8 -segment_list ";
+        ff("ps", av + " -t 8 -c:v mpeg2video -g 25 -bf 2 -b:v 2M -c:a mp2 -b:a 192k" + ps + "ps/index.m3u8 ps/s%d.mpg");
+        ff("psac3", av + " -t 8 -c:v mpeg2video -g 25 -bf 2 -b:v 2M -c:a ac3 -b:a 192k" + ps + "psac3/index.m3u8 psac3/s%d.mpg");
+        // Two AC-3 languages in private stream 1 (substreams 0x80 and 0x81); and an MPEG-1 system stream.
+        ff("psac3x2", av + " -t 8 -map 0:v -map 1:a -map 1:a -c:v mpeg2video -g 25 -bf 2 -b:v 2M -c:a ac3 -b:a 192k"
+                + ps + "psac3x2/index.m3u8 psac3x2/s%d.mpg");
+        ff("psmpeg1", av + " -t 8 -c:v mpeg1video -g 25 -c:a mp2" + ps.replace("vob", "mpeg") + "psmpeg1/index.m3u8 psmpeg1/s%d.mpg");
         ff("audio", "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 10 " + aac + " -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename audio/s%d.ts audio/index.m3u8");
         // An LC stream whose ADTS headers say Main, as some encoders write it.
         ff("main", "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 8 -c:a aac -b:a 96k -f adts main/lc.aac");
@@ -447,6 +458,10 @@ public final class HlsHarness {
                 lossless("FLAC 96 kHz in fMP4", "flac96", "flac", "dfLa");
                 lossless("ALAC in fMP4", "alac", "alac", "alac");
                 codec("MPEG-2 video", "mpeg2/index.m3u8", "v", "mpeg2video");
+                codec("MPEG-PS segments (MPEG-2 + MP2)", "ps/index.m3u8", "v", "mpeg2video");
+                codec("MPEG-PS segments (MPEG-2 + AC-3)", "psac3/index.m3u8", "a", "ac3");
+                codec("MPEG-PS segments (two AC-3 languages: the first kept)", "psac3x2/index.m3u8", "a", "ac3");
+                psMpeg1Refused();
             }
             return;
         }
@@ -495,6 +510,10 @@ public final class HlsHarness {
         lossless("FLAC 96 kHz in fMP4", "flac96", "flac", "dfLa");
         lossless("ALAC in fMP4", "alac", "alac", "alac");
         codec("MPEG-2 video", "mpeg2/index.m3u8", "v", "mpeg2video");
+        codec("MPEG-PS segments (MPEG-2 + MP2)", "ps/index.m3u8", "v", "mpeg2video");
+        codec("MPEG-PS segments (MPEG-2 + AC-3)", "psac3/index.m3u8", "a", "ac3");
+        codec("MPEG-PS segments (two AC-3 languages: the first kept)", "psac3x2/index.m3u8", "a", "ac3");
+        psMpeg1Refused();
         String layout = probe(work.resolve("ac351_index.m3u8.mp4"), "a", "stream=channels").trim();
         check("AC-3 5.1: six channels from dac3 (" + layout + ")", layout.startsWith("6"));
 
@@ -1863,6 +1882,16 @@ public final class HlsHarness {
         Collections.sort(t);
         // partA is 6 s of 25 fps: the part B frames start at the 151st.
         return t.size() > 150 ? t.get(150) : prev;
+    }
+
+    static void psMpeg1Refused() throws Exception {
+        try {
+            download("psmpeg1/index.m3u8", "psmpeg1.mp4");
+            bad("MPEG-1 system stream segments: refused");
+        } catch (HlsUnsupportedException e) {
+            check("MPEG-1 system stream segments: refused by name (" + e.getMessage() + ")",
+                    e.getMessage().contains("MPEG-1"));
+        }
     }
 
     static boolean decodesClean(Path f) throws Exception {

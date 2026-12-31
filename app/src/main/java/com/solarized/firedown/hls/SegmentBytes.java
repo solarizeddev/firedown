@@ -50,8 +50,17 @@ final class SegmentBytes {
         return start > 0 ? Arrays.copyOfRange(data, start, data.length) : data;
     }
 
+    /** An MPEG program stream's pack header at {@code p} (00 00 01 BA). */
+    static boolean isProgramStream(byte[] b, int p) {
+        return p + 4 <= b.length && b[p] == 0 && b[p + 1] == 0 && b[p + 2] == 1
+                && (b[p + 3] & 0xFF) == 0xBA;
+    }
+
     private static boolean startsWithMedia(byte[] b, int p) {
         if (p == 0 && PackedAudio.kind(b) != PackedAudio.NONE) {
+            return true;
+        }
+        if (isProgramStream(b, p)) {
             return true;
         }
         if (p < b.length && b[p] == 0x47

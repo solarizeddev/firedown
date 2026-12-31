@@ -13839,6 +13839,22 @@ MP4):
   unreferenced. A pair that ran to the end of both VOD playlists is not
   trimmed. Pinned by the `pairs` section (stops at three points of a pair
   with 1 s video and 6 s audio segments) and a mutant.
+- **MPEG-2 program stream segments are read too** (`.mpg`/`.vob`, a pack
+  header at the start; FFmpeg's HLS reads any container it knows), by Media3's
+  `PsExtractor`, a fresh one per segment on the sequence's clock: it flushes
+  its readers at each input's end, so one fed across segments loses its
+  place. Two of its faults are put right in the bytes first
+  (`ProgramStreams.prepare`): a PES with no PTS reaches the reader with the
+  time 0, so its payload is appended to the previous packet of that stream
+  (whose PTS then covers it); and a DVD-style private stream 1 carries a
+  substream header before the AC-3 data, removed, with only the first AC-3
+  substream kept (another language, DTS, LPCM and subpictures are left
+  out). MPEG-2 video, MPEG audio and AC-3 only (Media3's set: H.264 in a
+  program stream is not read). An MPEG-1 system stream is refused by name.
+  Pinned by the codecs section (MP2, AC-3, two AC-3 languages, against
+  FFmpeg's remux; the MPEG-1 refusal) and four mutants. The harness's VOB
+  segments need `preload=0`: with the default 0.5 s, FFmpeg's segment muxer
+  starts every file after the first 0.5 s early.
 - **Packed audio segments are read in Java** (RFC 8216 3.4, `PackedAudio`:
   raw ADTS AAC, MP3, AC-3 or E-AC-3 frames behind an ID3 tag; Apple's
   bipbop audio-only rendition, the X Spaces shape). Each segment gets a
