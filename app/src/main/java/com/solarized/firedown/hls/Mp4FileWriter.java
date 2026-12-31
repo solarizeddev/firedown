@@ -73,6 +73,8 @@ final class Mp4FileWriter implements Closeable {
     private boolean closed;
     /** Cut every track at the earliest track's end when closing (see {@link #endTracksTogether}). */
     private boolean endTogether;
+    /** Where the tracks were cut at close, or {@link Long#MAX_VALUE}: nothing was cut. */
+    private long cutAtUs = Long.MAX_VALUE;
     private boolean indexWritten;
     private long samples;
     /** The moov's udta (title, author), empty for none. */
@@ -311,7 +313,13 @@ final class Mp4FileWriter implements Closeable {
             }
             samples -= t.count - keep;
             t.truncate(keep);
+            cutAtUs = end;
         }
+    }
+
+    /** The time the tracks were cut at by {@link #endTracksTogether}, or {@link Long#MAX_VALUE}. */
+    long cutAtUs() {
+        return cutAtUs;
     }
 
     private void checkMoovSize(long moovAt, long moovSize) throws IOException {

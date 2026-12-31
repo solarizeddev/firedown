@@ -44,11 +44,14 @@ public final class HlsMasterResolver {
         @Nullable public final String audioUrl;
         /** Why this variant, for the log. */
         public final String why;
+        /** The variant's CODECS name no video codec: a sound-only stream (named .m4a). */
+        public final boolean audioOnly;
 
-        Choice(String videoUrl, @Nullable String audioUrl, String why) {
+        Choice(String videoUrl, @Nullable String audioUrl, String why, boolean audioOnly) {
             this.videoUrl = videoUrl;
             this.audioUrl = audioUrl;
             this.why = why;
+            this.audioOnly = audioOnly;
         }
     }
 
@@ -151,8 +154,9 @@ public final class HlsMasterResolver {
             why = "the only video variant";
         }
         String audioUrl = audioFor(pick, audio, language);
+        boolean audioOnly = pick.codecs != null && !pick.hasVideo() && audioUrl == null;
         return new Choice(pick.uri, audioUrl, why + " (" + pick.width + "x" + pick.height + ", "
-                + pick.bandwidth + " bit/s" + (pick.codecs != null ? ", " + pick.codecs : "") + ")");
+                + pick.bandwidth + " bit/s" + (pick.codecs != null ? ", " + pick.codecs : "") + ")", audioOnly);
     }
 
     /** The best variant whose short side is within {@code slack} rows of the wanted one's. */

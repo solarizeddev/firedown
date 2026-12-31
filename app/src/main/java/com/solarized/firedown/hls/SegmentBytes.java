@@ -51,6 +51,9 @@ final class SegmentBytes {
     }
 
     private static boolean startsWithMedia(byte[] b, int p) {
+        if (p == 0 && PackedAudio.kind(b) != PackedAudio.NONE) {
+            return true;
+        }
         if (p < b.length && b[p] == 0x47
                 && (p + TS_PACKET >= b.length || b[p + TS_PACKET] == 0x47)) {
             return true;

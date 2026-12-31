@@ -66,6 +66,10 @@ public class JavaHlsStrategy implements DownloadStrategy {
 
         HlsMediaPlaylist playlist;
         String mediaUrl = requestUrl;
+        // An audio capture, not a playlist mime (audio/mpegurl names HLS itself).
+        String captured = request.getMimeType();
+        boolean audioOnly = FileUriHelper.isAudio(captured) && !FileUriHelper.isFFmpeg(captured)
+                && !captured.toLowerCase(Locale.ROOT).contains("mpegurl");
         try {
             playlist = d.load(requestUrl);
         } catch (HlsDownloader.MasterPlaylistException e) {
@@ -96,6 +100,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
                 return;
             }
             mediaUrl = choice.videoUrl;
+            audioOnly |= choice.audioOnly;
             try {
                 playlist = d.load(mediaUrl);
             } catch (HlsUnsupportedException m) {
@@ -149,13 +154,17 @@ public class JavaHlsStrategy implements DownloadStrategy {
             }
         }
 
-        String mime = FileUriHelper.MIMETYPE_MP4;
+        // Sound only: an .m4a, as FFmpeg names an audio capture's file. Known
+        // before a byte from the capture's mime, the master's CODECS, or a
+        // playlist of packed audio segments.
+        audioOnly |= packedAudioPlaylist(playlist);
+        String mime = audioOnly ? FileUriHelper.MIMETYPE_AUDIO_MP4 : FileUriHelper.MIMETYPE_MP4;
         callback.onMimeResolved(mime);
         if (TextUtils.isEmpty(request.getDescription())) {
             callback.onDescriptionResolved(WebUtils.getTitle(request.getOrigin()));
         }
         File file = context.getOutputFile();
-        file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + ".mp4");
+        file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + (audioOnly ? ".m4a" : ".mp4"));
         file = new File(callback.onFilePathResolved(file.getAbsolutePath()));
         // The capture's title and author as the file's tags (MediaTags), as
         // the FFmpeg strategies write them.
@@ -281,6 +290,31 @@ public class JavaHlsStrategy implements DownloadStrategy {
             return;
         }
         f.execute(request, context, callback);
+    }
+
+    /** Every segment a packed audio file by its name: only a hint for the file's name, never for reading. */
+    static boolean packedAudioPlaylist(HlsMediaPlaylist playlist) {
+        if (playlist.segments.isEmpty()) {
+            return false;
+        }
+        for (HlsMediaPlaylist.Segment s : playlist.segments) {
+            String path = s.uri;
+            int cut = path.length();
+            int q = path.indexOf('?');
+            if (q >= 0) {
+                cut = q;
+            }
+            int h = path.indexOf('#');
+            if (h >= 0 && h < cut) {
+                cut = h;
+            }
+            String ext = FilenameUtils.getExtension(path.substring(0, cut)).toLowerCase(Locale.ROOT);
+            if (!ext.equals("aac") && !ext.equals("mp3") && !ext.equals("ac3") && !ext.equals("ec3")
+                    && !ext.equals("eac3")) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static void deleteQuietly(File f) {

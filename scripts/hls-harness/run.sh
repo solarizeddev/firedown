@@ -161,6 +161,12 @@ PY
         'if (endTogether) {
                 trimToCommonEnd();' 'if (false) {
                 trimToCommonEnd();'
+    mutate "packed audio: ID3 timestamp ignored" HlsRemuxer.java \
+        'if (packedTimestamp != PackedAudio.NO_TIMESTAMP && l.adjuster != null) {' 'if (false) {'
+    mutate "packed audio: ID3 timestamp read without the wrap" HlsRemuxer.java \
+        'l.packedOffsetUs = l.adjuster.adjustTsTimestamp(packedTimestamp);' 'l.packedOffsetUs = packedTimestamp * 100 / 9 - l.adjuster.getTimestampOffsetUs();'
+    mutate "packed audio: SAMPLE-AES left encrypted" HlsRemuxer.java \
+        'l.encryptedAudio = sampleAes != null;' 'l.encryptedAudio = false;'
     mutate "no closing packet (last frame lost)" HlsRemuxer.java \
         'if (l.extractorContainer == CONTAINER_TS && !l.tsVideoPids.isEmpty()) {' 'if (false) {'
     mutate "a segment's last frame put on the next segment's clock" HlsRemuxer.java \

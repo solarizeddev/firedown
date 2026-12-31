@@ -18,8 +18,11 @@ import androidx.media3.extractor.ExtractorOutput;
 import androidx.media3.extractor.PositionHolder;
 import androidx.media3.extractor.SeekMap;
 import androidx.media3.extractor.TrackOutput;
+import androidx.media3.extractor.mp3.Mp3Extractor;
 import androidx.media3.extractor.mp4.FragmentedMp4Extractor;
 import androidx.media3.extractor.text.SubtitleParser;
+import androidx.media3.extractor.ts.Ac3Extractor;
+import androidx.media3.extractor.ts.AdtsExtractor;
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
 import androidx.media3.extractor.ts.TsPayloadReader;
 import androidx.media3.extractor.ts.TsExtractor;
@@ -82,6 +85,10 @@ public final class HlsRemuxer implements Closeable {
     /** A segment's container, from its first bytes. */
     static final int CONTAINER_TS = 1;
     static final int CONTAINER_FMP4 = 2;
+    /** Packed audio (RFC 8216 3.4): ADTS AAC, MP3, AC-3 / E-AC-3 frames behind an ID3 tag. */
+    static final int CONTAINER_PACKED_AAC = 2 + PackedAudio.AAC;
+    static final int CONTAINER_PACKED_MP3 = 2 + PackedAudio.MP3;
+    static final int CONTAINER_PACKED_AC3 = 2 + PackedAudio.AC3;
     /**
      * A segment whose every track starts this far before where the track
      * ends, or this far after, was spliced in without EXT-X-DISCONTINUITY.
@@ -164,6 +171,12 @@ public final class HlsRemuxer implements Closeable {
         boolean encryptedVideo;
         boolean encryptedAudio;
         boolean encryptedEac3;
+        /** The current sequence's clock: it unwraps 33-bit timestamps (packed audio's ID3 ones too). */
+        @Nullable TimestampAdjuster adjuster;
+        /** Packed audio: what this segment's extractor times are shifted by, and where the last ended. */
+        long packedOffsetUs;
+        long packedEndUs;
+        long packedLastUs = C.TIME_UNSET;
 
         Lane(LogicalTrack... tracks) {
             this.tracks = tracks;
@@ -216,7 +229,8 @@ public final class HlsRemuxer implements Closeable {
 
     /** End of the media written so far, in microseconds (the later of the two tracks). */
     public long writtenEndUs() {
-        return Math.max(video.endUs(), audio.endUs());
+        // After close, a pair's tracks may have been cut to a common end.
+        return Math.min(Math.max(video.endUs(), audio.endUs()), muxer.cutAtUs());
     }
 
     /**
@@ -269,7 +283,14 @@ public final class HlsRemuxer implements Closeable {
             container = sniff(data);
         }
         if (container == 0) {
-            throw new HlsUnsupportedException("segment is neither MPEG-TS nor fragmented MP4");
+            throw new HlsUnsupportedException("segment is neither MPEG-TS, fragmented MP4 nor packed audio");
+        }
+        boolean packed = isPacked(container);
+        long packedTimestamp = PackedAudio.NO_TIMESTAMP;
+        if (packed) {
+            packedTimestamp = PackedAudio.timestamp(data);
+            data = Arrays.copyOfRange(data, PackedAudio.afterId3(data), data.length);
+            init = null;
         }
         boolean newExtractor = l.extractor == null
                 || discontinuitySequence != l.extractorDiscontinuity
@@ -277,6 +298,27 @@ public final class HlsRemuxer implements Closeable {
                 || !sameBytes(init, l.extractorInit);
         if (newExtractor) {
             startExtractor(l, container, init, discontinuitySequence);
+        } else if (packed) {
+            // A packed segment is its own stream: a fresh extractor, times from 0.
+            Extractor old = l.extractor;
+            if (old != null) {
+                old.release();
+            }
+            Extractor e = packedExtractor(container);
+            e.init(new Output(l));
+            l.extractor = e;
+        }
+        if (packed) {
+            if (packedTimestamp != PackedAudio.NO_TIMESTAMP && l.adjuster != null) {
+                l.packedOffsetUs = l.adjuster.adjustTsTimestamp(packedTimestamp);
+            } else {
+                // No timestamp: the segment follows the last one.
+                l.packedOffsetUs = newExtractor ? 0 : l.packedEndUs;
+            }
+            l.packedLastUs = C.TIME_UNSET;
+            l.encryptedAudio = sampleAes != null;
+            l.encryptedEac3 = sampleAes != null && container == CONTAINER_PACKED_AC3
+                    && data.length > 5 && ((data[5] & 0xF8) >> 3) > 10;
         }
         if (container == CONTAINER_TS && l.tsVideoPids.isEmpty() && l.has(video)) {
             l.tsVideoPids = TsTail.videoPids(data);
@@ -386,6 +428,9 @@ public final class HlsRemuxer implements Closeable {
             // sample reads 0); anchor() places the sequence on the timeline.
             adjuster = new TimestampAdjuster(0);
         }
+        l.adjuster = adjuster;
+        l.packedEndUs = 0;
+        l.packedLastUs = C.TIME_UNSET;
         if (newSequence) {
             l.anchored = false;
         }
@@ -404,6 +449,8 @@ public final class HlsRemuxer implements Closeable {
                             DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM,
                             Collections.emptyList())),
                     TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES);
+        } else if (isPacked(container)) {
+            e = packedExtractor(container);
         } else {
             // Edit lists are applied here (Mp4EditLists): the extractor
             // handles only single-entry ones.
@@ -470,6 +517,21 @@ public final class HlsRemuxer implements Closeable {
         }
     }
 
+    static boolean isPacked(int container) {
+        return container >= CONTAINER_PACKED_AAC && container <= CONTAINER_PACKED_AC3;
+    }
+
+    private static Extractor packedExtractor(int container) {
+        switch (container) {
+            case CONTAINER_PACKED_AAC:
+                return new AdtsExtractor();
+            case CONTAINER_PACKED_MP3:
+                return new Mp3Extractor();
+            default:
+                return new Ac3Extractor();
+        }
+    }
+
     private static int sniff(byte[] b) {
         if (b.length >= 189 && b[0] == 0x47 && b[188] == 0x47) {
             return CONTAINER_TS;
@@ -485,7 +547,8 @@ public final class HlsRemuxer implements Closeable {
                 return CONTAINER_FMP4;
             }
         }
-        return 0;
+        int kind = PackedAudio.kind(b);
+        return kind == PackedAudio.NONE ? 0 : 2 + kind;
     }
 
     private static boolean sameBytes(@Nullable byte[] a, @Nullable byte[] b) {
@@ -963,6 +1026,12 @@ public final class HlsRemuxer implements Closeable {
         @Override
         public void sampleMetadata(long timeUs, int flags, int size, int offset,
                                    @Nullable CryptoData cryptoData) {
+            if (isPacked(lane.extractorContainer)) {
+                timeUs += lane.packedOffsetUs;
+                long step = lane.packedLastUs != C.TIME_UNSET ? timeUs - lane.packedLastUs : 0;
+                lane.packedLastUs = timeUs;
+                lane.packedEndUs = Math.max(lane.packedEndUs, timeUs + Math.max(step, 0));
+            }
             int start = length - offset - size;
             if (start < 0 || size < 0) {
                 throw new IllegalStateException("sample outside its data");
@@ -1071,6 +1140,14 @@ public final class HlsRemuxer implements Closeable {
 
         @Override
         public TrackOutput track(int id, int type) {
+            if (isPacked(lane.extractorContainer)) {
+                // Each packed segment's extractor writes on the sequence's track.
+                for (SegmentTrack t : lane.segmentTracks) {
+                    if (t.trackType == type) {
+                        return t;
+                    }
+                }
+            }
             LogicalTrack target = null;
             if (type == C.TRACK_TYPE_VIDEO) {
                 target = claim(video);

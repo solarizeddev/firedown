@@ -13516,6 +13516,24 @@ MP4):
   unreferenced. A pair that ran to the end of both VOD playlists is not
   trimmed. Pinned by the `pairs` section (stops at three points of a pair
   with 1 s video and 6 s audio segments) and a mutant.
+- **Packed audio segments are read in Java** (RFC 8216 3.4, `PackedAudio`:
+  raw ADTS AAC, MP3, AC-3 or E-AC-3 frames behind an ID3 tag; Apple's
+  bipbop audio-only rendition, the X Spaces shape). Each segment gets a
+  fresh Media3 extractor (`AdtsExtractor` / `Mp3Extractor` /
+  `Ac3Extractor`, on the sequence's track) and is placed by the ID3 PRIV
+  `com.apple.streaming.transportStreamTimestamp` (33-bit, 90 kHz) through
+  the sequence's `TimestampAdjuster`, so the wrap is unwrapped; a segment
+  with no tag follows the last one. SAMPLE-AES packed AAC / AC-3 decrypts
+  as in TS. The undeclared-splice rule also repairs a wrongly read
+  timestamp (a backward jump is re-anchored after what was written), which
+  is why the wrap fixture puts a 1 s gap right after the wrap: only a
+  correct unwrap keeps it. A sound-only download is named `.m4a`
+  (`audio/mp4`) when known before a byte: an audio capture mime (FFmpeg's
+  rule), a master variant whose CODECS list no video, or a playlist whose
+  segments are all packed audio files; never by renaming after the fact
+  (a sealed task ignores a second path, so Finish would orphan the row).
+  Pinned by the harness's `packed audio` section (four codecs x ID3 / wrap
+  / no tag / late, packed SAMPLE-AES) and three mutants.
 - **SAMPLE-AES in TS is decrypted, not handed over** (`SampleAes`, per
   Apple's "MPEG-2 Stream Encryption Format for HTTP Live Streaming"; the
   PMT's 0xDB/0xCF/0xC1/0xC2 are read as H.264/AAC/AC-3/E-AC-3 by

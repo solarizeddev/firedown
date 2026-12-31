@@ -159,6 +159,7 @@ public final class HlsHarness {
         Files.writeString(work.resolve("basic/fairplay.m3u8"), basicText.replace("#EXTINF",
                 "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://k\",KEYFORMAT=\"com.apple.streamingkeydelivery\"\n#EXTINF"));
         sampleAesFixtures(key);
+        packedFixtures();
 
         // Obfuscated: the playlist named .txt, segments named .jpg, each behind
         // a whole PNG (or the PNG with its signature already cut, as the app's
@@ -390,6 +391,7 @@ public final class HlsHarness {
             if (only.equals("master")) masters();
             if (only.equals("pairs")) pairs();
             if (only.equals("sampleaes")) sampleAes();
+            if (only.equals("packed")) packed();
             if (only.equals("codecs")) {
                 codec("MP3 audio", "mp3/index.m3u8", "a", "mp3");
                 codec("MP2 audio", "mp2/index.m3u8", "a", "mp2");
@@ -425,6 +427,9 @@ public final class HlsHarness {
 
         section("hevc");
         sameAsFfmpeg("hevc", "hevc/index.m3u8");
+
+        section("packed audio");
+        packed();
 
         section("sample-aes");
         sampleAes();
@@ -1631,6 +1636,155 @@ public final class HlsHarness {
             Path mo = work.resolve("master_resolved.mp4");
             dl.download(dl.load(mc.videoUrl), mo.toFile(), null);
             check("master: resolved and downloaded (" + frames(mo, "v") + ")", frames(mo, "v") == 300);
+        }
+    }
+
+    // ---- packed audio -------------------------------------------------------
+
+    static final String[][] PACKED = {
+            // dir, encoder, segment format, extension
+            {"pk_aac", "aac -b:a 96k", "adts", "aac"},
+            {"pk_mp3", "libmp3lame -b:a 128k", "mp3", "mp3"},
+            {"pk_ac3", "ac3 -b:a 192k", "ac3", "ac3"},
+            {"pk_eac3", "eac3 -b:a 192k", "eac3", "ec3"},
+    };
+
+    /**
+     * Packed audio (RFC 8216 3.4): 12 s of sound cut into raw frame files by
+     * FFmpeg's segment muxer, each given an ID3 tag with Apple's
+     * transportStreamTimestamp PRIV frame (from 10 s, and across the 33-bit
+     * wrap), a playlist with no tags at all, and one whose third segment's
+     * timestamp says it starts 1 s late.
+     */
+    static void packedFixtures() throws Exception {
+        for (String[] k : PACKED) {
+            String dir = k[0];
+            String opts = k[2].equals("mp3") ? " -segment_format_options write_xing=0:id3v2_version=0" : "";
+            ff(dir, "-f lavfi -i sine=frequency=440:sample_rate=48000 -t 12 -ac 2 -c:a " + k[1]
+                    + " -f segment -segment_time 3 -segment_format " + k[2] + opts
+                    + " -segment_list " + dir + "/list.csv " + dir + "/s%d." + k[3]);
+            List<String[]> segs = new ArrayList<>();
+            for (String line : Files.readAllLines(work.resolve(dir + "/list.csv"))) {
+                // The segment muxer can leave a one-frame last piece, which ffprobe cannot open.
+                if (!line.isBlank() && Files.size(work.resolve(dir + "/" + line.split(",")[0])) > 1024) {
+                    segs.add(line.split(","));
+                }
+            }
+            // The list the checks count frames over: the pieces kept.
+            StringBuilder kept = new StringBuilder();
+            for (String[] seg : segs) kept.append(String.join(",", seg)).append('\n');
+            Files.writeString(work.resolve(dir + "/list.csv"), kept.toString());
+            // 10 s in; 6 s before the 33-bit wrap (the third segment, the first after
+            // it, 1 s late: only an unwrapped timestamp keeps that gap, a wrong
+            // one reads as a splice and is placed right after); 1 s late; SAMPLE-AES.
+            long[] bases = {900_000L, (1L << 33) - 6 * 90_000L, 900_000L, 900_000L};
+            String[] names = {"id3", "wrap", "late", "sa"};
+            byte[] saKey = HexFormat.of().parseHex("8899aabbccddeeff0011223344556677");
+            byte[] saIv = HexFormat.of().parseHex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf");
+            Files.write(work.resolve(dir + "/key.bin"), saKey);
+            for (int n = 0; n < names.length; n++) {
+                StringBuilder pl = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n");
+                if (names[n].equals("sa")) {
+                    if (k[2].equals("mp3")) {
+                        continue; // SAMPLE-AES has no MP3.
+                    }
+                    pl.append("#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"key.bin\",IV=0xa0a1a2a3a4a5a6a7a8a9aaabacadaeaf\n");
+                }
+                for (int i = 0; i < segs.size(); i++) {
+                    double start = Double.parseDouble(segs.get(i)[1]);
+                    double end = Double.parseDouble(segs.get(i)[2]);
+                    long ts = bases[n] + Math.round(start * 90_000) + ((names[n].equals("late") || names[n].equals("wrap")) && i >= 2 ? 90_000 : 0);
+                    byte[] body = Files.readAllBytes(work.resolve(dir + "/" + segs.get(i)[0]));
+                    if (names[n].equals("sa")) {
+                        body = encryptFrames(body, saKey, saIv, k[2].equals("adts"));
+                    }
+                    String seg = names[n] + "_" + segs.get(i)[0];
+                    Files.write(work.resolve(dir + "/" + seg), concat(id3Timestamp(ts & 0x1FFFFFFFFL), body));
+                    pl.append(String.format(Locale.ROOT, "#EXTINF:%.6f,\n", end - start)).append(seg).append('\n');
+                }
+                Files.writeString(work.resolve(dir + "/" + names[n] + ".m3u8"), pl.append("#EXT-X-ENDLIST\n").toString());
+            }
+            StringBuilder plain = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n");
+            for (String[] seg : segs) {
+                plain.append(String.format(Locale.ROOT, "#EXTINF:%.6f,\n",
+                        Double.parseDouble(seg[2]) - Double.parseDouble(seg[1]))).append(seg[0]).append('\n');
+            }
+            Files.writeString(work.resolve(dir + "/plain.m3u8"), plain.append("#EXT-X-ENDLIST\n").toString());
+        }
+    }
+
+    /** An ID3v2.4 tag holding one PRIV frame: Apple's transportStreamTimestamp. */
+    static byte[] id3Timestamp(long ts90k) {
+        byte[] owner = "com.apple.streaming.transportStreamTimestamp".getBytes(StandardCharsets.ISO_8859_1);
+        int body = owner.length + 1 + 8;
+        ByteBuffer b = ByteBuffer.allocate(10 + 10 + body);
+        b.put(new byte[]{'I', 'D', '3', 4, 0, 0});
+        b.put(syncsafe(10 + body));
+        b.put(new byte[]{'P', 'R', 'I', 'V'});
+        b.put(syncsafe(body));
+        b.put(new byte[]{0, 0});
+        b.put(owner).put((byte) 0).putLong(ts90k);
+        return b.array();
+    }
+
+    static byte[] syncsafe(int v) {
+        return new byte[]{(byte) ((v >> 21) & 0x7F), (byte) ((v >> 14) & 0x7F), (byte) ((v >> 7) & 0x7F), (byte) (v & 0x7F)};
+    }
+
+    static byte[] concat(byte[] a, byte[] b) {
+        byte[] r = Arrays.copyOf(a, a.length + b.length);
+        System.arraycopy(b, 0, r, a.length, b.length);
+        return r;
+    }
+
+    static void packed() throws Exception {
+        for (String[] k : PACKED) {
+            String dir = k[0];
+            int total = 0;
+            for (String line : Files.readAllLines(work.resolve(dir + "/list.csv"))) {
+                if (!line.isBlank()) total += frames(work.resolve(dir + "/" + line.split(",")[0]), "a");
+            }
+            String codec = probe(work.resolve(dir + "/s0." + k[3]), "a", "stream=codec_name").trim().split(",")[0];
+            for (String name : new String[]{"id3", "wrap", "plain", "late"}) {
+                String label = "packed " + codec + " (" + name + ")";
+                Path out = download(dir + "/" + name + ".m3u8", dir + "_" + name + ".mp4");
+                List<Double> pts = ptsList(out, "a");
+                Collections.sort(pts);
+                double maxGap = 0;
+                int gapAt = -1;
+                for (int i = 1; i < pts.size(); i++) {
+                    double g = pts.get(i) - pts.get(i - 1);
+                    if (g > maxGap) {
+                        maxGap = g;
+                        gapAt = i;
+                    }
+                }
+                double first = pts.isEmpty() ? -1 : pts.get(0);
+                double span = pts.isEmpty() ? 0 : pts.get(pts.size() - 1) - first;
+                String got = probe(out, "a", "stream=codec_name").trim().split(",")[0];
+                check(label + ": every frame kept (" + pts.size() + " / " + total + "), read back as " + got,
+                        pts.size() == total && got.equals(codec));
+                check(label + ": starts at 0 (" + fmt(first) + ")", Math.abs(first) < 0.001);
+                if (name.equals("late") || name.equals("wrap")) {
+                    // The ID3 timestamp is what places the segment: a 1 s gap where it says so.
+                    check(label + ": the late segment starts 1 s late (gap " + fmt(maxGap) + ", span " + fmt(span) + ")",
+                            maxGap > 0.95 && maxGap < 1.1 && span > 12.8 && span < 13.1);
+                } else {
+                    check(label + ": one continuous stream (largest step " + fmt(maxGap) + ", span " + fmt(span) + ")",
+                            maxGap < 0.04 && span > 11.8 && span < 12.1);
+                }
+                check(label + ": decodes cleanly", decodeErrors(out).isEmpty());
+            }
+            if (!k[2].equals("mp3")) {
+                Path clear = work.resolve(dir + "_id3.mp4");
+                Path enc = download(dir + "/sa.m3u8", dir + "_sa.mp4");
+                String a = exec("ffmpeg", "-v", "error", "-i", clear.toString(), "-map", "0", "-c", "copy", "-f", "streamhash", "-hash", "md5", "-");
+                String b = exec("ffmpeg", "-v", "error", "-i", enc.toString(), "-map", "0", "-c", "copy", "-f", "streamhash", "-hash", "md5", "-");
+                check("packed " + codec + ", SAMPLE-AES: every packet as in the clear stream", !a.isBlank() && a.equals(b));
+                check("packed " + codec + ", SAMPLE-AES: the segments are encrypted",
+                        !Arrays.equals(Files.readAllBytes(work.resolve(dir + "/sa_s1." + k[3])),
+                                Files.readAllBytes(work.resolve(dir + "/id3_s1." + k[3]))));
+            }
         }
     }
 
