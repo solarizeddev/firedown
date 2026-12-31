@@ -756,7 +756,7 @@ public final class HlsRemuxer implements Closeable {
             List<String> allowed = type == C.TRACK_TYPE_VIDEO
                     ? Mp4Muxer.SUPPORTED_VIDEO_SAMPLE_MIME_TYPES
                     : Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES;
-            if (mime == null || !allowed.contains(mime)) {
+            if (mime == null || (!allowed.contains(mime) && !ExtraSampleEntries.handles(mime))) {
                 throw new UnsupportedRuntime(new HlsUnsupportedException(
                         "codec the MP4 writer does not take: " + mime));
             }

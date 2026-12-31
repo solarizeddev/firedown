@@ -1,5 +1,6 @@
 package com.solarized.firedown.hls;
 
+import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.media3.common.Format;
 import androidx.media3.common.MimeTypes;
@@ -138,14 +139,21 @@ final class Mp4FileWriter implements Closeable {
         if (closed) {
             throw new IllegalStateException("closed");
         }
-        ByteBuffer entry;
-        try {
-            entry = FiredownBoxes.sampleEntry(format);
-        } catch (IllegalStateException | NullPointerException | IndexOutOfBoundsException e) {
-            throw new IllegalArgumentException(e.getMessage(), e);
+        byte[] entryBytes;
+        if (ExtraSampleEntries.handles(format.sampleMimeType)) {
+            // AC-3/E-AC-3 read their box from the first sync frame.
+            entryBytes = ExtraSampleEntries.needsFirstSample(format)
+                    ? null : ExtraSampleEntries.build(format, null);
+        } else {
+            ByteBuffer entry;
+            try {
+                entry = FiredownBoxes.sampleEntry(format);
+            } catch (IllegalStateException | NullPointerException | IndexOutOfBoundsException e) {
+                throw new IllegalArgumentException(e.getMessage(), e);
+            }
+            entryBytes = new byte[entry.remaining()];
+            entry.get(entryBytes);
         }
-        byte[] entryBytes = new byte[entry.remaining()];
-        entry.get(entryBytes);
         TrackState t = new TrackState(tracks.size() + 1, format, entryBytes,
                 new IndexFile(scratchDir));
         tracks.add(t);
@@ -156,6 +164,9 @@ final class Mp4FileWriter implements Closeable {
     void writeSample(int trackIndex, byte[] data, int offset, int length, long presentationUs,
                      boolean keyframe) throws IOException {
         TrackState t = tracks.get(trackIndex);
+        if (t.entry == null) {
+            t.entry = ExtraSampleEntries.build(t.format, Arrays.copyOfRange(data, offset, offset + length));
+        }
         if (t.annexB) {
             nals.find(data, offset, offset + length);
         }
@@ -693,7 +704,7 @@ final class Mp4FileWriter implements Closeable {
 
     private long stblSize(TrackTables tt, boolean co64) {
         long size = 8;
-        size += 16 + tt.t.entry.length;                       // stsd
+        size += 16 + tt.t.entry().length;                     // stsd
         size += 16 + 8L * tt.sttsEntries;                     // stts
         if (tt.cttsEntries > 0) {
             size += 16 + 8L * tt.cttsEntries;                 // ctts
@@ -818,9 +829,9 @@ final class Mp4FileWriter implements Closeable {
         b.fullHeader(12, "url ", 0, 1);
 
         b.header(stblSize(tt, co64), "stbl");
-        b.fullHeader(16L + tt.t.entry.length, "stsd", 0, 0);
+        b.fullHeader(16L + tt.t.entry().length, "stsd", 0, 0);
         b.u32(1);
-        b.bytes(tt.t.entry);
+        b.bytes(tt.t.entry());
         writeTimeTables(tt);
         writeStsc(tt);
         writeStsz(tt);
@@ -949,7 +960,8 @@ final class Mp4FileWriter implements Closeable {
     private static final class TrackState {
         final int id;
         final Format format;
-        final byte[] entry;
+        /** The stsd entry; null until the first sample for a codec built from it. */
+        @Nullable byte[] entry;
         final boolean annexB;
         final IndexFile index;
         long count;
@@ -966,6 +978,13 @@ final class Mp4FileWriter implements Closeable {
                     || format.sampleMimeType.equals(MimeTypes.VIDEO_H265))
                     && FiredownBoxes.isAnnexB(format);
             this.index = index;
+        }
+
+        byte[] entry() {
+            if (entry == null) {
+                entry = ExtraSampleEntries.build(format, null);
+            }
+            return entry;
         }
 
         void startChunk(long offset) {

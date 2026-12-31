@@ -21,13 +21,17 @@ final class TsTail {
 
     static final int STREAM_TYPE_H264 = 0x1B;
     static final int STREAM_TYPE_H265 = 0x24;
+    static final int STREAM_TYPE_MPEG1_VIDEO = 0x01;
+    static final int STREAM_TYPE_MPEG2_VIDEO = 0x02;
 
     private static final byte[] AUD_H264 = {0, 0, 0, 1, 0x09, (byte) 0xF0};
     private static final byte[] AUD_H265 = {0, 0, 0, 1, 0x46, 0x01, 0x50};
+    /** MPEG-1/2 video: a picture start code (H262Reader ends a frame on the next picture). */
+    private static final byte[] PICTURE_MPEG = {0, 0, 1, 0x00, 0, 0};
 
     private TsTail() {}
 
-    /** Video elementary PIDs (H.264 or H.265) of the first program, by stream type; empty if not found. */
+    /** Video elementary PIDs (H.264, H.265, MPEG-1/2) of the first program, by stream type; empty if not found. */
     static Map<Integer, Integer> videoPids(byte[] ts) {
         Map<Integer, Integer> out = new LinkedHashMap<>();
         int pmtPid = -1;
@@ -71,7 +75,8 @@ final class TsTail {
                     int type = ts[e] & 0xFF;
                     int esPid = ((ts[e + 1] & 0x1F) << 8) | (ts[e + 2] & 0xFF);
                     int esInfo = ((ts[e + 3] & 0x0F) << 8) | (ts[e + 4] & 0xFF);
-                    if (type == STREAM_TYPE_H264 || type == STREAM_TYPE_H265) {
+                    if (type == STREAM_TYPE_H264 || type == STREAM_TYPE_H265
+                            || type == STREAM_TYPE_MPEG1_VIDEO || type == STREAM_TYPE_MPEG2_VIDEO) {
                         out.put(esPid, type);
                     }
                     e += 5 + esInfo;
@@ -86,7 +91,9 @@ final class TsTail {
     static byte[] packets(Map<Integer, Integer> videoPids) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         for (Map.Entry<Integer, Integer> e : videoPids.entrySet()) {
-            byte[] aud = e.getValue() == STREAM_TYPE_H265 ? AUD_H265 : AUD_H264;
+            int type = e.getValue();
+            byte[] aud = type == STREAM_TYPE_H265 ? AUD_H265
+                    : type == STREAM_TYPE_H264 ? AUD_H264 : PICTURE_MPEG;
             out.write(packet(e.getKey(), aud), 0, 188);
         }
         return out.toByteArray();

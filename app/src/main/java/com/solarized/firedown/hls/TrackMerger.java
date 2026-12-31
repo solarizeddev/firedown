@@ -276,7 +276,8 @@ public final class TrackMerger {
     }
 
     private static void check(Format f, List<String> allowed) throws HlsUnsupportedException {
-        if (f.sampleMimeType == null || !allowed.contains(f.sampleMimeType)) {
+        if (f.sampleMimeType == null
+                || (!allowed.contains(f.sampleMimeType) && !ExtraSampleEntries.handles(f.sampleMimeType))) {
             throw new HlsUnsupportedException("codec the MP4 writer does not take: " + f.sampleMimeType);
         }
     }

@@ -13498,6 +13498,16 @@ MP4):
   `HlsDownloader.MasterPlaylistException` + `lastPlaylistUrl()` carry it.
 - **EXT-X-DEFINE** (NAME/VALUE, QUERYPARAM) is substituted in URIs and
   attributes, in media playlists and masters; IMPORT is not yet.
+- **Broadcast codecs are written, not handed over** (`ExtraSampleEntries`,
+  pure, harness `-- broadcast codecs`, each against FFmpeg's `-c copy`
+  remux): AC-3 (`ac-3` + `dac3`) and E-AC-3 (`ec-3` + `dec3`) read their
+  fields from the track's first sync frame (the entry is built at the first
+  sample), MP3/MP2 as `mp4a` + `esds` 0x6B/0x69, MPEG-1/2 video as `mp4v` +
+  `esds` 0x6A/0x61 with the sequence header. The boxes are byte-identical
+  to FFmpeg's (`dec3` with its sixth byte and a rounded data rate). The
+  MPEG-2 reader ends a frame on the next picture, so `TsTail` closes its
+  PIDs with a picture start code (the last frame was lost). Whether a
+  phone DECODES AC-3 or MPEG-2 is the phone's: many have neither decoder.
 - DASH manifests (MPD) are later work.
 
 ### Per-site request quirks live in the parser, never the transport

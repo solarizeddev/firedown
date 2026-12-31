@@ -106,6 +106,12 @@ public final class HlsHarness {
         ff("range", av + " -t 12 " + h264 + " " + aac + " -f hls -hls_time 4 -hls_playlist_type vod -hls_flags single_file range/index.m3u8");
         ff("hevc", av + " -t 8 -c:v libx265 -x265-params log-level=error -g 50 -bf 2 -pix_fmt yuv420p -preset ultrafast " + aac + " -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename hevc/s%d.ts hevc/index.m3u8");
         ff("mp3", av + " -t 8 " + h264 + " -c:a libmp3lame -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename mp3/s%d.ts mp3/index.m3u8");
+        // Broadcast and radio codecs the MP4 writer gets from ExtraSampleEntries.
+        ff("ac3", av + " -t 8 " + h264 + " -c:a ac3 -b:a 192k -ac 2 -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename ac3/s%d.ts ac3/index.m3u8");
+        ff("ac351", "-f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 8 " + h264 + " -c:a ac3 -b:a 384k -ac 6 -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename ac351/s%d.ts ac351/index.m3u8");
+        ff("eac3", av + " -t 8 " + h264 + " -c:a eac3 -b:a 192k -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename eac3/s%d.ts eac3/index.m3u8");
+        ff("mp2", av + " -t 8 " + h264 + " -c:a mp2 -b:a 192k -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename mp2/s%d.ts mp2/index.m3u8");
+        ff("mpeg2", av + " -t 8 -c:v mpeg2video -g 25 -bf 2 -b:v 2M " + aac + " -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename mpeg2/s%d.ts mpeg2/index.m3u8");
         ff("audio", "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 10 " + aac + " -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename audio/s%d.ts audio/index.m3u8");
         // An LC stream whose ADTS headers say Main, as some encoders write it.
         ff("main", "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 8 -c:a aac -b:a 96k -f adts main/lc.aac");
@@ -378,6 +384,14 @@ public final class HlsHarness {
             section(only);
             if (only.equals("live")) live();
             if (only.equals("master")) masters();
+            if (only.equals("codecs")) {
+                codec("MP3 audio", "mp3/index.m3u8", "a", "mp3");
+                codec("MP2 audio", "mp2/index.m3u8", "a", "mp2");
+                codec("AC-3 audio", "ac3/index.m3u8", "a", "ac3");
+                codec("AC-3 5.1 audio", "ac351/index.m3u8", "a", "ac3");
+                codec("E-AC-3 audio", "eac3/index.m3u8", "a", "eac3");
+                codec("MPEG-2 video", "mpeg2/index.m3u8", "v", "mpeg2video");
+            }
             return;
         }
         section("parse");
@@ -405,6 +419,16 @@ public final class HlsHarness {
 
         section("hevc");
         sameAsFfmpeg("hevc", "hevc/index.m3u8");
+
+        section("broadcast codecs");
+        codec("MP3 audio", "mp3/index.m3u8", "a", "mp3");
+        codec("MP2 audio", "mp2/index.m3u8", "a", "mp2");
+        codec("AC-3 audio", "ac3/index.m3u8", "a", "ac3");
+        codec("AC-3 5.1 audio", "ac351/index.m3u8", "a", "ac3");
+        codec("E-AC-3 audio", "eac3/index.m3u8", "a", "eac3");
+        codec("MPEG-2 video", "mpeg2/index.m3u8", "v", "mpeg2video");
+        String layout = probe(work.resolve("ac351_index.m3u8.mp4"), "a", "stream=channels").trim();
+        check("AC-3 5.1: six channels from dac3 (" + layout + ")", layout.startsWith("6"));
 
         section("audio only");
         sameAsFfmpeg("audio", "audio/index.m3u8");
@@ -709,15 +733,6 @@ public final class HlsHarness {
         unsupported("master playlist", "master.m3u8");
         unsupported("live playlist", "basic/live.m3u8");
         unsupported("SAMPLE-AES", "basic/sampleaes.m3u8");
-        File mp3out = work.resolve("mp3.mp4").toFile();
-        try {
-            HlsDownloader dl = downloader();
-            dl.download(dl.load(base + "mp3/index.m3u8"), mp3out, null);
-            bad("MP3 audio: should hand over to FFmpeg");
-        } catch (HlsUnsupportedException e) {
-            ok("MP3 audio: unsupported (" + e.getMessage() + ")");
-            check("MP3 audio: nothing left on disk", !mp3out.exists());
-        }
 
         section("network");
         fail503Once.add("/basic/s1.ts");
@@ -799,6 +814,30 @@ public final class HlsHarness {
     }
 
     /** Our download of {@code playlist} against ffmpeg's remux of {@code refPlaylist}. */
+    /** A stream in a codec ExtraSampleEntries writes: the same as FFmpeg's remux, and read back as that codec. */
+    static void codec(String label, String playlist, String type, String name) throws Exception {
+        sameAsFfmpeg(label, playlist);
+        Path out = work.resolve(playlist.replace('/', '_') + ".mp4");
+        String got = probe(out, type, "stream=codec_name").trim().split(",")[0];
+        String ref = probe(work.resolve("ref_" + playlist.replace('/', '_') + ".mp4"), type, "stream=codec_name").trim().split(",")[0];
+        // FFmpeg reads MPEG-1 layer II in MP4 with its mp3 decoder too (one object type).
+        check(label + ": read back as " + ref + ", as FFmpeg's remux is (" + got + ")", got.equals(ref) && !got.isEmpty());
+        // The codec box itself, byte for byte against FFmpeg's (its size is the box header's).
+        byte[] ob = Files.readAllBytes(out);
+        byte[] rb = Files.readAllBytes(work.resolve("ref_" + playlist.replace('/', '_') + ".mp4"));
+        for (String box : new String[]{"dac3", "dec3"}) {
+            int at = indexOf(ob, box, 0);
+            int rat = indexOf(rb, box, 0);
+            if (rat < 0) {
+                continue;
+            }
+            int size = ((rb[rat - 4] & 0xFF) << 24 | (rb[rat - 3] & 0xFF) << 16 | (rb[rat - 2] & 0xFF) << 8 | (rb[rat - 1] & 0xFF)) - 8;
+            String theirs = HexFormat.of().formatHex(rb, rat + 4, rat + 4 + size);
+            String ours = at > 0 ? HexFormat.of().formatHex(ob, at + 4, Math.min(ob.length, at + 4 + size)) : "none";
+            check(label + ": " + box + " " + ours + " = ffmpeg " + theirs, ours.equals(theirs));
+        }
+    }
+
     static void sameAs(String label, String playlist, String refPlaylist) throws Exception {
         String name = playlist.replace('/', '_') + (ignoreRange ? "_norange" : "") + ".mp4";
         Path out = download(playlist, name);
@@ -931,7 +970,8 @@ public final class HlsHarness {
     static int frames(Path f, String t) throws Exception {
         String s = probe(f, t, "stream=nb_read_packets", "-count_packets").trim();
         if (s.isEmpty()) return 0;
-        return Integer.parseInt(s.split("\n")[0].trim());
+        // Side data can add fields after the count ("230,").
+        return Integer.parseInt(s.split("\n")[0].trim().split(",")[0].trim());
     }
 
     static double duration(Path f) throws Exception {

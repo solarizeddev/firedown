@@ -264,6 +264,14 @@ PY
         'return finish(p, appendFrom(p, at + 1, false, list.get(at).discontinuitySequence));' 'return finish(p, appendFrom(p, at + 1, false, NO_DSN));'
     mutate "EXT-X-DEFINE ignored" HlsMediaPlaylist.java \
         'line = substitute(line, vars);' ''
+    mutate "codecs: AC-3 LFE not read from the frame" ExtraSampleEntries.java \
+        '            lfeon = b.read(1);
+            bitRateCode = frmsizecod >> 1;' '            lfeon = 0;
+            bitRateCode = frmsizecod >> 1;'
+    mutate "codecs: E-AC-3 data rate truncated" ExtraSampleEntries.java \
+        'Math.round(bytes * 8.0 * rate / (256.0 * blocks) / 1000.0)' 'Math.floor(bytes * 8.0 * rate / (256.0 * blocks) / 1000.0)'
+    mutate "codecs: MPEG-2 last frame not closed" TsTail.java \
+        '|| type == STREAM_TYPE_MPEG1_VIDEO || type == STREAM_TYPE_MPEG2_VIDEO) {' ') {'
     mutate "master: H.264 not preferred among equals" HlsMasterResolver.java \
         'if (a.avc() != b.avc()) {' 'if (false) {'
     mutate "master: an audio description picked" HlsMasterResolver.java \
