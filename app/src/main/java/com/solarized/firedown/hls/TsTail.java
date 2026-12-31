@@ -72,7 +72,8 @@ final class TsTail {
                 int infoLength = ((ts[t + 10] & 0x0F) << 8) | (ts[t + 11] & 0xFF);
                 int e = t + 12 + infoLength;
                 while (e + 5 <= end) {
-                    int type = ts[e] & 0xFF;
+                    // SAMPLE-AES H.264 (0xDB) closes like clear H.264.
+                    int type = SampleAes.clearStreamType(ts[e] & 0xFF);
                     int esPid = ((ts[e + 1] & 0x1F) << 8) | (ts[e + 2] & 0xFF);
                     int esInfo = ((ts[e + 3] & 0x0F) << 8) | (ts[e + 4] & 0xFF);
                     if (type == STREAM_TYPE_H264 || type == STREAM_TYPE_H265

@@ -28,6 +28,8 @@ public final class HlsMediaPlaylist {
 
     public static final String METHOD_NONE = "NONE";
     public static final String METHOD_AES_128 = "AES-128";
+    /** Apple's sample encryption: only parts of the media samples ({@link SampleAes}). */
+    public static final String METHOD_SAMPLE_AES = "SAMPLE-AES";
     /** A segment with no program date. */
     public static final long NO_DATE = Long.MIN_VALUE;
 
@@ -71,8 +73,9 @@ public final class HlsMediaPlaylist {
             this.sequence = sequence;
         }
 
+        /** The section is AES-128 encrypted whole. */
         public boolean isEncrypted() {
-            return key != null && !key.isNone();
+            return key != null && METHOD_AES_128.equals(key.method);
         }
 
         boolean sameAs(@Nullable InitSection o) {
@@ -116,8 +119,14 @@ public final class HlsMediaPlaylist {
             this.gap = gap;
         }
 
+        /** The segment is AES-128 encrypted whole. */
         public boolean isEncrypted() {
-            return key != null && !key.isNone();
+            return key != null && METHOD_AES_128.equals(key.method);
+        }
+
+        /** The segment's samples are SAMPLE-AES encrypted (decrypted after extraction). */
+        public boolean isSampleAes() {
+            return key != null && METHOD_SAMPLE_AES.equals(key.method);
         }
 
         /** This segment placed on another timeline: a live recording's own clock and splices. */
@@ -159,7 +168,8 @@ public final class HlsMediaPlaylist {
     @Nullable
     public String unsupportedKeyMethod() {
         for (Segment s : segments) {
-            if (s.key != null && !s.key.isNone() && !METHOD_AES_128.equals(s.key.method)) {
+            if (s.key != null && !s.key.isNone() && !METHOD_AES_128.equals(s.key.method)
+                    && !METHOD_SAMPLE_AES.equals(s.key.method)) {
                 return s.key.method;
             }
         }
@@ -324,6 +334,9 @@ public final class HlsMediaPlaylist {
         if (attr(attrs, "KEYFORMAT") != null && !"identity".equalsIgnoreCase(attr(attrs, "KEYFORMAT"))) {
             // A DRM key format: the key is not a plain AES key.
             method = "KEYFORMAT:" + attr(attrs, "KEYFORMAT");
+        } else if (uri != null && uri.regionMatches(true, 0, "skd:", 0, 4)) {
+            // FairPlay names its keys skd:, with or without a KEYFORMAT.
+            method = "KEYFORMAT:com.apple.streamingkeydelivery";
         }
         return new Key(method, resolved, iv);
     }

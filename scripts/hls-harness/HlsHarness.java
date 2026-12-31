@@ -2,6 +2,7 @@ import com.solarized.firedown.hls.HlsDownloader;
 import com.solarized.firedown.hls.HlsMasterResolver;
 import com.solarized.firedown.hls.HlsMediaPlaylist;
 import com.solarized.firedown.hls.HlsUnsupportedException;
+import com.solarized.firedown.hls.SampleAes;
 import com.solarized.firedown.hls.TrackMerger;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -16,6 +17,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -154,7 +156,9 @@ public final class HlsHarness {
         ff("lw", "-f lavfi -i testsrc=size=320x240:rate=25 -f lavfi -i sine=frequency=880:sample_rate=44100 -t 10 " + gop1 + " " + aac + " -output_ts_offset 5000 -f hls -hls_time 1 -hls_playlist_type vod -hls_segment_filename lw/s%d.ts lw/index.m3u8");
         String basicText = Files.readString(work.resolve("basic/index.m3u8"));
         Files.writeString(work.resolve("basic/live.m3u8"), basicText.replace("#EXT-X-ENDLIST\n", "").replace("#EXT-X-PLAYLIST-TYPE:VOD\n", ""));
-        Files.writeString(work.resolve("basic/sampleaes.m3u8"), basicText.replace("#EXTINF", "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"k\"\n#EXTINF"));
+        Files.writeString(work.resolve("basic/fairplay.m3u8"), basicText.replace("#EXTINF",
+                "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://k\",KEYFORMAT=\"com.apple.streamingkeydelivery\"\n#EXTINF"));
+        sampleAesFixtures(key);
 
         // Obfuscated: the playlist named .txt, segments named .jpg, each behind
         // a whole PNG (or the PNG with its signature already cut, as the app's
@@ -384,6 +388,7 @@ public final class HlsHarness {
             section(only);
             if (only.equals("live")) live();
             if (only.equals("master")) masters();
+            if (only.equals("sampleaes")) sampleAes();
             if (only.equals("codecs")) {
                 codec("MP3 audio", "mp3/index.m3u8", "a", "mp3");
                 codec("MP2 audio", "mp2/index.m3u8", "a", "mp2");
@@ -419,6 +424,9 @@ public final class HlsHarness {
 
         section("hevc");
         sameAsFfmpeg("hevc", "hevc/index.m3u8");
+
+        section("sample-aes");
+        sampleAes();
 
         section("broadcast codecs");
         codec("MP3 audio", "mp3/index.m3u8", "a", "mp3");
@@ -732,7 +740,7 @@ public final class HlsHarness {
         unsupported("I-frame playlist", "basic/iframes.m3u8");
         unsupported("master playlist", "master.m3u8");
         unsupported("live playlist", "basic/live.m3u8");
-        unsupported("SAMPLE-AES", "basic/sampleaes.m3u8");
+        unsupported("DRM (a FairPlay key format)", "basic/fairplay.m3u8");
 
         section("network");
         fail503Once.add("/basic/s1.ts");
@@ -794,7 +802,7 @@ public final class HlsHarness {
             ok("parse: refuses a non-playlist");
         }
         HlsMediaPlaylist f = HlsMediaPlaylist.parse("#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://x\"\n#EXTINF:1,\na.ts\n#EXT-X-ENDLIST\n", u);
-        check("parse: SAMPLE-AES reported", "SAMPLE-AES".equals(f.unsupportedKeyMethod()));
+        check("parse: an skd: key is FairPlay (" + f.unsupportedKeyMethod() + ")", "KEYFORMAT:com.apple.streamingkeydelivery".equals(f.unsupportedKeyMethod()));
         try {
             Method ivm = HlsDownloader.class.getDeclaredMethod("sequenceIv", long.class);
             ivm.setAccessible(true);
@@ -1623,6 +1631,460 @@ public final class HlsHarness {
             dl.download(dl.load(mc.videoUrl), mo.toFile(), null);
             check("master: resolved and downloaded (" + frames(mo, "v") + ")", frames(mo, "v") == 300);
         }
+    }
+
+    // ---- SAMPLE-AES ---------------------------------------------------------
+
+    /**
+     * basic/ and ac3/ re-encrypted with Apple's SAMPLE-AES, by the mirror of
+     * the decryptor: each PES demuxed, its NALs (types 1 and 5 over 48 bytes:
+     * unescaped, 32 clear, 1 block in 10 CBC-encrypted, escaped again) and
+     * audio frames (16 clear, whole blocks) encrypted, re-packetized, and the
+     * PMT's stream types set to 0xDB / 0xCF / 0xC1 with its CRC redone.
+     */
+    static void sampleAesFixtures(byte[] key) throws Exception {
+        byte[] iv = HexFormat.of().parseHex("00112233445566778899aabbccddeeff");
+        for (String dir : new String[]{"basic", "ac3", "eac3"}) {
+            Path out = work.resolve("sa_" + dir);
+            Files.createDirectories(out);
+            Files.write(out.resolve("key.bin"), key);
+            StringBuilder ex = new StringBuilder();
+            StringBuilder sq = new StringBuilder();
+            long seq = 0;
+            for (String line : Files.readAllLines(work.resolve(dir + "/index.m3u8"))) {
+                if (!line.startsWith("#") && !line.isBlank()) {
+                    byte[] clear = Files.readAllBytes(work.resolve(dir + "/" + line));
+                    Files.write(out.resolve("iv_" + line), sampleAesTs(clear, key, iv));
+                    Files.write(out.resolve("sq_" + line), sampleAesTs(clear, key, HlsDownloaderIv.of(seq)));
+                    ex.append("iv_").append(line).append('\n');
+                    sq.append("sq_").append(line).append('\n');
+                    seq++;
+                } else if (line.startsWith("#EXTINF")) {
+                    ex.append(line).append('\n');
+                    sq.append(line).append('\n');
+                } else if (line.startsWith("#EXT-X-TARGETDURATION") || line.startsWith("#EXTM3U")
+                        || line.startsWith("#EXT-X-VERSION") || line.startsWith("#EXT-X-PLAYLIST-TYPE")) {
+                    ex.append(line).append('\n');
+                    sq.append(line).append('\n');
+                    if (line.startsWith("#EXT-X-PLAYLIST-TYPE")) {
+                        ex.append("#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"key.bin\",IV=0x00112233445566778899aabbccddeeff\n");
+                        sq.append("#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"key.bin\"\n");
+                    }
+                }
+            }
+            ex.append("#EXT-X-ENDLIST\n");
+            sq.append("#EXT-X-ENDLIST\n");
+            Files.writeString(out.resolve("iv.m3u8"), ex.toString());
+            Files.writeString(out.resolve("seq.m3u8"), sq.toString());
+        }
+    }
+
+    /** RFC 8216 5.2's IV for a media sequence number. */
+    static final class HlsDownloaderIv {
+        static byte[] of(long seq) {
+            return ByteBuffer.allocate(16).putLong(0).putLong(seq).array();
+        }
+    }
+
+    static byte[] sampleAesTs(byte[] ts, byte[] key, byte[] iv) throws Exception {
+        int pmtPid = -1;
+        Map<Integer, Integer> types = new HashMap<>();
+        // Pass 1: the PMT and each PES, by its first packet.
+        Map<Integer, List<Integer>> pesStarts = new HashMap<>();
+        Map<Integer, byte[]> pesByStart = new HashMap<>();
+        Map<Integer, java.io.ByteArrayOutputStream> open = new HashMap<>();
+        Map<Integer, Integer> openStart = new HashMap<>();
+        for (int p = 0; p + 188 <= ts.length; p += 188) {
+            int pid = ((ts[p + 1] & 0x1F) << 8) | (ts[p + 2] & 0xFF);
+            boolean pusi = (ts[p + 1] & 0x40) != 0;
+            int afc = (ts[p + 3] >> 4) & 3;
+            int start = p + 4 + (afc >= 2 ? 1 + (ts[p + 4] & 0xFF) : 0);
+            if (pid == 0 && pusi) {
+                int t = start + 1 + (ts[start] & 0xFF);
+                pmtPid = ((ts[t + 10] & 0x1F) << 8) | (ts[t + 11] & 0xFF);
+            } else if (pid == pmtPid && pusi) {
+                int t = start + 1 + (ts[start] & 0xFF);
+                int sl = ((ts[t + 1] & 0x0F) << 8) | (ts[t + 2] & 0xFF);
+                int end = t + 3 + sl - 4;
+                int e = t + 12 + (((ts[t + 10] & 0x0F) << 8) | (ts[t + 11] & 0xFF));
+                while (e + 5 <= end) {
+                    types.put(((ts[e + 1] & 0x1F) << 8) | (ts[e + 2] & 0xFF), ts[e] & 0xFF);
+                    e += 5 + (((ts[e + 3] & 0x0F) << 8) | (ts[e + 4] & 0xFF));
+                }
+            } else if (types.containsKey(pid) && (afc & 1) != 0) {
+                if (pusi) {
+                    close(pid, open, openStart, pesByStart);
+                    open.put(pid, new java.io.ByteArrayOutputStream());
+                    openStart.put(pid, p);
+                }
+                if (open.containsKey(pid)) {
+                    open.get(pid).write(ts, start, p + 188 - start);
+                }
+            }
+        }
+        for (Integer pid : new ArrayList<>(open.keySet())) {
+            close(pid, open, openStart, pesByStart);
+        }
+        // Pass 2: everything in order, each PES encrypted at its first packet.
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        Map<Integer, Integer> cc = new HashMap<>();
+        for (int p = 0; p + 188 <= ts.length; p += 188) {
+            int pid = ((ts[p + 1] & 0x1F) << 8) | (ts[p + 2] & 0xFF);
+            if (pesByStart.containsKey(p)) {
+                byte[] pes = encryptPes(pesByStart.get(p), types.get(pid), key, iv);
+                packetize(out, pid, pes, cc);
+            } else if (types.containsKey(pid)) {
+                continue;
+            } else if (pid == pmtPid && (ts[p + 1] & 0x40) != 0) {
+                byte[] pk = Arrays.copyOfRange(ts, p, p + 188);
+                patchPmt(pk);
+                out.write(pk, 0, 188);
+            } else {
+                out.write(ts, p, 188);
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private static void close(int pid, Map<Integer, java.io.ByteArrayOutputStream> open,
+                              Map<Integer, Integer> openStart, Map<Integer, byte[]> pesByStart) {
+        java.io.ByteArrayOutputStream b = open.remove(pid);
+        if (b != null) {
+            pesByStart.put(openStart.remove(pid), b.toByteArray());
+        }
+    }
+
+    static void patchPmt(byte[] pk) {
+        int afc = (pk[3] >> 4) & 3;
+        int start = 4 + (afc >= 2 ? 1 + (pk[4] & 0xFF) : 0);
+        int t = start + 1 + (pk[start] & 0xFF);
+        int sl = ((pk[t + 1] & 0x0F) << 8) | (pk[t + 2] & 0xFF);
+        int end = t + 3 + sl - 4;
+        int e = t + 12 + (((pk[t + 10] & 0x0F) << 8) | (pk[t + 11] & 0xFF));
+        while (e + 5 <= end) {
+            int type = pk[e] & 0xFF;
+            pk[e] = (byte) (type == 0x1B ? 0xDB : type == 0x0F ? 0xCF : type == 0x81 ? 0xC1 : type == 0x87 ? 0xC2 : type);
+            e += 5 + (((pk[e + 3] & 0x0F) << 8) | (pk[e + 4] & 0xFF));
+        }
+        int crc = crc32Mpeg(pk, t, end);
+        pk[end] = (byte) (crc >>> 24);
+        pk[end + 1] = (byte) (crc >>> 16);
+        pk[end + 2] = (byte) (crc >>> 8);
+        pk[end + 3] = (byte) crc;
+    }
+
+    static int crc32Mpeg(byte[] d, int from, int to) {
+        int crc = 0xFFFFFFFF;
+        for (int i = from; i < to; i++) {
+            crc ^= (d[i] & 0xFF) << 24;
+            for (int k = 0; k < 8; k++) {
+                crc = (crc & 0x80000000) != 0 ? (crc << 1) ^ 0x04C11DB7 : crc << 1;
+            }
+        }
+        return crc;
+    }
+
+    static byte[] encryptPes(byte[] pes, int type, byte[] key, byte[] iv) throws Exception {
+        int headerLen = 9 + (pes[8] & 0xFF);
+        byte[] es = Arrays.copyOfRange(pes, headerLen, pes.length);
+        byte[] enc;
+        if (type == 0x1B) {
+            enc = encryptH264(es, key, iv);
+        } else if (type == 0x0F) {
+            enc = encryptFrames(es, key, iv, true);
+        } else if (type == 0x81 || type == 0x87) {
+            enc = encryptFrames(es, key, iv, false);
+        } else {
+            enc = es;
+        }
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        o.write(pes, 0, headerLen);
+        o.write(enc, 0, enc.length);
+        byte[] r = o.toByteArray();
+        int len = ((pes[4] & 0xFF) << 8) | (pes[5] & 0xFF);
+        int newLen = len == 0 || r.length - 6 > 0xFFFF ? 0 : r.length - 6;
+        r[4] = (byte) (newLen >> 8);
+        r[5] = (byte) newLen;
+        return r;
+    }
+
+    static byte[] cbcEncrypt(byte[] key, byte[] iv, byte[] data) throws Exception {
+        Cipher c = Cipher.getInstance("AES/CBC/NoPadding");
+        c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new IvParameterSpec(iv));
+        return c.doFinal(data);
+    }
+
+    /** Encrypted NALs that needed emulation prevention afterwards (the fixture must have some). */
+    static int escapedNals;
+
+    static byte[] encryptH264(byte[] es, byte[] key, byte[] iv) throws Exception {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        int i = 0;
+        List<int[]> nals = new ArrayList<>();
+        for (int k = 0; k + 2 < es.length; k++) {
+            if (es[k] == 0 && es[k + 1] == 0 && es[k + 2] == 1) {
+                nals.add(new int[]{k, k + 3});
+                k += 2;
+            }
+        }
+        if (nals.isEmpty()) return es;
+        o.write(es, 0, nals.get(0)[0]);
+        for (int n = 0; n < nals.size(); n++) {
+            int sc = nals.get(n)[0];
+            int body = nals.get(n)[1];
+            int end = n + 1 < nals.size() ? nals.get(n + 1)[0] : es.length;
+            // A 4-byte start code's leading zero belongs to the next NAL's start code.
+            int trimmed = end;
+            while (n + 1 < nals.size() && trimmed > body && es[trimmed - 1] == 0) trimmed--;
+            o.write(es, sc, body - sc);
+            int type = es[body] & 0x1F;
+            if ((type == 1 || type == 5) && trimmed - body > 48) {
+                // Apple: encrypt the stream as it is (escaped), then escape again.
+                byte[] raw = Arrays.copyOfRange(es, body, trimmed);
+                byte[] chain = iv.clone();
+                int p2 = 32;
+                int rem = raw.length - 32;
+                while (rem > 0) {
+                    if (rem > 16) {
+                        byte[] blk = cbcEncrypt(key, chain, Arrays.copyOfRange(raw, p2, p2 + 16));
+                        System.arraycopy(blk, 0, raw, p2, 16);
+                        chain = blk;
+                        p2 += 16;
+                        rem -= 16;
+                    }
+                    int skip = Math.min(144, rem);
+                    p2 += skip;
+                    rem -= skip;
+                }
+                byte[] esc = escapeNal(raw);
+                if (esc.length != raw.length) {
+                    escapedNals++;
+                }
+                o.write(esc, 0, esc.length);
+            } else {
+                o.write(es, body, trimmed - body);
+            }
+            o.write(es, trimmed, end - trimmed);
+        }
+        return o.toByteArray();
+    }
+
+    static byte[] unescapeNal(byte[] d, int from, int to) {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        int zeros = 0;
+        for (int i = from; i < to; i++) {
+            int b = d[i] & 0xFF;
+            if (zeros >= 2 && b == 3) { zeros = 0; continue; }
+            o.write(b);
+            zeros = b == 0 ? zeros + 1 : 0;
+        }
+        return o.toByteArray();
+    }
+
+    static byte[] escapeNal(byte[] d) {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        int zeros = 0;
+        for (byte v : d) {
+            int b = v & 0xFF;
+            if (zeros >= 2 && b <= 3) { o.write(3); zeros = 0; }
+            o.write(b);
+            zeros = b == 0 ? zeros + 1 : 0;
+        }
+        return o.toByteArray();
+    }
+
+    /** ADTS (header + 16 clear) or AC-3 (16 clear from the sync word) frames: whole blocks after. */
+    static byte[] encryptFrames(byte[] es, byte[] key, byte[] iv, boolean adts) throws Exception {
+        byte[] out = es.clone();
+        int i = 0;
+        while (i + 7 < out.length) {
+            int len;
+            int skip;
+            if (adts) {
+                if ((out[i] & 0xFF) != 0xFF || (out[i + 1] & 0xF0) != 0xF0) break;
+                len = ((out[i + 3] & 0x03) << 11) | ((out[i + 4] & 0xFF) << 3) | ((out[i + 5] & 0xE0) >> 5);
+                skip = ((out[i + 1] & 1) == 1 ? 7 : 9) + 16;
+            } else {
+                if ((out[i] & 0xFF) != 0x0B || (out[i + 1] & 0xFF) != 0x77) break;
+                int bsid = (out[i + 5] & 0xF8) >> 3;
+                if (bsid > 10) {
+                    // E-AC-3: frmsiz in words minus one (six blocks per sync frame here, so each is a frame).
+                    len = ((((out[i + 2] & 0x07) << 8) | (out[i + 3] & 0xFF)) + 1) * 2;
+                } else {
+                    len = ac3FrameBytes((out[i + 4] & 0xC0) >> 6, out[i + 4] & 0x3F);
+                }
+                skip = 16;
+            }
+            if (len <= 0 || i + len > out.length) break;
+            int blocks = (len - skip) / 16;
+            if (blocks > 0) {
+                byte[] enc = cbcEncrypt(key, iv, Arrays.copyOfRange(out, i + skip, i + skip + blocks * 16));
+                System.arraycopy(enc, 0, out, i + skip, enc.length);
+            }
+            i += len;
+        }
+        return out;
+    }
+
+    /** ATSC A/52 table 5.18: AC-3 frame size in bytes. */
+    static int ac3FrameBytes(int fscod, int frmsizecod) {
+        int[] kbps = {32, 32, 40, 40, 48, 48, 56, 56, 64, 64, 80, 80, 96, 96, 112, 112, 128, 128, 160, 160,
+                192, 192, 224, 224, 256, 256, 320, 320, 384, 384, 448, 448, 512, 512, 576, 576, 640, 640};
+        if (frmsizecod >= kbps.length) return -1;
+        int br = kbps[frmsizecod];
+        if (fscod == 0) return br * 2 * 2;            // 48 kHz: 2 words per kbps
+        if (fscod == 1) return 2 * (br * 320 / 147 + (frmsizecod & 1)); // 44.1 kHz
+        if (fscod == 2) return br * 3 * 2;            // 32 kHz
+        return -1;
+    }
+
+    static void packetize(java.io.ByteArrayOutputStream out, int pid, byte[] pes, Map<Integer, Integer> cc) {
+        int pos = 0;
+        boolean first = true;
+        while (pos < pes.length) {
+            int n = Math.min(184, pes.length - pos);
+            int c = cc.merge(pid, 1, Integer::sum) & 0x0F;
+            byte[] pk = new byte[188];
+            pk[0] = 0x47;
+            pk[1] = (byte) ((first ? 0x40 : 0) | (pid >> 8));
+            pk[2] = (byte) pid;
+            if (n == 184) {
+                pk[3] = (byte) (0x10 | c);
+                System.arraycopy(pes, pos, pk, 4, 184);
+            } else {
+                pk[3] = (byte) (0x30 | c);
+                int af = 183 - n;
+                pk[4] = (byte) af;
+                if (af > 0) {
+                    pk[5] = 0;
+                    for (int k = 6; k < 5 + af; k++) pk[k] = (byte) 0xFF;
+                }
+                System.arraycopy(pes, pos, pk, 5 + af, n);
+            }
+            out.write(pk, 0, 188);
+            pos += n;
+            first = false;
+        }
+    }
+
+    /** SAMPLE-AES streams: the decrypted download is the clear one, packet for packet. */
+    static void sampleAes() throws Exception {
+        for (String dir : new String[]{"basic", "ac3", "eac3"}) {
+            Path clear = download(dir + "/index.m3u8", "sa_clear_" + dir + ".mp4");
+            for (String kind : new String[]{"iv", "seq"}) {
+                String label = "SAMPLE-AES " + (dir.equals("ac3") ? "H.264 + AC-3" : dir.equals("eac3") ? "H.264 + E-AC-3" : "H.264 + AAC")
+                        + (kind.equals("iv") ? ", explicit IV" : ", IV from the sequence");
+                Path out = download("sa_" + dir + "/" + kind + ".m3u8", "sa_" + dir + "_" + kind + ".mp4");
+                String a = exec("ffmpeg", "-v", "error", "-i", clear.toString(), "-map", "0", "-c", "copy", "-f", "streamhash", "-hash", "md5", "-");
+                String b = exec("ffmpeg", "-v", "error", "-i", out.toString(), "-map", "0", "-c", "copy", "-f", "streamhash", "-hash", "md5", "-");
+                check(label + ": every packet as in the clear stream (" + b.trim().replace('\n', ' ') + ")",
+                        !a.isBlank() && a.equals(b));
+                check(label + ": decodes cleanly", decodeErrors(out).isEmpty());
+            }
+        }
+        // The fixture checked by another decryptor, FFmpeg's hls demuxer: its AAC decodes to the
+        // clear frames and its video packets come out as the clear ones. Its known slips are left
+        // out: the explicit IV (with the sequence IV it decrypts each segment's last frame, which
+        // the TS reader hands over once the next segment has begun, with the next one's IV), the
+        // stream's last two frames (left encrypted), and AC-3 (it keeps the IV running through
+        // the frames of a packet, where Apple resets it per frame).
+        for (String dir : new String[]{"basic", "ac3"}) {
+            if (dir.equals("basic")) {
+                String clearA = exec("ffmpeg", "-v", "error", "-i", dir + "/index.m3u8", "-map", "0:a", "-f", "framemd5", "-");
+                String encA = exec("ffmpeg", "-v", "error", "-allowed_extensions", "ALL", "-i", "sa_" + dir + "/seq.m3u8",
+                        "-map", "0:a", "-f", "framemd5", "-");
+                check("fixture: FFmpeg decrypts sa_basic's AAC to the clear frames", stripComments(clearA).equals(stripComments(encA)));
+            }
+            exec("ffmpeg", "-v", "error", "-y", "-i", dir + "/index.m3u8", "-map", "0:v", "-c", "copy", "-f", "h264", "sa_clear_" + dir + ".h264");
+            String sizes = exec("ffprobe", "-v", "error", "-i", dir + "/index.m3u8", "-select_streams", "v",
+                    "-show_entries", "packet=size", "-of", "csv=p=0");
+            byte[] all = Files.readAllBytes(work.resolve("sa_clear_" + dir + ".h264"));
+            List<String> expected = new ArrayList<>();
+            int at = 0;
+            for (String line : sizes.split("\n")) {
+                if (line.isBlank()) continue;
+                int n = Integer.parseInt(line.trim().replace(",", ""));
+                expected.add(HexFormat.of().formatHex(MessageDigest.getInstance("MD5")
+                        .digest(Arrays.copyOfRange(all, at, at + n))));
+                at += n;
+            }
+            List<String> got = new ArrayList<>();
+            for (String line : exec("ffmpeg", "-v", "error", "-allowed_extensions", "ALL", "-i", "sa_" + dir + "/iv.m3u8",
+                    "-map", "0:v", "-c", "copy", "-f", "framemd5", "-").split("\n")) {
+                if (!line.startsWith("#") && !line.isBlank()) {
+                    // dts, pts, duration, size, then the packet's hash (side data after it).
+                    got.add(line.split(",")[5].trim());
+                }
+            }
+            int bad = 0;
+            int lastBad = -1;
+            for (int k = 0; k < Math.min(expected.size(), got.size()); k++) {
+                if (!expected.get(k).equals(got.get(k))) {
+                    bad++;
+                    lastBad = k;
+                }
+            }
+            // FFmpeg leaves the stream's last two frames encrypted (no segment left to name a key).
+            check("fixture: FFmpeg decrypts sa_" + dir + "'s video packets to the clear ones, all but the last two ("
+                    + bad + " of " + expected.size() + " differ)", at == all.length && expected.size() == got.size()
+                    && bad <= 2 && (bad == 0 || lastBad >= expected.size() - 2));
+        }
+        eac3Chain();
+        check("fixture: " + escapedNals + " encrypted NALs got emulation prevention bytes", escapedNals > 0);
+        // Not decrypted (the stream types left clear): what SAMPLE-AES encrypts is noise to a decoder.
+        check("fixture: the SAMPLE-AES segments are not the clear ones",
+                !Arrays.equals(Files.readAllBytes(work.resolve("sa_basic/iv_s0.ts")), Files.readAllBytes(work.resolve("basic/s0.ts"))));
+    }
+
+    /**
+     * E-AC-3 with two audio blocks per sync frame: three sync frames (and a
+     * dependent substream after the third) make one audio frame, over which
+     * the CBC chain runs on; the next frame starts from the IV again.
+     */
+    static void eac3Chain() throws Exception {
+        byte[] key = HexFormat.of().parseHex("000102030405060708090a0b0c0d0e0f");
+        byte[] iv = HexFormat.of().parseHex("0f0e0d0c0b0a09080706050403020100");
+        Random rnd = new Random(7);
+        List<byte[]> clear = new ArrayList<>();
+        for (int f = 0; f < 8; f++) {
+            byte[] sf = new byte[100 + f * 7];
+            rnd.nextBytes(sf);
+            sf[0] = 0x0B;
+            sf[1] = 0x77;
+            boolean dependent = f == 3 || f == 7;
+            sf[2] = (byte) ((dependent ? 0x40 : 0x00) | (sf[2] & 0x07));
+            sf[4] = (byte) (0x00 | 0x10 | (sf[4] & 0x0F)); // fscod 0, numblkscod 1: two blocks
+            sf[5] = (byte) (16 << 3);
+            clear.add(sf);
+        }
+        // Encrypt: frame 1 = sync frames 0..3 (3 independents of 2 blocks + a dependent), frame 2 = 4..7.
+        List<byte[]> enc = new ArrayList<>();
+        byte[] chain = iv;
+        for (int f = 0; f < 8; f++) {
+            if (f == 0 || f == 4) chain = iv;
+            byte[] sf = clear.get(f).clone();
+            int blocks = (sf.length - 16) / 16;
+            byte[] c = cbcEncrypt(key, chain, Arrays.copyOfRange(sf, 16, 16 + blocks * 16));
+            System.arraycopy(c, 0, sf, 16, c.length);
+            chain = Arrays.copyOfRange(c, c.length - 16, c.length);
+            enc.add(sf);
+        }
+        SampleAes sa = new SampleAes(key, iv);
+        boolean ok = true;
+        for (int f = 0; f < 8; f++) {
+            byte[] d = enc.get(f).clone();
+            sa.decryptEac3(d, 0, d.length);
+            ok &= Arrays.equals(d, clear.get(f));
+        }
+        check("SAMPLE-AES E-AC-3: the chain runs through an audio frame's sync frames", ok);
+    }
+
+    static String stripComments(String framemd5) {
+        StringBuilder b = new StringBuilder();
+        for (String l : framemd5.split("\n")) {
+            if (!l.startsWith("#")) b.append(l).append('\n');
+        }
+        return b.toString();
     }
 
     static final int LONG_REPEATS = 2700;

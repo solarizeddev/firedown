@@ -135,6 +135,28 @@ PY
             echo "mutant killed: $name ($(grep -c '^FAIL' "$OUT/mut.log") checks fail)"
         fi
     }
+    mutate "SAMPLE-AES: emulation prevention removed twice" SampleAes.java \
+        'decryptNal(nal);
+                    out.write(nal, 0, nal.length);' 'decryptNal(nal);
+                    nal = unescape(nal, 0, nal.length);
+                    out.write(nal, 0, nal.length);'
+    mutate "SAMPLE-AES: escape bytes kept before decryption" SampleAes.java \
+        'byte[] nal = unescape(data, nalStart, trimmed);' 'byte[] nal = Arrays.copyOfRange(data, nalStart, trimmed);'
+    mutate "SAMPLE-AES: chain not reset per NAL" SampleAes.java \
+        'void decryptNal(byte[] nal) {
+        chainIv = iv.clone();' 'void decryptNal(byte[] nal) {'
+    mutate "SAMPLE-AES: one block clear after the NAL header, not 32 bytes" SampleAes.java \
+        'int p = 32;
+        int rem = nal.length - 32;' 'int p = 16;
+        int rem = nal.length - 16;'
+    mutate "SAMPLE-AES: audio decrypted from its first byte" SampleAes.java \
+        'decryptBlocks(data, offset + 16, (length - 16) / 16);
+    }' 'decryptBlocks(data, offset, length / 16);
+    }'
+    mutate "SAMPLE-AES: E-AC-3 chain reset at every sync frame" SampleAes.java \
+        'if (!dependent && eac3Blocks == 0) {' 'if (true) {'
+    mutate "SAMPLE-AES: a segment's last frame decrypted with the next key" HlsRemuxer.java \
+        '? lane.previousSampleAes : lane.sampleAes;' '? lane.sampleAes : lane.sampleAes;'
     mutate "no closing packet (last frame lost)" HlsRemuxer.java \
         'if (l.extractorContainer == CONTAINER_TS && !l.tsVideoPids.isEmpty()) {' 'if (false) {'
     mutate "a segment's last frame put on the next segment's clock" HlsRemuxer.java \

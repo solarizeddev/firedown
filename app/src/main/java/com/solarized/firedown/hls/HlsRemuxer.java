@@ -1,5 +1,7 @@
 package com.solarized.firedown.hls;
 
+import android.util.SparseArray;
+
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.media3.common.C;
@@ -19,6 +21,7 @@ import androidx.media3.extractor.TrackOutput;
 import androidx.media3.extractor.mp4.FragmentedMp4Extractor;
 import androidx.media3.extractor.text.SubtitleParser;
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
+import androidx.media3.extractor.ts.TsPayloadReader;
 import androidx.media3.extractor.ts.TsExtractor;
 import androidx.media3.muxer.Mp4Muxer;
 
@@ -95,7 +98,7 @@ public final class HlsRemuxer implements Closeable {
     /** Seeks one segment may ask for before it is taken as a loop. */
     static final int MAX_SEEKS_PER_SEGMENT = 16;
 
-    /** The lanes of a pair, for {@link #feed(int, byte[], byte[], int)}. */
+    /** The lanes of a pair, for {@link #feed(int, byte[], byte[], int, SampleAes)}. */
     static final int VIDEO_LANE = 0;
     static final int AUDIO_LANE = 1;
     /**
@@ -154,6 +157,13 @@ public final class HlsRemuxer implements Closeable {
         long sequenceOffsetUs;
         /** A pair: the last sequence this lane's first segment is in of, or that it has none of. */
         int readyDiscontinuity = Integer.MIN_VALUE;
+        /** SAMPLE-AES: this segment's key and IV, and the last segment's (its last frame comes now). */
+        @Nullable SampleAes sampleAes;
+        @Nullable SampleAes previousSampleAes;
+        /** The current TS sequence's PMT named SAMPLE-AES stream types. */
+        boolean encryptedVideo;
+        boolean encryptedAudio;
+        boolean encryptedEac3;
 
         Lane(LogicalTrack... tracks) {
             this.tracks = tracks;
@@ -219,7 +229,13 @@ public final class HlsRemuxer implements Closeable {
      */
     public void feed(byte[] data, @Nullable byte[] init, int discontinuitySequence,
                      long segmentStartUs) throws IOException, HlsUnsupportedException {
-        feed(lanes[0], data, init, discontinuitySequence);
+        feed(lanes[0], data, init, discontinuitySequence, null);
+    }
+
+    /** {@link #feed}, a SAMPLE-AES segment with its key and IV (null for a clear one). */
+    public void feed(byte[] data, @Nullable byte[] init, int discontinuitySequence,
+                     @Nullable SampleAes sampleAes) throws IOException, HlsUnsupportedException {
+        feed(lanes[0], data, init, discontinuitySequence, sampleAes);
     }
 
     /**
@@ -229,9 +245,9 @@ public final class HlsRemuxer implements Closeable {
      *
      * @param lane {@link #VIDEO_LANE} or {@link #AUDIO_LANE}
      */
-    void feed(int lane, byte[] data, @Nullable byte[] init, int discontinuitySequence)
-            throws IOException, HlsUnsupportedException {
-        feed(lanes[lane], data, init, discontinuitySequence);
+    void feed(int lane, byte[] data, @Nullable byte[] init, int discontinuitySequence,
+              @Nullable SampleAes sampleAes) throws IOException, HlsUnsupportedException {
+        feed(lanes[lane], data, init, discontinuitySequence, sampleAes);
     }
 
     /** A pair: this lane has no segment in the sequence, the other must not wait for it. */
@@ -239,8 +255,8 @@ public final class HlsRemuxer implements Closeable {
         lanes[lane].readyDiscontinuity = discontinuitySequence;
     }
 
-    private void feed(Lane l, byte[] data, @Nullable byte[] init, int discontinuitySequence)
-            throws IOException, HlsUnsupportedException {
+    private void feed(Lane l, byte[] data, @Nullable byte[] init, int discontinuitySequence,
+                      @Nullable SampleAes sampleAes) throws IOException, HlsUnsupportedException {
         if (closed) {
             throw new IllegalStateException("closed");
         }
@@ -270,6 +286,8 @@ public final class HlsRemuxer implements Closeable {
         // emits, and it belongs to the previous segment's clock.
         video.carryOver = l.has(video) && !newExtractor && container == CONTAINER_TS
                 && video.samplesInSequence > 0;
+        l.previousSampleAes = newExtractor ? null : l.sampleAes;
+        l.sampleAes = sampleAes;
         run(l, data);
         video.carryOver = false;
         l.readyDiscontinuity = discontinuitySequence;
@@ -375,9 +393,9 @@ public final class HlsRemuxer implements Closeable {
                     TsExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA,
                     SubtitleParser.Factory.UNSUPPORTED,
                     adjuster,
-                    new DefaultTsPayloadReaderFactory(
+                    new SampleAesStreamTypes(l, new DefaultTsPayloadReaderFactory(
                             DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM,
-                            Collections.emptyList()),
+                            Collections.emptyList())),
                     TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES);
         } else {
             // Edit lists are applied here (Mp4EditLists): the extractor
@@ -399,6 +417,9 @@ public final class HlsRemuxer implements Closeable {
             audio.editOffsetUs = edits != null ? edits.audioOffsetUs : 0;
         }
         l.segmentTracks.clear();
+        l.encryptedVideo = false;
+        l.encryptedAudio = false;
+        l.encryptedEac3 = false;
         e.init(new Output(l));
         l.extractor = e;
         l.extractorDiscontinuity = discontinuitySequence;
@@ -878,8 +899,13 @@ public final class HlsRemuxer implements Closeable {
          */
         @Nullable byte[] inbandPrefix;
 
-        SegmentTrack(@Nullable LogicalTrack target) {
+        final Lane lane;
+        final int trackType;
+
+        SegmentTrack(@Nullable LogicalTrack target, Lane lane, int trackType) {
             this.target = target;
+            this.lane = lane;
+            this.trackType = trackType;
         }
 
         @Override
@@ -938,6 +964,25 @@ public final class HlsRemuxer implements Closeable {
                 throw new UnsupportedRuntime(new HlsUnsupportedException("encrypted samples"));
             }
             if (target != null && !dropped) {
+                if (lane.sampleAes != null || lane.previousSampleAes != null) {
+                    // The frame a TS run emits first is the last segment's.
+                    SampleAes keys = trackType == C.TRACK_TYPE_VIDEO && target.carryOver
+                            ? lane.previousSampleAes : lane.sampleAes;
+                    if (keys != null && trackType == C.TRACK_TYPE_VIDEO && lane.encryptedVideo) {
+                        byte[] clear = keys.decryptH264(data, start, size);
+                        writeDecrypted(clear, timeUs, flags);
+                        System.arraycopy(data, start + size, data, 0, offset);
+                        length = offset;
+                        return;
+                    }
+                    if (keys != null && trackType == C.TRACK_TYPE_AUDIO && lane.encryptedAudio) {
+                        if (lane.encryptedEac3) {
+                            keys.decryptEac3(data, start, size);
+                        } else {
+                            keys.decryptAudio(data, start, size);
+                        }
+                    }
+                }
                 if (inbandPrefix != null && (flags & C.BUFFER_FLAG_KEY_FRAME) != 0) {
                     byte[] withSets = new byte[inbandPrefix.length + size];
                     System.arraycopy(inbandPrefix, 0, withSets, 0, inbandPrefix.length);
@@ -952,6 +997,17 @@ public final class HlsRemuxer implements Closeable {
             length = offset;
         }
 
+        private void writeDecrypted(byte[] clear, long timeUs, int flags) {
+            if (inbandPrefix != null && (flags & C.BUFFER_FLAG_KEY_FRAME) != 0) {
+                byte[] withSets = new byte[inbandPrefix.length + clear.length];
+                System.arraycopy(inbandPrefix, 0, withSets, 0, inbandPrefix.length);
+                System.arraycopy(clear, 0, withSets, inbandPrefix.length, clear.length);
+                target.write(withSets, 0, withSets.length, timeUs, flags);
+            } else {
+                target.write(clear, 0, clear.length, timeUs, flags);
+            }
+        }
+
         private void ensure(int more) {
             if (length + more > data.length) {
                 int size = data.length;
@@ -960,6 +1016,42 @@ public final class HlsRemuxer implements Closeable {
                 }
                 data = Arrays.copyOf(data, size);
             }
+        }
+    }
+
+    /**
+     * Media3's TS payload readers for SAMPLE-AES streams: their PMT stream
+     * types (0xDB, 0xCF, 0xC1, 0xC2) are the clear ones' readers, and the
+     * lane notes which tracks need decrypting (the readers only parse what
+     * SAMPLE-AES leaves clear).
+     */
+    private static final class SampleAesStreamTypes implements TsPayloadReader.Factory {
+        private final Lane lane;
+        private final DefaultTsPayloadReaderFactory delegate;
+
+        SampleAesStreamTypes(Lane lane, DefaultTsPayloadReaderFactory delegate) {
+            this.lane = lane;
+            this.delegate = delegate;
+        }
+
+        @Override
+        public SparseArray<TsPayloadReader> createInitialPayloadReaders() {
+            return delegate.createInitialPayloadReaders();
+        }
+
+        @Nullable
+        @Override
+        public TsPayloadReader createPayloadReader(int streamType, TsPayloadReader.EsInfo esInfo) {
+            if (SampleAes.isEncryptedStreamType(streamType)) {
+                if (streamType == SampleAes.STREAM_TYPE_H264) {
+                    lane.encryptedVideo = true;
+                } else {
+                    lane.encryptedAudio = true;
+                    lane.encryptedEac3 = streamType == SampleAes.STREAM_TYPE_E_AC3;
+                }
+                streamType = SampleAes.clearStreamType(streamType);
+            }
+            return delegate.createPayloadReader(streamType, esInfo);
         }
     }
 
@@ -978,7 +1070,7 @@ public final class HlsRemuxer implements Closeable {
             } else if (type == C.TRACK_TYPE_AUDIO) {
                 target = claim(audio);
             }
-            SegmentTrack t = new SegmentTrack(target);
+            SegmentTrack t = new SegmentTrack(target, lane, type);
             lane.segmentTracks.add(t);
             return t;
         }

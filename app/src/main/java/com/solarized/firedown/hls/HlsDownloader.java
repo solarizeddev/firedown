@@ -769,6 +769,8 @@ public final class HlsDownloader {
         final boolean otherAbsent;
         @Nullable byte[] init;
         @Nullable byte[] data;
+        /** A SAMPLE-AES segment's key and IV. */
+        @Nullable SampleAes sampleAes;
         @Nullable private Throwable error;
         /** Null: fetched by the download thread when its turn comes. */
         @Nullable Future<?> task;
@@ -802,6 +804,7 @@ public final class HlsDownloader {
                 init = segment.init != null ? initSection(this, segment.init) : null;
             }
             byte[] d = segment(this, segment);
+            sampleAes = segment.isSampleAes() ? sampleAes(this, segment) : null;
             data = d;
             source.largest = Math.max(source.largest, d.length);
         }
@@ -1411,9 +1414,9 @@ public final class HlsDownloader {
                 IOException fed = null;
                 try {
                     if (pair) {
-                        remuxer.feed(item.lane, data, init, item.order);
+                        remuxer.feed(item.lane, data, init, item.order, item.sampleAes);
                     } else {
-                        remuxer.feed(data, init, seg.discontinuitySequence + liveBump, seg.startUs);
+                        remuxer.feed(data, init, seg.discontinuitySequence + liveBump, item.sampleAes);
                     }
                 } catch (HlsUnsupportedException e) {
                     if (remuxer.samplesWritten() == 0) {
@@ -1624,8 +1627,28 @@ public final class HlsDownloader {
 
     private byte[] decrypt(Job job, byte[] data, @Nullable HlsMediaPlaylist.Key key, long sequence)
             throws IOException {
+        byte[] k = keyBytes(job, key);
+        byte[] iv = key.iv != null ? key.iv : sequenceIv(sequence);
+        try {
+            Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");
+            c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(k, "AES"), new IvParameterSpec(iv));
+            return c.doFinal(data);
+        } catch (GeneralSecurityException e) {
+            throw new DecryptException(e);
+        }
+    }
+
+    /** A SAMPLE-AES segment's key and IV, for the remuxer to decrypt its samples. */
+    private SampleAes sampleAes(Job job, HlsMediaPlaylist.Segment seg) throws IOException {
+        byte[] k = keyBytes(job, seg.key);
+        byte[] iv = seg.key.iv != null ? seg.key.iv : sequenceIv(seg.mediaSequence);
+        return new SampleAes(k, iv);
+    }
+
+    /** The key at {@code key}'s URI, fetched once per download (a single-use key is asked for once). */
+    private byte[] keyBytes(Job job, @Nullable HlsMediaPlaylist.Key key) throws IOException {
         if (key == null || key.uri == null) {
-            throw new IOException("AES-128 segment without a key URI");
+            throw new IOException((key != null ? key.method : "AES-128") + " segment without a key URI");
         }
         byte[] k;
         Map<String, byte[]> keys = job.source.keys;
@@ -1643,14 +1666,7 @@ public final class HlsDownloader {
                 keys.put(key.uri, k);
             }
         }
-        byte[] iv = key.iv != null ? key.iv : sequenceIv(sequence);
-        try {
-            Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");
-            c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(k, "AES"), new IvParameterSpec(iv));
-            return c.doFinal(data);
-        } catch (GeneralSecurityException e) {
-            throw new DecryptException(e);
-        }
+        return k;
     }
 
     /** RFC 8216 5.2: the IV is the media sequence number as a 128-bit big-endian integer. */

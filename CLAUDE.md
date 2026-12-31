@@ -13508,6 +13508,24 @@ MP4):
   MPEG-2 reader ends a frame on the next picture, so `TsTail` closes its
   PIDs with a picture start code (the last frame was lost). Whether a
   phone DECODES AC-3 or MPEG-2 is the phone's: many have neither decoder.
+- **SAMPLE-AES in TS is decrypted, not handed over** (`SampleAes`, per
+  Apple's "MPEG-2 Stream Encryption Format for HTTP Live Streaming"; the
+  PMT's 0xDB/0xCF/0xC1/0xC2 are read as H.264/AAC/AC-3/E-AC-3 by
+  `SampleAesStreamTypes`, each sample decrypted after Media3 cut it). H.264
+  slices (types 1/5, over 48 bytes): emulation prevention removed, then 32
+  bytes clear and one 16-byte block in ten, CBC chained, IV reset per NAL,
+  and NOT escaped again: the encryptor works on the escaped stream and
+  escapes afterwards, so what decrypts is the original NAL (a re-escape
+  shipped for one draft and corrupted every slice with an escape byte).
+  AAC / AC-3: 16 bytes clear, whole blocks, IV per frame; E-AC-3 chains
+  through the sync frames of one audio frame. A segment's last frame, which
+  the TS reader hands over once the next segment began, uses its OWN
+  segment's key and IV (`previousSampleAes`); FFmpeg uses the next one's,
+  and leaves the stream's last two frames encrypted. An `skd:` URI or a
+  non-identity KEYFORMAT is DRM and refused. Pinned by the harness's
+  `sampleaes` section (a TS re-encrypted by the spec's own procedure, every
+  packet equal to the clear download; FFmpeg's decryptor agrees with the
+  fixture; seven mutants). fMP4 SAMPLE-AES (CENC cbcs) is not done yet.
 - DASH manifests (MPD) are later work.
 
 ### Per-site request quirks live in the parser, never the transport
