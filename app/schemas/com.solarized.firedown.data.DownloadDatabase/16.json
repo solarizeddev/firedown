@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 16,
-    "identityHash": "1be017132463d6bdd241a04f111ed149",
+    "identityHash": "6b0ddc32630d75500cbf39204fc18172",
     "entities": [
       {
         "tableName": "download",
@@ -194,7 +194,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '1be017132463d6bdd241a04f111ed149')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '6b0ddc32630d75500cbf39204fc18172')"
     ]
   }
 }
