@@ -24,6 +24,12 @@ const RUMBLE_EMBED_PATTERNS = [
     "*://*.rumble.com/embedJS/*"
 ];
 
+// A video is named by its title, its channel beside it (as Kick's). Named by the
+// channel, every file of one channel had the same name.
+function nameOf(title, author) {
+    return title ? { name: title, description: author } : { name: author };
+}
+
 // Shared emit: hand Rumble's HLS master to the Java M3U8 parser, which
 // enumerates resolution-labelled qualities (text-only, no ffmpeg probe).
 // enumerateMasterNative does its own origin
@@ -39,8 +45,7 @@ async function emitRumbleHls(details, { hls, origin, title, author, thumb, durat
     enumerateMasterNative(details, {
         url: hls,
         origin,
-        name: author,
-        description: title,
+        ...nameOf(title, author),
         img: thumb,
         duration: durationSec > 0 ? Math.round(durationSec * 1000) : 0,
         requestHeaders: [{ name: "Referer", value: "https://rumble.com/" }]
@@ -116,8 +121,7 @@ function emitRumbleVideo(details, parsed) {
         sendVariants(details, {
             variants,
             origin,
-            description: parsed.title,
-            name: parsed.author?.name,
+            ...nameOf(parsed.title, parsed.author?.name),
             img: thumb,
             duration: parsed.duration ? parsed.duration * 1000 : 0,
             skipProbe: true
@@ -189,9 +193,8 @@ function emitRumbleFeedItem(details, item) {
         sendVariants(details, {
             variants: mp4s,
             origin,
-            description: item.title,
+            ...nameOf(item.title, item.by?.name),
             img: item.thumb,
-            name: item.by?.name,
             duration: (item.duration || 0) * 1000,
             skipProbe: true
         });
