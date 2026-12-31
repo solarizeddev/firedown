@@ -131,14 +131,6 @@ public class BlankFrameDeviceTest {
         }
     }
 
-    @Test
-    public void theFfmpegFallback_findsItToo() throws Exception {
-        try (ParcelFileDescriptor pfd = open()) {
-            Bitmap b = new FFmpegPfdDecoder(new LruBitmapPool(8 << 20)).decode(pfd, 512, 320, options()).get();
-            assertFalse(FlatFrame.is(b));
-        }
-    }
-
     /** A restored file: only its descriptor opens, left anywhere by a reader. */
     @Test
     public void aFileOnlyItsDescriptorOpens_isReadFromTheStart() throws Exception {
@@ -146,29 +138,6 @@ public class BlankFrameDeviceTest {
             android.system.Os.lseek(pfd.getFileDescriptor(), 1_000_000, android.system.OsConstants.SEEK_SET);
             Options o = options().set(GlideRequestOptions.FILEPATH, "/nowhere/spliced.mp4");
             assertFalse(FlatFrame.is(new VideoFrameDecoder(new LruBitmapPool(8 << 20)).decode(pfd, 512, 320, o).get()));
-        }
-    }
-
-    /** thumbnailer.c by itself, as the Captured sheet uses it. */
-    @Test
-    public void theNativeSide_skipsFlatFrames_unlessAskedForThatMoment() {
-        assertFalse("past the black", FlatFrame.is(nativeFrame(sFile, 6_000_000L, false)));
-        assertTrue("that very moment", FlatFrame.is(nativeFrame(sFile, 6_000_000L, true)));
-        assertFalse("its own position, 3 s", FlatFrame.is(nativeFrame(sFile, -1L, false)));
-        assertFalse("the head is the card", FlatFrame.is(nativeFrame(sFile, 0L, false)));
-    }
-
-    private static Bitmap nativeFrame(File file, long positionUs, boolean exact) {
-        com.solarized.firedown.ffmpegutils.FFmpegThumbnailer t = new com.solarized.firedown.ffmpegutils.FFmpegThumbnailer();
-        try {
-            assertTrue(t.setDataSource(file.getAbsolutePath(), null) >= 0);
-            t.setTargetSizeHint(512, 320);
-            t.setExactPosition(exact);
-            Bitmap b = t.getBitmap(positionUs);
-            assertNotNull(b);
-            return b;
-        } finally {
-            t.release();
         }
     }
 

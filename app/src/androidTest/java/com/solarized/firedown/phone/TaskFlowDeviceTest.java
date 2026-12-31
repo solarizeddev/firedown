@@ -508,7 +508,7 @@ public class TaskFlowDeviceTest {
     // ── A task running in the background ───────────────────────────────────
 
     /**
-     * A GIF task (its events, without the encoder) started before Downloads
+     * An audio task (its events, without the encoder) started before Downloads
      * opened: the bar shows, and is still there after Home and the icon.
      */
     @Test
@@ -516,10 +516,10 @@ public class TaskFlowDeviceTest {
         BrowserMainActivity browser = openBrowser();
         TaskRepository tasks = mEntryPoint.getTaskRepository();
         assumeTrue("a real task is running; run this when none is", !tasks.isTaskInFlight());
-        step("fake GIF task: queued, started, 40%");
+        step("fake audio task: queued, started, 40%");
         tasks.onTaskQueued();
         mFakeTaskRunning = true;
-        tasks.sendEvent(new TaskEvent.Started(ServiceActions.MAKE_GIF));
+        tasks.sendEvent(new TaskEvent.Started(ServiceActions.AUDIO_ENCODE));
         tasks.sendEvent(new TaskEvent.Progress(40));
 
         DownloadsActivity downloads = start(browser, new Intent(browser, DownloadsActivity.class),
@@ -533,7 +533,7 @@ public class TaskFlowDeviceTest {
         assertSame(downloads, awaitResumed(DownloadsActivity.class));
         assertTrue("the bar must still show after the icon", waitUntil(() -> barShown(downloads), WAIT_MS));
 
-        step("fake GIF task ended");
+        step("fake audio task ended");
         tasks.onTaskEnded();
         mFakeTaskRunning = false;
         assertTrue("the bar must go when the task ends",

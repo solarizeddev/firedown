@@ -273,7 +273,6 @@ public class ImageViewerFragment extends Fragment {
         } else {
             RequestOptions options = GlideHelper.withFileOptions(
                     new RequestOptions()
-                            .set(GlideRequestOptions.LENGTH, mDownloadEntity.getFileSize())
                             .set(GlideRequestOptions.FRAME, mDownloadEntity.getThumbnailDuration()),
                     mDownloadEntity.getFileMimeType(), mDownloadEntity.getFilePath());
 

@@ -74,14 +74,11 @@ done
 # --- FFmpeg for the host (cached) ------------------------------------------
 FFV=$(sed -n 's/^firedown.ffmpegRelease=v\([0-9.]*\)-.*/\1/p' "$ROOT/gradle.properties")
 [ -n "$FFV" ] || { echo "no firedown.ffmpegRelease in gradle.properties" >&2; exit 2; }
-FFSRC="$CACHE_ROOT/gifmaker/ffmpeg-$FFV/src"
+FFSRC="$CACHE/ffmpeg-$FFV/src"
 if [ ! -f "$FFSRC/.ready" ]; then
-  FFSRC="$CACHE/ffmpeg-$FFV/src"
-  if [ ! -f "$FFSRC/.ready" ]; then
-    rm -rf "$FFSRC"
-    git -c advice.detachedHead=false clone -q --depth 1 --branch "n$FFV" https://github.com/FFmpeg/FFmpeg "$FFSRC"
-    touch "$FFSRC/.ready"
-  fi
+  rm -rf "$FFSRC"
+  git -c advice.detachedHead=false clone -q --depth 1 --branch "n$FFV" https://github.com/FFmpeg/FFmpeg "$FFSRC"
+  touch "$FFSRC/.ready"
 fi
 FF="$CACHE/ffmpeg-$FFV/inst"
 if [ ! -f "$FF/.ready" ]; then

@@ -110,10 +110,9 @@ public class DownloadEntity implements Download, Parcelable {
      * mp4 with no video track, corrupt media, anything FFmpeg can't crack.
      *
      * <p>When true, {@code GlideHelper.load} short-circuits to the static
-     * mime-type icon without spinning up {@code MediaMetadataRetriever} /
-     * {@code FFmpegThumbnailer} again. Previously each paging access
-     * re-ran the whole failing chain (binder + Stagefright init + FFmpeg
-     * context) for hundreds of milliseconds of wasted work and matching
+     * mime-type icon without spinning up {@code MediaMetadataRetriever}
+     * again. Previously each paging access
+     * re-ran the whole failing chain (binder + Stagefright init) for hundreds of milliseconds of wasted work and matching
      * GC pressure that pauses the UI.</p>
      *
      * <p>Only set when {@code fileStatus == Download.STATUS_COMPLETE}

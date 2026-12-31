@@ -105,10 +105,8 @@ add_library( # Sets the name of the library.
              helpers.c
              ffmpeg-jni.c
              downloader.c
-             thumbnailer.c
              metadatareader.c
              encoder.c
-             gifmaker.c
         )
 
 # Searches for a specified prebuilt library and stores the path as a

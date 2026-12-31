@@ -4,7 +4,6 @@ import static com.solarized.firedown.harness.W.*;
 
 import android.app.Sys;
 import android.content.Intent;
-import android.media.MediaMetadataRetriever;
 import android.os.HandlerThread;
 import android.os.PowerManager;
 
@@ -23,7 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.Collections;
 
 /**
- * Two "UI" threads fire random starts (all seven tasks, fresh inputs each),
+ * Two "UI" threads fire random starts (all three tasks, fresh inputs each),
  * cancels (each task's own action, and the notification's Cancel), null and
  * unknown intents at the REAL TaskManager; then, at rest, the invariants
  * that must hold under any interleaving.
@@ -47,9 +46,7 @@ final class TaskStress {
         int recIdx = sys.records.size();
         int nativeIdx = FakeNative.ALL.size();
         int crash0 = crashCount();
-        FakeNative.GIF.steps = 6; FakeNative.GIF.stepMs = 2;
         FakeNative.ENC.steps = 6; FakeNative.ENC.stepMs = 2;
-        MediaMetadataRetriever.delayMs = 3;
         System.out.println("stress: " + seconds + " s, seed " + seed);
 
         AtomicInteger starts = new AtomicInteger(), cancels = new AtomicInteger(), others = new AtomicInteger();

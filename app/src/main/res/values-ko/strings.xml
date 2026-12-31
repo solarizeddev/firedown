@@ -74,7 +74,6 @@
     <string name="download_ongoing_notification">Firedown</string>
     <string name="download_queued">보류 중…</string>
     <string name="download_rename_error">파일 이름이 이미 사용 중입니다.</string>
-    <string name="download_saving_gif">GIF를 만드는 중입니다…</string>
     <string name="downloading">다운로드 중…</string>
     <string name="edit">편집</string>
     <string name="empty_learn_more">자세히 알아보기</string>
@@ -115,16 +114,6 @@
     <string name="exit_fullscreen_with_back_button_short">전체 화면에서 나가려면, 화면 상단를 아래로 내리고 뒤로가기를 누르세요</string>
     <string name="file_view">보기</string>
     <string name="finish_origin">마침</string>
-    <string name="gif_maker_create">GIF 만들기</string>
-    <string name="gif_maker_invalid_range">비어 있지 않은 범위를 선택하세요</string>
-    <string name="gif_maker_not_ready">동영상 로딩을 기다리는 중…</string>
-    <string name="gif_maker_speed_fast">빠름</string>
-    <string name="gif_maker_speed_label">속도</string>
-    <string name="gif_maker_speed_medium">보통</string>
-    <string name="gif_maker_speed_slow">느림</string>
-    <string name="gif_maker_speed_very_fast">매우 빠름</string>
-    <string name="gif_maker_speed_very_slow">매우 느림</string>
-    <string name="gif_maker_title">GIF 만들기</string>
     <string name="interval_minutes_ago">%1$d분</string>
     <string name="interval_month">지난 30일</string>
     <string name="interval_now">지금</string>
@@ -145,7 +134,6 @@
     <string name="lock_unlock">잠금 해제</string>
     <string name="lock_vault_lock">보안 폴더가 잠겼습니다</string>
     <string name="login_host">웹 사이트 URL</string>
-    <string name="make_gif">GIF 만들기</string>
     <string name="navigation_captured">캡처된 콘텐츠</string>
     <string name="navigation_downloads">다운로드</string>
     <string name="navigation_settings">설정</string>
@@ -274,8 +262,6 @@
     <string name="switch_to_tab_description">탭 전환</string>
 <string name="task_decryption_finished">복호화 완료</string>
     <string name="task_encryption_finished">암호화 완료</string>
-    <string name="task_gif_finished">GIF 생성됨</string>
-    <string name="task_gif_cancelled">GIF 생성 취소됨</string>
     <string name="task_audio_cancelled">오디오 추출 취소됨</string>
     <string name="vault_decrypting">파일을 해독하는 중입니다. 잠시 기다려 주십시오…</string>
     <string name="vault_encrypting">파일을 암호화하는 중입니다. 잠시 기다려 주세요…</string>
@@ -313,21 +299,6 @@
     </plurals>
     <string name="security_block_ads_trackers">광고 및 추적기 차단</string>
     <string name="tabs_incognito_empty">비공개 탭 없음</string>
-    <string name="compress">압축</string>
-    <string name="download_saving_compress">압축 중입니다. 잠시 기다려 주세요…</string>
-    <string name="task_compress_finished">압축 파일 생성됨</string>
-    <string name="task_compress_failed">압축 파일을 만들 수 없습니다</string>
-    <string name="task_compress_cancelled">압축이 취소됨</string>
-    <string name="extract">압축 풀기</string>
-    <string name="download_saving_extract">압축을 푸는 중입니다. 잠시 기다려 주세요…</string>
-    <string name="task_extract_finished">압축 해제됨</string>
-    <string name="task_extract_failed">압축을 풀 수 없습니다</string>
-    <string name="task_extract_cancelled">압축 풀기가 취소됨</string>
-    <string name="save_frame">프레임 저장</string>
-    <string name="download_saving_frame">프레임을 저장하는 중입니다. 잠시 기다려 주세요…</string>
-    <string name="task_frame_finished">프레임 저장됨</string>
-    <string name="task_frame_failed">프레임을 저장할 수 없습니다</string>
-    <string name="task_frame_cancelled">프레임 저장이 취소됨</string>
     <string name="capture_help_menu">도움말</string>
     <string name="bookmark_export">북마크 내보내기</string>
     <string name="bookmark_export_done">북마크 %1$d개를 Download/Firedown/backup에 내보냈습니다</string>

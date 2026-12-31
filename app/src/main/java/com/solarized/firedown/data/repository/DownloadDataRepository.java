@@ -481,9 +481,7 @@ public class DownloadDataRepository {
             // decode (see isFileThumbnailUnavailable()) — the copy-ctor carried
             // the poison flag forward, so regenerate re-inserted a still-poisoned
             // row and visibly did nothing. Clearing it lets the Glide chain run
-            // again, which for a file poisoned before the FFmpegPfdDecoder
-            // fallback existed (MMR + skia had failed) now gets that fallback's
-            // shot; a genuine re-failure just re-sets the flag.
+            // again; a genuine re-failure just re-sets the flag.
             newEntity.setFileThumbnailUnavailable(false);
 
             mDiskExecutor.execute(() -> {

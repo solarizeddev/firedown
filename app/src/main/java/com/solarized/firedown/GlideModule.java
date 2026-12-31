@@ -20,11 +20,9 @@ import com.solarized.firedown.glide.DownloadEntityModelLoaderFactory;
 import com.solarized.firedown.glide.DownloadEntityUriModelLoaderFactory;
 import com.solarized.firedown.glide.FaviconModel;
 import com.solarized.firedown.glide.FaviconModelLoader;
-import com.solarized.firedown.glide.FFmpegGlideUrlDecoder;
-import com.solarized.firedown.glide.FFmpegPfdDecoder;
+import com.solarized.firedown.glide.AudioArtDecoder;
 import com.solarized.firedown.data.FaviconStore;
 import com.solarized.firedown.data.entity.DownloadEntity;
-import com.solarized.firedown.glide.FFmpegUriDecoder;
 import com.solarized.firedown.glide.VideoFrameDecoder;
 import com.solarized.firedown.glide.VaultObjectModel;
 import com.solarized.firedown.glide.VaultThumbModel;
@@ -96,22 +94,16 @@ public class GlideModule extends AppGlideModule {
         // DiskCacheStrategy.NONE — the store is the disk cache.
         registry.append(FaviconModel.class, InputStream.class,
                 new FaviconModelLoader.Factory(entryPoint.getFaviconStore(), client));
-        // Before Glide's own: a finished video whose frame is blank gets a
-        // later one (FlatFrame).
+        // Before Glide's own: a finished video whose frame is blank gets
+        // another one (FlatFrame, FrameSearch), and an audio file its
+        // embedded cover art (Glide's video decoder finds no frame in one).
+        // A frame the phone cannot decode leaves the type's glyph: there is
+        // no second decoder.
         registry.prepend(Registry.BUCKET_BITMAP, ParcelFileDescriptor.class, Bitmap.class,
                 new VideoFrameDecoder(glide.getBitmapPool()));
+        registry.prepend(Registry.BUCKET_BITMAP, ParcelFileDescriptor.class, Bitmap.class,
+                new AudioArtDecoder(glide.getBitmapPool()));
         registry.append(ParcelFileDescriptor.class, Bitmap.class, new PdfDecoder(glide.getBitmapPool()));
-        // Native-FFmpeg video-frame FALLBACK for the PFD path (finished downloads).
-        // Appended AFTER Glide's built-in MMR/still-image PFD decoders, so it runs
-        // only when they fail — a codec/container MMR + skia can't handle (AV1, odd
-        // MP4/HEVC) otherwise ends on the mime glyph. FFmpeg was previously wired
-        // only for the Uri path (below), never the PFD path finished downloads use.
-        // It declines a REMOTE filepath: Glide's data-cache stage also feeds PFD
-        // decoders (the cached bytes of a remote fetch) on the disk-cache
-        // executor, where network is a StrictMode death — see its class doc.
-        registry.append(ParcelFileDescriptor.class, Bitmap.class, new FFmpegPfdDecoder(glide.getBitmapPool()));
-        registry.append(Registry.BUCKET_BITMAP, GlideUrl.class, Bitmap.class, new FFmpegGlideUrlDecoder(glide.getBitmapPool()));
-        registry.append(Registry.BUCKET_BITMAP, Uri.class, Bitmap.class, new FFmpegUriDecoder(glide.getBitmapPool()));
         registry.prepend(Registry.BUCKET_BITMAP, InputStream.class, Bitmap.class, new ApkIconDecoder(context, glide.getBitmapPool()));
         registry.append(SVG.class, new SVGEncoder(glide.getArrayPool(), glide.getBitmapPool()));
         registry.append(InputStream.class, SVG.class, new SvgDecoder());

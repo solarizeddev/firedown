@@ -408,7 +408,7 @@ int jni_init_metadatareader(JNIEnv *env, jobject thiz) {
 
     if ((*env)->ExceptionCheck(env) || metadata_runnable_class == NULL) {
         err = -ERROR_NOT_FOUND_METADATA_CLASS;
-        LOGE(1, "Could not find thumbnail_runnable_class\n");
+        LOGE(1, "Could not find metadata_runnable_class\n");
         goto free_metadata;
     }
 

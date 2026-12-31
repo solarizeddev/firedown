@@ -151,8 +151,6 @@
     <string name="close_tabs_after_one_week_summary">Close after one week</string>
     <string name="close_tabs_manually">Never</string>
     <string name="close_tabs_manually_summary">Close manually</string>
-    <string name="compress">Compress</string>
-    <string name="media_tools">Media tools</string>
 <string name="connection_secure">Connection is secure</string>
     <string name="delete">Delete</string>
     <string name="delete_all_bookmarks">This will delete all your bookmarks data.</string>
@@ -204,18 +202,10 @@
     <string name="download_rename_error">The file name is already in use.</string>
     <string name="download_saved_to_vault">Saved to Vault</string>
     <string name="download_saving_audio">Extracting Audio, please wait…</string>
-    <string name="download_saving_compress">Compressing, please wait…</string>
-    <string name="download_saving_extract">Extracting, please wait…</string>
-    <string name="download_saving_frame">Saving frame, please wait…</string>
-    <string name="download_saving_gif">Creating GIF, please wait…</string>
     <!-- The task service's notification (TaskManager): what is happening as
          the title, the file under it, like the other ongoing notifications.
          The in-app "…, please wait" strings above read oddly in the shade. -->
-    <string name="task_notification_gif">Creating GIF</string>
     <string name="task_notification_audio">Extracting audio</string>
-    <string name="task_notification_frame">Saving frame</string>
-    <string name="task_notification_compress">Compressing files</string>
-    <string name="task_notification_extract">Extracting archive</string>
     <string name="task_notification_lock">Moving to Safe Folder</string>
     <string name="task_notification_unlock">Moving out of Safe Folder</string>
     <!-- Shown once, when a task starts while the app's notifications are off;
@@ -581,23 +571,10 @@
     <string name="error_security_io_exception">No matching key found for the ciphertext in the stream</string>
     <string name="error_unknown">Unknown error occurred</string>
     <string name="exit_fullscreen_with_back_button_short">Drag from top &amp; press back to exit</string>
-    <string name="extract">Extract</string>
     <string name="extract_audio">Extract Audio</string>
-    <string name="save_frame">Save frame</string>
     <string name="file_view">View</string>
     <string name="fingerprint_protection">Enable Fingerprint Protection</string>
     <string name="finish_origin">Finish</string>
-    <string name="gif_maker_create">Create GIF</string>
-    <string name="gif_maker_invalid_range">Pick a non-empty range first</string>
-    <string name="gif_maker_not_ready">Waiting for the video to load…</string>
-    <string name="gif_maker_span_with_max">%1$s, max %2$s</string>
-    <string name="gif_maker_speed_fast">Fast</string>
-    <string name="gif_maker_speed_label">Speed</string>
-    <string name="gif_maker_speed_medium">Medium</string>
-    <string name="gif_maker_speed_slow">Slow</string>
-    <string name="gif_maker_speed_very_fast">Very fast</string>
-    <string name="gif_maker_speed_very_slow">Very slow</string>
-    <string name="gif_maker_title">Create GIF</string>
     <string name="if_preferences_security">Security</string>
     <string name="incognito_home_title">Private Browsing</string>
     <string name="incognito_home_warning">Private Browsing doesn\'t hide your activity from your network, employer, or the sites you visit.</string>
@@ -625,7 +602,6 @@
     <string name="lock_unlock">Unlock</string>
     <string name="lock_vault_lock">Safe Folder locked</string>
     <string name="login_host">Website URL</string>
-    <string name="make_gif">Create GIF</string>
     <string name="media_type_apk">Apk</string>
     <string name="media_type_audio">Audio</string>
     <string name="media_type_file">File</string>
@@ -975,22 +951,10 @@
     <string name="task_audio_failed">Could not extract audio</string>
     <string name="task_audio_finished">Audio extracted</string>
     <string name="task_audio_cancelled">Audio extraction cancelled</string>
-    <string name="task_compress_finished">Archive created</string>
-    <string name="task_compress_failed">Could not create archive</string>
-    <string name="task_compress_cancelled">Compression cancelled</string>
-    <string name="task_extract_finished">Archive extracted</string>
-    <string name="task_extract_failed">Could not extract archive</string>
-    <string name="task_extract_cancelled">Extraction cancelled</string>
-    <string name="task_frame_finished">Frame saved</string>
-    <string name="task_frame_failed">Could not save frame</string>
-    <string name="task_frame_cancelled">Frame saving cancelled</string>
     <string name="task_cancel_operation">Do you want to stop the current operation?</string>
     <string name="task_decryption_finished">Decryption finished</string>
     <string name="task_dismiss">Dismiss</string>
     <string name="task_encryption_finished">Encryption finished</string>
-    <string name="task_gif_failed">Could not create GIF</string>
-    <string name="task_gif_finished">GIF created</string>
-    <string name="task_gif_cancelled">GIF creation cancelled</string>
     <string name="task_busy">Another task is running. Wait for it to finish or cancel it first.</string>
     <string name="task_stop">Stop</string>
     <string name="update_auto_update_success_body">Updated to %1$s.</string>

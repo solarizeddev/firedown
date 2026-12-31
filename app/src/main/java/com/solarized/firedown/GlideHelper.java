@@ -185,7 +185,7 @@ public class GlideHelper {
         // when the clip is long enough to contain it. A clip shorter than the
         // offset just decodes the head: frame 0 is fine for a short clip, same
         // as the decode-error fallback. Unknown duration assumes a normal-length
-        // video (FFmpegUriDecoder's -1 auto path is the backstop if it isn't).
+        // video (a clip shorter than that fails the seek and keeps the glyph).
         if (duration > 0 && duration <= DEFAULT_THUMBNAIL_FRAME_US) {
             return 0;
         }
@@ -291,45 +291,12 @@ public class GlideHelper {
     }
 
     /**
-     * The poster's listener when a frame decode is chained as its error
-     * request. A failure paints and reports nothing: the decode runs next on
-     * the same target and its own fallbackListener decides between the frame
-     * and the glyph. This listener used to be the plain fallbackListener,
-     * which painted the glyph the decode's start then blanked, and reported
-     * the placeholder ground for a tile that went on to show a frame, so the
-     * frame wore the placeholder's dark inks with no scrim.
-     */
-    private static <T> RequestListener<T> posterListener(@NonNull String posterUrl,
-                                                         @Nullable FallbackCallback callback) {
-        return new RequestListener<>() {
-            @Override
-            public boolean onLoadFailed(GlideException e, Object model,
-                                        @NonNull Target<T> target, boolean isFirstResource) {
-                logThumbnailFailure("thumbnail", model, e);
-                rememberIfRefused(posterUrl, e);
-                return true; // the chained frame decode owns the slot now
-            }
-
-            @Override
-            public boolean onResourceReady(@NonNull T resource, @NonNull Object model,
-                                           Target<T> target, @NonNull DataSource dataSource,
-                                           boolean isFirstResource) {
-                logThumbnailLoaded("thumbnail", model, dataSource);
-                if (callback != null) {
-                    callback.onFallback(false);
-                }
-                return false;
-            }
-        };
-    }
-
-    /**
      * Capture posters a server refused with a 4xx, by URL, with the time of
      * the refusal. Glide caches what loads, never what fails, so every bind
      * of a tile whose poster is refused would fetch it again (a live page
      * rebinds its tiles several times a second), each bind a round trip
-     * before the decoded frame could show. For {@link #REFUSED_POSTER_TTL_MS} a
-     * refused poster goes straight to the frame decode, or the glyph. A 408,
+     * before the glyph could show. For {@link #REFUSED_POSTER_TTL_MS} a
+     * refused poster goes straight to the glyph. A 408,
      * a 429, a 5xx or a network error is not remembered: those can clear on
      * the next try. Main thread only (load and the Glide listeners run there).
      */
@@ -376,12 +343,11 @@ public class GlideHelper {
 
     /**
      * Diagnosis of a thumbnail that fell back to the mime glyph: the model
-     * Glide was handed (a poster GlideUrl or the media Uri for a frame decode)
+     * Glide was handed (a poster GlideUrl, a data: URI or a file)
      * and every root cause (an HTTP status, an UnknownHost, a decoder that
      * declined). Without it a glyph on a row says nothing about WHICH fetch
      * failed — the JW Player report (a poster host the device could not
-     * reach) took a HAR to attribute. {@code what} names the request: the
-     * thumbnail itself, or the frame decode chained after a failed poster.
+     * reach) took a HAR to attribute. {@code what} names the request.
      */
     private static void logThumbnailFailure(@NonNull String what, @Nullable Object model,
                                             @Nullable GlideException e) {
@@ -402,8 +368,8 @@ public class GlideHelper {
     /**
      * The other half of {@link #logThumbnailFailure}: which model a picture
      * came from. A thumbnail that loads but shows the wrong thing (a black
-     * frame) is not a failure, and only this line says whether it was the
-     * poster or a frame decoded from the media. A memory-cache hit (every
+     * frame) is not a failure, and only this line says which model it was
+     * read from. A memory-cache hit (every
      * rebind of a row already shown) is skipped: it says nothing new.
      */
     private static void logThumbnailLoaded(@NonNull String what, @Nullable Object model,
@@ -432,12 +398,11 @@ public class GlideHelper {
     }
 
     /** A poster not fetched because the server refused it moments ago. */
-    private static void logPosterSkipped(@NonNull String poster, boolean frameDecode) {
+    private static void logPosterSkipped(@NonNull String poster) {
         if (!logThumbnails()) {
             return;
         }
-        Log.i(TAG, "poster skipped, refused recently: " + poster
-                + (frameDecode ? " -> frame decode" : " -> glyph"));
+        Log.i(TAG, "poster skipped, refused recently: " + poster + " -> glyph");
     }
 
     /**
@@ -446,9 +411,8 @@ public class GlideHelper {
      * decoder fails for a {@link Download#FINISHED} file. Subsequent
      * paging accesses then short-circuit the whole Glide chain via
      * {@link DownloadEntity#isFileThumbnailUnavailable()} instead of
-     * re-running {@code MediaMetadataRetriever} + {@code FFmpegThumbnailer}
-     * (one binder round-trip + one Stagefright init + one FFmpeg context
-     * each) per scroll past the row.
+     * re-running {@code MediaMetadataRetriever} (one binder round-trip + one
+     * Stagefright init each) per scroll past the row.
      *
      * <p>Gated on {@code STATUS_COMPLETE} so an in-flight download that
      * fails a probe on a partial file isn't permanently poisoned.</p>
@@ -755,18 +719,14 @@ public class GlideHelper {
                     .into(image);
 
         } else if (FileUriHelper.isVideo(mimeType) || FileUriHelper.isAudio(mimeType)) {
-            // Audio joins the video branch: FFmpegThumbnailer (via
-            // FFmpegUriDecoder) extracts the first decodable frame of
-            // any container. For audio that means the embedded cover
-            // art stream (AV_DISPOSITION_ATTACHED_PIC — ID3 APIC,
-            // M4A covr, FLAC PICTURE, Ogg METADATA_BLOCK_PICTURE)
-            // since FFmpeg exposes attached pictures as video streams.
-            // Files with no embedded art fail decode and the
-            // fallbackListener renders the generic mime icon.
+            // Audio joins the video branch: AudioArtDecoder reads the
+            // embedded cover art (ID3 APIC, M4A covr, FLAC PICTURE) through
+            // MediaMetadataRetriever. Files with no embedded art fail decode
+            // and the fallbackListener renders the generic mime icon.
             //
             // Short-circuit raw audio formats with no possible embedded
             // art (raw ADTS, MIDI) — avoids paying for a guaranteed-
-            // failing FFmpeg decode just to land on the same mime icon.
+            // failing decode just to land on the same mime icon.
             if (FileUriHelper.isAudio(mimeType)
                     && !FileUriHelper.canHaveEmbeddedArt(mimeType)) {
                 clearSafe(image);
@@ -775,8 +735,8 @@ public class GlideHelper {
             }
             // Persistent negative cache: the entity remembers when every
             // decoder in the Glide chain has already failed for this
-            // file. Skip the whole MediaMetadataRetriever +
-            // FFmpegThumbnailer dance and render the mime icon directly.
+            // file. Skip the whole MediaMetadataRetriever round and
+            // render the mime icon directly.
             // Without this, every paging scroll past an audio-without-
             // cover-art row spends ~50-200ms on a guaranteed-failing
             // pipeline plus the GC pressure from churn.
@@ -909,9 +869,9 @@ public class GlideHelper {
         }
 
         if (FileUriHelper.isVideo(mimeType) || FileUriHelper.isAudio(mimeType)) {
-            // Mirror the load() audio+video branch — FFmpeg extracts
-            // the embedded cover art stream for audio files that have
-            // one, falls back to the generic icon otherwise. Raw audio
+            // Mirror the load() audio+video branch — the embedded cover
+            // art for audio files that have one, the generic icon
+            // otherwise. Raw audio
             // with no possible art bypasses Glide entirely in load(),
             // so nothing to preload either.
             if (FileUriHelper.isAudio(mimeType)
@@ -939,7 +899,7 @@ public class GlideHelper {
 
 
     /** Bound on {@link #downloadThumbSync}'s blocking wait — a wedged
-     *  MediaMetadataRetriever/FFmpeg decode must not pin the caller's executor
+     *  MediaMetadataRetriever decode must not pin the caller's executor
      *  lane forever; the finally-clear cancels the load on timeout. */
     private static final long SYNC_THUMB_TIMEOUT_SECONDS = 20;
 
@@ -1079,26 +1039,14 @@ public class GlideHelper {
 
         } else if (FileUriHelper.isVideo(mimeType) || FileUriHelper.isImage(mimeType)
                 || FileUriHelper.isAudio(mimeType)) {
-            // Audio joins the video/image branch: when the parser
-            // didn't supply an explicit thumbnail URL we point Glide
-            // at the audio URL itself and let FFmpegUriDecoder pull
-            // the embedded cover art (AV_DISPOSITION_ATTACHED_PIC).
-            // FFmpeg's HTTP demuxer only fetches as much as
-            // avformat_find_stream_info needs to populate
-            // stream->attached_pic — typically just the ID3v2 header
-            // at the start of the file. Files with no embedded art
-            // fail decode and the fallbackListener renders the
-            // mime-tinted audio icon.
             String thumbnail = entity.getFileThumbnail();
             boolean hasThumbnail = !TextUtils.isEmpty(thumbnail);
-            // Short-circuit audio with no possible embedded art (raw
-            // ADTS, MIDI) when the parser didn't hand us a separate
-            // cover URL — saves the network fetch FFmpeg would do
-            // before deciding there's nothing to extract.
-            if (!hasThumbnail
-                    && FileUriHelper.isAudio(mimeType)
-                    && !FileUriHelper.canHaveEmbeddedArt(mimeType)) {
-                logThumbnailGlyph("audio without cover art", entity);
+            // A video or audio capture the page gave no picture is its type's
+            // glyph. No frame is read from the stream itself: that took more
+            // requests to the media host for every tile, and could spend a
+            // stream's single-use key before the download.
+            if (!hasThumbnail && !FileUriHelper.isImage(mimeType)) {
+                logThumbnailGlyph("no poster", entity);
                 clearSafe(image);
                 image.setImageDrawable(generateThumbnail(mimeType, image));
                 reportFallback(callback);
@@ -1117,62 +1065,31 @@ public class GlideHelper {
                 return;
             }
             String source = hasThumbnail ? thumbnail : entity.getFileUrl();
-            // Model selection, three-way:
+            // Model selection:
             // - data: URI (Mega's stored thumbnail JPEG) must load via the
             //   String model so Glide's DataUrlLoader decodes it.
-            // - A remote plain-IMAGE fetch — a parser-supplied thumbnail URL,
-            //   or an image capture's own URL — goes through GlideUrl so the
+            // - A remote image fetch — a parser-supplied thumbnail URL, or an
+            //   image capture's own URL — goes through GlideUrl so the
             //   capture's headers + a backfilled Referer ride along
             //   (buildGlideUrl): a hotlink-protecting CDN 403s a bare Uri
             //   fetch.
-            // - Video/audio WITHOUT a thumbnail keeps the Uri model — that's
-            //   the FFmpegUriDecoder path (frame / embedded-art extraction),
-            //   which reads its headers from GlideRequestOptions.HEADERS.
-            boolean plainImageFetch = (hasThumbnail || FileUriHelper.isImage(mimeType))
-                    && source.startsWith("http");
+            boolean plainImageFetch = source.startsWith("http");
             RequestBuilder<Drawable> request;
             RequestListener<Drawable> listener;
             if (source.startsWith("data:")) {
                 request = Glide.with(image).load(source);
                 listener = fallbackListener(mimeType, image, callback);
             } else if (plainImageFetch) {
-                // A poster the page named but this device cannot fetch must not
-                // cost the frame we could decode ourselves (an embed's og:image
-                // host can be unreachable while its stream CDN serves fine).
-                // Chain the frame decode from the media URL
-                // (the same FFmpegUriDecoder path a poster-less video takes) as
-                // the ERROR request; the glyph is reached only when both fail,
-                // and only the decode's listener paints it (posterListener).
-                String mediaUrl = entity.getFileUrl();
-                RequestBuilder<Drawable> frameDecode = null;
-                if (hasThumbnail && FileUriHelper.isVideo(mimeType)
-                        && !TextUtils.isEmpty(mediaUrl) && mediaUrl.startsWith("http")) {
-                    frameDecode = Glide.with(image).load(Uri.parse(mediaUrl))
-                            .override(THUMB_WIDTH, THUMB_HEIGHT)
-                            .signature(signature)
-                            .listener(fallbackListener(mimeType, image, callback,
-                                    "frame decode after poster", null))
-                            .apply(requestOptions).centerCrop();
-                }
                 if (posterRefused(source)) {
                     // Refused moments ago (sRefusedPosters): don't ask again.
-                    logPosterSkipped(source, frameDecode != null);
-                    if (frameDecode == null) {
-                        clearSafe(image);
-                        image.setImageDrawable(generateThumbnail(mimeType, image));
-                        reportFallback(callback);
-                    } else {
-                        frameDecode.into(image);
-                    }
+                    logPosterSkipped(source);
+                    clearSafe(image);
+                    image.setImageDrawable(generateThumbnail(mimeType, image));
+                    reportFallback(callback);
                     return;
                 }
                 request = Glide.with(image).load(buildGlideUrl(entity, source));
-                if (frameDecode != null) {
-                    request = request.error(frameDecode);
-                    listener = posterListener(source, callback);
-                } else {
-                    listener = fallbackListener(mimeType, image, callback, "thumbnail", source);
-                }
+                listener = fallbackListener(mimeType, image, callback, "thumbnail", source);
             } else {
                 request = Glide.with(image).load(Uri.parse(source));
                 listener = fallbackListener(mimeType, image, callback);
@@ -1239,15 +1156,11 @@ public class GlideHelper {
 
         if (FileUriHelper.isVideo(mimeType) || FileUriHelper.isImage(mimeType)
                 || FileUriHelper.isAudio(mimeType)) {
-            // Mirror the load() branch — audio URLs route through
-            // FFmpegUriDecoder for embedded-art extraction. Raw audio
-            // with no possible art and no parser-supplied cover URL
-            // skips Glide in load(), so nothing to preload either.
+            // Mirror the load() branch: a video or audio capture with no
+            // poster is a glyph there, so there is nothing to preload.
             String thumbnail = entity.getFileThumbnail();
             boolean hasThumbnail = !TextUtils.isEmpty(thumbnail);
-            if (!hasThumbnail
-                    && FileUriHelper.isAudio(mimeType)
-                    && !FileUriHelper.canHaveEmbeddedArt(mimeType)) {
+            if (!hasThumbnail && !FileUriHelper.isImage(mimeType)) {
                 return null;
             }
             // Mega capture with no stored thumbnail renders a static mime tile in
@@ -1256,11 +1169,10 @@ public class GlideHelper {
                 return null;
             }
             String source = hasThumbnail ? thumbnail : entity.getFileUrl();
-            // Mirror load()'s three-way model selection (data: / headered
-            // GlideUrl for remote image fetches / Uri for the FFmpeg path) so
-            // the preload's cache key matches the bind exactly.
-            boolean plainImageFetch = (hasThumbnail || FileUriHelper.isImage(mimeType))
-                    && source.startsWith("http");
+            // Mirror load()'s model selection (data: / headered GlideUrl for
+            // remote image fetches / Uri otherwise) so the preload's cache key
+            // matches the bind exactly.
+            boolean plainImageFetch = source.startsWith("http");
             RequestBuilder<?> request;
             if (source.startsWith("data:")) {
                 request = glide.load(source);

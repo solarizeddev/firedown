@@ -58,7 +58,6 @@ import com.solarized.firedown.data.models.DownloadsViewModel;
 import com.solarized.firedown.data.models.TaskViewModel;
 import com.solarized.firedown.manager.ServiceActions;
 import com.solarized.firedown.manager.ItemLists;
-import com.solarized.firedown.manager.tasks.TaskManager;
 import com.solarized.firedown.phone.DownloadsActivity;
 import com.solarized.firedown.phone.SettingsActivity;
 import com.solarized.firedown.phone.VaultActivity;
@@ -377,10 +376,6 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
 
     protected void handleTaskCancellation() {
         if (mNotificationAction == ServiceActions.AUDIO_ENCODE.getValue()) handleItemAction(IntentActions.DOWNLOAD_CANCEL_AUDIO_ENCODE, null);
-        else if (mNotificationAction == ServiceActions.MAKE_GIF.getValue()) handleItemAction(IntentActions.DOWNLOAD_CANCEL_MAKE_GIF, null);
-        else if (mNotificationAction == ServiceActions.COMPRESS.getValue()) handleItemAction(IntentActions.DOWNLOAD_CANCEL_COMPRESS, null);
-        else if (mNotificationAction == ServiceActions.EXTRACT.getValue()) handleItemAction(IntentActions.DOWNLOAD_CANCEL_EXTRACT, null);
-        else if (mNotificationAction == ServiceActions.SAVE_FRAME.getValue()) handleItemAction(IntentActions.DOWNLOAD_CANCEL_SAVE_FRAME, null);
         else if (mNotificationAction == ServiceActions.ENCRYPTION.getValue()) handleItemAction(IntentActions.CANCEL_ENCRYPTION, null);
         else if (mNotificationAction == ServiceActions.DECRYPTION.getValue()) handleItemAction(IntentActions.CANCEL_DECRYPTION, null);
     }
@@ -448,31 +443,6 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
                 } else if (handle.contains(IntentActions.ACTION_TASK)) {
                     handleTaskCancellation();
                     handle.remove(IntentActions.ACTION_TASK);
-                } else if (handle.contains(IntentActions.DOWNLOAD_START_MAKE_GIF)) {
-                    // GifMakerFragment hands its params back here instead
-                    // of starting the service itself (see
-                    // GifMakerFragment.startGifMakerTask).
-                    Bundle gifArgs = handle.get(IntentActions.DOWNLOAD_START_MAKE_GIF);
-                    handle.remove(IntentActions.DOWNLOAD_START_MAKE_GIF);
-                    if (gifArgs != null && mActivity != null) {
-                        Intent gifIntent = new Intent(mActivity, TaskManager.class);
-                        gifIntent.setAction(IntentActions.DOWNLOAD_START_MAKE_GIF);
-                        gifIntent.putExtras(gifArgs);
-                        mActivity.startService(gifIntent);
-                        mOperationActive = true;
-                    }
-                } else if (handle.contains(IntentActions.DOWNLOAD_START_SAVE_FRAME)) {
-                    // FrameGrabberFragment hands its params back here, same
-                    // as the GIF flow above.
-                    Bundle frameArgs = handle.get(IntentActions.DOWNLOAD_START_SAVE_FRAME);
-                    handle.remove(IntentActions.DOWNLOAD_START_SAVE_FRAME);
-                    if (frameArgs != null && mActivity != null) {
-                        Intent frameIntent = new Intent(mActivity, TaskManager.class);
-                        frameIntent.setAction(IntentActions.DOWNLOAD_START_SAVE_FRAME);
-                        frameIntent.putExtras(frameArgs);
-                        mActivity.startService(frameIntent);
-                        mOperationActive = true;
-                    }
                 }
             }
         };
@@ -495,8 +465,8 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
         } else if (iconId == R.drawable.ic_share_24) {
             shareItem(entity);
         } else if (iconId == R.drawable.ic_p2p_send_24) {
-            // "Send directly" — P2P WebRTC share, a full nav destination
-            // (same pattern as gif_maker/frame_grabber). The session is the
+            // "Send directly" — P2P WebRTC share, a full nav destination.
+            // The session is the
             // controller's and outlives the screen (P2pShareService).
             NavigationUtils.navigateSafe(mNavController, R.id.p2p_send, bundle);
         } else if (iconId == R.drawable.cloud_upload_24) {
@@ -522,12 +492,6 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
             if (refuseWhileTaskRuns()) return;
             handleItemAction(IntentActions.DOWNLOAD_START_AUDIO_ENCODE, entity);
             mOperationActive = true;
-        } else if (iconId == R.drawable.ic_gif_box_24) {
-            if (refuseWhileTaskRuns()) return;
-            NavigationUtils.navigateSafe(mNavController, R.id.gif_maker, bundle);
-        } else if (iconId == R.drawable.ic_photo_camera_24) {
-            if (refuseWhileTaskRuns()) return;
-            NavigationUtils.navigateSafe(mNavController, R.id.frame_grabber, bundle);
         } else if (iconId == R.drawable.ic_lock_24) {
             if (refuseWhileTaskRuns()) return;
             handleItemAction(IntentActions.LOCK_FOR_ENCRYPTION, entity);
@@ -540,15 +504,7 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
             mOperationActive = true;
             mListLocked = true;
             startActionMode(option.getPosition());
-        } else if (iconId == R.drawable.ic_baseline_archive_24) {
-            if (refuseWhileTaskRuns()) return;
-            handleItemAction(IntentActions.DOWNLOAD_START_COMPRESS, entity);
-            mOperationActive = true;
-        } else if (iconId == R.drawable.ic_baseline_unarchive_24) {
-            if (refuseWhileTaskRuns()) return;
-            handleItemAction(IntentActions.DOWNLOAD_START_EXTRACT, entity);
-            mOperationActive = true;
-        }else if (iconId == R.drawable.ic_travel_explore_24) {
+        } else if (iconId == R.drawable.ic_travel_explore_24) {
             openSourceUrl(entity);
         } else if (iconId == R.drawable.ic_info_24) {
             NavigationUtils.navigateSafe(mNavController, R.id.dialog_file_info, bundle);
@@ -802,15 +758,7 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
             mListLocked = true;
             mToolbar.invalidateMenu();
             return true;
-        } else if (id == R.id.action_compress) {
-            if (refuseWhileTaskRuns()) return true;
-            ArrayList<DownloadEntity> list = getSelectedItems();
-            handleListItemsAction(IntentActions.DOWNLOAD_START_COMPRESS, list);
-            mOperationActive = true;
-            // The selection is in the intent; an archive only adds a file,
-            // so the list goes back to normal at once.
-            stopActionMode();
-        }else if (id == R.id.action_share) {
+        } else if (id == R.id.action_share) {
             ArrayList<String> paths = new ArrayList<>();
             for (DownloadEntity entity : mAdapter.getSelectedEntities()) {
                 if (entity.getFilePath() != null) {
@@ -969,14 +917,6 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
              * so it may be hidden in the list. Offer a View that opens it
              * directly, sidestepping the active filter. */
             offerViewAction(obj);
-        } else if (action == ServiceActions.MAKE_GIF) {
-            mBottomProgressView.setProgress(100);
-            mBottomProgressView.setTitle(R.string.task_gif_finished);
-            /* GifMakerTask passes the just-created entity through the
-             * Finished event so we can offer a one-tap View action that
-             * launches PlayerActivity directly — same shape as the
-             * Vault encryption/decryption finish UIs. */
-            offerViewAction(obj);
         } else if (action == ServiceActions.ERROR_AUDIO_ENCODE) {
             /* Native encoder rejected the input (jni_encoder_start
              * prepare error) — most commonly because the source has no
@@ -986,10 +926,6 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
             mBottomProgressView.setTitle(R.string.task_audio_failed);
             mBottomProgressView.setActionButtonVisibility(View.GONE);
             showErrorSnackbar(R.string.task_audio_failed);
-        } else if (action == ServiceActions.ERROR_MAKE_GIF) {
-            mBottomProgressView.setTitle(R.string.task_gif_failed);
-            mBottomProgressView.setActionButtonVisibility(View.GONE);
-            showErrorSnackbar(R.string.task_gif_failed);
         } else if (action == ServiceActions.CANCEL_AUDIO_ENCODE) {
             /* User-initiated cancel — brief acknowledgment in the bar
              * itself before the existing slide-down hides it. No
@@ -998,48 +934,6 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
              * actually stopped (vs. e.g. failing silently). Cancel
              * button hidden because there's nothing left to cancel. */
             mBottomProgressView.setTitle(R.string.task_audio_cancelled);
-            mBottomProgressView.setActionButtonVisibility(View.GONE);
-        } else if (action == ServiceActions.CANCEL_MAKE_GIF) {
-            mBottomProgressView.setTitle(R.string.task_gif_cancelled);
-            mBottomProgressView.setActionButtonVisibility(View.GONE);
-        } else if (action == ServiceActions.COMPRESS) {
-            mBottomProgressView.setProgress(100);
-            mBottomProgressView.setTitle(R.string.task_compress_finished);
-            offerViewAction(obj);
-        } else if (action == ServiceActions.ERROR_COMPRESS) {
-            mBottomProgressView.setTitle(R.string.task_compress_failed);
-            mBottomProgressView.setActionButtonVisibility(View.GONE);
-            showErrorSnackbar(R.string.task_compress_failed);
-        } else if (action == ServiceActions.CANCEL_COMPRESS) {
-            mBottomProgressView.setTitle(R.string.task_compress_cancelled);
-            mBottomProgressView.setActionButtonVisibility(View.GONE);
-        } else if (action == ServiceActions.EXTRACT) {
-            /* Extracted files land in this very list (the repository feeds
-             * it), so there's nothing to "View" — just report how many came
-             * out and let the slide-down hide the bar. */
-            int count = obj instanceof Integer ? (Integer) obj : 0;
-            mBottomProgressView.setProgress(100);
-            mBottomProgressView.setTitle(String.format("%s (%d)", getString(R.string.task_extract_finished), count));
-            mBottomProgressView.setActionButtonVisibility(View.GONE);
-        } else if (action == ServiceActions.ERROR_EXTRACT) {
-            mBottomProgressView.setTitle(R.string.task_extract_failed);
-            mBottomProgressView.setActionButtonVisibility(View.GONE);
-            showErrorSnackbar(R.string.task_extract_failed);
-        } else if (action == ServiceActions.CANCEL_EXTRACT) {
-            mBottomProgressView.setTitle(R.string.task_extract_cancelled);
-            mBottomProgressView.setActionButtonVisibility(View.GONE);
-        } else if (action == ServiceActions.SAVE_FRAME) {
-            mBottomProgressView.setProgress(100);
-            mBottomProgressView.setTitle(R.string.task_frame_finished);
-            /* Saved frame is an image — hidden under a video filter. Offer
-             * a View that opens it directly. */
-            offerViewAction(obj);
-        } else if (action == ServiceActions.ERROR_SAVE_FRAME) {
-            mBottomProgressView.setTitle(R.string.task_frame_failed);
-            mBottomProgressView.setActionButtonVisibility(View.GONE);
-            showErrorSnackbar(R.string.task_frame_failed);
-        } else if (action == ServiceActions.CANCEL_SAVE_FRAME) {
-            mBottomProgressView.setTitle(R.string.task_frame_cancelled);
             mBottomProgressView.setActionButtonVisibility(View.GONE);
         } else if (action == ServiceActions.ENCRYPTION) {
             setupEncryptionFinishUI((int) obj);
@@ -1310,9 +1204,9 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
                         GlideHelper.downloadThumbWidth(),
                         GlideHelper.downloadThumbHeight()),
                 // 8 ahead — kept conservative on purpose. Bumping this
-                // floods Glide with concurrent FFmpeg decodes during
+                // floods Glide with concurrent decodes during
                 // fast cold-start scroll (every preload kicks a fresh
-                // MediaMetadataRetriever / FFmpegThumbnailer chain),
+                // MediaMetadataRetriever),
                 // and the decode contention hurts the visible bind more
                 // than the prefetch helps the next viewport. A larger
                 // window only pays off if Glide's decoders can finish
@@ -1457,18 +1351,6 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
         }else if(action == ServiceActions.AUDIO_ENCODE){
             mBottomProgressView.setTitle(R.string.download_saving_audio);
             mBottomProgressView.setActionButtonListener(v -> handleItemAction(IntentActions.DOWNLOAD_CANCEL_AUDIO_ENCODE, null));
-        }else if(action == ServiceActions.MAKE_GIF){
-            mBottomProgressView.setTitle(R.string.download_saving_gif);
-            mBottomProgressView.setActionButtonListener(v -> handleItemAction(IntentActions.DOWNLOAD_CANCEL_MAKE_GIF, null));
-        }else if(action == ServiceActions.COMPRESS){
-            mBottomProgressView.setTitle(R.string.download_saving_compress);
-            mBottomProgressView.setActionButtonListener(v -> handleItemAction(IntentActions.DOWNLOAD_CANCEL_COMPRESS, null));
-        }else if(action == ServiceActions.EXTRACT){
-            mBottomProgressView.setTitle(R.string.download_saving_extract);
-            mBottomProgressView.setActionButtonListener(v -> handleItemAction(IntentActions.DOWNLOAD_CANCEL_EXTRACT, null));
-        }else if(action == ServiceActions.SAVE_FRAME){
-            mBottomProgressView.setTitle(R.string.download_saving_frame);
-            mBottomProgressView.setActionButtonListener(v -> handleItemAction(IntentActions.DOWNLOAD_CANCEL_SAVE_FRAME, null));
         }
 
         hintIfNotificationsOff(action);
@@ -1476,9 +1358,9 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
 
     /* A task keeps going after the user leaves, with its progress and Cancel
      * in a notification; with the app's notifications off, nobody sees it.
-     * Said once per install, and not for a frame grab, which takes a second. */
+     * Said once per install. */
     private void hintIfNotificationsOff(ServiceActions action) {
-        if (mActivity == null || action == ServiceActions.SAVE_FRAME) {
+        if (mActivity == null) {
             return;
         }
         if (AppNotifications.enabled(mActivity)) {

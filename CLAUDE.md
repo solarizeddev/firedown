@@ -1823,7 +1823,7 @@ and re-stamps the secondary metadatum the Downloads UI shows:
   file cut in half while the entity still claims the parser's full length.
   Only the bytes on disk are ground truth. When the probe can't read a
   duration at all (e.g. a progressive MP4 truncated before its moov atom),
-  the stored value is **cleared** (`0`/`null`, the CompressTask convention)
+  the stored value is **cleared** (`0`/`null`)
   rather than left to lie. This also covers the original backfill case —
   HLS-master captures (Twitch/Kick/niconico) skip the capture probe, so a
   selected rendition finishes with no duration at all. (Known limit: a
@@ -2464,20 +2464,12 @@ playback past YouTube's idle prompt.
 **Video codec pick prefers H264 over AV1 at equal heights** (both
 `buildAdaptiveVariants` and `buildSabrOnlyVariants` sort with an avc-first
 tie-break before bitrate). AV1's higher-bitrate rendition used to win every
-rung, and AV1 files can't produce thumbnails on this app: Samsung's
-MediaMetadataRetriever fails AV1 frame extraction (a42xq confirmed), and the
-FFmpeg fallback hits the native `av1` decoder, a hwaccel-only stub that
-returns `AVERROR(ENOSYS)` (-38) under the build's `--disable-hwaccels` — so
-every AV1 download wore a permanent mime glyph and "Regenerate thumbnail"
-visibly did nothing. AV1 still fills the >1080p rungs (1440p/4K), where
-YouTube serves no H264. **The dav1d decode fix HAS SHIPPED**: release builds
-are made with `--enable-libdav1d` (verified by `strings` on v1.1.91's
-`libavcodec.so` — `libavcodec/libdav1d.c` is present), so the FFmpeg fallback
-now software-decodes AV1 (thumbnails, frame grabs, and AVIF images — the
-same decoder). MMR still fails AV1 on the affected Samsungs, but the
-fallback catches it. The H264-over-AV1 tie-break was kept anyway (H264
-hardware-decodes everywhere; a SW dav1d thumbnail is slower than an MMR
-one) — revisiting it is a maintainer call, no longer a necessity.
+rung, and AV1 files can't produce thumbnails on phones whose
+MediaMetadataRetriever fails AV1 frame extraction (a42xq confirmed); since
+the FFmpeg thumbnail fallback was removed (see "Thumbnails") such a file
+shows the video glyph. AV1 still fills the >1080p rungs (1440p/4K), where
+YouTube serves no H264. The H264-over-AV1 tie-break stays: H264
+hardware-decodes everywhere.
 
 **Multi-audio-track videos (auto-dubbing): the ORIGINAL-language track is the
 default, never a dub.** A multi-track video repeats the SAME audio itags once
@@ -3796,35 +3788,24 @@ nearest text sibling — each fails at least one):**
   6–10 ms, as before; ~20 ms once per URL per 5 s for a loose `<video>`.
 
 The **thumbnail** half of the same report is Java: `GlideHelper.load(Browser
-DownloadEntity…)` chains a frame decode from the media URL as the `.error()`
-request of a video's poster fetch, so a poster the page named but the device
-cannot fetch (a JW thumbnail host the player itself shows no poster from)
-degrades to the decoded frame, not the glyph. `fallbackListener` now logs the
-failed model + root causes, and which model a picture came from (poster or
-decoded frame, so a BLACK tile can be told apart too), with the chained frame
-decode logged by its own listener — in debug builds and in the diagnostic
-release build (`-Pfiredown.diagnostic=true`, see "Logging discipline"): `adb
-logcat -s GlideHelper:* CaptureBind:*`. **When the frame decode is chained, IT
-owns the tile's outcome** (the poster gets `posterListener`, which logs and
-returns true without painting or reporting; the decode gets the reporting
-`fallbackListener`). A poster listener that painted the glyph and reported
-`onFallback(true)` before the decode started would draw a decoded frame under
-the placeholder inks, or leave a blank slot with no report when the decode
-failed (a live tile whose poster 403s). **A poster the server REFUSED is not
-asked for again for 10 minutes** (`sRefusedPosters`, LRU 256, keyed by URL; a
-4xx other than 408/429 found in the root causes): Glide caches successes only,
-so every rebind of that tile re-sent the request that had just been refused.
-While remembered, the tile goes straight to the frame decode (or the glyph
-when there is none). Not cached: 5xx, timeouts, no status. `CaptureBind`
-(`BrowserOptionAdapter.logBind` / `logOutcome`, same gate, literal tag) logs
-every tile bind with its uid and the picture-or-glyph outcome, and says when
-the holder was rebound before its load returned. The repeated requests come
-from the FOLD row, not the tile: every capture that changes the fold's count
-(a live page streams emotes and badges as captures) is a full rebind of the
-fold, which reloads its three previews; a good preview is a memory-cache hit
-(not logged), a refused poster a fresh 403 each time. With the refused-poster
-skip, the tile and the fold both reach the decoded frame ("poster skipped,
-refused recently -> frame decode", then `picture`).
+DownloadEntity…)` loads the poster the page named, and a poster that fails
+(or a video or audio capture with none) is the type's glyph: no frame is
+decoded from the stream since the FFmpeg decoders went (see "Thumbnails").
+`fallbackListener` logs the failed model + root causes, and which model a
+picture came from — in debug builds and in the diagnostic release build
+(`-Pfiredown.diagnostic=true`, see "Logging discipline"): `adb logcat -s
+GlideHelper:* CaptureBind:*`. **A poster the server REFUSED is not asked for
+again for 10 minutes** (`sRefusedPosters`, LRU 256, keyed by URL; a 4xx other
+than 408/429 found in the root causes): Glide caches successes only, so every
+rebind of that tile re-sent the request that had just been refused. While
+remembered, the tile goes straight to the glyph. Not cached: 5xx, timeouts, no
+status. `CaptureBind` (`BrowserOptionAdapter.logBind` / `logOutcome`, same
+gate, literal tag) logs every tile bind with its uid and the picture-or-glyph
+outcome, and says when the holder was rebound before its load returned. The
+repeated requests come from the FOLD row, not the tile: every capture that
+changes the fold's count (a live page streams emotes and badges as captures)
+is a full rebind of the fold, which reloads its three previews; a good preview
+is a memory-cache hit (not logged), a refused poster a fresh 403 each time.
 
 ### Captured images are named by the page, not their URL
 
@@ -5926,7 +5907,7 @@ is **~75 MB**, the APK 205 MB.
   by default, `showsDestination` for the lists; the home fragments offer
   it again when the browser returns home without a resume); and never
   while something installing would stop is running (a download, a
-  GIF/audio/Safe Folder task, an open file share, media actually PLAYING —
+  audio/Safe Folder task, an open file share, media actually PLAYING —
   a paused session keeps its notification for hours and must not hold it
   back: `UpdateAvailableSheet.busyNow`). With the app lock due, the lock
   screen is started from inside `super.onResume()`, so BaseActivity skips
@@ -6742,18 +6723,11 @@ loaders (PFD + Uri) and `GlideHelper`/`ImageViewerFragment`'s raw-path loads
 (list/grid + viewer thumbnails), `MediaViewerFragment` (ExoPlayer via
 `DefaultDataSource` + the `MediaMetadataRetriever` aspect probe),
 `BaseFocusFragment.viewerUri` (text viewer / open-with) and `PlayerActivity`
-share; the frame grabber and GIF maker: their ExoPlayer previews
-(`DefaultDataSource` + `openableUri`), the filmstrip's and `SaveFrameTask`'s
-`MediaMetadataRetriever` (`RestoredFileAccess.setDataSource`, by descriptor),
-their `FFmpegThumbnailer` fallbacks (the `openReadOnly` descriptor, held until
-`release()`) (symptom before: ExoPlayer `FileDataSource` EACCES, empty
-filmstrip, no frame); and the file tasks. Native or `ZipFile` readers that
-take only a path get a private copy from `readablePath`, deleted when the task
-ends: `GifMakerTask` (`cache/gif-input/`), `AudioEncodeTask`
-(`cache/audio-input/`), `DecompressTask` (`cache/zip-input/`); the copy polls
+share; and the file tasks. A native reader that
+takes only a path gets a private copy from `readablePath`, deleted when the task
+ends: `AudioEncodeTask` (`cache/audio-input/`); the copy polls
 the task's `isStopped`, refuses when it wouldn't fit, and sweeps copies older
-than a day that a process kill left behind. `CompressTask` streams through
-`openInputStream`. `InSafeTask` reads through it too and removes the public
+than a day that a process kill left behind. `InSafeTask` reads through it too and removes the public
 copy BEFORE the row moves, by path, else `deleteViaGrant`; when neither can
 (read-only or no grant), it deletes the vault copy and leaves the file where
 it was, so a "vault" file is never left readable in the public folder.
@@ -7012,7 +6986,7 @@ The Downloads options sheet's quick-action row has a **Send** button
 (finished, non-safe entries only — **the vault is never sendable**, same
 contract as the backup mirror). It navigates to `P2pSendFragment` — a full
 nav-graph destination in `nav_graph_downloads` extending `BaseFocusFragment`
-(same pattern as FrameGrabber/GifMaker). The receiver opens **Downloads →
+The receiver opens **Downloads →
 overflow → "Receive a file"** (`P2pReceiveFragment`). This REPLACED the old
 LAN share (`lanshare/` — `LanShareServer`/`LanShareTls`/`assets/lanshare/`,
 all deleted): the self-signed-TLS interstitial and the VPN/AP-isolation
@@ -9598,8 +9572,8 @@ children — the card edges do the grouping).
   worker's one slug mapping (see `VaultBackupWorker` above).
 - **A backup in flight shows ON ITS ROW, never as the Safe Folder's bottom
   bar.** That bar (`handleTaskStart`) dims and freezes the whole list with a
-  Cancel until a LOCAL task ends — right for encrypt-into-vault, audio,
-  GIF, compress, where the rows are changing under the user and it is
+  Cancel until a LOCAL task ends — right for encrypt-into-vault and audio,
+  where the rows are changing under the user and it is
   seconds. A backup is a COPY that leaves the list untouched, runs in a
   foreground worker for seconds to minutes and survives leaving the
   screen; owning the screen for it is the P2P "sit on the share screen"
@@ -10398,7 +10372,7 @@ intact" = every screen and its state as left.
 | Recents | same as the icon | task forward, intact |
 | Link / text from another app (VIEW, SEND, APP_BROWSER), text selection search | browser in a new task | screens above the browser close, the browser opens it; background playback goes on |
 | Download progress / finished notification | Downloads (or the Safe Folder) as task root; Back → browser | Downloads reused where it is (CLEAR_TOP), screens above it close; else on top |
-| GIF / audio / archive / lock task notification | — (the service keeps the process) | Downloads reused, its bar shows the task (the running task is sticky, see the task service) |
+| Audio / lock task notification | — (the service keeps the process) | Downloads reused, its bar shows the task (the running task is sticky, see the task service) |
 | Share (P2P) notification | Downloads root with the live share screen | Downloads reused, the live share screen pushed |
 | Backup notifications | Settings (Backup screen or Backups list) as root; Back → browser | Settings recreated with the extra (standard launch mode + CLEAR_TOP), screens above close |
 | Player notification | player in the app's task, adopts the playing player | the player (singleTask) comes forward, adopts |
@@ -10443,8 +10417,8 @@ the cold start's splash looks.
 **Its first run (SM-A426B, Android 12) passed nine of eleven, and the two
 failures were real findings.** t11 crashed the app: the player built its
 picture's cache key from the row's URL, and a row with none (a file
-extracted from an archive, which `DecompressTask` writes without one, or a
-file opened by a VIEW intent) threw in `MediaViewerFragment.onViewCreated`;
+extracted from an archive, which the since-removed unzip tool wrote without
+one, or a file opened by a VIEW intent) threw in `MediaViewerFragment.onViewCreated`;
 the key falls back to the path now. t09 hit a limit of instrumentation, not
 of the app: **Android never sends `TRIM_MEMORY_UI_HIDDEN` to a process under
 instrumentation** (the activity manager holds it at foreground-service
@@ -11472,8 +11446,7 @@ working on qua"). **The full text is kept in `file_title`** (DB v15,
 `request.getTitle()` (capped at 2000 chars), set by `DownloadRequest.from`
 when `titleFromCapture(entity)` and carried APART from the name — the Save
 dialog reads it before a typed name replaces the entity's, so accepting or
-editing the offered (shortened) name keeps the full title; `CompressTask`
-clears it on the archive row; a resume keeps it
+editing the offered (shortened) name keeps the full title; a resume keeps it
 (`parseDownload` copies it), Downloads search matches `file_name OR
 file_title` (`DownloadDao.search`), and the Info sheet's Description row
 shows "<description> - <full title>" when the description is an author
@@ -12333,18 +12306,18 @@ its own thread and no running task, and did nothing. The invariants:
   the foreground and Android 12's background-start ban does not apply; a
   refused `startForeground` leaves the task running as a background service,
   as before. Type `mediaProcessing` (Android 15+, its own 6 h budget) for
-  GIF/audio/frame, `dataSync` otherwise; `onTimeout` (both overloads) stops
+  audio extraction, `dataSync` otherwise; `onTimeout` (both overloads) stops
   the task and leaves. Re-posts go through `startForeground`, which needs
   no POST_NOTIFICATIONS grant to SUCCEED; without the grant the service is
   still foreground but its notification never reaches the shade (only the
   system's list of active apps). Don't go back to a plain service.
 - **The notification is the other ongoing notifications' shape**: what is
-  happening as the title (`task_notification_*`, "Creating GIF" — the
+  happening as the title (`task_notification_*`, "Extracting audio" — the
   in-app "…, please wait" strings read oddly in the shade) and the FILE
   under it, like "Backing up" + the name. Two rules, each a mutant in the
   harness: the line is computed ONCE, when the start is accepted
   (`Job.notificationText`), because tasks rename the entities they are
-  handed (a GIF's row becomes the `.gif`, and the line followed it
+  handed (an extracted audio's row is renamed, and the line followed it
   mid-task); and a Safe Folder file's name never goes to the shade or the
   lock screen — the vault's own tasks and a task on a vault file show
   "1 file" / "3 files" (the background-playback rule).
@@ -12357,13 +12330,11 @@ its own thread and no running task, and did nothing. The invariants:
   off, else the app's page, whose switch grants the permission; then app
   info), and `claimTaskHint` (once per install, `backup_local.xml`). The
   Downloads screen's `handleTaskStart` shows "Turn on notifications…" with
-  a Settings action the first time a task starts with them off (not for a
-  frame grab), and Settings → General → Notifications opens the system
+  a Settings action the first time a task starts with them off, and Settings → General → Notifications opens the system
   page with the live state as its summary. The old post-denial dialog
   (`NotificationsManagerDialog`) was registered and never opened; it is
   gone.
-- **Each start carries its own inputs** (`Job`: the entity list, the GIF
-  args, the frame position). They lived in service fields every start
+- **Each start carries its own inputs** (`Job`: the entity list). They lived in service fields every start
   overwrote at once on the main thread while the running task read them.
   The task runs inside `handleMessage`, never `post()`ed (a posted task ran
   after a queued start, when "current task" already named the next one).
@@ -12371,11 +12342,10 @@ its own thread and no running task, and did nothing. The invariants:
   `stopSelfResult(latest startId)` under `mLifecycleLock`); tasks used to
   call `stopSelf()`, which ended the service under a queued start.
 - **A cancel before the task begins is kept**: `TaskRunnable.run()` no
-  longer resets the stopped flag, `jni_gifmaker_start` no longer clears the
-  native interrupt (it returns `-ERROR_INTERRUPTED` at once), and a task's
+  longer resets the stopped flag, and a task's
   `stop()` null-checks its native object (`AudioEncodeTask` NPE'd on a
-  Cancel before the encoder existed). `FFmpegGifMaker`/`FFmpegEncoder`
-  serialize `interrupt()` with `free()` (native interrupt reads the struct
+  Cancel before the encoder existed). `FFmpegEncoder`
+  serializes `interrupt()` with `free()` (native interrupt reads the struct
   pointer then writes through it: a free between was a use-after-free).
 - **One task at a time, said in the UI**: `TaskRepository.isTaskInFlight()`
   (the service's own count, process-wide) gates every start in
@@ -12387,7 +12357,7 @@ its own thread and no running task, and did nothing. The invariants:
 - **The bar follows the RUNNING TASK, a sticky state, never the Started
   event** (`TaskRepository.getRunningTask()`, `RunningTask` = id, action,
   percent; `BaseDownloadFragment.observeRunningTask`). Reported on-device:
-  start a GIF, leave the app, come back, open Downloads: no bar, and the next
+  start a task, leave the app, come back, open Downloads: no bar, and the next
   start refused with "another task is running". The events are a
   `SingleLiveEvent`, delivered once to one observer, so a Downloads or Safe
   Folder screen created after Started (a new activity, the app reopened,
@@ -12411,8 +12381,8 @@ its own thread and no running task, and did nothing. The invariants:
   overridden per screen: Downloads locks for a lock, the Safe Folder for an
   unlock; a move INTO the list only adds rows): The dim layer is CLICKABLE and hides the list
   from TalkBack and keyboard focus — it used to only paint, and taps went
-  through it to the rows. GIF/audio/frame/archive tasks leave the list live
-  (they only add a file); the bottom bar reports them, and the list's
+  through it to the rows. Audio extraction leaves the list live
+  (it only adds a file); the bottom bar reports them, and the list's
   bottom padding grows by the bar's height while it shows
   (`RecyclerPadding.setCoverBottom`, `BottomProgressView.OnCoverChangedListener`).
 - **Every task event reaches the UI**: `TaskRepository.sendEvent` posts
@@ -12437,7 +12407,7 @@ its own thread and no running task, and did nothing. The invariants:
   open; a read error left a partial file with no row (in the PUBLIC folder
   for an unlock) and abandoned the rest of the batch. A file that fails is
   skipped, the rest still move.
-- **The GIF and audio tasks look at the stop flag again right before the
+- **The audio task looks at the stop flag again right before the
   native start**: `stop()` sets the flag, then interrupts the native object
   if it exists, so a cancel while it was being built (native init, the
   first library load) interrupted nothing and the whole encode ran.
@@ -12448,84 +12418,37 @@ its own thread and no running task, and did nothing. The invariants:
 - Verify with `sh scripts/task-harness/run.sh` (the real TaskManager,
   TaskRunnable, TaskRepository and every task on a JVM, against stubs that
   model the service lifecycle, foreground refusal and LiveData delivery;
-  793 checks, ~3 min with the mutants; `stress [sec] [seed]` for the
+  556 checks, ~35 s with the mutants; `stress [sec] [seed]` for the
   randomized run). 19 of its checks failed on the code before these fixes;
   seven mutants (the static current task as an instance field, getters
   reading the newest start, `run()` resetting the stop flag,
   `AudioEncodeTask.stop()` without its null check, a Safe Folder name in the
   notification, the file line read at every re-post, a UI `Cancelled`
   clearing the running task) must each fail it. Every case also checks the
-  running task is gone at its end, and 11g follows it through a GIF; the
+  running task is gone at its end, and 11g follows it through an audio
+  extraction; the
   foreground checks require the notification's tap to reuse Downloads
   (`BaseActivity.screenIntent`; the old SINGLE_TOP-only intent fails four). Residuals it reports as INFO: a start
   queued behind a task whose instance the system destroyed (or that hit
-  `onTimeout`) is dropped with no event; a frame grab cannot be
-  interrupted, so its cancel waits out the grab.
+  `onTimeout`) is dropped with no event. Its `RestoredFileAccess` stub reads
+  by path only, so the restore-grant fallbacks are not exercised.
 
-### GIF maker (`gifmaker.c`) — one pass for short clips, palette first for long ones
+### Media tools — two left, four cut (2026-12)
 
-The one-pass graph (`fps,scale,split → palettegen + paletteuse`) holds EVERY
-sampled frame as RGB32 at the output size until the source ends: palettegen
-emits its palette only at EOF and paletteuse waits for it. An 8:51 portrait
-clip at 320 px is ~6,400 frames, ~4.6 GB, then one encode burst of every
-frame at once (the device report: a GIF "stuck at 99%", ART blocking on
-NativeAlloc GCs). Now `gifmaker_wants_streaming` keeps the one pass only
-while the frames fit `BUFFERED_FRAMES_BUDGET_BYTES` (128 MB, ~15 s of a
-portrait clip, ~48 s of a landscape one) — byte-identical output to before —
-and past it builds the palette FIRST (`gifmaker_build_palette`: a second
-open of the file, up to `MAX_PALETTE_SAMPLES` keyframes spread over the
-range decoded on their own, every frame sampled by time when the range has
-fewer than `MIN_PALETTE_SAMPLES` keyframes), then streams the frames through
-`paletteuse` with that palette from a second buffer source (`[pal]`;
-paletteuse holds its palette input forever, `before = after =
-EXT_INFINITY`). Measured on the harness (x86, 576×1024 H.264 at 4 Mbit/s):
-60 s → 678 MB / 35 s before, 68 MB / 25 s after, same frame count, PSNR
-within 0.01 dB of the one-pass GIF against the source; the 8:51 clip
-streams in ~135 MB. What remains of memory is paletteuse's own colour cache
-(one entry per distinct colour it sees, never evicted, capped by the colour
-space at ~130 MB, far less on real video). Also fixed: the trailer is
-written on every exit once the header is out (the gif muxer holds back the
-last packet and frees it only in `write_trailer` — a GIF cancelled after
-its first frame leaked that frame), and the burst's progress counts from
-the first filtered frame (it counted from 0, which added the range start
-again and pinned the bar at 100% for any range not at 0). Where the time goes now (60 s clip):
-`sierra2_4a` error-diffusion dithering ~45%, decode + scale ~35%, the GIF
-encoder ~20%. **A GIF is at most 30 s** (`FFmpegGifMaker.MAX_DURATION_MS`): every
-sampled frame is a whole frame in the file, so length is size (a whole
-9-minute video was ~640 MB and minutes of encoding, from a trim that
-defaulted to the whole video). The trim starts at the first 30 s and
-`FilmstripTrimSlider.setMaxTrimMs` keeps the range under it by CARRYING the
-other handle (the end dragged right moves the range later, the start
-dragged left earlier): a plain clamp would leave a long video's later part
-unreachable, the start stopped by the end and the end by the limit. The
-range label adds "max 0:30" on a longer video. **A video longer than two
-limits shows as a 60 s WINDOW, not whole** (`WINDOW_MAX_RANGES`): on a
-whole 9-minute strip the 30 s range was 6% of it, the two handles inside
-one touch target. The range is then half the strip; dragging inside it
-moves it, dragging the film outside it scrolls (with fling), a tap on the
-film puts the range there, and the range or a handle held near an edge
-rides the window through the video (never a handle pinned against the
-other: the pair would leave the screen under the finger). A 3dp bar along
-the bottom shows the window and the range in the whole video. A shorter
-video is shown whole, as before. The strip's thumbnails are SLOTS over the
-whole video (about one per 64dp of a window, at most 120), and the view
-asks for the ones on screen plus half a window each side
-(`OnThumbnailsNeededListener`): the fragment's one worker takes the next
-untried slot of the latest ask, nearest its middle, so a scroll is answered
-first and a long video is never decoded whole. Three
-MediaMetadataRetriever misses with no hit switch every slot to one FFmpeg
-frame, as before. Verify the view with `sh scripts/filmstrip-harness/run.sh`
-(the real class against stubbed Android views: the window, scroll, fling,
-tap, edge rides, the pinned handle, a storm of random gestures on eleven
-lengths checking range, window, cells and asked slots; four mutants).
-`GifMakerTask` caps any
-other caller (`cappedEndMs`, an unset end included), and
-`gifmaker_range_us` treats an end past the video as its end, so a capped
-request on a short clip still fills the bar. Verify with
-`sh scripts/gifmaker-harness/run.sh` (the real file on a host build of the
-pinned FFmpeg: one-pass, an end past the video, streaming, cancel latency
-in each pass, a cancel before start, AddressSanitizer + LeakSanitizer on
-every exit path, a mutant for each fix).
+A finished download's sheet offers **Extract audio** and **Regenerate
+thumbnail** (video only, a group of their own under the file rows, Delete on
+a card of its own; canvas "Download options without the media tools", the
+row order Fable's). The GIF maker, Save frame, zip Compress / Extract and the
+FFmpeg thumbnail fallbacks were REMOVED (owner's call, "less is more",
+Fable's review): a GIF is a format the big platforms replaced with MP4 and
+the largest job left on the way off FFmpeg; Save frame is a screenshot in
+the player; zip is a file manager's job (the system Files app opens zips,
+the share sheet sends several files); see "Thumbnails" for the decoders.
+Deleted with them: `gifmaker.c`, `thumbnailer.c`, their JNI classes, the
+GIF maker and frame grabber screens, `FilmstripTrimSlider`, the "Media tools"
+sub-page, the Compress multi-select action, and the gifmaker, filmstrip and
+thumbnailer harnesses. Don't bring one back as a convenience: each was a
+screen, a task, native code and a harness to keep for a rarely used tool.
 
 ### Capture-layer headers & cookies (how a re-download authenticates)
 
@@ -14586,8 +14509,7 @@ after sketches on the design canvas:
   to the menu rather than floating under the identity header — and
   `QuickRowLabels.ROW_HORIZONTAL_PADDING_DP` carries that card's 32dp,
   move them together), the whole `OptionsAdapter` family (New tab, Web
-  options for bookmarks AND history, Downloads ⋮ incl. the Media-tools
-  sub-list — the adapter sets corners per position and a separator item
+  options for bookmarks AND history, Downloads ⋮ — the adapter sets corners per position and a separator item
   is a 10dp group break, not a hairline; guarded on the root being a card,
   though every item layout handed to it is one now, the long-press
   context DIALOG's included — see "Long-press context menu"; its
@@ -14810,9 +14732,8 @@ here:
     URL) go through `buildGlideUrl(entity, source)`, which ships the
     capture's cached request headers and **backfills a missing `Referer` from
     the capture's page origin** (`BrowserHeaders.originWithSlash`). Video/audio
-    without a thumbnail keep the `Uri` model on purpose — that's the
-    `FFmpegUriDecoder` path (frame / embedded-art extraction), which reads its
-    headers from `GlideRequestOptions.HEADERS` instead.
+    without a thumbnail show the type's glyph (no frame is read from the
+    stream).
 - **Weigh each pref against a mobile media browser's real use, not a desktop
   privacy checklist.** The "Cluster C fingerprinting belt-and-braces" hard-
   disables are **redundant with FPP/RFP when those are active**, so their only
@@ -15620,8 +15541,8 @@ object streamed + decrypted on read) share `Theme.FireDown.Play` and the same
   unrelated SABR truncation before the log's mojibake path
   (`4���Of`) named it — `%` is legal in filenames on every filesystem this
   app writes, so the sanitizer rightly passes it through. Fixed in
-  MediaViewerFragment + FrameGrabberFragment + GifMakerFragment (all three
-  had the identical line). The diagnostic tell for this class:
+  MediaViewerFragment and the since-removed frame grabber and GIF maker (all
+  three had the identical line). The diagnostic tell for this class:
   ERROR_CODE_IO_FILE_NOT_FOUND on a file the Downloads list shows, with
   replacement characters in the logged path.
 - **A PlayerView needs all FOUR timebar colours, not just `played_color`.**
@@ -16472,92 +16393,54 @@ past the end, `Invalid` on a deleted row, `Error` on a throwing query). On the A
 fling to the bottom ~0.3 s, warm/disk ~1 ms, the Video/Audio/Images chips
 clean, Regenerate 0.27 s idle / 0.38 s after a fling.
 
-## Thumbnails (native `thumbnailer.c`)
+## Thumbnails — the platform's decoders only, no FFmpeg (2026-12)
 
-`FFmpegThumbnailer.getBitmap(streamPos)` reads one frame; `streamPos` is a
-three-way contract: **`>0`** decodes the first **keyframe at/after** that
-mid-clip position (`av_seek_frame` flags `0` — MediaMetadataRetriever
-`OPTION_NEXT_SYNC` parity; a position past the LAST keyframe falls back to the
-keyframe before it, mirroring MMR's null there); **`==0`** decodes the head
-frame (some callers need the first frame exactly — GifMaker tiles it across the
-filmstrip, SaveFrame fallback); **`<0`** means *no mandate*, so the native side
-auto-seeks `THUMBNAIL_DEFAULT_OFFSET_US` (3s) in with the same keyframe-at/after
-seek, to skip the usual black opening frame — applied only when the clip is
-longer than the offset (a shorter clip decodes the head, frame 0 being fine
-there), and falling back to the head on seek/decode failure. **Never
-`AVSEEK_FLAG_ANY`** (the pre-fix `>0` behaviour): an ANY seek lands on a
-non-key sample, and dav1d (AV1) rejects every mid-GOP packet with
-`AVERROR_INVALIDDATA`, so the internal retry-from-start turned EVERY explicit
-position into the black t=0 head frame — AV1 being exactly what reaches the
-FFmpeg fallback (MMR can't decode it on older devices either), the
-Downloads-list fallback thumbnail was always black and "Regenerate thumbnail"
-visibly did nothing (H.264 only escaped by discarding packets to the next
-keyframe — the frame the keyframe seek now reaches directly). Verified by
-mirroring `jni_extract_bitmap` byte-for-byte in a host harness over
-H264/AV1(dav1d)/VP9 × mp4/webm/mkv at mid-GOP, past-last-keyframe, past-EOF,
-truncated-faststart and auto positions.
-`GlideRequestOptions.LENGTH` and `FRAME` are declared with a default of `0`,
-so `options.get` is **never null**. `FFmpegUriDecoder` / `FFmpegGlideUrlDecoder`
-used to test `length == null → -1` (auto), which never ran (since
-`3367b897`): every request without LENGTH — the Captured sheet's frame grabs
-of poster-less media, the Downloads list's Uri fallback — decoded position 0,
-the head frame, often black. Both now take
-`GlideRequestOptions.streamPosition(options)`: `FRAME` when > 0 (the list's
-frame, so a Regenerate position reaches the Uri fallback too), else `LENGTH`
-when > 0 (the Media/Image viewers pass the file size), else `-1` (auto).
-(The viewers set BOTH: `FRAME` = the row's thumbnail position and `LENGTH` =
-the file size read as µs; a regenerated row's viewer fallback now takes the
-regenerate position, an untouched row's falls to LENGTH as before. The Captured
-sheet sets neither, so its frame grabs take the auto position. Remote cost of
-auto: an indexed MP4 or HLS VOD is one extra seek; a live stream refuses the
-seek and decodes the head; an index-less remote TS/FLV binary-searches by
-timestamp, several range requests — gate auto to indexed containers if that
-shows up.) `FFmpegPfdDecoder` reads `FRAME` the same way. Pinned by
-`GlideRequestOptionsTest` (JVM) and `FFmpegDecoderPositionTest` (a device:
-both decoders on a clip that is black for 1 s, with a position-0 control;
-needs `/data/local/tmp/poscorpus/black_1s.mp4` — black 1 s + `testsrc2`,
-a keyframe every second; the old behaviour fails both decoder cases). **Don't extend the auto offset to `0`** — that breaks the head-frame
-callers. For finished downloads the frame comes from Glide's built-in
-MediaMetadataRetriever (the `DownloadEntity→ParcelFileDescriptor` path wins over
-`FFmpegUriDecoder`); `GlideHelper` requests a small ~2s offset
-(`effectiveThumbnailFrame`) with `VideoDecoder.FRAME_OPTION =
-OPTION_NEXT_SYNC` — the first keyframe at/after the offset. The default
-`OPTION_CLOSEST_SYNC` can snap back to the black t=0 keyframe on a sparse GOP;
-`OPTION_CLOSEST` would decode the exact frame but walks the whole GOP (too heavy
-for a scrolling list). NEXT_SYNC is a single-keyframe decode always past the
-intro. Keep the offset **small** — NEXT_SYNC only needs to clear the opening,
-and a large offset would clamp the many short clips this app captures to the
-head frame.
+Every thumbnail is decoded by Android: Glide's `VideoDecoder` (MediaMetadataRetriever)
+for video frames, `AudioArtDecoder` (MMR `getEmbeddedPicture`, prepended for
+an audio MIME) for an audio file's cover art, Glide's image decoders, AndroidSVG
+for SVG, `PdfDecoder`. The FFmpeg fallbacks (`FFmpegPfdDecoder`,
+`FFmpegUriDecoder`, `FFmpegGlideUrlDecoder`, `FFmpegThumbnailer`,
+`thumbnailer.c`, the `LENGTH`/`HEADERS` options and `streamPosition`) were
+removed with the GIF maker, Save frame and the zip tools (owner's call, Fable's
+review: a codec the phone cannot decode is one its own player cannot play
+either). Consequences, accepted:
+- **A video the phone cannot decode shows its type's glyph** (AV1 before
+  Android 10, an odd container); the negative cache
+  (`isFileThumbnailUnavailable`) keeps the list from trying again on every
+  scroll. A thumbnail an older build decoded with FFmpeg stays in Glide's disk
+  cache until Regenerate.
+- **The Captured sheet reads no frame from a stream**: a video or audio capture
+  the page gave no poster is the glyph (`GlideHelper.load(BrowserDownloadEntity…)`
+  and `preloadBrowser` short-circuit it), and a poster that fails is the glyph
+  too (no frame decode chained as `.error()`). Reading a frame cost requests to
+  the media host on every bind and could spend a stream's single-use key. The
+  long-press menu shows no frame for a `<video>` either.
+- **The backup preview** (`VaultThumbnail`) has no FFmpeg either: a clip MMR
+  cannot open is stored with no preview.
 
-**`thumbnailer.c` skips flat frames** (1.2.16): when the keyframe at a
-position is one flat colour (`frame_is_flat`: 48x27 point samples, under 1 in
-50 further than 12 from the mean), it tries the keyframes 3, 10, 30 and 60 s
-later in the same open file (the last one when none follows), starts no step
-after 2 s, and uses the first frame when all are flat or the file ends. Every
-local file gets it. Not position 0 (the head), nor after
-`setExactPosition(true)`: Save frame (the moment the user picked) and the
-Captured sheet's REMOTE grabs, where each step is more requests on a slow host
-and could spend a single-use key. Pinned by `sh scripts/thumbnailer-harness/run.sh` (the real file under
-ASan/UBSan with leaks, 12 cases, 8 mutants; run the downloader harness once
-first, it builds FFmpeg).
+The list's frame: `GlideHelper` requests a small ~2 s offset
+(`effectiveThumbnailFrame`) with `VideoDecoder.FRAME_OPTION = OPTION_NEXT_SYNC`
+— the first keyframe at/after the offset. The default `OPTION_CLOSEST_SYNC` can
+snap back to the black t=0 keyframe on a sparse GOP; `OPTION_CLOSEST` would
+decode the exact frame but walks the whole GOP (too heavy for a scrolling
+list). Keep the offset **small**: a large one clamps the many short clips this
+app captures to the head frame.
 
-**A flat PLATFORM frame is never trusted: FFmpeg reads the position again**
-(`FlatFrame`, the same test in Java). `VideoFrameDecoder`, prepended before
-Glide's own decoder for a finished video at a position, takes Glide's frame
-unless it is flat, then `FFmpegPfdDecoder`'s. Why not search on with the
-platform: in a file SPLICED from two encodes (a rating card or an ad before a
-film: two sets of H.264 parameters) the A53's MediaMetadataRetriever returned
-solid green for EVERY keyframe past the splice, while playback,
-`OPTION_CLOSEST` and FFmpeg were right; the first cut did search with it,
-passed its test and left the real films green. The backup preview
-(`VaultThumbnail`) does the same; Save frame and the GIF maker's timeline take
-`OPTION_CLOSEST` when the keyframe is flat. FFmpeg's frame ignores rotation, so one lying the other way
-is refused (`FlatFrame.better`). A thumbnail already in Glide's disk cache
-keeps its old picture until Regenerate. Pinned by `FlatFrameTest` (JVM) and
-`BlankFrameDeviceTest` (needs `card_black_25s.mp4` and `spliced.mp4` in
-`/data/local/tmp/poscorpus/`: a card 5 s, black 20 s, `testsrc2`; and two
+**A flat platform frame is never trusted** (`FlatFrame`: 48x27 point samples,
+under 1 in 50 further than 12 from the mean). `VideoFrameDecoder`, prepended
+before Glide's own decoder for a finished video at a position, takes Glide's
+frame unless it is flat, then asks `FrameSearch.unflat`: the EXACT frame
+(`OPTION_CLOSEST`) at the position, then 3, 10, 30 and 60 s later, no step
+started after 2 s. Every read is `OPTION_CLOSEST` on purpose: in a file SPLICED
+from two encodes (a rating card or an ad before a film: two sets of H.264
+parameters) the A53's MediaMetadataRetriever returned solid green for EVERY
+keyframe past the splice, while playback and the exact-frame read were right; a
+first cut that searched later KEYFRAMES passed its test and left real films
+green. The backup preview does the same search. Pinned by `FlatFrameTest`
+(JVM) and `BlankFrameDeviceTest` (needs `card_black_25s.mp4` and `spliced.mp4`
+in `/data/local/tmp/poscorpus/`: a card 5 s, black 20 s, `testsrc2`; and two
 x264 encodes, `bframes=0:ref=3` then `bframes=3:ref=4`, joined by ffmpeg's
-concat demuxer with `-c copy`).
+concat demuxer with `-c copy`). On-device unverified at write time.
 
 ## Settings IA — frequency-first root, doors for expert config
 
@@ -17050,9 +16933,8 @@ lines of `gradle.properties`. `docs/NEW-MACHINE.md` is the checklist.
 - **Back is an `OnBackPressedCallback`, never a `KEYCODE_BACK` listener.**
   With targetSdk 36 on Android 16 the system no longer delivers the Back key
   to the app (predictive back), so a key listener is dead code there. It
-  shipped once: Back inside the download sheet's Media tools list closed the
-  whole sheet (now `mToolsBack` on the dialog's dispatcher, enabled only on
-  that page). `AutoCompleteEditText.onKeyPreIme` still works below 16; on 16
+  shipped once: Back inside the download sheet's Media tools list (since
+  removed) closed the whole sheet. `AutoCompleteEditText.onKeyPreIme` still works below 16; on 16
   the fragments' callbacks (`dismissAutocompleteOverlayIfVisible`, the find
   bar's `exitSearch`) cover it, one press later.
 - **The app icon brings the task back as it was; never point it at the

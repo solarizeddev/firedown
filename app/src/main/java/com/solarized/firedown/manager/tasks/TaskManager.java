@@ -26,7 +26,6 @@ import androidx.core.app.ServiceCompat;
 import com.solarized.firedown.App;
 import com.solarized.firedown.BaseActivity;
 import com.solarized.firedown.IntentActions;
-import com.solarized.firedown.Keys;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.TaskEvent;
 import com.solarized.firedown.data.entity.DownloadEntity;
@@ -44,8 +43,8 @@ import dagger.hilt.android.AndroidEntryPoint;
 
 
 /**
- * Runs the media and vault tasks (GIF, audio, frame, archive, vault lock and
- * unlock) one at a time, foreground while one runs.
+ * Runs the audio extraction and the vault tasks (lock and unlock) one at a
+ * time, foreground while one runs.
  *
  * <p>It used to be a plain started service. Android stops one of those about
  * a minute after its app leaves the screen, and caches and freezes the
@@ -115,25 +114,20 @@ public class TaskManager extends Service {
     /* One start request with its own copy of the inputs. They used to live in
      * service fields that every start overwrote at once on the main thread,
      * while the running task still read them: a second start mid-task
-     * changed the first task's file list and GIF settings under it. */
+     * changed the first task's file list under it. */
     private static final class Job {
         final TaskManager service;
         final String action;
         final ArrayList<DownloadEntity> entities;
-        final GifMakerArgs gifMakerArgs;
-        final long framePosMs;
         /* Read before the task runs: tasks rename the entities they are
-         * handed (a GIF's row becomes the .gif), and the line must not
+         * handed (an extracted audio's row becomes the .m4a), and the line must not
          * change mid-task. */
         final CharSequence notificationText;
 
-        Job(TaskManager service, String action, ArrayList<DownloadEntity> entities,
-            GifMakerArgs gifMakerArgs, long framePosMs) {
+        Job(TaskManager service, String action, ArrayList<DownloadEntity> entities) {
             this.service = service;
             this.action = action;
             this.entities = entities;
-            this.gifMakerArgs = gifMakerArgs;
-            this.framePosMs = framePosMs;
             this.notificationText = service.notificationTextFor(action, entities);
         }
     }
@@ -194,18 +188,10 @@ public class TaskManager extends Service {
     private TaskRunnable createTask(String action) {
         if (IntentActions.DOWNLOAD_START_AUDIO_ENCODE.equals(action)) {
             return new AudioEncodeTask(this, mDownloadRepository);
-        } else if (IntentActions.DOWNLOAD_START_MAKE_GIF.equals(action)) {
-            return new GifMakerTask(this, mDownloadRepository);
         } else if (IntentActions.START_ENCRYPTION.equals(action)) {
             return new InSafeTask(this, mDownloadRepository);
         } else if (IntentActions.START_DECRYPTION.equals(action)) {
             return new OutSafeTask(this, mDownloadRepository);
-        } else if (IntentActions.DOWNLOAD_START_COMPRESS.equals(action)) {
-            return new CompressTask(this, mDownloadRepository);
-        } else if (IntentActions.DOWNLOAD_START_EXTRACT.equals(action)) {
-            return new DecompressTask(this, mDownloadRepository);
-        } else if (IntentActions.DOWNLOAD_START_SAVE_FRAME.equals(action)) {
-            return new SaveFrameTask(this, mDownloadRepository);
         }
         return null;
     }
@@ -224,15 +210,7 @@ public class TaskManager extends Service {
         Log.d(TAG, "onStartCommand: " + action);
 
         if (isStartAction(action)) {
-            Job job = new Job(this, action, entitiesOf(intent),
-                    IntentActions.DOWNLOAD_START_MAKE_GIF.equals(action)
-                            ? new GifMakerArgs(
-                                    intent.getLongExtra(Keys.GIF_START_MS, 0L),
-                                    intent.getLongExtra(Keys.GIF_END_MS, 0L),
-                                    intent.getIntExtra(Keys.GIF_FPS, 0),
-                                    intent.getIntExtra(Keys.GIF_WIDTH, 0))
-                            : null,
-                    intent.getLongExtra(Keys.FRAME_POSITION_MS, 0L));
+            Job job = new Job(this, action, entitiesOf(intent));
             synchronized (mLifecycleLock) {
                 mLatestStartId = startId;
                 mPendingJobs++;
@@ -423,20 +401,12 @@ public class TaskManager extends Service {
      * strings read oddly in the shade, so the notification has its own. */
     @StringRes
     private static int titleFor(String action) {
-        if (IntentActions.DOWNLOAD_START_AUDIO_ENCODE.equals(action)) {
-            return R.string.task_notification_audio;
-        } else if (IntentActions.DOWNLOAD_START_MAKE_GIF.equals(action)) {
-            return R.string.task_notification_gif;
-        } else if (IntentActions.START_ENCRYPTION.equals(action)) {
+        if (IntentActions.START_ENCRYPTION.equals(action)) {
             return R.string.task_notification_lock;
         } else if (IntentActions.START_DECRYPTION.equals(action)) {
             return R.string.task_notification_unlock;
-        } else if (IntentActions.DOWNLOAD_START_COMPRESS.equals(action)) {
-            return R.string.task_notification_compress;
-        } else if (IntentActions.DOWNLOAD_START_EXTRACT.equals(action)) {
-            return R.string.task_notification_extract;
         }
-        return R.string.task_notification_frame;
+        return R.string.task_notification_audio;
     }
 
     /* The file's name, or "3 files". A Safe Folder file's name never goes to
@@ -472,29 +442,19 @@ public class TaskManager extends Service {
 
     @DrawableRes
     private static int iconFor(String action) {
-        if (IntentActions.DOWNLOAD_START_AUDIO_ENCODE.equals(action)) {
-            return R.drawable.ic_headphones_24;
-        } else if (IntentActions.DOWNLOAD_START_MAKE_GIF.equals(action)) {
-            return R.drawable.ic_gif_box_24;
-        } else if (IntentActions.START_ENCRYPTION.equals(action)) {
+        if (IntentActions.START_ENCRYPTION.equals(action)) {
             return R.drawable.ic_lock_24;
         } else if (IntentActions.START_DECRYPTION.equals(action)) {
             return R.drawable.ic_lock_open_right_24;
-        } else if (IntentActions.DOWNLOAD_START_COMPRESS.equals(action)) {
-            return R.drawable.ic_baseline_archive_24;
-        } else if (IntentActions.DOWNLOAD_START_EXTRACT.equals(action)) {
-            return R.drawable.ic_baseline_unarchive_24;
         }
-        return R.drawable.ic_photo_camera_24;
+        return R.drawable.ic_headphones_24;
     }
 
     /* mediaProcessing (Android 15) is the type for transcoding, with its own
-     * daily budget beside the downloads' dataSync one; the vault and archive
-     * tasks move bytes, which is dataSync. */
+     * daily budget beside the downloads' dataSync one; the vault tasks move
+     * bytes, which is dataSync. */
     private static int foregroundTypeFor(String action) {
-        boolean media = IntentActions.DOWNLOAD_START_AUDIO_ENCODE.equals(action)
-                || IntentActions.DOWNLOAD_START_MAKE_GIF.equals(action)
-                || IntentActions.DOWNLOAD_START_SAVE_FRAME.equals(action);
+        boolean media = IntentActions.DOWNLOAD_START_AUDIO_ENCODE.equals(action);
         if (media && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             return ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING;
         }
@@ -525,23 +485,15 @@ public class TaskManager extends Service {
 
     private static boolean isStartAction(@Nullable String action) {
         return IntentActions.DOWNLOAD_START_AUDIO_ENCODE.equals(action)
-                || IntentActions.DOWNLOAD_START_MAKE_GIF.equals(action)
                 || IntentActions.START_DECRYPTION.equals(action)
-                || IntentActions.START_ENCRYPTION.equals(action)
-                || IntentActions.DOWNLOAD_START_COMPRESS.equals(action)
-                || IntentActions.DOWNLOAD_START_EXTRACT.equals(action)
-                || IntentActions.DOWNLOAD_START_SAVE_FRAME.equals(action);
+                || IntentActions.START_ENCRYPTION.equals(action);
     }
 
     private static boolean isCancelAction(@Nullable String action) {
         return ACTION_CANCEL_CURRENT.equals(action)
                 || IntentActions.DOWNLOAD_CANCEL_AUDIO_ENCODE.equals(action)
-                || IntentActions.DOWNLOAD_CANCEL_MAKE_GIF.equals(action)
                 || IntentActions.CANCEL_DECRYPTION.equals(action)
-                || IntentActions.CANCEL_ENCRYPTION.equals(action)
-                || IntentActions.DOWNLOAD_CANCEL_COMPRESS.equals(action)
-                || IntentActions.DOWNLOAD_CANCEL_EXTRACT.equals(action)
-                || IntentActions.DOWNLOAD_CANCEL_SAVE_FRAME.equals(action);
+                || IntentActions.CANCEL_ENCRYPTION.equals(action);
     }
 
     /* The notification's Cancel stops whatever runs; a task's own Cancel
@@ -560,18 +512,10 @@ public class TaskManager extends Service {
         switch (cancelAction) {
             case IntentActions.DOWNLOAD_CANCEL_AUDIO_ENCODE:
                 return IntentActions.DOWNLOAD_START_AUDIO_ENCODE;
-            case IntentActions.DOWNLOAD_CANCEL_MAKE_GIF:
-                return IntentActions.DOWNLOAD_START_MAKE_GIF;
             case IntentActions.CANCEL_DECRYPTION:
                 return IntentActions.START_DECRYPTION;
             case IntentActions.CANCEL_ENCRYPTION:
                 return IntentActions.START_ENCRYPTION;
-            case IntentActions.DOWNLOAD_CANCEL_COMPRESS:
-                return IntentActions.DOWNLOAD_START_COMPRESS;
-            case IntentActions.DOWNLOAD_CANCEL_EXTRACT:
-                return IntentActions.DOWNLOAD_START_EXTRACT;
-            case IntentActions.DOWNLOAD_CANCEL_SAVE_FRAME:
-                return IntentActions.DOWNLOAD_START_SAVE_FRAME;
             default:
                 return null;
         }
@@ -598,21 +542,11 @@ public class TaskManager extends Service {
         mTaskRepository.sendEvent(taskEvent);
     }
 
-    /* The three below are read by the running task, on the worker thread. */
+    /* Read by the running task, on the worker thread. */
 
     public ArrayList<DownloadEntity> getQueueList() {
         Job job = sCurrentJob;
         return job != null ? job.entities : new ArrayList<>();
-    }
-
-    public GifMakerArgs getGifMakerArgs() {
-        Job job = sCurrentJob;
-        return job != null ? job.gifMakerArgs : null;
-    }
-
-    public long getFramePosMs() {
-        Job job = sCurrentJob;
-        return job != null ? job.framePosMs : 0L;
     }
 
 }

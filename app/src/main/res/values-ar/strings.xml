@@ -64,7 +64,6 @@
     <string name="download_ongoing_notification">النار أسفل</string>
     <string name="download_queued">قيد الانتظار…</string>
     <string name="download_rename_error">اسم الملف قيد الاستخدام بالفعل.</string>
-    <string name="download_saving_gif">جارٍ إنشاء GIF، يرجى الانتظار…</string>
     <string name="downloading">جارى التحميل…</string>
     <string name="edit">عدل</string>
     <string name="empty_learn_more">مزيد من المعلومات</string>
@@ -105,16 +104,6 @@
     <string name="exit_fullscreen_with_back_button_short">اسحب من الأعلى واضغط على زر الحذف للخروج</string>
     <string name="file_view">عرض</string>
     <string name="finish_origin">ينهي</string>
-    <string name="gif_maker_create">إنشاء GIF</string>
-    <string name="gif_maker_invalid_range">اختر نطاقاً غير فارغ</string>
-    <string name="gif_maker_not_ready">في انتظار تحميل الفيديو…</string>
-    <string name="gif_maker_speed_fast">سريع</string>
-    <string name="gif_maker_speed_label">السرعة</string>
-    <string name="gif_maker_speed_medium">متوسط</string>
-    <string name="gif_maker_speed_slow">بطيء</string>
-    <string name="gif_maker_speed_very_fast">سريع جداً</string>
-    <string name="gif_maker_speed_very_slow">بطيء جداً</string>
-    <string name="gif_maker_title">إنشاء GIF</string>
     <string name="interval_minutes_ago">%1$d دقيقة</string>
     <string name="interval_month">آخر 30 يوما</string>
     <string name="interval_now">الآن</string>
@@ -135,7 +124,6 @@
     <string name="lock_unlock">الغاء القفل</string>
     <string name="lock_vault_lock">تم قفل المجلد الآمن</string>
     <string name="login_host">رابط الموقع</string>
-    <string name="make_gif">إنشاء GIF</string>
     <string name="navigation_captured">المحتوى الملتقط</string>
     <string name="navigation_downloads">التحميلات</string>
     <string name="navigation_settings">إعدادات</string>
@@ -259,8 +247,6 @@
     <string name="sort_by_type_zip">أَزِيز</string>
     <string name="switch_to_tab_description">انتقل إلى اللسان</string>
 <string name="task_encryption_finished">تم الانتهاء من التشفير</string>
-    <string name="task_gif_finished">تم إنشاء GIF</string>
-    <string name="task_gif_cancelled">تم إلغاء إنشاء GIF</string>
     <string name="task_audio_cancelled">تم إلغاء استخراج الصوت</string>
     <string name="vault_decrypting">جارٍ فك تشفير الملف، يرجى الانتظار…</string>
     <string name="vault_encrypting">يتم الآن تشفير الملف، الرجاء الانتظار…</string>
@@ -286,21 +272,6 @@
     </plurals>
     <string name="security_block_ads_trackers">حظر الإعلانات وأدوات التتبع</string>
     <string name="tabs_incognito_empty">لا توجد علامات تبويب خاصة</string>
-    <string name="compress">ضغط</string>
-    <string name="download_saving_compress">جارٍ الضغط، يرجى الانتظار…</string>
-    <string name="task_compress_finished">تم إنشاء الأرشيف</string>
-    <string name="task_compress_failed">تعذّر إنشاء الأرشيف</string>
-    <string name="task_compress_cancelled">تم إلغاء الضغط</string>
-    <string name="extract">استخراج</string>
-    <string name="download_saving_extract">جارٍ الاستخراج، يرجى الانتظار…</string>
-    <string name="task_extract_finished">تم استخراج الأرشيف</string>
-    <string name="task_extract_failed">تعذّر استخراج الأرشيف</string>
-    <string name="task_extract_cancelled">تم إلغاء الاستخراج</string>
-    <string name="save_frame">حفظ الإطار</string>
-    <string name="download_saving_frame">جارٍ حفظ الإطار، يرجى الانتظار…</string>
-    <string name="task_frame_finished">تم حفظ الإطار</string>
-    <string name="task_frame_failed">تعذّر حفظ الإطار</string>
-    <string name="task_frame_cancelled">تم إلغاء حفظ الإطار</string>
     <string name="capture_help_menu">مساعدة</string>
     <string name="bookmark_export">تصدير الإشارات المرجعية</string>
     <string name="bookmark_export_done">تم تصدير %1$d إشارة مرجعية إلى Download/Firedown/backup</string>

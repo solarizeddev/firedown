@@ -240,7 +240,6 @@
     <string name="download_ongoing_notification">Ateşleme</string>
     <string name="download_queued">Askıda olması…</string>
     <string name="download_rename_error">Dosya adı zaten kullanılıyor.</string>
-    <string name="download_saving_gif">GIF oluşturuluyor, lütfen bekleyin…</string>
     <string name="downloading">İndiriliyor…</string>
     <string name="edit">Düzenlemek</string>
     <string name="empty_learn_more">Daha fazla bilgi</string>
@@ -301,17 +300,6 @@
     <string name="exit_fullscreen_with_back_button_short">Çıkmak için ekranı yukarıdan çekip geri düğmesine basın</string>
     <string name="file_view">Göster</string>
     <string name="finish_origin">Sona ermek</string>
-    <string name="gif_maker_create">GIF oluştur</string>
-    <string name="gif_maker_invalid_range">Boş olmayan bir aralık seçin</string>
-    <string name="gif_maker_not_ready">Videonun yüklenmesi bekleniyor…</string>
-    <string name="gif_maker_span_with_max">%1$s, en fazla %2$s</string>
-    <string name="gif_maker_speed_fast">Hızlı</string>
-    <string name="gif_maker_speed_label">Hız</string>
-    <string name="gif_maker_speed_medium">Orta</string>
-    <string name="gif_maker_speed_slow">Yavaş</string>
-    <string name="gif_maker_speed_very_fast">Çok hızlı</string>
-    <string name="gif_maker_speed_very_slow">Çok yavaş</string>
-    <string name="gif_maker_title">GIF oluştur</string>
     <string name="if_preferences_security">Güvenlik</string>
     <string name="interval_minutes_ago">%1$dd</string>
     <string name="interval_month">Son 30 gün</string>
@@ -333,7 +321,6 @@
     <string name="lock_unlock">Kilidini aç</string>
     <string name="lock_vault_lock">Güvenli Klasör kilitli</string>
     <string name="login_host">Web Sitesi URL\'si</string>
-    <string name="make_gif">GIF oluştur</string>
     <string name="navigation_captured">Yakalanan İçerik</string>
     <string name="navigation_downloads">İndirilenler</string>
     <string name="navigation_settings">Ayarlar</string>
@@ -501,8 +488,6 @@
     <string name="switch_to_tab_description">Sekmeye geç</string>
 <string name="task_decryption_finished">Şifre çözme tamamlandı</string>
     <string name="task_encryption_finished">Şifreleme tamamlandı</string>
-    <string name="task_gif_finished">GIF oluşturuldu</string>
-    <string name="task_gif_cancelled">GIF oluşturma iptal edildi</string>
     <string name="task_busy">Başka bir görev çalışıyor. Bitmesini bekleyin veya önce iptal edin.</string>
     <string name="task_audio_cancelled">Ses çıkarma iptal edildi</string>
     <string name="update_auto_update_success_body">%1$s sürümüne güncellendi.</string>
@@ -580,22 +565,6 @@
     </plurals>
     <string name="security_block_ads_trackers">Reklamları ve izleyicileri engelle</string>
     <string name="tabs_incognito_empty">Özel sekme yok</string>
-    <string name="compress">Sıkıştır</string>
-    <string name="media_tools">Medya araçları</string>
-    <string name="download_saving_compress">Sıkıştırılıyor, lütfen bekleyin…</string>
-    <string name="task_compress_finished">Arşiv oluşturuldu</string>
-    <string name="task_compress_failed">Arşiv oluşturulamadı</string>
-    <string name="task_compress_cancelled">Sıkıştırma iptal edildi</string>
-    <string name="extract">Çıkart</string>
-    <string name="download_saving_extract">Çıkartılıyor, lütfen bekleyin…</string>
-    <string name="task_extract_finished">Arşiv çıkartıldı</string>
-    <string name="task_extract_failed">Arşiv çıkartılamadı</string>
-    <string name="task_extract_cancelled">Çıkartma iptal edildi</string>
-    <string name="save_frame">Kareyi kaydet</string>
-    <string name="download_saving_frame">Kare kaydediliyor, lütfen bekleyin…</string>
-    <string name="task_frame_finished">Kare kaydedildi</string>
-    <string name="task_frame_failed">Kare kaydedilemedi</string>
-    <string name="task_frame_cancelled">Kare kaydetme iptal edildi</string>
     <string name="capture_help_menu">Yardım</string>
     <string name="tabs_more_options">Diğer seçenekler</string>
     <string name="trackers_info_summary">%1$s engellendi</string>
@@ -1194,11 +1163,7 @@
     <string name="player_subtitles_track">Parça %1$d</string>
     <string name="player_subtitles_unsupported">Bu dosya, oynatıcının gösterebileceği bir altyazı değil</string>
     <string name="player_subtitles_added">Altyazı eklendi</string>
-    <string name="task_notification_gif">GIF oluşturuluyor</string>
     <string name="task_notification_audio">Ses çıkarılıyor</string>
-    <string name="task_notification_frame">Kare kaydediliyor</string>
-    <string name="task_notification_compress">Dosyalar sıkıştırılıyor</string>
-    <string name="task_notification_extract">Arşiv çıkartılıyor</string>
     <string name="task_notification_lock">Güvenli klasöre taşınıyor</string>
     <string name="task_notification_unlock">Güvenli klasörden çıkarılıyor</string>
     <string name="task_notifications_off">İlerlemeyi arka planda izlemek için bildirimleri açın</string>
@@ -1293,7 +1258,6 @@
     <string name="task_audio_finished">Ses çıkarıldı</string>
     <string name="task_cancel_operation">Geçerli işlemi durdurmak istiyor musunuz?</string>
     <string name="task_dismiss">Kapat</string>
-    <string name="task_gif_failed">GIF oluşturulamadı</string>
     <string name="task_stop">Durdur</string>
     <string name="bottom_bar_downloading_percent">%1$s, indiriliyor, %%%2$d</string>
     <string name="bottom_bar_downloading">%1$s, indiriliyor</string>

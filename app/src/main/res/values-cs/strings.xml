@@ -246,7 +246,6 @@
     <string name="download_ongoing_notification">Firedown</string>
     <string name="download_queued">Čekající…</string>
     <string name="download_rename_error">Název souboru se již používá.</string>
-    <string name="download_saving_gif">Vytvářím GIF, prosím čekejte…</string>
     <string name="downloading">Stahování…</string>
     <string name="edit">Upravit</string>
     <string name="empty_learn_more">Další informace</string>
@@ -307,17 +306,6 @@
     <string name="exit_fullscreen_with_back_button_short">Pro ukončení přetáhněte shora a stiskněte zpět</string>
     <string name="file_view">Zobrazit</string>
     <string name="finish_origin">Dokončit</string>
-    <string name="gif_maker_create">Vytvořit GIF</string>
-    <string name="gif_maker_invalid_range">Vyberte neprázdný rozsah</string>
-    <string name="gif_maker_not_ready">Čekání na načtení videa…</string>
-    <string name="gif_maker_span_with_max">%1$s, max. %2$s</string>
-    <string name="gif_maker_speed_fast">Rychle</string>
-    <string name="gif_maker_speed_label">Rychlost</string>
-    <string name="gif_maker_speed_medium">Středně</string>
-    <string name="gif_maker_speed_slow">Pomalu</string>
-    <string name="gif_maker_speed_very_fast">Velmi rychle</string>
-    <string name="gif_maker_speed_very_slow">Velmi pomalu</string>
-    <string name="gif_maker_title">Vytvořit GIF</string>
     <string name="if_preferences_security">Bezpečnost</string>
     <string name="interval_minutes_ago">%1$dm</string>
     <string name="interval_month">Posledních 30 dní</string>
@@ -339,7 +327,6 @@
     <string name="lock_unlock">Odemknout</string>
     <string name="lock_vault_lock">Bezpečná složka uzamčena</string>
     <string name="login_host">URL stránky</string>
-    <string name="make_gif">Vytvořit GIF</string>
     <string name="navigation_captured">Zachycený obsah</string>
     <string name="navigation_downloads">Stahování</string>
     <string name="navigation_settings">Nastavení</string>
@@ -481,8 +468,6 @@
     <string name="switch_to_tab_description">Přepnout na panel</string>
 <string name="task_decryption_finished">Dešifrování dokončeno</string>
     <string name="task_encryption_finished">Šifrování dokončeno</string>
-    <string name="task_gif_finished">GIF vytvořen</string>
-    <string name="task_gif_cancelled">Vytváření GIF zrušeno</string>
     <string name="task_busy">Probíhá jiná úloha. Počkejte, až skončí, nebo ji nejdřív zrušte.</string>
     <string name="task_audio_cancelled">Extrahování zvuku zrušeno</string>
     <string name="update_auto_update_success_body">Aktualizováno na %1$s.</string>
@@ -551,22 +536,6 @@
     </plurals>
     <string name="security_block_ads_trackers">Blokovat reklamy a sledovací prvky</string>
     <string name="tabs_incognito_empty">Žádné soukromé karty</string>
-    <string name="compress">Komprimovat</string>
-    <string name="media_tools">Nástroje pro média</string>
-    <string name="download_saving_compress">Probíhá komprese, čekejte prosím…</string>
-    <string name="task_compress_finished">Archiv vytvořen</string>
-    <string name="task_compress_failed">Nepodařilo se vytvořit archiv</string>
-    <string name="task_compress_cancelled">Komprese zrušena</string>
-    <string name="extract">Rozbalit</string>
-    <string name="download_saving_extract">Probíhá rozbalování, čekejte prosím…</string>
-    <string name="task_extract_finished">Archiv rozbalen</string>
-    <string name="task_extract_failed">Nepodařilo se rozbalit archiv</string>
-    <string name="task_extract_cancelled">Rozbalování zrušeno</string>
-    <string name="save_frame">Uložit snímek</string>
-    <string name="download_saving_frame">Ukládání snímku, čekejte prosím…</string>
-    <string name="task_frame_finished">Snímek uložen</string>
-    <string name="task_frame_failed">Snímek se nepodařilo uložit</string>
-    <string name="task_frame_cancelled">Ukládání snímku zrušeno</string>
     <string name="capture_help_menu">Nápověda</string>
     <string name="tabs_more_options">Další možnosti</string>
     <string name="trackers_info_summary">%1$s blokováno</string>
@@ -1186,11 +1155,7 @@
     <string name="player_subtitles_track">Stopa %1$d</string>
     <string name="player_subtitles_unsupported">Tento soubor nejsou titulky, které přehrávač umí zobrazit</string>
     <string name="player_subtitles_added">Titulky přidány</string>
-    <string name="task_notification_gif">Vytváření GIF</string>
     <string name="task_notification_audio">Extrahování zvuku</string>
-    <string name="task_notification_frame">Ukládání snímku</string>
-    <string name="task_notification_compress">Komprimace souborů</string>
-    <string name="task_notification_extract">Rozbalování archivu</string>
     <string name="task_notification_lock">Přesouvání do bezpečné složky</string>
     <string name="task_notification_unlock">Vyjímání z bezpečné složky</string>
     <string name="task_notifications_off">Zapněte upozornění, abyste mohli sledovat průběh na pozadí</string>
@@ -1328,7 +1293,6 @@
     <string name="task_audio_finished">Zvuk extrahován</string>
     <string name="task_cancel_operation">Chcete zastavit probíhající operaci?</string>
     <string name="task_dismiss">Zavřít</string>
-    <string name="task_gif_failed">GIF se nepodařilo vytvořit</string>
     <string name="task_stop">Zastavit</string>
     <string name="bottom_bar_downloading_percent">%1$s, stahování, %2$d %%</string>
     <string name="bottom_bar_downloading">%1$s, stahování</string>

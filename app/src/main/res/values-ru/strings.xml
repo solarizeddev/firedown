@@ -248,7 +248,6 @@
     <string name="download_ongoing_notification">Firedown</string>
     <string name="download_queued">В ожидании…</string>
     <string name="download_rename_error">Имя файла уже используется.</string>
-    <string name="download_saving_gif">Создаём GIF, подождите…</string>
     <string name="downloading">Загрузка…</string>
     <string name="edit">Редактировать</string>
     <string name="empty_learn_more">Подробнее</string>
@@ -309,17 +308,6 @@
     <string name="exit_fullscreen_with_back_button_short">Перетащите сверху и нажмите «Назад» для выхода</string>
     <string name="file_view">Открыть</string>
     <string name="finish_origin">Завершить</string>
-    <string name="gif_maker_create">Создать GIF</string>
-    <string name="gif_maker_invalid_range">Выберите непустой диапазон</string>
-    <string name="gif_maker_not_ready">Ожидание загрузки видео…</string>
-    <string name="gif_maker_span_with_max">%1$s, макс. %2$s</string>
-    <string name="gif_maker_speed_fast">Быстро</string>
-    <string name="gif_maker_speed_label">Скорость</string>
-    <string name="gif_maker_speed_medium">Средне</string>
-    <string name="gif_maker_speed_slow">Медленно</string>
-    <string name="gif_maker_speed_very_fast">Очень быстро</string>
-    <string name="gif_maker_speed_very_slow">Очень медленно</string>
-    <string name="gif_maker_title">Создать GIF</string>
     <string name="if_preferences_security">Безопасность</string>
     <string name="interval_minutes_ago">%1$dм</string>
     <string name="interval_month">Последние 30 дней</string>
@@ -341,7 +329,6 @@
     <string name="lock_unlock">Разблокировать</string>
     <string name="lock_vault_lock">Безопасная папка заблокирована</string>
     <string name="login_host">URL веб-сайта</string>
-    <string name="make_gif">Создать GIF</string>
     <string name="navigation_captured">Захваченный контент</string>
     <string name="navigation_downloads">Загрузки</string>
     <string name="navigation_settings">Настройки</string>
@@ -513,8 +500,6 @@
     <string name="switch_to_tab_description">Перейти на вкладку</string>
 <string name="task_decryption_finished">Расшифровка завершена.</string>
     <string name="task_encryption_finished">Шифрование завершено</string>
-    <string name="task_gif_finished">GIF создан</string>
-    <string name="task_gif_cancelled">Создание GIF отменено</string>
     <string name="task_busy">Выполняется другая задача. Дождитесь её завершения или сначала отмените её.</string>
     <string name="task_audio_cancelled">Извлечение аудио отменено</string>
     <string name="update_auto_update_success_body">Обновлено до %1$s.</string>
@@ -592,22 +577,6 @@
     </plurals>
     <string name="security_block_ads_trackers">Блокировать рекламу и трекеры</string>
     <string name="tabs_incognito_empty">Нет приватных вкладок</string>
-    <string name="compress">Сжать</string>
-    <string name="media_tools">Медиаинструменты</string>
-    <string name="download_saving_compress">Сжатие, подождите…</string>
-    <string name="task_compress_finished">Архив создан</string>
-    <string name="task_compress_failed">Не удалось создать архив</string>
-    <string name="task_compress_cancelled">Сжатие отменено</string>
-    <string name="extract">Извлечь</string>
-    <string name="download_saving_extract">Извлечение, подождите…</string>
-    <string name="task_extract_finished">Архив извлечён</string>
-    <string name="task_extract_failed">Не удалось извлечь архив</string>
-    <string name="task_extract_cancelled">Извлечение отменено</string>
-    <string name="save_frame">Сохранить кадр</string>
-    <string name="download_saving_frame">Сохранение кадра, подождите…</string>
-    <string name="task_frame_finished">Кадр сохранён</string>
-    <string name="task_frame_failed">Не удалось сохранить кадр</string>
-    <string name="task_frame_cancelled">Сохранение кадра отменено</string>
     <string name="capture_help_menu">Справка</string>
     <string name="tabs_more_options">Ещё параметры</string>
     <string name="trackers_info_summary">%1$s заблокировано</string>
@@ -1228,11 +1197,7 @@
     <string name="player_subtitles_track">Дорожка %1$d</string>
     <string name="player_subtitles_unsupported">Этот файл не является субтитрами, которые может показать плеер</string>
     <string name="player_subtitles_added">Субтитры добавлены</string>
-    <string name="task_notification_gif">Создание GIF</string>
     <string name="task_notification_audio">Извлечение аудио</string>
-    <string name="task_notification_frame">Сохранение кадра</string>
-    <string name="task_notification_compress">Сжатие файлов</string>
-    <string name="task_notification_extract">Распаковка архива</string>
     <string name="task_notification_lock">Перемещение в безопасную папку</string>
     <string name="task_notification_unlock">Перемещение из безопасной папки</string>
     <string name="task_notifications_off">Включите уведомления, чтобы следить за ходом работы в фоне</string>
@@ -1329,7 +1294,6 @@
     <string name="task_audio_finished">Аудио извлечено</string>
     <string name="task_cancel_operation">Остановить текущую операцию?</string>
     <string name="task_dismiss">Закрыть</string>
-    <string name="task_gif_failed">Не удалось создать GIF</string>
     <string name="task_stop">Остановить</string>
     <string name="bottom_bar_downloading_percent">%1$s, загрузка, %2$d %%</string>
     <string name="bottom_bar_downloading">%1$s, загрузка</string>

@@ -741,8 +741,7 @@ public class DownloadTask implements DownloadCallback {
                 entity.setFileDurationFormatted(FFmpegUtils.getFileDuration(duration));
             } else {
                 // Unreadable file — don't keep a capture-time duration the
-                // bytes on disk can't back up. Same clearing convention as
-                // CompressTask.
+                // bytes on disk can't back up.
                 entity.setFileDuration(0);
                 entity.setFileDurationFormatted(null);
             }

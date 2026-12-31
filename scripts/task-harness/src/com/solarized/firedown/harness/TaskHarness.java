@@ -6,8 +6,6 @@ import android.app.Notification;
 import android.app.Sys;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
-import android.graphics.Bitmap;
-import android.media.MediaMetadataRetriever;
 import android.os.Build;
 import android.os.HandlerThread;
 import android.os.Looper;
@@ -36,16 +34,11 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 import java.util.LinkedHashSet;
-import java.util.Enumeration;
-import com.solarized.firedown.ffmpegutils.FFmpegGifMaker;
-import com.solarized.firedown.ffmpegutils.FFmpegThumbnailer;
 import java.util.concurrent.TimeUnit;
 
 /**
- * The REAL TaskManager, TaskRunnable and the seven tasks, driven through
+ * The REAL TaskManager, TaskRunnable and the three tasks, driven through
  * intents delivered by a model of ActivityManager (android.app.Sys) and
  * observed through the real TaskRepository, the recording repositories, the
  * foreground notification and the fake JNI side. One group per JVM (run.sh).
@@ -57,7 +50,7 @@ public class TaskHarness {
     /** Per-case bookkeeping: everything created from here on is this case's. */
     static final class Case {
         final String id;
-        final int recIdx, nativeIdx, crash0, mmrIdx, bitmapIdx;
+        final int recIdx, nativeIdx, crash0;
         Case(String id) {
             quiesce(WAIT);
             this.id = id;
@@ -67,8 +60,6 @@ public class TaskHarness {
             recIdx = sys.records.size();
             nativeIdx = FakeNative.ALL.size();
             crash0 = crashCount();
-            mmrIdx = MediaMetadataRetriever.REQUESTS_US.size();
-            bitmapIdx = Bitmap.ALL.size();
         }
         Sys.Record rec() { return recordAt(recIdx); }
         Sys.Record rec(int n) { return recordAt(recIdx + n); }
@@ -179,69 +170,25 @@ public class TaskHarness {
         List<String> pr = new ArrayList<>();
         Object res = fin.result();
         switch (p.k) {
-            case GIF, AUDIO, FRAME -> {
+            case AUDIO -> {
                 if (!(res instanceof DownloadEntity e)) { pr.add("result " + res + " is not an entity"); break; }
                 File out = p.outputs.get(0);
                 if (!out.getAbsolutePath().equals(e.getFilePath())) pr.add("path " + e.getFilePath() + " want " + out);
                 if (!out.isFile() || out.length() == 0) pr.add("output missing or empty");
                 if (e.getFileSize() != out.length()) pr.add("size " + e.getFileSize() + " vs file " + out.length());
                 if (e.getFileStatus() != Download.FINISHED) pr.add("status " + e.getFileStatus());
-                String mime = p.k == K.GIF ? "image/gif" : p.k == K.AUDIO ? "audio/aac" : "image/jpeg";
-                if (!mime.equals(e.getFileMimeType())) pr.add("mime " + e.getFileMimeType());
+                if (!"audio/aac".equals(e.getFileMimeType())) pr.add("mime " + e.getFileMimeType());
                 if (repo.added.size() != 1 || !out.getAbsolutePath().equals(repo.added.get(0).getFilePath())) pr.add("repo rows " + repo.added);
                 if (!GalleryPublisher.PUBLISHED.contains(out.getAbsolutePath())) pr.add("not published to the gallery");
-                if (p.k == K.FRAME) {
-                    if (!"1280x720".equals(e.getFileResolution())) pr.add("resolution " + e.getFileResolution());
-                    if (!p.entities.get(0).getOriginUrl().equals(e.getOriginUrl())) pr.add("origin not carried");
-                    List<Long> req = MediaMetadataRetriever.REQUESTS_US.subList(c.mmrIdx, MediaMetadataRetriever.REQUESTS_US.size());
-                    if (req.isEmpty() || req.get(req.size() - 1) != p.framePosMs * 1000L) pr.add("grabbed at " + req + " want " + p.framePosMs * 1000L);
-                    for (Bitmap b : Bitmap.ALL.subList(c.bitmapIdx, Bitmap.ALL.size())) if (!b.isRecycled()) pr.add("bitmap not recycled");
-                } else {
-                    List<FakeNative.State> st = c.natives();
-                    if (st.size() != 1) { pr.add(st.size() + " native objects"); break; }
-                    FakeNative.State s = st.get(0);
-                    if (!p.inputs.get(0).getAbsolutePath().equals(s.in)) pr.add("native input " + s.in);
-                    if (!out.getAbsolutePath().equals(s.out)) pr.add("native output " + s.out);
-                    if (!s.completed) pr.add("native did not complete: " + s);
-                    if (!s.freed) pr.add("native object not freed");
-                    if (p.k == K.GIF) {
-                        if (s.startMs != p.gifStart || s.endMs != p.gifEnd || s.fps != p.gifFps || s.width != p.gifWidth)
-                            pr.add("gif args " + s.startMs + "/" + s.endMs + "/" + s.fps + "/" + s.width);
-                        if (!"240x135".equals(e.getFileResolution())) pr.add("resolution " + e.getFileResolution());
-                    } else if (s.video != -1 || s.audio != -1) {
-                        pr.add("streams " + s.video + "/" + s.audio);
-                    }
-                }
-            }
-            case COMPRESS -> {
-                if (!(res instanceof DownloadEntity e)) { pr.add("result " + res + " is not an entity"); break; }
-                File out = p.outputs.get(0);
-                if (!out.getAbsolutePath().equals(e.getFilePath())) pr.add("path " + e.getFilePath() + " want " + out);
-                if (!"application/zip".equals(e.getFileMimeType())) pr.add("mime " + e.getFileMimeType());
-                if (e.getFileStatus() != Download.FINISHED) pr.add("status " + e.getFileStatus());
-                try (ZipFile z = new ZipFile(out)) {
-                    List<String> names = new ArrayList<>();
-                    for (Enumeration<? extends ZipEntry> en = z.entries(); en.hasMoreElements(); ) {
-                        ZipEntry ze = en.nextElement();
-                        names.add(ze.getName());
-                        int i = names.size() - 1;
-                        if (i < p.inputBytes.size() && !Arrays.equals(z.getInputStream(ze).readAllBytes(), p.inputBytes.get(i))) pr.add("entry " + ze.getName() + " differs");
-                    }
-                    List<String> want = new ArrayList<>();
-                    for (File f : p.inputs) want.add(f.getName());
-                    if (!names.equals(want)) pr.add("entries " + names + " want " + want);
-                } catch (IOException ex) {
-                    pr.add("zip unreadable: " + ex);
-                }
-                if (repo.added.size() != 1) pr.add("repo rows " + repo.added.size());
-                for (File f : p.inputs) if (!f.isFile()) pr.add("source " + f.getName() + " removed");
-            }
-            case EXTRACT -> {
-                if (!Integer.valueOf(p.outputs.size()).equals(res)) pr.add("result " + res + " want " + p.outputs.size());
-                for (int i = 0; i < p.outputs.size(); i++) if (!sameBytes(p.outputs.get(i), p.inputBytes.get(i))) pr.add(p.outputs.get(i).getName() + " missing/differs");
-                if (repo.added.size() != p.outputs.size()) pr.add("repo rows " + repo.added.size());
-                if (GalleryPublisher.PUBLISHED.size() != p.outputs.size()) pr.add("published " + GalleryPublisher.PUBLISHED.size());
-                if (!p.inputs.get(0).isFile()) pr.add("archive removed");
+                if (!p.inputs.get(0).isFile()) pr.add("source removed");
+                List<FakeNative.State> st = c.natives();
+                if (st.size() != 1) { pr.add(st.size() + " native objects"); break; }
+                FakeNative.State s = st.get(0);
+                if (!p.inputs.get(0).getAbsolutePath().equals(s.in)) pr.add("native input " + s.in);
+                if (!out.getAbsolutePath().equals(s.out)) pr.add("native output " + s.out);
+                if (!s.completed) pr.add("native did not complete: " + s);
+                if (!s.freed) pr.add("native object not freed");
+                if (s.video != -1 || s.audio != -1) pr.add("streams " + s.video + "/" + s.audio);
             }
             case LOCK, UNLOCK -> {
                 if (!Integer.valueOf(p.outputs.size()).equals(res)) pr.add("result " + res + " want " + p.outputs.size());
@@ -268,11 +215,11 @@ public class TaskHarness {
 
     static void group1() throws Exception {
         for (K k : K.values()) happy(k, 35, false);
-        happy(K.GIF, 34, false);
+        happy(K.AUDIO, 34, false);
         // A Safe Folder file's name must not reach the notification: a task
         // on a vault file, and moving ONE file in or out (two show a count
         // either way).
-        happy(K.GIF, 35, true);
+        happy(K.AUDIO, 35, true);
         happy(K.LOCK, 35, false, 1);
         happy(K.UNLOCK, 35, false, 1);
     }
@@ -324,23 +271,14 @@ public class TaskHarness {
             cancelMidWork(k, false);
             cancelMidWork(k, true);
         }
-        for (K k : new K[]{K.GIF, K.AUDIO, K.FRAME, K.EXTRACT}) errorResult(k);
+        errorResult(K.AUDIO);
     }
 
-    /** A failure that is not a cancel: the native step fails, the frame
-     *  cannot be decoded at all, the archive is corrupt. */
+    /** A failure that is not a cancel: the native encode fails. */
     static void errorResult(K k) throws Exception {
         Case c = new Case("2e." + k.tag);
         Plan p = plan(k, "e", 1, 32 * 1024);
-        switch (k) {
-            case GIF -> FakeNative.GIF.failAtStep = 3;
-            case AUDIO -> FakeNative.ENC.failAtStep = 3;
-            case FRAME -> {
-                MediaMetadataRetriever.returnNull = true;
-                FFmpegThumbnailer.returnBitmap = false;
-            }
-            default -> Files.write(p.inputs.get(0).toPath(), "not a zip archive".getBytes());
-        }
+        FakeNative.ENC.failAtStep = 3;
         start(p);
         awaitFinished(1, WAIT);
         quiesce(WAIT);
@@ -349,29 +287,24 @@ public class TaskHarness {
         List<String> left = new ArrayList<>();
         for (File o : p.outputs) if (o.exists()) left.add(o.getName());
         check(c.id + ".partial-output-deleted", left.isEmpty() && repo.added.isEmpty(), "left " + left + " rows " + repo.added.size());
+        check(c.id + ".source-intact", p.inputs.get(0).isFile(), files(dl));
         c.endState();
     }
 
     static void longWork() {
-        FakeNative.GIF.steps = 200; FakeNative.GIF.stepMs = 10;
         FakeNative.ENC.steps = 200; FakeNative.ENC.stepMs = 10;
     }
 
     static void cancelMidWork(K k, boolean viaNotification) throws Exception {
         Case c = new Case("2." + k.tag + (viaNotification ? ".notification-cancel" : ".own-cancel"));
         longWork();
-        MediaMetadataRetriever.delayMs = 300;
         Plan p = plan(k, "c", 2, 96 * 1024);
         AtomicLong cancelAt = new AtomicLong();
         AtomicReference<List<String>> fdsAtCancel = new AtomicReference<>(List.of());
         Runnable cancel = () -> {
             cancelAt.set(cancelAndWait(k.cancel, viaNotification));
         };
-        if (k == K.FRAME) {
-            MediaMetadataRetriever.onGetFrame = () -> { MediaMetadataRetriever.onGetFrame = null; cancel.run(); };
-        } else {
-            onEvent = once(e -> e instanceof TaskEvent.Progress, cancel);
-        }
+        onEvent = once(e -> e instanceof TaskEvent.Progress, cancel);
         start(p);
         boolean done = awaitFinished(1, WAIT);
         quiesce(WAIT);
@@ -395,12 +328,11 @@ public class TaskHarness {
         for (File in : p.inputs) if (!in.isFile()) sources = false;
         check(id + ".sources-intact", sources, "dl=" + files(dl) + " safe=" + files(safe));
         check(id + ".no-row-written", repo.added.isEmpty(), repo.added.toString());
-        if (k == K.GIF || k == K.AUDIO) {
+        if (k == K.AUDIO) {
             List<FakeNative.State> st = c.natives();
             boolean ok = st.size() == 1 && st.get(0).interrupt && !st.get(0).completed && st.get(0).freed;
             check(id + ".native-interrupted-and-freed", ok, st.toString());
         }
-        if (k == K.FRAME) info(id, "the frame grab cannot be interrupted: the cancel waited out the grab (" + ms + " ms with a 300 ms grab)");
         List<String> fds = fdsUnder(new File(dl.getParentFile().getParentFile(), ""));
         check(id + ".no-open-file-descriptors", fds.isEmpty(), "open: " + fds);
         c.endState();
@@ -410,9 +342,7 @@ public class TaskHarness {
 
     static void group3() throws Exception {
         for (K k : K.values()) cancelBeforeRun(k);
-        cancelAtStarted(K.GIF);
-        cancelAtStarted(K.AUDIO);
-        cancelInNativeConstructor(K.GIF);
+        for (K k : K.values()) cancelAtStarted(k);
         cancelInNativeConstructor(K.AUDIO);
         for (K k : K.values()) emptyList(k);
     }
@@ -463,10 +393,6 @@ public class TaskHarness {
         check(c.id + ".ends-cancelled", endedCancelled(k, fin), seq(evs()));
         String w = workDone(c, p);
         check(c.id + ".not-run-to-completion", w.isEmpty(), w);
-        if (k == K.FRAME) {
-            int grabs = MediaMetadataRetriever.REQUESTS_US.size() - c.mmrIdx;
-            if (grabs > 0) info(c.id, "the frame was still decoded (" + grabs + " grab) after the cancel: SaveFrameTask checks isStopped only after grabFrame");
-        }
         c.endState();
     }
 
@@ -491,7 +417,7 @@ public class TaskHarness {
      *  stop() has nothing to interrupt. */
     static void cancelInNativeConstructor(K k) throws Exception {
         Case c = new Case("3c." + k.tag);
-        FakeNative.Config cfg = k == K.GIF ? FakeNative.GIF : FakeNative.ENC;
+        FakeNative.Config cfg = FakeNative.ENC;
         cfg.steps = 100; cfg.stepMs = 10;
         Plan p = plan(k, "n", 1, 64 * 1024);
         AtomicLong cancelAt = new AtomicLong();
@@ -516,53 +442,39 @@ public class TaskHarness {
     /* ── 4. input snapshots ────────────────────────────────────────────── */
 
     static void group4() throws Exception {
-        snapshotGif();
-        snapshotFrame();
-        snapshotCompress();
+        snapshotAudio();
+        snapshotLock();
+        snapshotMidCopy();
         cancelStopsCurrentNotQueued();
-        gifLengthCapped();
     }
 
-    /* The task caps whatever range it is handed at the GIF maximum from its
-     * start: a long range, and an unset end (the whole video). */
-    static void gifLengthCapped() throws Exception {
-        Case c = new Case("4e.gif");
-        Plan a = gifPlan("capA", 5000, 125000, 12, 320);
-        Plan b = gifPlan("capB", 2000, 0, 12, 320);
-        start(a);
-        awaitFinished(1, WAIT);
-        start(b);
-        awaitFinished(2, WAIT);
-        quiesce(WAIT);
-        List<FakeNative.State> st = c.natives();
-        FakeNative.State sa = st.size() > 0 ? st.get(0) : null, sb = st.size() > 1 ? st.get(1) : null;
-        long max = FFmpegGifMaker.MAX_DURATION_MS;
-        check(c.id + ".long-range-capped", sa != null && sa.startMs == 5000 && sa.endMs == 5000 + max,
-                sa == null ? "no native call" : "asked 5000-125000, ran " + sa.startMs + "-" + sa.endMs);
-        check(c.id + ".unset-end-capped", sb != null && sb.startMs == 2000 && sb.endMs == 2000 + max,
-                sb == null ? "no native call" : "asked 2000-(whole video), ran " + sb.startMs + "-" + sb.endMs);
-        c.endState();
-    }
-
-    static void snapshotGif() throws Exception {
-        Case c = new Case("4a.gif");
-        Plan a = gifPlan("snapA", 1000, 3000, 10, 240);
-        Plan b = gifPlan("snapB", 500, 900, 15, 480);
-        onEvent = once(e -> e instanceof TaskEvent.Started, () -> {
-            start(b);
+    /** Runs on the worker as runJob takes the wake lock: the second start is
+     *  accepted after the first is the current task and before it reads its
+     *  file list. */
+    static void startOnAcquire(Plan second) {
+        PowerManager.onAcquire = wl -> {
+            PowerManager.onAcquire = null;
+            start(second);
             try { sys.awaitMainIdle(3000); } catch (InterruptedException ignored) { }
-        });
+        };
+    }
+
+    static void snapshotAudio() throws Exception {
+        Case c = new Case("4a.audio");
+        Plan a = plan(K.AUDIO, "snapA", 1, 32 * 1024);
+        Plan b = plan(K.AUDIO, "snapB", 1, 32 * 1024);
+        startOnAcquire(b);
         start(a);
         awaitFinished(2, WAIT);
         quiesce(WAIT);
         List<FakeNative.State> st = c.natives();
         FakeNative.State sa = st.size() > 0 ? st.get(0) : null, sb = st.size() > 1 ? st.get(1) : null;
-        check(c.id + ".A-own-args", sa != null && a.inputs.get(0).getAbsolutePath().equals(sa.in)
-                        && sa.startMs == 1000 && sa.endMs == 3000 && sa.fps == 10 && sa.width == 240,
-                sa == null ? "no native call" : "A ran " + new File(sa.in).getName() + " " + sa.startMs + "-" + sa.endMs + "ms fps=" + sa.fps + " w=" + sa.width);
-        check(c.id + ".B-own-args", sb != null && b.inputs.get(0).getAbsolutePath().equals(sb.in)
-                        && sb.startMs == 500 && sb.endMs == 900 && sb.fps == 15 && sb.width == 480,
-                sb == null ? "no native call" : "B ran " + new File(sb.in).getName() + " " + sb.startMs + "-" + sb.endMs + "ms fps=" + sb.fps + " w=" + sb.width);
+        check(c.id + ".A-own-input", sa != null && a.inputs.get(0).getAbsolutePath().equals(sa.in)
+                        && a.outputs.get(0).getAbsolutePath().equals(sa.out),
+                sa == null ? "no native call" : "A encoded " + new File(sa.in).getName() + " -> " + new File(sa.out).getName());
+        check(c.id + ".B-own-input", sb != null && b.inputs.get(0).getAbsolutePath().equals(sb.in)
+                        && b.outputs.get(0).getAbsolutePath().equals(sb.out),
+                sb == null ? "no native call" : "B encoded " + new File(sb.in).getName() + " -> " + new File(sb.out).getName());
         List<Ev> fins = all(TaskEvent.Finished.class);
         check(c.id + ".each-result-its-own", fins.size() == 2
                         && fins.get(0).result() instanceof DownloadEntity ea && ea.getFilePath().equals(a.outputs.get(0).getAbsolutePath())
@@ -572,30 +484,41 @@ public class TaskHarness {
         c.endState();
     }
 
-    static void snapshotFrame() throws Exception {
-        Case c = new Case("4b.frame");
-        Plan a = plan(K.FRAME, "fA", 1, 32 * 1024);
-        Plan b = plan(K.FRAME, "fB", 1, 32 * 1024);
-        b.framePosMs = 4200;
-        b.intent.putExtra(Keys.FRAME_POSITION_MS, 4200L);
-        onEvent = once(e -> e instanceof TaskEvent.Started, () -> {
-            start(b);
-            try { sys.awaitMainIdle(3000); } catch (InterruptedException ignored) { }
-        });
+    static String movedText(Plan p) {
+        long in = p.inputs.stream().filter(File::exists).count();
+        long out = p.outputs.stream().filter(File::isFile).count();
+        return p.tag + ": " + out + "/" + p.outputs.size() + " moved, " + in + " source(s) left";
+    }
+
+    static boolean allMoved(Plan p) {
+        for (int i = 0; i < p.outputs.size(); i++) {
+            if (!sameBytes(p.outputs.get(i), p.inputBytes.get(i)) || p.inputs.get(i).exists()) return false;
+        }
+        return true;
+    }
+
+    static void snapshotLock() throws Exception {
+        Case c = new Case("4b.lock");
+        Plan a = plan(K.LOCK, "lA", 2, 32 * 1024);
+        Plan b = plan(K.LOCK, "lB", 1, 32 * 1024);
+        startOnAcquire(b);
         start(a);
         awaitFinished(2, WAIT);
         quiesce(WAIT);
-        List<Long> req = new ArrayList<>(MediaMetadataRetriever.REQUESTS_US.subList(c.mmrIdx, MediaMetadataRetriever.REQUESTS_US.size()));
-        check(c.id + ".each-grab-at-its-own-position", req.equals(List.of(1_500_000L, 4_200_000L)), "grabs at " + req + " us");
-        check(c.id + ".each-output-its-own", a.outputs.get(0).isFile() && b.outputs.get(0).isFile(), files(dl));
+        List<Ev> fins = all(TaskEvent.Finished.class);
+        check(c.id + ".A-locks-its-own-files", fins.size() == 2 && Integer.valueOf(2).equals(fins.get(0).result()) && allMoved(a),
+                seq(evs()) + "; " + movedText(a));
+        check(c.id + ".B-locks-its-own-file", fins.size() == 2 && Integer.valueOf(1).equals(fins.get(1).result()) && allMoved(b),
+                seq(evs()) + "; " + movedText(b));
         c.endState();
     }
 
-    static void snapshotCompress() throws Exception {
-        Case c = new Case("4c.compress");
-        Plan a = plan(K.COMPRESS, "zA", 2, 32 * 1024);
-        Plan b = plan(K.COMPRESS, "zB", 1, 32 * 1024);
-        onEvent = once(e -> e instanceof TaskEvent.Started, () -> {
+    /** The second start while the first already copies. */
+    static void snapshotMidCopy() throws Exception {
+        Case c = new Case("4c.unlock");
+        Plan a = plan(K.UNLOCK, "uA", 2, 96 * 1024);
+        Plan b = plan(K.UNLOCK, "uB", 1, 32 * 1024);
+        onEvent = once(e -> e instanceof TaskEvent.Progress, () -> {
             start(b);
             try { sys.awaitMainIdle(3000); } catch (InterruptedException ignored) { }
         });
@@ -603,30 +526,31 @@ public class TaskHarness {
         awaitFinished(2, WAIT);
         quiesce(WAIT);
         List<Ev> fins = all(TaskEvent.Finished.class);
-        String pa = fins.size() > 0 ? successProblems(c, a, fins.get(0)) : "no Finished";
-        check(c.id + ".A-zips-its-own-files", fins.size() == 2 && fins.get(0).action() == ServiceActions.COMPRESS
-                && (pa.isEmpty() || pa.equals("repo rows 2")), pa);
+        check(c.id + ".each-unlocks-its-own-files", fins.size() == 2 && Integer.valueOf(2).equals(fins.get(0).result())
+                        && Integer.valueOf(1).equals(fins.get(1).result()) && allMoved(a) && allMoved(b),
+                seq(evs()) + "; " + movedText(a) + "; " + movedText(b));
         c.endState();
     }
 
     static void cancelStopsCurrentNotQueued() throws Exception {
-        Case c = new Case("4d.gif");
-        FakeNative.GIF.steps = 100; FakeNative.GIF.stepMs = 10;
-        Plan a = gifPlan("qA", 1000, 3000, 10, 240);
-        Plan b = gifPlan("qB", 200, 800, 8, 160);
-        onEvent = once(e -> e instanceof TaskEvent.Progress, () -> cancelAndWait(K.GIF.cancel, false));
+        Case c = new Case("4d.audio");
+        FakeNative.ENC.steps = 100; FakeNative.ENC.stepMs = 10;
+        Plan a = plan(K.AUDIO, "qA", 1, 32 * 1024);
+        Plan b = plan(K.AUDIO, "qB", 1, 32 * 1024);
+        onEvent = once(e -> e instanceof TaskEvent.Progress, () -> cancelAndWait(K.AUDIO.cancel, false));
         start(a);
         start(b);
         awaitFinished(2, WAIT);
         quiesce(WAIT);
         List<Ev> fins = all(TaskEvent.Finished.class);
-        check(c.id + ".cancel-stops-the-running-task", fins.size() >= 1 && fins.get(0).action() == ServiceActions.CANCEL_MAKE_GIF, seq(evs()));
-        boolean bOk = fins.size() == 2 && fins.get(1).action() == ServiceActions.MAKE_GIF
+        check(c.id + ".cancel-stops-the-running-task", fins.size() >= 1 && fins.get(0).action() == ServiceActions.CANCEL_AUDIO_ENCODE, seq(evs()));
+        boolean bOk = fins.size() == 2 && fins.get(1).action() == ServiceActions.AUDIO_ENCODE
                 && fins.get(1).result() instanceof DownloadEntity e && e.getFilePath().equals(b.outputs.get(0).getAbsolutePath());
         List<FakeNative.State> st = c.natives();
         FakeNative.State sb = st.size() > 1 ? st.get(1) : null;
-        check(c.id + ".queued-task-runs-with-its-own-inputs", bOk && sb != null && sb.startMs == 200 && sb.endMs == 800 && sb.fps == 8 && sb.width == 160,
+        check(c.id + ".queued-task-runs-with-its-own-inputs", bOk && sb != null && b.inputs.get(0).getAbsolutePath().equals(sb.in) && sb.completed,
                 seq(evs()) + " B native=" + sb);
+        check(c.id + ".cancelled-output-deleted", !a.outputs.get(0).exists() && a.inputs.get(0).isFile(), files(dl));
         c.endState();
     }
 
@@ -640,33 +564,33 @@ public class TaskHarness {
     }
 
     /** S1 (a plain started service: its startForeground was refused) is
-     *  destroyed by the system while its frame grab, which cannot be
-     *  interrupted, is still running. The user taps a new task: Android
-     *  creates S2. S2's onStartCommand sees the old runnable still current
-     *  and skips startForeground ("its notification stays its own"), but that
-     *  notification died with S1. S2 asks again only from the worker, after
-     *  the grab ends; by then the user has left the app. */
+     *  destroyed by the system while its task is still in a step it cannot
+     *  be interrupted in (building the native encoder). The user taps a new
+     *  task: Android creates S2. S2's onStartCommand sees the old runnable
+     *  still current; that runnable's notification died with S1, so S2 must
+     *  ask for the foreground now, while the app is on screen, and not only
+     *  from the worker after the old task unwinds, when the user has left. */
     static void newInstanceWhileOldTaskUnwinds() throws Exception {
-        Case c = new Case("5d.frame-then-gif");
+        Case c = new Case("5d.audio-then-lock");
         sys.refuseForeground = -1;
-        MediaMetadataRetriever.delayMs = 600;
-        Plan a = plan(K.FRAME, "uA", 1, 32 * 1024);
-        Plan b = plan(K.GIF, "uB", 1, 32 * 1024);
-        MediaMetadataRetriever.onGetFrame = () -> {
-            MediaMetadataRetriever.onGetFrame = null;
+        Plan a = plan(K.AUDIO, "uA", 1, 32 * 1024);
+        Plan b = plan(K.LOCK, "uB", 1, 32 * 1024);
+        FakeNative.ENC.onInit = () -> {
+            FakeNative.ENC.onInit = null;
             sys.systemStop(c.rec());
             try { sys.awaitMainIdle(3000); } catch (InterruptedException ignored) { }
             sys.refuseForeground = 0;       // the app is on screen: S2 may go foreground
             start(b);
             try { sys.awaitMainIdle(3000); } catch (InterruptedException ignored) { }
-            sys.appInBackground = true;     // the user leaves while the old grab finishes
+            sys.appInBackground = true;     // the user leaves while the old task unwinds
         };
         start(a);
         awaitFinished(2, WAIT);
         quiesce(WAIT);
         Sys.Record s2 = c.rec(1);
         List<Ev> fins = all(TaskEvent.Finished.class);
-        check(c.id + ".new-task-completes", fins.size() == 2 && fins.get(1).action() == ServiceActions.MAKE_GIF, seq(evs()));
+        check(c.id + ".new-task-completes", fins.size() == 2 && fins.get(1).action() == ServiceActions.ENCRYPTION
+                && Integer.valueOf(1).equals(fins.get(1).result()), seq(evs()));
         check(c.id + ".new-instance-goes-foreground-while-the-app-is-on-screen", s2 != null && s2.everForeground,
                 s2 == null ? "no second instance" : "S2 startForeground calls from " + s2.fgThreads + ", refused " + s2.refusedForegroundCalls + "x"
                         + (s2.everForeground ? "" : ": it never asked while the app was on screen, and ran as a plain background service (Android stops those about a minute after the app leaves)"));
@@ -675,11 +599,11 @@ public class TaskHarness {
     }
 
     static void systemDestroysRunningService() throws Exception {
-        Case c = new Case("5a.gif");
+        Case c = new Case("5a.audio");
         longWork();
         sys.refuseForeground = -1; // a plain started service: what Android stops in the background
-        Plan a = plan(K.GIF, "oA", 1, 32 * 1024);
-        Plan b = plan(K.COMPRESS, "oB", 1, 32 * 1024);
+        Plan a = plan(K.AUDIO, "oA", 1, 32 * 1024);
+        Plan b = plan(K.LOCK, "oB", 1, 32 * 1024);
         AtomicLong destroyedAt = new AtomicLong();
         onEvent = once(e -> e instanceof TaskEvent.Progress, () -> {
             sys.systemStop(c.rec());
@@ -692,41 +616,41 @@ public class TaskHarness {
         quiesce(WAIT);
         Ev fin = first(TaskEvent.Finished.class);
         long ms = fin != null && destroyedAt.get() > 0 ? (fin.t() - destroyedAt.get()) / 1_000_000L : -1;
-        check(c.id + ".task-ends-with-the-service", fin != null && fin.action() == ServiceActions.CANCEL_MAKE_GIF && ms >= 0 && ms < 1500,
+        check(c.id + ".task-ends-with-the-service", fin != null && fin.action() == ServiceActions.CANCEL_AUDIO_ENCODE && ms >= 0 && ms < 1500,
                 fin + " " + ms + " ms after onDestroy");
         check(c.id + ".output-deleted", !a.outputs.get(0).exists(), files(dl));
         long started = count(Ev::started);
-        info(c.id, "the start queued behind it on the destroyed instance (" + K.COMPRESS.tag + "): "
+        info(c.id, "the start queued behind it on the destroyed instance (" + K.LOCK.tag + "): "
                 + (started == 1 ? "skipped, with no Started or Finished event and no notification (the user's request vanishes silently)" : "ran: " + seq(evs())));
-        check(c.id + ".queued-start-not-run-on-dead-instance", started == 1 && !b.outputs.get(0).exists(), seq(evs()));
+        check(c.id + ".queued-start-not-run-on-dead-instance", started == 1 && !b.outputs.get(0).exists() && b.inputs.get(0).isFile(), seq(evs()));
         Sys.Record r = c.rec();
         info(c.id, "after onDestroy the worker still called stopSelfResult on the dead instance: " + (r == null ? "-" : r.stopSelfCalls)
                 + "; startForeground on it ignored " + (r == null ? 0 : r.deadServiceCalls) + "x");
         c.endState();
         // The next start gets a new instance and the same single worker.
         Case c2 = new Case("5a.next-start");
-        Plan d = plan(K.GIF, "oD", 1, 32 * 1024);
+        Plan d = plan(K.AUDIO, "oD", 1, 32 * 1024);
         start(d);
         awaitFinished(1, WAIT);
         quiesce(WAIT);
         Ev f2 = first(TaskEvent.Finished.class);
         long workers = HandlerThread.ALL.stream().filter(t -> "TaskManager".equals(t.getName())).count();
-        check(c2.id + ".runs-on-a-new-instance", f2 != null && f2.action() == ServiceActions.MAKE_GIF && c2.records() == 1 && workers == 1,
+        check(c2.id + ".runs-on-a-new-instance", f2 != null && f2.action() == ServiceActions.AUDIO_ENCODE && c2.records() == 1 && workers == 1,
                 f2 + " instances=" + c2.records() + " workers=" + workers);
         c2.endState();
     }
 
     static void secondInstanceCancels(boolean viaNotification) throws Exception {
-        Case c = new Case("5" + (viaNotification ? "c" : "b") + ".gif");
+        Case c = new Case("5" + (viaNotification ? "c" : "b") + ".audio");
         longWork();
-        Plan a = plan(K.GIF, "iA", 1, 32 * 1024);
+        Plan a = plan(K.AUDIO, "iA", 1, 32 * 1024);
         AtomicLong cancelAt = new AtomicLong();
         AtomicReference<String> how = new AtomicReference<>("");
         onEvent = once(e -> e instanceof TaskEvent.Progress, () -> {
             Sys.Record s2 = sys.forceNewInstance();
             try { s2.created.await(3, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
             if (viaNotification) how.set(cancelViaNotification());
-            else sys.startService(cancelIntent(K.GIF.cancel), false);
+            else sys.startService(cancelIntent(K.AUDIO.cancel), false);
             try { sys.awaitMainIdle(3000); } catch (InterruptedException ignored) { }
             cancelAt.set(System.nanoTime());
         });
@@ -737,7 +661,7 @@ public class TaskHarness {
         long ms = fin != null && cancelAt.get() > 0 ? (fin.t() - cancelAt.get()) / 1_000_000L : -1;
         Sys.Record s1 = c.rec(0), s2 = c.rec(1);
         check(c.id + ".second-instance-cancel-stops-task",
-                fin != null && fin.action() == ServiceActions.CANCEL_MAKE_GIF && ms >= 0 && ms < 1500,
+                fin != null && fin.action() == ServiceActions.CANCEL_AUDIO_ENCODE && ms >= 0 && ms < 1500,
                 fin + " " + ms + " ms after the cancel reached S2" + (viaNotification ? " via " + how.get() : ""));
         check(c.id + ".second-instance-stops-itself", s2 != null && s2.destroyed && s2.stopReason != null && s2.stopReason.startsWith("stopSelfResult"),
                 String.valueOf(s2));
@@ -758,12 +682,12 @@ public class TaskHarness {
         Case c = new Case("6a.sdk" + sdk);
         Build.VERSION.SDK_INT = sdk;
         longWork();
-        Plan a = plan(K.GIF, "tA", 1, 32 * 1024);
+        Plan a = plan(K.AUDIO, "tA", 1, 32 * 1024);
         AtomicLong at = new AtomicLong();
         AtomicReference<String> after = new AtomicReference<>("");
         onEvent = once(e -> e instanceof TaskEvent.Progress, () -> {
             try {
-                boolean ran = sys.timeout(c.rec(), K.GIF.fgType(), 3000);
+                boolean ran = sys.timeout(c.rec(), K.AUDIO.fgType(), 3000);
                 Sys.Record r = c.rec();
                 after.set("ran=" + ran + " fg=" + r.foreground + " stopping=" + r.stopping);
             } catch (InterruptedException ignored) { }
@@ -776,27 +700,27 @@ public class TaskHarness {
         long ms = fin != null && at.get() > 0 ? (fin.t() - at.get()) / 1_000_000L : -1;
         check(c.id + ".onTimeout-leaves-foreground-at-once", after.get().contains("fg=false"), after.get());
         check(c.id + ".onTimeout-stops-service", after.get().contains("stopping=true") && c.rec().destroyed, after.get() + " " + c.rec());
-        check(c.id + ".task-stopped", fin != null && fin.action() == ServiceActions.CANCEL_MAKE_GIF && ms >= 0 && ms < 1500, fin + " " + ms + " ms");
+        check(c.id + ".task-stopped", fin != null && fin.action() == ServiceActions.CANCEL_AUDIO_ENCODE && ms >= 0 && ms < 1500, fin + " " + ms + " ms");
         check(c.id + ".output-deleted", !a.outputs.get(0).exists(), files(dl));
         c.endState();
         Case c2 = new Case("6b.sdk" + sdk + ".after-timeout");
         Build.VERSION.SDK_INT = sdk;
-        Plan d = plan(K.GIF, "tD", 1, 32 * 1024);
+        Plan d = plan(K.AUDIO, "tD", 1, 32 * 1024);
         start(d);
         awaitFinished(1, WAIT);
         quiesce(WAIT);
         Ev f2 = first(TaskEvent.Finished.class);
-        check(c2.id + ".next-task-runs", f2 != null && f2.action() == ServiceActions.MAKE_GIF, String.valueOf(f2));
+        check(c2.id + ".next-task-runs", f2 != null && f2.action() == ServiceActions.AUDIO_ENCODE, String.valueOf(f2));
         c2.endState();
     }
 
     static void timeoutWithQueued() throws Exception {
         Case c = new Case("6c.queued");
         longWork();
-        Plan a = plan(K.GIF, "qA", 1, 32 * 1024);
+        Plan a = plan(K.AUDIO, "qA", 1, 32 * 1024);
         Plan b = plan(K.LOCK, "qB", 1, 32 * 1024);
         onEvent = once(e -> e instanceof TaskEvent.Progress, () -> {
-            try { sys.timeout(c.rec(), K.GIF.fgType(), 3000); } catch (InterruptedException ignored) { }
+            try { sys.timeout(c.rec(), K.AUDIO.fgType(), 3000); } catch (InterruptedException ignored) { }
         });
         start(a);
         start(b);
@@ -822,12 +746,12 @@ public class TaskHarness {
     static void refused(int refuse, String name) throws Exception {
         Case c = new Case(name);
         sys.refuseForeground = refuse;
-        Plan p = plan(K.GIF, "r", 1, 32 * 1024);
+        Plan p = plan(K.AUDIO, "r", 1, 32 * 1024);
         start(p);
         awaitFinished(1, WAIT);
         quiesce(WAIT);
         Ev fin = first(TaskEvent.Finished.class);
-        check(c.id + ".task-completes", fin != null && fin.action() == ServiceActions.MAKE_GIF && p.outputs.get(0).isFile(), seq(evs()));
+        check(c.id + ".task-completes", fin != null && fin.action() == ServiceActions.AUDIO_ENCODE && p.outputs.get(0).isFile(), seq(evs()));
         Sys.Record r = c.rec();
         if (refuse < 0) {
             check(c.id + ".never-foreground", r != null && !r.everForeground && r.refusedForegroundCalls >= 1,
@@ -841,15 +765,15 @@ public class TaskHarness {
 
     static void backgroundMidTask() throws Exception {
         Case c = new Case("7c.background-mid-task");
-        FakeNative.GIF.steps = 40; FakeNative.GIF.stepMs = 10;
-        Plan p = plan(K.GIF, "bg", 1, 32 * 1024);
+        FakeNative.ENC.steps = 40; FakeNative.ENC.stepMs = 10;
+        Plan p = plan(K.AUDIO, "bg", 1, 32 * 1024);
         onEvent = once(e -> e instanceof TaskEvent.Progress, () -> sys.appInBackground = true);
         start(p);
         awaitFinished(1, WAIT);
         quiesce(WAIT);
         Sys.Record r = c.rec();
         Ev fin = first(TaskEvent.Finished.class);
-        check(c.id + ".task-completes", fin != null && fin.action() == ServiceActions.MAKE_GIF, seq(evs()));
+        check(c.id + ".task-completes", fin != null && fin.action() == ServiceActions.AUDIO_ENCODE, seq(evs()));
         check(c.id + ".no-refused-update", r != null && r.refusedForegroundCalls == 0, r == null ? "-" : "refused=" + r.refusedForegroundCalls);
         c.endState();
         sys.appInBackground = false;
@@ -857,9 +781,9 @@ public class TaskHarness {
 
     static void backgroundWithQueued() throws Exception {
         Case c = new Case("7d.background-queued");
-        FakeNative.GIF.steps = 40; FakeNative.GIF.stepMs = 10;
-        Plan a = plan(K.GIF, "bA", 1, 32 * 1024);
-        Plan b = plan(K.COMPRESS, "bB", 1, 32 * 1024);
+        FakeNative.ENC.steps = 40; FakeNative.ENC.stepMs = 10;
+        Plan a = plan(K.AUDIO, "bA", 1, 32 * 1024);
+        Plan b = plan(K.LOCK, "bB", 1, 32 * 1024);
         onEvent = once(e -> e instanceof TaskEvent.Progress, () -> sys.appInBackground = true);
         start(a);
         start(b);
@@ -868,9 +792,9 @@ public class TaskHarness {
         Sys.Record r = c.rec();
         List<Ev> fins = all(TaskEvent.Finished.class);
         Ev bStart = null;
-        for (Ev e : evs()) if (e.started() && e.action() == ServiceActions.COMPRESS) bStart = e;
+        for (Ev e : evs()) if (e.started() && e.action() == ServiceActions.ENCRYPTION) bStart = e;
         check(c.id + ".queued-task-runs-foreground-from-background",
-                fins.size() == 2 && fins.get(1).action() == ServiceActions.COMPRESS && bStart != null && bStart.fg()
+                fins.size() == 2 && fins.get(1).action() == ServiceActions.ENCRYPTION && bStart != null && bStart.fg()
                         && r != null && r.refusedForegroundCalls == 0,
                 seq(evs()) + " refused=" + (r == null ? "-" : r.refusedForegroundCalls));
         c.endState();
@@ -882,7 +806,7 @@ public class TaskHarness {
     static void group8() throws Exception {
         startWhileFinishing();
         idleIntent("8b.cancel-idle", cancelIntent(CANCEL_CURRENT));
-        idleIntent("8c.own-cancel-idle", cancelIntent(K.COMPRESS.cancel));
+        idleIntent("8c.own-cancel-idle", cancelIntent(K.LOCK.cancel));
         idleIntent("8d.null-intent", null);
         idleIntent("8e.unknown-action", cancelIntent("com.example.NOT_A_TASK_ACTION"));
         otherIntentDuringTask();
@@ -892,9 +816,9 @@ public class TaskHarness {
 
     static void crossCancel() throws Exception {
         Case c = new Case("8h.cross-cancel");
-        FakeNative.GIF.steps = 50; FakeNative.GIF.stepMs = 10;
-        Plan a = plan(K.GIF, "x", 1, 32 * 1024);
-        onEvent = once(e -> e instanceof TaskEvent.Progress, () -> cancelAndWait(K.COMPRESS.cancel, false));
+        FakeNative.ENC.steps = 50; FakeNative.ENC.stepMs = 10;
+        Plan a = plan(K.AUDIO, "x", 1, 32 * 1024);
+        onEvent = once(e -> e instanceof TaskEvent.Progress, () -> cancelAndWait(K.LOCK.cancel, false));
         start(a);
         awaitFinished(1, WAIT);
         quiesce(WAIT);
@@ -902,14 +826,14 @@ public class TaskHarness {
         // A task's own Cancel stops only its kind of task; the notification's
         // CANCEL_CURRENT is the one that stops whatever runs (group 2).
         check(c.id + ".other-kind-cancel-leaves-the-task-running",
-                fin != null && fin.action() == ServiceActions.MAKE_GIF, seq(evs()));
+                fin != null && fin.action() == ServiceActions.AUDIO_ENCODE, seq(evs()));
         c.endState();
     }
 
     static void startWhileFinishing() throws Exception {
         Case c = new Case("8a.start-while-finishing");
-        Plan a = plan(K.GIF, "fa", 1, 32 * 1024);
-        Plan b = plan(K.GIF, "fb", 1, 32 * 1024);
+        Plan a = plan(K.AUDIO, "fa", 1, 32 * 1024);
+        Plan b = plan(K.AUDIO, "fb", 1, 32 * 1024);
         AtomicReference<CountDownLatch> hold = new AtomicReference<>();
         onEvent = once(e -> e instanceof TaskEvent.Finished, () -> {
             try { hold.set(sys.holdMain()); } catch (InterruptedException ignored) { }
@@ -926,7 +850,7 @@ public class TaskHarness {
         quiesce(WAIT);
         check(c.id + ".older-startId-does-not-stop", kept && !stoppingBeforeB && calls.contains(a.startId + ":kept"), calls);
         List<Ev> fins = all(TaskEvent.Finished.class);
-        check(c.id + ".queued-start-runs-on-the-same-instance", fins.size() == 2 && fins.get(1).action() == ServiceActions.MAKE_GIF && c.records() == 1,
+        check(c.id + ".queued-start-runs-on-the-same-instance", fins.size() == 2 && fins.get(1).action() == ServiceActions.AUDIO_ENCODE && c.records() == 1,
                 seq(evs()) + " instances=" + c.records());
         check(c.id + ".stops-on-the-newest-startId", r != null && r.destroyed && ("stopSelfResult(" + b.startId + ")").equals(r.stopReason), String.valueOf(r));
         c.endState();
@@ -945,8 +869,8 @@ public class TaskHarness {
 
     static void otherIntentDuringTask() throws Exception {
         Case c = new Case("8f.other-intent-during-task");
-        FakeNative.GIF.steps = 30; FakeNative.GIF.stepMs = 10;
-        Plan a = plan(K.GIF, "oi", 1, 32 * 1024);
+        FakeNative.ENC.steps = 30; FakeNative.ENC.stepMs = 10;
+        Plan a = plan(K.AUDIO, "oi", 1, 32 * 1024);
         AtomicReference<String> state = new AtomicReference<>("");
         onEvent = once(e -> e instanceof TaskEvent.Progress, () -> {
             sys.startService(cancelIntent("com.example.NOT_A_TASK_ACTION"), false);
@@ -960,14 +884,14 @@ public class TaskHarness {
         quiesce(WAIT);
         Ev fin = first(TaskEvent.Finished.class);
         check(c.id + ".service-kept-while-task-runs", state.get().equals("stopping=false fg=true"), state.get());
-        check(c.id + ".task-completes", fin != null && fin.action() == ServiceActions.MAKE_GIF, seq(evs()));
+        check(c.id + ".task-completes", fin != null && fin.action() == ServiceActions.AUDIO_ENCODE, seq(evs()));
         c.endState();
     }
 
     static void twoStarts() throws Exception {
         Case c = new Case("8g.two-starts");
-        Plan a = plan(K.COMPRESS, "ta", 1, 32 * 1024);
-        Plan b = plan(K.EXTRACT, "tb", 1, 32 * 1024);
+        Plan a = plan(K.LOCK, "ta", 1, 32 * 1024);
+        Plan b = plan(K.UNLOCK, "tb", 1, 32 * 1024);
         start(a);
         start(b);
         awaitFinished(2, WAIT);
@@ -975,8 +899,8 @@ public class TaskHarness {
         Sys.Record r = c.rec();
         List<Ev> fins = all(TaskEvent.Finished.class);
         long stops = r == null ? 0 : r.stopSelfCalls.stream().filter(s -> s.contains(":stopped")).count();
-        check(c.id + ".both-run-one-stop", fins.size() == 2 && fins.get(0).action() == ServiceActions.COMPRESS
-                        && fins.get(1).action() == ServiceActions.EXTRACT && c.records() == 1 && stops == 1
+        check(c.id + ".both-run-one-stop", fins.size() == 2 && fins.get(0).action() == ServiceActions.ENCRYPTION
+                        && fins.get(1).action() == ServiceActions.DECRYPTION && c.records() == 1 && stops == 1
                         && ("stopSelfResult(" + b.startId + ")").equals(r.stopReason),
                 seq(evs()) + " stopSelf=" + (r == null ? "-" : r.stopSelfCalls));
         c.endState();
@@ -999,8 +923,9 @@ public class TaskHarness {
      *  left and reopened). Sent mid-task: the Cancelled the browser posts
      *  when Downloads closes, which is not the task's. */
     static void runningTask() throws Exception {
-        Case c = new Case("11g.gif-running-task");
-        Plan p = plan(K.GIF, "rt", 1, 256 * 1024);
+        Case c = new Case("11g.audio-running-task");
+        FakeNative.ENC.steps = 30; FakeNative.ENC.stepMs = 10;
+        Plan p = plan(K.AUDIO, "rt", 1, 32 * 1024);
         timeline.clear();
         onEvent = once(e -> e instanceof TaskEvent.Progress, () -> taskRepo.sendEvent(new TaskEvent.Cancelled()));
         start(p);
@@ -1012,7 +937,7 @@ public class TaskHarness {
         int finished = t.indexOf("ev:Finished");
         int cancelled = t.indexOf("ev:Cancelled");
         int firstRun = -1;
-        for (int i = 0; i < t.size(); i++) if (t.get(i).startsWith("run:MAKE_GIF:")) { firstRun = i; break; }
+        for (int i = 0; i < t.size(); i++) if (t.get(i).startsWith("run:AUDIO_ENCODE:")) { firstRun = i; break; }
         check(c.id + ".running-during", firstRun >= 0 && (finished < 0 || firstRun < finished), text);
         boolean kept = cancelled >= 0 && finished > cancelled && !t.subList(cancelled, finished).contains("run:null");
         check(c.id + ".ui-cancelled-keeps-it", kept, text);
@@ -1066,9 +991,9 @@ public class TaskHarness {
     }
 
     static void finishedReachesUi() throws Exception {
-        Case c = new Case("11b.compress-then-gif");
-        Plan a = plan(K.COMPRESS, "ua", 1, 32 * 1024);
-        Plan b = plan(K.GIF, "ub", 1, 32 * 1024);
+        Case c = new Case("11b.lock-then-audio");
+        Plan a = plan(K.LOCK, "ua", 1, 32 * 1024);
+        Plan b = plan(K.AUDIO, "ub", 1, 32 * 1024);
         onEvent = once(e -> e instanceof TaskEvent.Finished, () -> sys.main.post(() -> {
             try { Thread.sleep(30); } catch (InterruptedException ignored) { }
         }));
@@ -1076,7 +1001,7 @@ public class TaskHarness {
         start(b);
         awaitFinished(2, WAIT);
         quiesce(WAIT);
-        boolean got = new ArrayList<>(ui).stream().anyMatch(e -> e instanceof TaskEvent.Finished f && f.getAction() == ServiceActions.COMPRESS);
+        boolean got = new ArrayList<>(ui).stream().anyMatch(e -> e instanceof TaskEvent.Finished f && f.getAction() == ServiceActions.ENCRYPTION);
         check(c.id + ".ui-receives-first-Finished", got, "produced: " + seq(evs()) + " | UI observer got: " + uiText());
         c.endState();
     }

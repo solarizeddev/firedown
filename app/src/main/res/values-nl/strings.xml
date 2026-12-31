@@ -240,7 +240,6 @@
     <string name="download_ongoing_notification">Firedown</string>
     <string name="download_queued">In behandeling…</string>
     <string name="download_rename_error">De bestandsnaam is al in gebruik.</string>
-    <string name="download_saving_gif">GIF maken, even geduld…</string>
     <string name="downloading">Aan het downloaden…</string>
     <string name="edit">Bewerken</string>
     <string name="empty_learn_more">Meer informatie</string>
@@ -301,17 +300,6 @@
     <string name="exit_fullscreen_with_back_button_short">Sleep vanaf de bovenkant &amp; druk op terug om af te sluiten</string>
     <string name="file_view">Bekijken</string>
     <string name="finish_origin">Afronden</string>
-    <string name="gif_maker_create">GIF maken</string>
-    <string name="gif_maker_invalid_range">Kies eerst een niet-leeg bereik</string>
-    <string name="gif_maker_not_ready">Wachten tot de video is geladen…</string>
-    <string name="gif_maker_span_with_max">%1$s, max. %2$s</string>
-    <string name="gif_maker_speed_fast">Snel</string>
-    <string name="gif_maker_speed_label">Snelheid</string>
-    <string name="gif_maker_speed_medium">Gemiddeld</string>
-    <string name="gif_maker_speed_slow">Langzaam</string>
-    <string name="gif_maker_speed_very_fast">Heel snel</string>
-    <string name="gif_maker_speed_very_slow">Heel langzaam</string>
-    <string name="gif_maker_title">GIF maken</string>
     <string name="if_preferences_security">Veiligheid</string>
     <string name="interval_minutes_ago">%1$d min</string>
     <string name="interval_month">Laatste 30 dagen</string>
@@ -333,7 +321,6 @@
     <string name="lock_unlock">Ontgrendelen</string>
     <string name="lock_vault_lock">Beveiligde map vergrendeld</string>
     <string name="login_host">Website URL</string>
-    <string name="make_gif">GIF maken</string>
     <string name="navigation_captured">Gevangen inhoud</string>
     <string name="navigation_downloads">Downloads</string>
     <string name="navigation_settings">Instellingen</string>
@@ -501,8 +488,6 @@
     <string name="switch_to_tab_description">Wisselen naar tabblad</string>
 <string name="task_decryption_finished">Decodering voltooid</string>
     <string name="task_encryption_finished">Encryptie voltooid</string>
-    <string name="task_gif_finished">GIF gemaakt</string>
-    <string name="task_gif_cancelled">GIF maken geannuleerd</string>
     <string name="task_busy">Er loopt al een andere taak. Wacht tot die klaar is of annuleer hem eerst.</string>
     <string name="task_audio_cancelled">Audio-extractie geannuleerd</string>
     <string name="update_auto_update_success_body">Bijgewerkt naar %1$s.</string>
@@ -580,22 +565,6 @@
     </plurals>
     <string name="security_block_ads_trackers">Advertenties en trackers blokkeren</string>
     <string name="tabs_incognito_empty">Geen privétabbladen</string>
-    <string name="compress">Comprimeren</string>
-    <string name="media_tools">Mediahulpmiddelen</string>
-    <string name="download_saving_compress">Bezig met comprimeren, even geduld…</string>
-    <string name="task_compress_finished">Archief aangemaakt</string>
-    <string name="task_compress_failed">Kan archief niet aanmaken</string>
-    <string name="task_compress_cancelled">Compressie geannuleerd</string>
-    <string name="extract">Uitpakken</string>
-    <string name="download_saving_extract">Bezig met uitpakken, even geduld…</string>
-    <string name="task_extract_finished">Archief uitgepakt</string>
-    <string name="task_extract_failed">Kan archief niet uitpakken</string>
-    <string name="task_extract_cancelled">Uitpakken geannuleerd</string>
-    <string name="save_frame">Frame opslaan</string>
-    <string name="download_saving_frame">Bezig met opslaan van frame, even geduld…</string>
-    <string name="task_frame_finished">Frame opgeslagen</string>
-    <string name="task_frame_failed">Kan frame niet opslaan</string>
-    <string name="task_frame_cancelled">Opslaan van frame geannuleerd</string>
     <string name="capture_help_menu">Help</string>
     <string name="tabs_more_options">Meer opties</string>
     <string name="trackers_info_summary">%1$s geblokkeerd</string>
@@ -1194,11 +1163,7 @@
     <string name="player_subtitles_track">Spoor %1$d</string>
     <string name="player_subtitles_unsupported">Dit bestand is geen ondertiteling die de speler kan tonen</string>
     <string name="player_subtitles_added">Ondertiteling toegevoegd</string>
-    <string name="task_notification_gif">GIF maken</string>
     <string name="task_notification_audio">Audio extraheren</string>
-    <string name="task_notification_frame">Frame opslaan</string>
-    <string name="task_notification_compress">Bestanden comprimeren</string>
-    <string name="task_notification_extract">Archief uitpakken</string>
     <string name="task_notification_lock">Verplaatsen naar beveiligde map</string>
     <string name="task_notification_unlock">Uit beveiligde map halen</string>
     <string name="task_notifications_off">Zet meldingen aan om de voortgang op de achtergrond te volgen</string>
@@ -1293,7 +1258,6 @@
     <string name="task_audio_finished">Audio geëxtraheerd</string>
     <string name="task_cancel_operation">Wil je de huidige bewerking stoppen?</string>
     <string name="task_dismiss">Sluiten</string>
-    <string name="task_gif_failed">Kan GIF niet maken</string>
     <string name="task_stop">Stoppen</string>
     <string name="bottom_bar_downloading_percent">%1$s, bezig met downloaden, %2$d%%</string>
     <string name="bottom_bar_downloading">%1$s, bezig met downloaden</string>
