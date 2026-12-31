@@ -13508,6 +13508,14 @@ MP4):
   MPEG-2 reader ends a frame on the next picture, so `TsTail` closes its
   PIDs with a picture start code (the last frame was lost). Whether a
   phone DECODES AC-3 or MPEG-2 is the phone's: many have neither decoder.
+- **A pair stopped (Finish) or recorded live ends both tracks together**
+  (`Mp4FileWriter.endTracksTogether`): at close every track is cut at the
+  last sample time of the track that ends first, since one lane can be a
+  segment ahead (a Pluto live channel's sound ended 5 s before its picture
+  on Finish; FFmpeg's within 0.1 s). The cut samples stay in mdat,
+  unreferenced. A pair that ran to the end of both VOD playlists is not
+  trimmed. Pinned by the `pairs` section (stops at three points of a pair
+  with 1 s video and 6 s audio segments) and a mutant.
 - **SAMPLE-AES in TS is decrypted, not handed over** (`SampleAes`, per
   Apple's "MPEG-2 Stream Encryption Format for HTTP Live Streaming"; the
   PMT's 0xDB/0xCF/0xC1/0xC2 are read as H.264/AAC/AC-3/E-AC-3 by

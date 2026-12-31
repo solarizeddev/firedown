@@ -157,6 +157,10 @@ PY
         'if (!dependent && eac3Blocks == 0) {' 'if (true) {'
     mutate "SAMPLE-AES: a segment's last frame decrypted with the next key" HlsRemuxer.java \
         '? lane.previousSampleAes : lane.sampleAes;' '? lane.sampleAes : lane.sampleAes;'
+    mutate "a stopped pair's tracks not cut to a common end" Mp4FileWriter.java \
+        'if (endTogether) {
+                trimToCommonEnd();' 'if (false) {
+                trimToCommonEnd();'
     mutate "no closing packet (last frame lost)" HlsRemuxer.java \
         'if (l.extractorContainer == CONTAINER_TS && !l.tsVideoPids.isEmpty()) {' 'if (false) {'
     mutate "a segment's last frame put on the next segment's clock" HlsRemuxer.java \

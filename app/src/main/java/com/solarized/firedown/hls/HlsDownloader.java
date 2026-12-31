@@ -1472,6 +1472,10 @@ public final class HlsDownloader {
             if (listener != null) {
                 listener.onFinishing();
             }
+            if (stopped || live) {
+                // One lane can be a segment ahead of the other when it stops.
+                remuxer.endTogether();
+            }
             remuxer.close();
             ok = true;
             Result result = new Result(stopped, remuxer.writtenEndUs(), remuxer.samplesWritten(),
@@ -1499,6 +1503,7 @@ public final class HlsDownloader {
         } finally {
             ahead.close();
             if (!ok) {
+                remuxer.endTogether();
                 closeQuietly(remuxer);
             }
             indexWritten = remuxer.indexWritten();

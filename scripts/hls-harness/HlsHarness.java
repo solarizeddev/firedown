@@ -388,6 +388,7 @@ public final class HlsHarness {
             section(only);
             if (only.equals("live")) live();
             if (only.equals("master")) masters();
+            if (only.equals("pairs")) pairs();
             if (only.equals("sampleaes")) sampleAes();
             if (only.equals("codecs")) {
                 codec("MP3 audio", "mp3/index.m3u8", "a", "mp3");
@@ -2329,6 +2330,11 @@ public final class HlsHarness {
         rendition("pC", red, "sine=frequency=660:sample_rate=44100", 6, 2, 0, false);
         rendition("pF", red, "sine=frequency=440:sample_rate=44100", 9, 10, 0, true);
         rendition("pLate", red, "sine=frequency=440:sample_rate=44100", 6, 400, 0, false);
+        // 1 s video segments beside 6 s audio ones: stopped, the lanes are up to a segment apart.
+        ff("pS", "-f lavfi -i " + red + " -t 24 -c:v libx264 -g 25 -bf 2 -pix_fmt yuv420p -preset ultrafast -muxdelay 0 -muxpreload 0"
+                + " -f hls -hls_time 1 -hls_playlist_type vod -hls_segment_filename pS/v%d.ts pS/v.m3u8");
+        ff("pS", "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 24 -c:a aac -b:a 96k -muxdelay 0 -muxpreload 0"
+                + " -f hls -hls_time 6 -hls_playlist_type vod -hls_segment_filename pS/a%d.ts pS/a.m3u8");
 
         section("HLS pair");
         Path one = pair("pA/v.m3u8", "pA/a.m3u8", "pair-one.mp4");
@@ -2338,6 +2344,22 @@ public final class HlsHarness {
         check("TS pair: every frame kept (" + v.size() + ", " + a.size() + " / " + nA + ")", v.size() == 150 && a.size() == nA);
         check("TS pair: one clock (" + fmt(offset(v, 0, a, 0)) + ")", Math.abs(offset(v, 0, a, 0)) < 0.03);
         check("TS pair: decodes cleanly", decodeErrors(one).isEmpty());
+
+        for (double stopAt : new double[]{7.5, 10.2, 15.0}) {
+            Path cut = work.resolve("pair-stopped.mp4");
+            HlsDownloader sd = downloader();
+            HlsDownloader.Result sr = sd.downloadPair(sd.load(base + "pS/v.m3u8"), sd.load(base + "pS/a.m3u8"), cut.toFile(),
+                    (doneUs, totalUs, bytes) -> {
+                        if (doneUs >= (long) (stopAt * 1_000_000)) sd.stop();
+                    });
+            List<Double> sv = sorted(cut, "v");
+            List<Double> sa = sorted(cut, "a");
+            double ve = sv.get(sv.size() - 1);
+            double ae = sa.get(sa.size() - 1);
+            check("pair stopped near " + stopAt + " s: both tracks end together (video " + fmt(ve) + ", audio " + fmt(ae) + ")",
+                    sr.stopped && ve > 3 && Math.abs(ve - ae) < 0.1);
+            check("pair stopped near " + stopAt + " s: decodes cleanly", decodeErrors(cut).isEmpty());
+        }
 
         Path frag = pair("pF/v.m3u8", "pF/a.m3u8", "pair-fmp4.mp4");
         v = sorted(frag, "v");

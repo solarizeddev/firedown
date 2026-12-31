@@ -71,6 +71,8 @@ final class Mp4FileWriter implements Closeable {
     private final long mdatStart;
     private int lastTrack = -1;
     private boolean closed;
+    /** Cut every track at the earliest track's end when closing (see {@link #endTracksTogether}). */
+    private boolean endTogether;
     private boolean indexWritten;
     private long samples;
     /** The moov's udta (title, author), empty for none. */
@@ -190,6 +192,15 @@ final class Mp4FileWriter implements Closeable {
         samples++;
     }
 
+    /**
+     * At close, cuts every track at the time the earliest one ends: a pair
+     * of renditions stopped (or ended live) while one lane is a segment
+     * ahead of the other. The cut samples' bytes stay in mdat, unreferenced.
+     */
+    void endTracksTogether() {
+        endTogether = true;
+    }
+
     /** Stops writing and deletes the scratch files; the output is left as it is. */
     void abandon() {
         if (closed) {
@@ -223,6 +234,9 @@ final class Mp4FileWriter implements Closeable {
             if (samples == 0) {
                 file.setLength(0);
                 return;
+            }
+            if (endTogether) {
+                trimToCommonEnd();
             }
             long mdatEnd = position;
             file.seek(mdatStart + 8);
@@ -266,6 +280,37 @@ final class Mp4FileWriter implements Closeable {
                 t.discard();
             }
             file.close();
+        }
+    }
+
+    /** Drops each track's samples presented after the earliest track's last one. */
+    private void trimToCommonEnd() throws IOException {
+        long end = Long.MAX_VALUE;
+        int withSamples = 0;
+        for (TrackState t : tracks) {
+            if (t.count > 0) {
+                end = Math.min(end, t.maxPtsUs);
+                withSamples++;
+            }
+        }
+        if (withSamples < 2) {
+            return;
+        }
+        for (TrackState t : tracks) {
+            if (t.count == 0 || t.maxPtsUs <= end) {
+                continue;
+            }
+            IndexFile.Reader r = t.index.reader();
+            long keep = 0;
+            while (r.next() && r.ptsUs <= end) {
+                keep++;
+            }
+            if (keep == 0) {
+                // The tracks do not overlap: nothing to line up.
+                continue;
+            }
+            samples -= t.count - keep;
+            t.truncate(keep);
         }
     }
 
@@ -997,10 +1042,28 @@ final class Mp4FileWriter implements Closeable {
             chunkCount++;
         }
 
+        long maxPtsUs = Long.MIN_VALUE;
+
         void addSample(int size, long ptsUs, boolean key) throws IOException {
             index.append(size, ptsUs, key);
             chunkSamples[chunkCount - 1]++;
             count++;
+            maxPtsUs = Math.max(maxPtsUs, ptsUs);
+        }
+
+        /** Keeps the first n samples (in decode order) and their chunks. */
+        void truncate(long n) throws IOException {
+            long left = n;
+            int chunks = 0;
+            while (chunks < chunkCount && left > 0) {
+                int inChunk = (int) Math.min(chunkSamples[chunks], left);
+                chunkSamples[chunks] = inChunk;
+                left -= inChunk;
+                chunks++;
+            }
+            chunkCount = chunks;
+            count = n;
+            index.truncate(n * RECORD_BYTES);
         }
 
         int stscEntries() {
@@ -1070,6 +1133,12 @@ final class Mp4FileWriter implements Closeable {
 
         long length() {
             return end + len;
+        }
+
+        void truncate(long bytes) throws IOException {
+            flush();
+            raf.setLength(bytes);
+            end = bytes;
         }
 
         Reader reader() throws IOException {

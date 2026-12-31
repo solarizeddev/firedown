@@ -326,6 +326,13 @@ public final class HlsRemuxer implements Closeable {
         }
     }
 
+    /** A pair that did not run to the end of both playlists: its tracks end together. */
+    void endTogether() {
+        if (lanes.length > 1) {
+            muxer.endTracksTogether();
+        }
+    }
+
     /** Whether the closed file has its index (see {@link Mp4FileWriter#indexWritten}). */
     boolean indexWritten() {
         return muxer.indexWritten();
