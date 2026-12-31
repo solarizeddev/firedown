@@ -704,26 +704,24 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         }
     }
 
-    /** The rows bound with the glyph because their thumbnail failed once
-     *  and waits for its check (GlideHelper's strikes). Main thread. */
-    private final HashSet<Integer> mShownStruck = new HashSet<>();
+    /** The recovery generation this list last looked at; rows bound after
+     *  it read the strikes as they are then. Main thread. */
+    private long mRecoveryHandled = GlideHelper.recoveredGeneration();
 
-    /** Binds again the loaded rows shown struck whose check has since
-     *  decoded a thumbnail. */
+    /** Binds again the loaded rows whose thumbnail failed once, showed the
+     *  glyph, and decoded when checked alone since the list last looked. */
     public void onThumbnailRecovered() {
-        if (mShownStruck.isEmpty()) {
+        long now = GlideHelper.recoveredGeneration();
+        if (now == mRecoveryHandled) {
             return;
         }
         int n = getItemCount();
         for (int i = 0; i < n; i++) {
-            if (peek(i) instanceof DownloadEntity e && mShownStruck.contains(e.getId())
-                    && !GlideHelper.isThumbnailStruck(e.getId())) {
-                mShownStruck.remove(e.getId());
+            if (peek(i) instanceof DownloadEntity e && GlideHelper.recoveredSince(e.getId(), mRecoveryHandled)) {
                 notifyItemChanged(i);
             }
         }
-        // Ids no longer struck and not loaded: bound again when loaded.
-        mShownStruck.removeIf(id -> !GlideHelper.isThumbnailStruck(id));
+        mRecoveryHandled = now;
     }
 
     /** What the "Downloading" header was last bound with. Main thread. */
@@ -1551,9 +1549,6 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         Tracing.begin("Glide.load(finished)");
         try { GlideHelper.load(entity, mRequestOptions, holder.image); }
         finally { Tracing.end(); }
-        if (GlideHelper.isThumbnailStruck(entity.getId())) {
-            mShownStruck.add(entity.getId());
-        }
     }
 
     /**

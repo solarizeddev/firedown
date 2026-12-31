@@ -78,6 +78,10 @@ public class DownloadTask implements DownloadCallback {
      *  {@link #onRunComplete()} restores it. {@link Integer#MIN_VALUE} = unset. */
     private int mStatusBeforeFinishing = Integer.MIN_VALUE;
 
+    /** This run is a Retry of an existing row (resume), not a new download:
+     *  only then is a file at the row's own path that row's earlier file. */
+    private volatile boolean mRestarted;
+
     /** Duration the strategy already probed from the finished OUTPUT file
      *  ({@link #onFileDurationProbed}); {@code 0} = none. Lets
      *  {@link #refreshMetadataFromFile()} skip re-probing the same file. */
@@ -131,6 +135,7 @@ public class DownloadTask implements DownloadCallback {
             resetProgressGate();
             mStatusBeforeFinishing = Integer.MIN_VALUE;
             mProbedFileDuration = 0;
+            mRestarted = false;
 
             // A data: URL is the file itself; the row keeps its header only
             // (DataUris): a megabyte column does not fit a CursorWindow, and a
@@ -196,6 +201,7 @@ public class DownloadTask implements DownloadCallback {
         resetProgressGate();
         mStatusBeforeFinishing = Integer.MIN_VALUE;
         mProbedFileDuration = 0;
+        mRestarted = true;
         entity.parseDownload(existing);
         // Said again by the strategy when this run records live: a stream that
         // has since become a VOD must not carry the old run's flag (its next
@@ -558,13 +564,18 @@ public class DownloadTask implements DownloadCallback {
         File newFile = new File(path);
         synchronized (engine.mQueuedFileTasks) {
             engine.mQueuedFileTasks.remove(entity.getFilePath());
-            // A strategy that starts over (it does not resume) asking for the
-            // row's OWN path over the row's own earlier file: that file is
-            // what this run replaces. Kept, it was left on disk with no row
-            // when the run took the next free name (a Restart of a recording
-            // killed before its first index). Only when nobody else holds it.
-            if (path.equals(entity.getFilePath()) && newFile.exists()
-                    && !engine.mQueuedFileTasks.contains(path)) {
+            // A Retry whose strategy starts over (it does not resume) asking
+            // for the row's OWN path over the row's own earlier file: that
+            // file is what this run replaces. Kept, it was left on disk with
+            // no row when the run took the next free name (a Restart of a
+            // recording killed before its first index). Only on a Retry (a
+            // new download's file there is someone else's), when nobody
+            // else holds the path, and never a live row's file that holds
+            // media (a recording from before file_recording, which the
+            // engine's seal does not see: it keeps the next free name).
+            if (mRestarted && path.equals(entity.getFilePath()) && newFile.exists()
+                    && !engine.mQueuedFileTasks.contains(path)
+                    && !(entity.getFileIsLive() && RecordingFiles.holdsMedia(path))) {
                 DownloadEntity owner = repository.findByFilePath(path);
                 if (owner == null || owner.getId() == selfId) {
                     if (!newFile.delete() && BuildConfig.DEBUG) {

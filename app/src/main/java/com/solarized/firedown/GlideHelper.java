@@ -59,6 +59,7 @@ import dagger.hilt.InstallIn;
 import dagger.hilt.android.EntryPointAccessors;
 import dagger.hilt.components.SingletonComponent;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -490,18 +491,34 @@ public class GlideHelper {
     private static final MutableLiveData<Long> THUMBNAIL_RECOVERED = new MutableLiveData<>();
     private static long sRecoveredGeneration;
 
-    /** Moves when a struck download's check decoded a thumbnail: the list
-     *  rebinds the rows it showed struck that no longer are (a struck row
-     *  shows the glyph and is not decoded in a bind). A counter, not an id:
-     *  several can recover while the list is stopped. Main thread. */
-    public static LiveData<Long> thumbnailRecovered() {
-        return THUMBNAIL_RECOVERED;
+    /** The generation each recovered row recovered at (main thread, the
+     *  newest few hundred): the list rebinds what recovered since it last
+     *  looked, whether or not its row was bound struck. */
+    private static final LinkedHashMap<Integer, Long> RECOVERED_AT = new LinkedHashMap<>() {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Integer, Long> eldest) {
+            return size() > 512;
+        }
+    };
+
+    /** The current recovery generation. Main thread. */
+    public static long recoveredGeneration() {
+        return sRecoveredGeneration;
     }
 
-    /** Whether this row's thumbnail failed once this session and waits for
-     *  its check (the list remembers the rows it bound that way). */
-    public static boolean isThumbnailStruck(int id) {
-        return ThumbnailStrikes.SHARED.isStruck(id);
+    /** Whether this row's thumbnail recovered after {@code generation}. Main thread. */
+    public static boolean recoveredSince(int id, long generation) {
+        Long at = RECOVERED_AT.get(id);
+        return at != null && at > generation;
+    }
+
+    /** Moves when a struck download's check decoded a thumbnail: the list
+     *  rebinds the rows that recovered since it last looked
+     *  ({@link #recoveredSince}; a struck row shows the glyph and is not
+     *  decoded in a bind). A counter, not an id: several can recover while
+     *  the list is stopped. Main thread. */
+    public static LiveData<Long> thumbnailRecovered() {
+        return THUMBNAIL_RECOVERED;
     }
 
     private static void strikeAndCheck(@NonNull DownloadEntity entity) {
@@ -528,9 +545,11 @@ public class GlideHelper {
     private static void checkStruck(@NonNull DownloadEntity entity, int attempt) {
         int id = entity.getId();
         try {
+            // Again after each sleep: a strike during it moves the deadline.
             long wait = sLastFailureAt + STRIKE_CHECK_PAUSE_MS - SystemClock.uptimeMillis();
-            if (wait > 0) {
+            while (wait > 0) {
                 Thread.sleep(wait);
+                wait = sLastFailureAt + STRIKE_CHECK_PAUSE_MS - SystemClock.uptimeMillis();
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -569,7 +588,12 @@ public class GlideHelper {
         }
         if (decoded) {
             ThumbnailStrikes.SHARED.clear(id);
-            MAIN.post(() -> THUMBNAIL_RECOVERED.setValue(++sRecoveredGeneration));
+            MAIN.post(() -> {
+                sRecoveredGeneration++;
+                RECOVERED_AT.remove(id);
+                RECOVERED_AT.put(id, sRecoveredGeneration);
+                THUMBNAIL_RECOVERED.setValue(sRecoveredGeneration);
+            });
         } else if (access) {
             ThumbnailStrikes.SHARED.clear(id);
         } else if (failed) {

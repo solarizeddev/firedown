@@ -13708,10 +13708,13 @@ MP4):
     - A recording with no usable media (empty, an MP4 killed before its
       first checkpoint) is recorded over on its own row and its own path:
       `DownloadTask.onFilePathResolved` deletes the row's own earlier file
-      when a strategy that starts over asks for that same path and no other
-      task or row holds it. It took the next free name before, leaving the
-      old file on disk with no row (found on the A42). An HTTP resume never
-      asks (`isResume`).
+      when a strategy that starts over asks for that same path, only on a
+      Retry (`mRestarted`: a file at a NEW download's path is someone
+      else's), when no other task or row holds it, and never for a live row
+      whose file holds media (a recording from before `file_recording`,
+      which the engine's seal does not see: it keeps the next free name).
+      It took the next free name before, leaving the old file on disk with
+      no row (found on the A42). An HTTP resume never asks (`isResume`).
     - A Retry clears the row's error type (`DownloadTask.resume`), and both
       seals (`finishRecordingSync`, the startup `finishRecoveredSync`) set
       error 0 and progress 100: a recording recovered FINISHED after a later
@@ -16543,9 +16546,12 @@ either). Consequences, accepted:
     crashes the service once per app session, not on every scroll.
   - One serial check per strike, 3 s after the last strike or failed check
     (longer than the service's restart): the list's own request, alone.
-    Decoded: the strike goes and the list rebinds the rows it showed struck
-    (`thumbnailRecovered()`, a counter, since several can recover while the
-    list is stopped; `DownloadItemAdapter.mShownStruck`). Failed with no
+    The wait is re-read after each sleep (a strike during it moves it).
+    Decoded: the strike goes and the list rebinds the loaded rows that
+    recovered since it last looked (`thumbnailRecovered()`, a counter, and
+    `recoveredSince(id, generation)`, the newest 512 recoveries: several can
+    recover while the list is stopped, and the row that failed on screen was
+    bound before its strike existed). Failed with no
     other strike made meanwhile: marked as before. Failed while another row
     was struck (`strikeCount` moved): checked again, twice at most, then
     left undecided, never marked on that evidence. Access failure: the strike
@@ -16556,6 +16562,9 @@ either). Consequences, accepted:
     its write-backs can't put a mark back).
   - Other surfaces (Storage review, the share screen, the backup list) keep
     the glyph of a recovered row until their next bind.
+  - Cost: after the one-time reset every audio file without cover art fails
+    once and is checked, 3 s apart; a large library takes N × 3 s of
+    background checks to be marked again.
   - Pinned by `ThumbnailStrikesTest` (JVM). On-device unverified at write
     time.
 - **An audio file's cover art is not a video**: FFmpeg reports an MP4
