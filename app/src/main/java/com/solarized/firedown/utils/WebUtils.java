@@ -42,6 +42,9 @@ public class WebUtils {
     // does not read: it numbers the listed segments from the stated media
     // sequence, finds the same numbers on every reload and waits forever.
     // Without the directives the server sends the full playlist.
+    // Rumble's r_range is a part of ONE file, but beside r_file (which file of a
+    // .tar) it says where that file is: without it the server sends the whole
+    // archive for the playlist, hundreds of MB.
     private static final Set<String> RANGE_PARAMS = Set.of("bytes", "bytestart", "byteend", "range",
             "_HLS_msn", "_HLS_part", "_HLS_skip", "_HLS_push", "_HLS_report", "start_seq", "r_range");
 
@@ -316,13 +319,15 @@ public class WebUtils {
         String[] params = queryString.split("&");
 
         StringJoiner newQueryString = new StringJoiner("&");
+        boolean inArchive = false;
+        for (String p : params) inArchive |= p.startsWith("r_file=");
 
         for (String p : params) {
             int equalIndex = p.indexOf('=');
             String key = (equalIndex == -1) ? p : p.substring(0, equalIndex);
 
             // Only add the parameter back if it is NOT in our blacklist
-            if (!RANGE_PARAMS.contains(key)) {
+            if (!RANGE_PARAMS.contains(key) || (inArchive && key.equals("r_range"))) {
                 newQueryString.add(p);
             }
         }

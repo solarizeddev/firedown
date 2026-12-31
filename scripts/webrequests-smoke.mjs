@@ -560,6 +560,10 @@ expect(!matchInParserBlocklist("https://static.cdninstagram.com/rsrc.php/y-/r/3i
 // blocked; the stream's segments are not media tiles either way.
 expect(matchInParserBlocklist("https://rumble.com/live-hls-dvr/5RH_b6bktP8/playlist.m3u8?esp=hd"),
   "blocklist: a Rumble live master is the parser's");
+for (const f of ["chunklist.m3u8&r_type=application%2Fvnd.apple.mpegurl&r_range=1-2", "media-3.ts&r_type=video%2Fmp2t&r_range=1-2"]) {
+  expect(matchInParserBlocklist(`https://hugh.cdn.rumble.cloud/video/fwe2/a1/s8/2/k/j/I/a/kjIaB.haa.tar?r_file=${f}`), `blocklist: a file in Rumble's archive is the master's (${f.slice(0, 12)})`);
+}
+expect(!matchInParserBlocklist("https://files.example/linux.tar?r_file=a"), "blocklist: another site's archive is not");
 expect(matchInParserBlocklist("https://hugh.cdn.rumble.cloud/live/d5a20b4d/live-hls/hdd5-xj4l/chunklist_360p_i0_DVR.m3u8"),
   "blocklist: a Rumble live chunklist is the parser's");
 expect(matchInParserBlocklist("https://cdn4.cdn-telegram.org/file/abc.mp4?token=XYZ"),

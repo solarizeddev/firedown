@@ -1605,6 +1605,14 @@ Pinned by `WebVttJoinerTest`, `HlsSubtitlePlaylistTest`, `M3U8ParserTest`, the
 capture harness's `own captions:` checks and the smoke's `hls-captions` /
 `subtitle rendition` ones.
 
+**Rumble's qualities are playlists inside a .tar** (Dec 2026:
+`…/kjIaB.haa.tar?r_file=chunklist.m3u8&r_type=…&r_range=<from>-<to>`; the pieces
+are addressed the same way). `WebUtils.deParameterize` dropped `r_range`, and
+the server then sent the whole archive for the playlist: FFmpeg's TS demuxer
+read through the tar headers, so the download worked, as one 328 MB stream. It
+now stays beside `r_file`. The files of the archive are block-listed (each piece
+was probed). A video is named by its title, not its channel (`nameOf`).
+
 **Kick VODs are read from what the page declares, not from an API the
 parser calls** (`listenerKickVodDocument` / `listenerKickPlayback`). The
 player stopped asking `kick.com/api/v1/video/<uuid>` (the parser's old
