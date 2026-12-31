@@ -13501,7 +13501,8 @@ MP4):
   both ran; 12 at once gave 7 % more on a 25 MB/s link and 27 % with no
   limit (three trials each), not worth twice the requests. On an A42 on
   2.4 GHz Wi-Fi (about 5 MB/s, the limit there), against a fixed 3: Vimeo
-  2160p 97 s both, Rumble 1080p 73 s / 75, a Twitch VOD 66 both, a 14 h Kick
+  2160p 97 s both, Rumble 1080p 75 s both (the median of six runs each,
+  64 to 83 s), a Twitch VOD 66 both, a 14 h Kick
   VOD at 160p 428 / 475, every file byte-identical, up to 36 MB more Java
   heap. A phone on a fast link is not measured yet. Do not bring a policy back
   without a measurement that beats 6.
