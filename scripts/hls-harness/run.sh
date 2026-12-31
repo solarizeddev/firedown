@@ -178,7 +178,17 @@ PY
                 placeByTime(l);' 'if (false) {
                 placeByTime(l);'
     mutate "pair by time: a new sequence right after the lane, playlist ignored" HlsRemuxer.java \
-        'long target = l.playlistStartUs != C.TIME_UNSET ? Math.max(end, l.playlistStartUs) : end;' 'long target = end;'
+        'long target = want != C.TIME_UNSET ? Math.max(end, want) : end;' 'long target = end;'
+    mutate "CENC: CTR keystream restarted per subsample" SampleAes.java \
+        'if (!ctr && (restartPerSubsample || i == 0)) {' 'if (ctr) {
+                    c.init(Cipher.DECRYPT_MODE, key, new IvParameterSpec(sampleIv));
+                } else if (restartPerSubsample || i == 0) {'
+    mutate "CENC: cbcs chain carried across subsamples" HlsRemuxer.java \
+        'cryptoData.cryptoMode == C.CRYPTO_MODE_AES_CBC);' 'false);'
+    mutate "CENC: pattern ignored" HlsRemuxer.java \
+        'cryptoData.encryptedBlocks, cryptoData.clearBlocks,' '0, 0,'
+    mutate "pair by time: a sound part's overhang pushes the next" HlsRemuxer.java \
+        'if (want != C.TIME_UNSET && end > want && end - want <= MAX_OVERHANG_US' 'if (false && end > want'
     mutate "no closing packet (last frame lost)" HlsRemuxer.java \
         'if (l.extractorContainer == CONTAINER_TS && !l.tsVideoPids.isEmpty()) {' 'if (false) {'
     mutate "a segment's last frame put on the next segment's clock" HlsRemuxer.java \

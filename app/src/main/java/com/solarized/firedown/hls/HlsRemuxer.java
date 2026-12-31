@@ -108,6 +108,8 @@ public final class HlsRemuxer implements Closeable {
      * as it is (frames from the first, or sound only).
      */
     static final int MAX_START_WAIT_SEGMENTS = 8;
+    /** How far a sound part may overlap what its lane wrote and still go at its playlist time. */
+    static final long MAX_OVERHANG_US = 500_000;
     /** Seeks one segment may ask for before it is taken as a loop. */
     static final int MAX_SEEKS_PER_SEGMENT = 16;
 
@@ -771,7 +773,21 @@ public final class HlsRemuxer implements Closeable {
         for (LogicalTrack t : l.tracks) {
             end = Math.max(end, t.endUs());
         }
-        long target = l.playlistStartUs != C.TIME_UNSET ? Math.max(end, l.playlistStartUs) : end;
+        long want = l.playlistStartUs;
+        if (want != C.TIME_UNSET && end > want && end - want <= MAX_OVERHANG_US
+                && l.has(audio) && !l.has(video)) {
+            // A sound part carries more than its EXTINF (priming, a rounded-up
+            // last frame): placed after the overhang, every part would push the
+            // next later. It goes where the playlist says; the frames at its
+            // start that overlap what was written go.
+            l.sequenceOffsetUs = want - l.earliestHeld();
+            long half = audio.frameUs != Long.MAX_VALUE ? audio.frameUs / 2 : 0;
+            long cut = end - half;
+            long offset = l.sequenceOffsetUs;
+            l.held.removeIf(h -> h.track == audio && h.timeUs + offset < cut);
+            return;
+        }
+        long target = want != C.TIME_UNSET ? Math.max(end, want) : end;
         l.sequenceOffsetUs = target - l.earliestHeld();
     }
 
@@ -963,6 +979,10 @@ public final class HlsRemuxer implements Closeable {
                         "codec the MP4 writer does not take: " + mime));
             }
             Format chosen = type == C.TRACK_TYPE_AUDIO ? fixAacMain(f) : f;
+            if (chosen.drmInitData != null) {
+                // Written clear: no protection scheme in the sample entry.
+                chosen = chosen.buildUpon().setDrmInitData(null).build();
+            }
             try {
                 muxerId = muxer.addTrack(chosen);
             } catch (IllegalArgumentException e) {
@@ -1142,7 +1162,19 @@ public final class HlsRemuxer implements Closeable {
                 throw new IllegalStateException("sample outside its data");
             }
             if (cryptoData != null || (flags & C.BUFFER_FLAG_ENCRYPTED) != 0) {
-                throw new UnsupportedRuntime(new HlsUnsupportedException("encrypted samples"));
+                // Common Encryption in fMP4 (SAMPLE-AES, SAMPLE-AES-CTR) with the
+                // playlist's own key; without one it is DRM.
+                if (lane.sampleAes == null || cryptoData == null) {
+                    throw new UnsupportedRuntime(new HlsUnsupportedException("encrypted samples"));
+                }
+                int sample = lane.sampleAes.decryptCommon(data, start, size,
+                        cryptoData.cryptoMode == C.CRYPTO_MODE_AES_CTR,
+                        cryptoData.encryptedBlocks, cryptoData.clearBlocks,
+                        cryptoData.cryptoMode == C.CRYPTO_MODE_AES_CBC);
+                // The sample is clear now, past its encryption prefix.
+                size -= sample - start;
+                start = sample;
+                flags &= ~C.BUFFER_FLAG_ENCRYPTED;
             }
             if (target != null && !dropped) {
                 if (lane.sampleAes != null || lane.previousSampleAes != null) {

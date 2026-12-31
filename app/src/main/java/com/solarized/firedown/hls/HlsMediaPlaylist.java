@@ -30,6 +30,8 @@ public final class HlsMediaPlaylist {
     public static final String METHOD_AES_128 = "AES-128";
     /** Apple's sample encryption: only parts of the media samples ({@link SampleAes}). */
     public static final String METHOD_SAMPLE_AES = "SAMPLE-AES";
+    /** fMP4 Common Encryption, cenc scheme (AES-CTR), with a key the playlist names. */
+    public static final String METHOD_SAMPLE_AES_CTR = "SAMPLE-AES-CTR";
     /** A segment with no program date. */
     public static final long NO_DATE = Long.MIN_VALUE;
 
@@ -126,7 +128,8 @@ public final class HlsMediaPlaylist {
 
         /** The segment's samples are SAMPLE-AES encrypted (decrypted after extraction). */
         public boolean isSampleAes() {
-            return key != null && METHOD_SAMPLE_AES.equals(key.method);
+            return key != null && (METHOD_SAMPLE_AES.equals(key.method)
+                    || METHOD_SAMPLE_AES_CTR.equals(key.method));
         }
 
         /** This segment placed on another timeline: a live recording's own clock and splices. */
@@ -169,7 +172,8 @@ public final class HlsMediaPlaylist {
     public String unsupportedKeyMethod() {
         for (Segment s : segments) {
             if (s.key != null && !s.key.isNone() && !METHOD_AES_128.equals(s.key.method)
-                    && !METHOD_SAMPLE_AES.equals(s.key.method)) {
+                    && !METHOD_SAMPLE_AES.equals(s.key.method)
+                    && !METHOD_SAMPLE_AES_CTR.equals(s.key.method)) {
                 return s.key.method;
             }
         }

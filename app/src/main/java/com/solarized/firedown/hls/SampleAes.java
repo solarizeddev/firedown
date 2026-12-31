@@ -151,6 +151,112 @@ public final class SampleAes {
         return out.toByteArray();
     }
 
+    /**
+     * A Common Encryption (ISO/IEC 23001-7) sample of an fMP4 segment, as
+     * Media3's FragmentedMp4Extractor hands it: an encryption prefix (a
+     * signal byte with the IV size and the subsample flag, the IV, then
+     * subsample count and (clear, encrypted) sizes) before the sample, which
+     * is decrypted in place. {@code ctr}: AES-CTR (cenc, cens), the keystream
+     * running on through the sample's encrypted ranges; else AES-CBC (cbcs,
+     * cbc1), cbcs starting over from the IV at each subsample. A pattern of
+     * {@code cryptBlocks}:{@code skipBlocks} 16-byte blocks applies within
+     * each encrypted range (0:0 = every block); a last partial block is
+     * clear in CBC. The key is the playlist's (KEYFORMAT identity).
+     *
+     * @return the offset of the sample's first byte, past the prefix
+     */
+    public int decryptCommon(byte[] data, int offset, int length, boolean ctr,
+                             int cryptBlocks, int skipBlocks, boolean restartPerSubsample) {
+        int p = offset;
+        int end = offset + length;
+        int signal = data[p++] & 0xFF;
+        int ivSize = signal & 0x7F;
+        if (ivSize > 16 || p + ivSize > end) {
+            throw new IllegalStateException("sample encryption IV of " + ivSize + " bytes");
+        }
+        byte[] sampleIv = new byte[16];
+        System.arraycopy(data, p, sampleIv, 0, ivSize);
+        p += ivSize;
+        int[] clear;
+        long[] encrypted;
+        if ((signal & 0x80) != 0) {
+            int count = ((data[p] & 0xFF) << 8) | (data[p + 1] & 0xFF);
+            p += 2;
+            clear = new int[count];
+            encrypted = new long[count];
+            for (int i = 0; i < count; i++) {
+                clear[i] = ((data[p] & 0xFF) << 8) | (data[p + 1] & 0xFF);
+                encrypted[i] = ((data[p + 2] & 0xFFL) << 24) | ((data[p + 3] & 0xFFL) << 16)
+                        | ((data[p + 4] & 0xFFL) << 8) | (data[p + 5] & 0xFFL);
+                p += 6;
+            }
+        } else {
+            clear = new int[] {0};
+            encrypted = new long[] {end - p};
+        }
+        int sample = p;
+        try {
+            Cipher c = Cipher.getInstance(ctr ? "AES/CTR/NoPadding" : "AES/CBC/NoPadding");
+            if (ctr) {
+                c.init(Cipher.DECRYPT_MODE, key, new IvParameterSpec(sampleIv));
+            }
+            byte[] chain = sampleIv.clone();
+            for (int i = 0; i < clear.length; i++) {
+                p += clear[i];
+                int range = (int) Math.min(encrypted[i], end - p);
+                if (range <= 0) {
+                    continue;
+                }
+                if (!ctr && (restartPerSubsample || i == 0)) {
+                    chain = sampleIv.clone();
+                }
+                chain = decryptRange(c, ctr, chain, data, p, range, cryptBlocks, skipBlocks);
+                p += range;
+            }
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+        return sample;
+    }
+
+    /** One encrypted range by its pattern; returns the CBC chain value after it. */
+    private byte[] decryptRange(Cipher c, boolean ctr, byte[] chain, byte[] d, int p, int len,
+                                int cryptBlocks, int skipBlocks) throws GeneralSecurityException {
+        boolean pattern = cryptBlocks > 0 || skipBlocks > 0;
+        int q = p;
+        int end = p + len;
+        if (ctr && !pattern) {
+            // The whole range, partial block included.
+            byte[] clear = c.update(d, q, len);
+            System.arraycopy(clear, 0, d, q, clear.length);
+            return chain;
+        }
+        while (end - q >= 16) {
+            int n = pattern ? cryptBlocks : Integer.MAX_VALUE;
+            int blocks = Math.min(n, (end - q) / 16);
+            if (blocks > 0) {
+                int bytes = blocks * 16;
+                if (ctr) {
+                    byte[] clear = c.update(d, q, bytes);
+                    System.arraycopy(clear, 0, d, q, bytes);
+                } else {
+                    byte[] last = Arrays.copyOfRange(d, q + bytes - 16, q + bytes);
+                    c.init(Cipher.DECRYPT_MODE, key, new IvParameterSpec(chain));
+                    byte[] clear = c.doFinal(d, q, bytes);
+                    System.arraycopy(clear, 0, d, q, bytes);
+                    chain = last;
+                }
+                q += bytes;
+            }
+            if (!pattern) {
+                break;
+            }
+            q += Math.min((long) skipBlocks * 16, end - q);
+        }
+        // A last block under 16 bytes is clear (CBC; CTR with a pattern).
+        return chain;
+    }
+
     /** One NAL without the escape bytes: 32 clear, then 16 encrypted and up to 144 clear, repeated. */
     void decryptNal(byte[] nal) {
         chainIv = iv.clone();

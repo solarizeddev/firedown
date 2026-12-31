@@ -7,6 +7,7 @@ import com.solarized.firedown.hls.TrackMerger;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -159,6 +160,9 @@ public final class HlsHarness {
         Files.writeString(work.resolve("basic/fairplay.m3u8"), basicText.replace("#EXTINF",
                 "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://k\",KEYFORMAT=\"com.apple.streamingkeydelivery\"\n#EXTINF"));
         sampleAesFixtures(key);
+        ff("cn", av + " -t 6 " + h264 + " " + aac + " -f hls -hls_time 2 -hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4"
+                + " -hls_playlist_type vod -hls_segment_filename cn/s%d.m4s cn/index.m3u8");
+        commonEncryptionFixtures();
         packedFixtures();
 
         // Obfuscated: the playlist named .txt, segments named .jpg, each behind
@@ -400,6 +404,7 @@ public final class HlsHarness {
             if (only.equals("pairs")) pairs();
             if (only.equals("sampleaes")) sampleAes();
             if (only.equals("packed")) packed();
+            if (only.equals("cenc")) commonEncryption();
             if (only.equals("codecs")) {
                 codec("MP3 audio", "mp3/index.m3u8", "a", "mp3");
                 codec("MP2 audio", "mp2/index.m3u8", "a", "mp2");
@@ -435,6 +440,9 @@ public final class HlsHarness {
 
         section("hevc");
         sameAsFfmpeg("hevc", "hevc/index.m3u8");
+
+        section("common encryption");
+        commonEncryption();
 
         section("packed audio");
         packed();
@@ -1681,6 +1689,312 @@ public final class HlsHarness {
         }
     }
 
+    // ---- Common Encryption (fMP4) -------------------------------------------
+
+    static final byte[] CENC_KEY = HexFormat.of().parseHex("2b7e151628aed2a6abf7158809cf4f3c");
+    static final byte[] CENC_KID = HexFormat.of().parseHex("0123456789abcdef0123456789abcdef");
+    static final byte[] CBCS_IV = HexFormat.of().parseHex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
+
+    /** An ISO-BMFF box: a leaf's body, or a container's fixed prefix and children. */
+    static final class Bx {
+        String type;
+        byte[] prefix = new byte[0];
+        byte[] leaf;
+        List<Bx> kids;
+
+        Bx(String type, byte[] leaf) {
+            this.type = type;
+            this.leaf = leaf;
+        }
+    }
+
+    static final Set<String> CONTAINERS = Set.of("moov", "trak", "mdia", "minf", "stbl", "moof", "traf",
+            "sinf", "schi", "edts", "dinf", "mvex");
+
+    /** The fixed bytes before a box's children: stsd's count, a sample entry's fields. */
+    static int prefixLength(String t) {
+        switch (t) {
+            case "stsd":
+                return 8;
+            case "avc1": case "hvc1": case "hev1": case "encv":
+                return 78;
+            case "mp4a": case "enca": case "ac-3": case "ec-3":
+                return 28;
+            default:
+                return -1;
+        }
+    }
+
+    static List<Bx> parseBoxes(byte[] d, int off, int end) {
+        List<Bx> out = new ArrayList<>();
+        while (off + 8 <= end) {
+            int size = ByteBuffer.wrap(d, off, 4).getInt();
+            String t = new String(d, off + 4, 4, StandardCharsets.ISO_8859_1);
+            if (size < 8 || off + size > end) {
+                throw new IllegalStateException("box " + t + " of " + size + " at " + off);
+            }
+            int body = off + 8;
+            int pl = prefixLength(t);
+            if (CONTAINERS.contains(t) || pl >= 0) {
+                Bx b = new Bx(t, null);
+                b.prefix = Arrays.copyOfRange(d, body, body + Math.max(pl, 0));
+                b.kids = parseBoxes(d, body + Math.max(pl, 0), off + size);
+                out.add(b);
+            } else {
+                out.add(new Bx(t, Arrays.copyOfRange(d, body, off + size)));
+            }
+            off += size;
+        }
+        return out;
+    }
+
+    static byte[] serialize(List<Bx> boxes) {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        for (Bx b : boxes) {
+            byte[] body;
+            if (b.kids != null) {
+                byte[] kids = serialize(b.kids);
+                body = concat(b.prefix, kids);
+            } else {
+                body = b.leaf;
+            }
+            o.writeBytes(ByteBuffer.allocate(8).putInt(8 + body.length).put(b.type.getBytes(StandardCharsets.ISO_8859_1)).array());
+            o.writeBytes(body);
+        }
+        return o.toByteArray();
+    }
+
+    /** The first child of a type, or null. */
+    static Bx child(Bx b, String type) {
+        for (Bx k : b.kids) {
+            if (k.type.equals(type)) return k;
+        }
+        return null;
+    }
+
+    /**
+     * cn/ (a clear fMP4 HLS stream) encrypted with Common Encryption, by
+     * ISO/IEC 23001-7: cenc (AES-CTR, 8-byte per-sample IVs) and cbcs (AES-CBC
+     * from a constant IV, video 1:9 pattern per subsample, audio whole
+     * blocks). Video samples get one subsample per NAL: its length prefix and
+     * 32 bytes clear, the rest protected. The init's sample entries become
+     * encv/enca with a sinf (frma, schm, schi/tenc); each fragment gets a senc
+     * and its trun data offsets move by it; sidx boxes are left out.
+     */
+    static void commonEncryptionFixtures() throws Exception {
+        byte[] init = Files.readAllBytes(work.resolve("cn/init.mp4"));
+        Map<Integer, Boolean> videoTrack = new HashMap<>();
+        for (Bx top : parseBoxes(init, 0, init.length)) {
+            if (!top.type.equals("moov")) continue;
+            for (Bx trak : top.kids) {
+                if (!trak.type.equals("trak")) continue;
+                int id = ByteBuffer.wrap(child(trak, "tkhd").leaf, 12, 4).getInt();
+                String handler = new String(child(child(trak, "mdia"), "hdlr").leaf, 8, 4, StandardCharsets.ISO_8859_1);
+                videoTrack.put(id, handler.equals("vide"));
+            }
+        }
+        for (String scheme : new String[]{"cenc", "cbcs"}) {
+            Path dir = work.resolve("cn_" + scheme);
+            Files.createDirectories(dir);
+            Files.write(dir.resolve("key.bin"), CENC_KEY);
+            List<Bx> boxes = parseBoxes(init, 0, init.length);
+            for (Bx top : boxes) {
+                if (!top.type.equals("moov")) continue;
+                for (Bx trak : top.kids) {
+                    if (!trak.type.equals("trak")) continue;
+                    boolean video = new String(child(child(trak, "mdia"), "hdlr").leaf, 8, 4, StandardCharsets.ISO_8859_1).equals("vide");
+                    Bx stsd = child(child(child(child(trak, "mdia"), "minf"), "stbl"), "stsd");
+                    Bx entry = stsd.kids.get(0);
+                    String original = entry.type;
+                    entry.type = video ? "encv" : "enca";
+                    Bx sinf = new Bx("sinf", null);
+                    sinf.kids = new ArrayList<>();
+                    sinf.kids.add(new Bx("frma", original.getBytes(StandardCharsets.ISO_8859_1)));
+                    sinf.kids.add(new Bx("schm", ByteBuffer.allocate(12).putInt(0)
+                            .put(scheme.getBytes(StandardCharsets.ISO_8859_1)).putInt(0x10000).array()));
+                    Bx schi = new Bx("schi", null);
+                    schi.kids = new ArrayList<>();
+                    ByteBuffer tenc;
+                    if (scheme.equals("cenc")) {
+                        tenc = ByteBuffer.allocate(4 + 4 + 16).putInt(0).put(new byte[]{0, 0, 1, 8}).put(CENC_KID);
+                    } else {
+                        byte pattern = (byte) (video ? 0x19 : 0x00);
+                        tenc = ByteBuffer.allocate(4 + 4 + 16 + 1 + 16).putInt(0x01000000)
+                                .put(new byte[]{0, pattern, 1, 0}).put(CENC_KID).put((byte) 16).put(CBCS_IV);
+                    }
+                    schi.kids.add(new Bx("tenc", tenc.array()));
+                    sinf.kids.add(schi);
+                    entry.kids.add(sinf);
+                }
+            }
+            Files.write(dir.resolve("init.mp4"), serialize(boxes));
+            String method = scheme.equals("cenc") ? "SAMPLE-AES-CTR" : "SAMPLE-AES";
+            StringBuilder pl = new StringBuilder();
+            for (String line : Files.readAllLines(work.resolve("cn/index.m3u8"))) {
+                if (line.startsWith("#EXT-X-MAP")) {
+                    pl.append("#EXT-X-KEY:METHOD=").append(method).append(",URI=\"key.bin\",KEYFORMAT=\"identity\"\n");
+                }
+                pl.append(line).append('\n');
+                if (!line.startsWith("#") && !line.isBlank()) {
+                    byte[] seg = Files.readAllBytes(work.resolve("cn/" + line.trim()));
+                    Files.write(dir.resolve(line.trim()), encryptFragments(seg, scheme, videoTrack));
+                }
+            }
+            Files.writeString(dir.resolve("index.m3u8"), pl.toString());
+        }
+    }
+
+    static byte[] encryptFragments(byte[] seg, String scheme, Map<Integer, Boolean> videoTrack) throws Exception {
+        byte[] data = seg.clone();
+        boolean cenc = scheme.equals("cenc");
+        Random rnd = new Random(seg.length);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int off = 0;
+        while (off + 8 <= seg.length) {
+            int size = ByteBuffer.wrap(seg, off, 4).getInt();
+            String t = new String(seg, off + 4, 4, StandardCharsets.ISO_8859_1);
+            if (t.equals("sidx")) {
+                off += size;
+                continue;
+            }
+            if (!t.equals("moof")) {
+                out.writeBytes(Arrays.copyOfRange(data, off, off + size));
+                off += size;
+                continue;
+            }
+            Bx moof = parseBoxes(seg, off, off + size).get(0);
+            int added = 0;
+            List<Bx[]> runs = new ArrayList<>();
+            for (Bx traf : moof.kids) {
+                if (!traf.type.equals("traf")) continue;
+                ByteBuffer tfhd = ByteBuffer.wrap(child(traf, "tfhd").leaf);
+                int tfFlags = tfhd.getInt() & 0xFFFFFF;
+                int track = tfhd.getInt();
+                if ((tfFlags & 0x1) != 0) tfhd.getLong();
+                if ((tfFlags & 0x2) != 0) tfhd.getInt();
+                if ((tfFlags & 0x8) != 0) tfhd.getInt();
+                int defaultSize = (tfFlags & 0x10) != 0 ? tfhd.getInt() : 0;
+                boolean video = videoTrack.getOrDefault(track, false);
+                Bx trun = child(traf, "trun");
+                ByteBuffer tr = ByteBuffer.wrap(trun.leaf);
+                int trFlags = tr.getInt() & 0xFFFFFF;
+                int count = tr.getInt();
+                int dataOffset = (trFlags & 0x1) != 0 ? tr.getInt() : 0;
+                if ((trFlags & 0x4) != 0) tr.getInt();
+                int[] sizes = new int[count];
+                for (int i = 0; i < count; i++) {
+                    if ((trFlags & 0x100) != 0) tr.getInt();
+                    sizes[i] = (trFlags & 0x200) != 0 ? tr.getInt() : defaultSize;
+                    if ((trFlags & 0x400) != 0) tr.getInt();
+                    if ((trFlags & 0x800) != 0) tr.getInt();
+                }
+                ByteArrayOutputStream senc = new ByteArrayOutputStream();
+                senc.writeBytes(ByteBuffer.allocate(8).putInt(video ? 2 : 0).putInt(count).array());
+                int p = off + dataOffset;
+                for (int i = 0; i < count; i++) {
+                    byte[] iv = new byte[16];
+                    if (cenc) {
+                        byte[] iv8 = new byte[8];
+                        rnd.nextBytes(iv8);
+                        System.arraycopy(iv8, 0, iv, 0, 8);
+                        senc.writeBytes(iv8);
+                    } else {
+                        iv = CBCS_IV.clone();
+                    }
+                    List<int[]> subs = new ArrayList<>();
+                    if (video) {
+                        int q = p;
+                        while (q + 4 <= p + sizes[i]) {
+                            int len = ByteBuffer.wrap(data, q, 4).getInt();
+                            int clear = 4 + Math.min(len, 32);
+                            subs.add(new int[]{clear, 4 + len - clear});
+                            q += 4 + len;
+                        }
+                        senc.writeBytes(ByteBuffer.allocate(2).putShort((short) subs.size()).array());
+                        for (int[] s2 : subs) {
+                            senc.writeBytes(ByteBuffer.allocate(6).putShort((short) s2[0]).putInt(s2[1]).array());
+                        }
+                    } else {
+                        subs.add(new int[]{0, sizes[i]});
+                    }
+                    Cipher ctr = null;
+                    if (cenc) {
+                        ctr = Cipher.getInstance("AES/CTR/NoPadding");
+                        ctr.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(CENC_KEY, "AES"), new IvParameterSpec(iv));
+                    }
+                    int q = p;
+                    for (int[] s2 : subs) {
+                        q += s2[0];
+                        if (cenc) {
+                            byte[] enc = ctr.update(data, q, s2[1]);
+                            if (enc != null) System.arraycopy(enc, 0, data, q, enc.length);
+                        } else {
+                            byte[] chain = CBCS_IV.clone();
+                            int r = q;
+                            int end = q + s2[1];
+                            while (end - r >= 16) {
+                                byte[] c = cbcEncrypt(CENC_KEY, chain, Arrays.copyOfRange(data, r, r + 16));
+                                System.arraycopy(c, 0, data, r, 16);
+                                chain = c;
+                                r += 16;
+                                if (video) {
+                                    r += Math.min(9 * 16, end - r);
+                                }
+                            }
+                        }
+                        q += s2[1];
+                    }
+                    p += sizes[i];
+                }
+                Bx sencBox = new Bx("senc", senc.toByteArray());
+                traf.kids.add(sencBox);
+                added += 8 + sencBox.leaf.length;
+                runs.add(new Bx[]{trun});
+            }
+            for (Bx[] r : runs) {
+                ByteBuffer tr = ByteBuffer.wrap(r[0].leaf);
+                int trFlags = tr.getInt(0) & 0xFFFFFF;
+                if ((trFlags & 0x1) != 0) {
+                    tr.putInt(8, tr.getInt(8) + added);
+                }
+            }
+            out.writeBytes(serialize(List.of(moof)));
+            off += size;
+        }
+        return out.toByteArray();
+    }
+
+    static void commonEncryption() throws Exception {
+        Path clear = download("cn/index.m3u8", "cn_clear.mp4");
+        String want = exec("ffmpeg", "-v", "error", "-i", clear.toString(), "-map", "0", "-c", "copy", "-f", "streamhash", "-hash", "md5", "-");
+        for (String scheme : new String[]{"cenc", "cbcs"}) {
+            String label = "fMP4 " + scheme + " (" + (scheme.equals("cenc") ? "SAMPLE-AES-CTR" : "SAMPLE-AES") + ")";
+            Path out = download("cn_" + scheme + "/index.m3u8", "cn_" + scheme + ".mp4");
+            String got = exec("ffmpeg", "-v", "error", "-i", out.toString(), "-map", "0", "-c", "copy", "-f", "streamhash", "-hash", "md5", "-");
+            check(label + ": every packet as in the clear stream (" + got.trim().replace('\n', ' ') + ")", !want.isBlank() && want.equals(got));
+            check(label + ": decodes cleanly", decodeErrors(out).isEmpty());
+            check(label + ": the fixture is encrypted",
+                    !Arrays.equals(Files.readAllBytes(work.resolve("cn/s1.m4s")), Files.readAllBytes(work.resolve("cn_" + scheme + "/s1.m4s"))));
+        }
+        // Both fixtures checked by another decryptor: FFmpeg's mp4 demuxer.
+        String clearFrames = exec("ffmpeg", "-v", "error", "-i", clear.toString(), "-map", "0", "-f", "framemd5", "-");
+        for (String scheme : new String[]{"cenc", "cbcs"}) {
+            Path joined = work.resolve("cn_" + scheme + "_joined.mp4");
+            ByteArrayOutputStream all = new ByteArrayOutputStream();
+            all.writeBytes(Files.readAllBytes(work.resolve("cn_" + scheme + "/init.mp4")));
+            for (String line : Files.readAllLines(work.resolve("cn_" + scheme + "/index.m3u8"))) {
+                if (!line.startsWith("#") && !line.isBlank()) {
+                    all.writeBytes(Files.readAllBytes(work.resolve("cn_" + scheme + "/" + line.trim())));
+                }
+            }
+            Files.write(joined, all.toByteArray());
+            String byFfmpeg = exec("ffmpeg", "-v", "error", "-decryption_key", HexFormat.of().formatHex(CENC_KEY),
+                    "-i", joined.toString(), "-map", "0", "-f", "framemd5", "-");
+            check("fixture: FFmpeg decrypts the " + scheme + " fixture to the clear frames",
+                    frameHashes(byFfmpeg).equals(frameHashes(clearFrames)));
+        }
+    }
+
     // ---- packed audio -------------------------------------------------------
 
     static final String[][] PACKED = {
@@ -1898,7 +2212,7 @@ public final class HlsHarness {
         // Pass 1: the PMT and each PES, by its first packet.
         Map<Integer, List<Integer>> pesStarts = new HashMap<>();
         Map<Integer, byte[]> pesByStart = new HashMap<>();
-        Map<Integer, java.io.ByteArrayOutputStream> open = new HashMap<>();
+        Map<Integer, ByteArrayOutputStream> open = new HashMap<>();
         Map<Integer, Integer> openStart = new HashMap<>();
         for (int p = 0; p + 188 <= ts.length; p += 188) {
             int pid = ((ts[p + 1] & 0x1F) << 8) | (ts[p + 2] & 0xFF);
@@ -1920,7 +2234,7 @@ public final class HlsHarness {
             } else if (types.containsKey(pid) && (afc & 1) != 0) {
                 if (pusi) {
                     close(pid, open, openStart, pesByStart);
-                    open.put(pid, new java.io.ByteArrayOutputStream());
+                    open.put(pid, new ByteArrayOutputStream());
                     openStart.put(pid, p);
                 }
                 if (open.containsKey(pid)) {
@@ -1932,7 +2246,7 @@ public final class HlsHarness {
             close(pid, open, openStart, pesByStart);
         }
         // Pass 2: everything in order, each PES encrypted at its first packet.
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
         Map<Integer, Integer> cc = new HashMap<>();
         for (int p = 0; p + 188 <= ts.length; p += 188) {
             int pid = ((ts[p + 1] & 0x1F) << 8) | (ts[p + 2] & 0xFF);
@@ -1952,9 +2266,9 @@ public final class HlsHarness {
         return out.toByteArray();
     }
 
-    private static void close(int pid, Map<Integer, java.io.ByteArrayOutputStream> open,
+    private static void close(int pid, Map<Integer, ByteArrayOutputStream> open,
                               Map<Integer, Integer> openStart, Map<Integer, byte[]> pesByStart) {
-        java.io.ByteArrayOutputStream b = open.remove(pid);
+        ByteArrayOutputStream b = open.remove(pid);
         if (b != null) {
             pesByStart.put(openStart.remove(pid), b.toByteArray());
         }
@@ -2003,7 +2317,7 @@ public final class HlsHarness {
         } else {
             enc = es;
         }
-        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
         o.write(pes, 0, headerLen);
         o.write(enc, 0, enc.length);
         byte[] r = o.toByteArray();
@@ -2024,7 +2338,7 @@ public final class HlsHarness {
     static int escapedNals;
 
     static byte[] encryptH264(byte[] es, byte[] key, byte[] iv) throws Exception {
-        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
         int i = 0;
         List<int[]> nals = new ArrayList<>();
         for (int k = 0; k + 2 < es.length; k++) {
@@ -2076,7 +2390,7 @@ public final class HlsHarness {
     }
 
     static byte[] unescapeNal(byte[] d, int from, int to) {
-        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
         int zeros = 0;
         for (int i = from; i < to; i++) {
             int b = d[i] & 0xFF;
@@ -2088,7 +2402,7 @@ public final class HlsHarness {
     }
 
     static byte[] escapeNal(byte[] d) {
-        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
         int zeros = 0;
         for (byte v : d) {
             int b = v & 0xFF;
@@ -2144,7 +2458,7 @@ public final class HlsHarness {
         return -1;
     }
 
-    static void packetize(java.io.ByteArrayOutputStream out, int pid, byte[] pes, Map<Integer, Integer> cc) {
+    static void packetize(ByteArrayOutputStream out, int pid, byte[] pes, Map<Integer, Integer> cc) {
         int pos = 0;
         boolean first = true;
         while (pos < pes.length) {
@@ -2283,6 +2597,17 @@ public final class HlsHarness {
             ok &= Arrays.equals(d, clear.get(f));
         }
         check("SAMPLE-AES E-AC-3: the chain runs through an audio frame's sync frames", ok);
+    }
+
+    /** framemd5's stream index and frame hash per line, timestamps left out. */
+    static List<String> frameHashes(String framemd5) {
+        List<String> out = new ArrayList<>();
+        for (String l : framemd5.split("\n")) {
+            if (l.startsWith("#") || l.isBlank()) continue;
+            String[] f = l.split(",");
+            out.add(f[0].trim() + "," + f[5].trim());
+        }
+        return out;
     }
 
     static String stripComments(String framemd5) {
@@ -2630,6 +2955,37 @@ public final class HlsHarness {
                         + ", audio " + fmt(a.get(nA)) + ")",
                 v.size() == 300 && a.size() == nA + nC && Math.abs(v.get(150) - 10.0) < 0.1 && Math.abs(a.get(nA) - 10.0) < 0.1);
 
+        // Six parts; the audio declares only every second splice. Each AAC part
+        // runs a little past its EXTINF: the overhang must not add up.
+        spliceRendition("pSixV/v.m3u8", "v", "pA", "pA", "pA", "pA", "pA", "pA");
+        spliceRendition("pSixA/a.m3u8", "a", "pA", "pA", "pA", "pA", "pA", "pA");
+        String six = Files.readString(work.resolve("pSixA/a.m3u8"));
+        // FFmpeg's audio playlist counts the priming frame in its EXTINFs (6.037 s
+        // for a 6 s part); the shape here is the one players see from packagers:
+        // EXTINFs summing to the part's 6 s, its frames running 37 ms past them.
+        six = scaleParts(six, 6.0);
+        StringBuilder half = new StringBuilder();
+        int tags = 0;
+        for (String line : six.split("\n", -1)) {
+            if (line.equals("#EXT-X-DISCONTINUITY") && (tags++ % 2 == 0)) continue;
+            half.append(line).append('\n');
+        }
+        Files.writeString(work.resolve("pSixA/half.m3u8"), half.toString().replaceAll("\n+$", "\n"));
+        Path drift = pair("pSixV/v.m3u8", "pSixA/half.m3u8", "pair-six.mp4");
+        v = sorted(drift, "v");
+        a = sorted(drift, "a");
+        double lastPartV = v.get(5 * 150);
+        double lastPartA = a.get(0);
+        for (double t : a) {
+            if (Math.abs(t - lastPartV) < Math.abs(lastPartA - lastPartV)) lastPartA = t;
+        }
+        double aEnd = a.get(a.size() - 1);
+        double vEnd = v.get(v.size() - 1);
+        check("pair by time, sound parts longer than their EXTINF: no drift over five splices (sound ends "
+                        + fmt(aEnd - vEnd) + " s after the picture, nearest frame to the last part " + fmt(lastPartA - lastPartV) + ")",
+                v.size() == 900 && Math.abs(aEnd - vEnd) < 0.06 && Math.abs(lastPartA - lastPartV) < 0.03);
+        check("pair by time, sound parts longer than their EXTINF: decodes cleanly", decodeErrors(drift).isEmpty());
+
         Path other = pair("pAds/v.m3u8", "pTwo/a.m3u8", "pair-other-splices.mp4");
         v = sorted(other, "v");
         a = sorted(other, "a");
@@ -2650,6 +3006,27 @@ public final class HlsHarness {
         check("pair of other lengths: both whole (video to " + fmt(v.get(v.size() - 1)) + ", audio to "
                 + fmt(a.get(a.size() - 1)) + ")", v.size() == 300 && a.get(a.size() - 1) > 39 && Math.abs(a.get(0)) < 0.03);
         pairRefused("no audio in the audio playlist", "pA/v.m3u8", "pA/v.m3u8", "no audio");
+    }
+
+    /** Each part (between discontinuities) gets EXTINFs summing to {@code seconds}, its first one taking the difference. */
+    static String scaleParts(String playlist, double seconds) {
+        List<String> lines = new ArrayList<>(Arrays.asList(playlist.split("\n", -1)));
+        List<Integer> part = new ArrayList<>();
+        for (int i = 0; i <= lines.size(); i++) {
+            boolean boundary = i == lines.size() || lines.get(i).equals("#EXT-X-DISCONTINUITY");
+            if (!boundary && lines.get(i).startsWith("#EXTINF:")) {
+                part.add(i);
+            }
+            if (boundary && !part.isEmpty()) {
+                double sum = 0;
+                for (int j : part) sum += Double.parseDouble(lines.get(j).substring(8).replace(",", ""));
+                int first = part.get(0);
+                double v = Double.parseDouble(lines.get(first).substring(8).replace(",", "")) - (sum - seconds);
+                lines.set(first, String.format(Locale.ROOT, "#EXTINF:%.6f,", v));
+                part.clear();
+            }
+        }
+        return String.join("\n", lines);
     }
 
     static List<Double> sorted(Path f, String t) throws Exception {
@@ -2746,7 +3123,7 @@ public final class HlsHarness {
         int same = 0;
         int runs = 4000;
         for (int run = 0; run < runs; run++) {
-            java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
             int units = 1 + rnd.nextInt(5);
             for (int u = 0; u < units; u++) {
                 for (int z = rnd.nextInt(3); z > 0; z--) b.write(0);

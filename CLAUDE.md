@@ -13529,7 +13529,13 @@ MP4):
   clock of its own, and the plan orders segments by playlist time. The
   realistic case is one timeline with a tag missing from one rendition;
   where the playlists truly disagree (an ad in one only), each part lands
-  where its own playlist says. A pair whose first samples are far apart
+  where its own playlist says. A sound part runs past its EXTINF (AAC
+  priming, a rounded-up last frame: 4.032 s of frames for 4.000 s), and
+  "never before what the lane wrote" pushed every next part later (0.8 s
+  over 25 splices, found on a phone): a sound-only lane's part goes at its
+  playlist time when it overlaps by up to `MAX_OVERHANG_US` (0.5 s), the
+  overlapping frames at its start dropped, so the error stays under half a
+  frame and does not add up. Video keeps the rule. A pair whose first samples are far apart
   starts each lane at zero instead of refusing. The audio track's
   backward clamp hides a placement that ignores the playlist, so the
   harness pins it with a 4 s EXT-X-GAP hole both renditions share (only
@@ -13577,7 +13583,21 @@ MP4):
   non-identity KEYFORMAT is DRM and refused. Pinned by the harness's
   `sampleaes` section (a TS re-encrypted by the spec's own procedure, every
   packet equal to the clear download; FFmpeg's decryptor agrees with the
-  fixture; seven mutants). fMP4 SAMPLE-AES (CENC cbcs) is not done yet.
+  fixture; seven mutants).
+- **fMP4 Common Encryption with the playlist's key is decrypted**
+  (`SampleAes.decryptCommon`, ISO/IEC 23001-7): SAMPLE-AES (cbcs) and
+  SAMPLE-AES-CTR (cenc) with KEYFORMAT identity. Media3's fMP4 extractor
+  hands an encrypted sample as an encryption prefix (signal byte, IV,
+  subsample table) followed by the sample, with a `CryptoData`: CTR runs
+  one keystream through the sample's encrypted ranges; CBC (cbcs) starts
+  over from the constant IV at each subsample; a crypt:skip pattern applies
+  inside each range (0:0 = every block); a last partial block is clear in
+  CBC. The file is written clear (the format's drmInitData dropped). A
+  sample with no key is DRM and refused. FFmpeg cannot write a usable CENC
+  fMP4 (its fragments carry no senc), so the harness encrypts FFmpeg's
+  clear fMP4 HLS itself (init patched to encv/enca + sinf/tenc, a senc per
+  fragment, trun offsets moved) and FFmpeg's own MP4 demuxer decrypts both
+  fixtures back to the clear frames; three mutants.
 - DASH manifests (MPD) are later work.
 
 ### Per-site request quirks live in the parser, never the transport
