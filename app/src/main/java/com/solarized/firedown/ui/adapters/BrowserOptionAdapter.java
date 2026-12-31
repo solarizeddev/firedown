@@ -232,7 +232,6 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         return base.clone()
                 .set(GlideRequestOptions.MIMETYPE, resolveMimeType(entity.getMimeType(), fileUrl))
                 .set(GlideRequestOptions.FILEPATH, fileUrl)
-                .set(GlideRequestOptions.HEADERS, entity.getFileHeaders())
                 .set(GlideRequestOptions.KEY, String.valueOf(entity.getUid()));
     }
 

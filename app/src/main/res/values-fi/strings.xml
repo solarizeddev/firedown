@@ -238,7 +238,6 @@
     <string name="download_ongoing_notification">Firedown</string>
     <string name="download_queued">Odottaa…</string>
     <string name="download_rename_error">Tiedostonimi on jo käytössä.</string>
-    <string name="download_saving_gif">Luodaan GIF:iä, odota…</string>
     <string name="downloading">Ladataan…</string>
     <string name="edit">Muokata</string>
     <string name="empty_learn_more">Lue lisää</string>
@@ -299,17 +298,6 @@
     <string name="exit_fullscreen_with_back_button_short">Vedä ylhäältä ja paina takaisin poistuaksesi</string>
     <string name="file_view">Katso</string>
     <string name="finish_origin">Suorittaa loppuun</string>
-    <string name="gif_maker_create">Luo GIF</string>
-    <string name="gif_maker_invalid_range">Valitse ei-tyhjä alue</string>
-    <string name="gif_maker_not_ready">Odotetaan videon latautumista…</string>
-    <string name="gif_maker_span_with_max">%1$s, enintään %2$s</string>
-    <string name="gif_maker_speed_fast">Nopea</string>
-    <string name="gif_maker_speed_label">Nopeus</string>
-    <string name="gif_maker_speed_medium">Keskitaso</string>
-    <string name="gif_maker_speed_slow">Hidas</string>
-    <string name="gif_maker_speed_very_fast">Hyvin nopea</string>
-    <string name="gif_maker_speed_very_slow">Hyvin hidas</string>
-    <string name="gif_maker_title">Luo GIF</string>
     <string name="if_preferences_security">Turvallisuus</string>
     <string name="interval_minutes_ago">%1$d min</string>
     <string name="interval_month">Viimeiset 30 päivää</string>
@@ -331,7 +319,6 @@
     <string name="lock_unlock">Avata</string>
     <string name="lock_vault_lock">Turvakansio lukittu</string>
     <string name="login_host">Nettisivun URL</string>
-    <string name="make_gif">Luo GIF</string>
     <string name="navigation_captured">Kaapattu sisältö</string>
     <string name="navigation_downloads">Lataukset</string>
     <string name="navigation_settings">Asetukset</string>
@@ -471,8 +458,6 @@
     <string name="switch_to_tab_description">Siirry välilehteen</string>
 <string name="task_decryption_finished">Salauksen purku on valmis</string>
     <string name="task_encryption_finished">Salaus valmis</string>
-    <string name="task_gif_finished">GIF luotu</string>
-    <string name="task_gif_cancelled">GIF-luonti peruutettu</string>
     <string name="task_busy">Toinen tehtävä on käynnissä. Odota, että se valmistuu, tai peruuta se ensin.</string>
     <string name="task_audio_cancelled">Äänen poiminta peruutettu</string>
     <string name="update_auto_update_success_body">Päivitetty versioon %1$s.</string>
@@ -538,22 +523,6 @@
     </plurals>
     <string name="security_block_ads_trackers">Estä mainokset ja seuraimet</string>
     <string name="tabs_incognito_empty">Ei yksityisiä välilehtiä</string>
-    <string name="compress">Pakkaa</string>
-    <string name="media_tools">Mediatyökalut</string>
-    <string name="download_saving_compress">Pakataan, odota…</string>
-    <string name="task_compress_finished">Arkisto luotu</string>
-    <string name="task_compress_failed">Arkiston luonti epäonnistui</string>
-    <string name="task_compress_cancelled">Pakkaus peruutettu</string>
-    <string name="extract">Pura</string>
-    <string name="download_saving_extract">Puretaan, odota…</string>
-    <string name="task_extract_finished">Arkisto purettu</string>
-    <string name="task_extract_failed">Arkiston purku epäonnistui</string>
-    <string name="task_extract_cancelled">Purku peruutettu</string>
-    <string name="save_frame">Tallenna kuva</string>
-    <string name="download_saving_frame">Tallennetaan kuvaa, odota…</string>
-    <string name="task_frame_finished">Kuva tallennettu</string>
-    <string name="task_frame_failed">Kuvan tallennus epäonnistui</string>
-    <string name="task_frame_cancelled">Kuvan tallennus peruutettu</string>
     <string name="capture_help_menu">Ohje</string>
     <string name="tabs_more_options">Lisää vaihtoehtoja</string>
     <string name="trackers_info_summary">%1$s estetty</string>
@@ -1152,11 +1121,7 @@
     <string name="player_subtitles_track">Raita %1$d</string>
     <string name="player_subtitles_unsupported">Tämä tiedosto ei ole soittimen näyttämä tekstitys</string>
     <string name="player_subtitles_added">Tekstitys lisätty</string>
-    <string name="task_notification_gif">Luodaan GIF:iä</string>
     <string name="task_notification_audio">Erotetaan ääntä</string>
-    <string name="task_notification_frame">Tallennetaan kuvaa</string>
-    <string name="task_notification_compress">Pakataan tiedostoja</string>
-    <string name="task_notification_extract">Puretaan arkistoa</string>
     <string name="task_notification_lock">Siirretään turvakansioon</string>
     <string name="task_notification_unlock">Siirretään pois turvakansiosta</string>
     <string name="task_notifications_off">Ota ilmoitukset käyttöön, niin näet edistymisen taustalla</string>
@@ -1294,7 +1259,6 @@
     <string name="task_audio_finished">Ääni erotettu</string>
     <string name="task_cancel_operation">Haluatko pysäyttää nykyisen toiminnon?</string>
     <string name="task_dismiss">Sulje</string>
-    <string name="task_gif_failed">GIF:in luonti epäonnistui</string>
     <string name="task_stop">Pysäytä</string>
     <string name="bottom_bar_downloading_percent">%1$s, ladataan, %2$d %%</string>
     <string name="bottom_bar_downloading">%1$s, ladataan</string>

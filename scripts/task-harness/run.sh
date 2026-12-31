@@ -1,7 +1,7 @@
 #!/bin/sh
 # Drives the REAL TaskManager (the media/vault task service), TaskRunnable,
-# TaskRepository and all seven tasks (GIF, audio, frame, compress, extract,
-# vault lock, vault unlock) on a plain JVM. JDK only.
+# TaskRepository and all three tasks (audio extraction, vault lock, vault
+# unlock) on a plain JVM. JDK only.
 #
 #   sh scripts/task-harness/run.sh                      # the suite + the mutants
 #   sh scripts/task-harness/run.sh stress [sec] [seed]  # randomized storm (default 20 s, seed 1)
@@ -18,14 +18,15 @@
 #   2  each task cancelled mid-work, by its own cancel action and by the
 #      notification's CANCEL_CURRENT: prompt, the cancel result, partial
 #      output deleted, sources intact, no row, no fd left open, end state;
-#      2e the ERROR result of a native failure / undecodable frame / bad zip
+#      2e the ERROR result of a native encode failure
 #   3  cancels in the windows before the work: before run() (as runJob takes
 #      the wake lock), at Started (before the native object exists:
 #      AudioEncodeTask.stop used to NPE), inside the native constructor;
 #      3d an empty entity list (run()'s own stop() after an early return)
-#   4  input snapshots: a second start while the first runs does not change
-#      the first one's file list / GIF args / frame position; a cancel stops
-#      the running task, not the queued one
+#   4  input snapshots: a second start accepted after the first became the
+#      current task, before it read its file list (4a audio, 4b lock), and
+#      mid-copy (4c unlock), does not change the first one's files; 4d a
+#      cancel stops the running task, not the queued one
 #   5  the orphan: the system destroys the service mid-task; a SECOND
 #      instance receives the cancel (the static current runnable); 5d a new
 #      instance created while the old instance's task still unwinds
@@ -37,16 +38,17 @@
 #      during a task, two starts and one stop, another kind of task's cancel
 #   11 what the UI observer receives (every event, in order, with the main
 #      thread busy), a null entity, a vault lock with a missing source, a
-#      read error mid-copy; 11g the running task a screen reads mid-task
+#      read error mid-copy, a lock of 800 rows by ItemLists token; 11g the
+#      running task a screen reads mid-task
 #      (there during, kept through the browser's Cancelled, gone after)
 #   9  a short stress (3 s); `stress` runs it longer
 # Then the MUTANTS (Prepare.java edits the copied source in the temp dir):
 #   M1 the static current runnable as an instance field  -> 5b/5c must fail
-#   M2 every getter reading the LATEST start's inputs    -> 4a/4b must fail
+#   M2 getQueueList reading the LATEST start's file list -> 4a/4b must fail
 #   M3 TaskRunnable.run() resetting the stop flag         -> 3a must fail
 #   M4 AudioEncodeTask.stop() without its null check      -> 3b/3d audio must fail
 #   M5 a Safe Folder file's name in the notification       -> 1 vault cases must fail
-#   M6 the notification line read at every re-post        -> 1.gif foreground must fail
+#   M6 the notification line read at every re-post        -> 1.audio foreground must fail
 #   M7 a UI Cancelled clearing the running task            -> 11g must fail
 #
 # The system side (android.app.Sys) models ActivityManager for one service:
@@ -149,20 +151,20 @@ mutant() {
 }
 
 run_mutants() {
-  mutant M1 instance-runnable "5 4" "5b\.gif\.second-instance-cancel|5c\.gif\.second-instance-cancel" \
+  mutant M1 instance-runnable "5 4" "5b\.audio\.second-instance-cancel|5c\.audio\.second-instance-cancel" \
     "sCurrentRunnable as an instance field"
   echo "INFO  10.M1  group 4 is expected to PASS on M1: its starts all land on ONE instance, where an instance field and a static one are the same; M2 is group 4's mutant"
   mutant M2 shared-inputs "4" "4a\.|4b\." \
-    "the getters read the LATEST start's inputs"
+    "getQueueList reads the LATEST start's file list"
   mutant M3 reset-stop "3" "3a\." \
     "TaskRunnable.run() resets the stop flag"
   mutant M4 audio-stop-npe "3" "3b\.audio\.no-exception-on-stop|3d\.audio\.empty-list\.no-exception" \
     "AudioEncodeTask.stop() without the null check (the shipped NPE)"
-  mutant M5 vault-names "1" "1\.gif\.vault-source\.foreground|1\.lock\.files1\.foreground|1\.unlock\.files1\.foreground" \
+  mutant M5 vault-names "1" "1\.audio\.vault-source\.foreground|1\.lock\.files1\.foreground|1\.unlock\.files1\.foreground" \
     "a Safe Folder file's name in the notification"
-  mutant M6 live-text "1" "1\.gif\.foreground|1\.gif\.sdk34\.foreground" \
+  mutant M6 live-text "1" "1\.audio\.foreground|1\.audio\.sdk34\.foreground" \
     "the notification's file line read at every re-post"
-  mutant M7 cancel-clears-running "11" "11g\.gif-running-task\.ui-cancelled-keeps-it" \
+  mutant M7 cancel-clears-running "11" "11g\.audio-running-task\.ui-cancelled-keeps-it" \
     "the browser's Cancelled clearing the running task"
 }
 

@@ -322,30 +322,6 @@ int utils_decode_frame(AVCodecContext *codec_ctx, AVFrame *frame,
 }
 
 
-/* ============================================================
- * Used by thumbnailer.c.
- * ============================================================ */
-
-/*
- * Read the underlying integer file descriptor out of a java.io.FileDescriptor
- * by reflecting on its private "descriptor" field. Returns -1 if the field
- * cannot be located or fileDescriptor is NULL.
- */
-int utils_jni_get_file_descriptor(JNIEnv *env, jobject fileDescriptor) {
-    jint fd = -1;
-    jclass fdClass = (*env)->FindClass(env, "java/io/FileDescriptor");
-
-    if (fdClass != NULL) {
-        jfieldID fdField = (*env)->GetFieldID(env, fdClass, "descriptor", "I");
-        if (fdField != NULL && fileDescriptor != NULL) {
-            fd = (*env)->GetIntField(env, fileDescriptor, fdField);
-        }
-        (*env)->DeleteLocalRef(env, fdClass);
-    }
-    return fd;
-}
-
-
 /*
  * Choose a channel layout supported by the encoder. If the encoder advertises
  * a list, pick the one with the most channels; otherwise default to stereo.

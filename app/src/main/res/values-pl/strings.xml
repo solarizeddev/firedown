@@ -248,7 +248,6 @@
     <string name="download_ongoing_notification">Wystrzał</string>
     <string name="download_queued">Aż do…</string>
     <string name="download_rename_error">Nazwa pliku jest już używana.</string>
-    <string name="download_saving_gif">Tworzenie GIF-u, proszę czekać…</string>
     <string name="downloading">Ściąganie…</string>
     <string name="edit">Edytuj</string>
     <string name="empty_learn_more">Więcej informacji</string>
@@ -309,17 +308,6 @@
     <string name="exit_fullscreen_with_back_button_short">Przeciągnij od góry i naciśnij Wstecz, aby wyjść</string>
     <string name="file_view">Wyświetl</string>
     <string name="finish_origin">Skończyć</string>
-    <string name="gif_maker_create">Utwórz GIF</string>
-    <string name="gif_maker_invalid_range">Wybierz niepusty zakres</string>
-    <string name="gif_maker_not_ready">Czekam na wczytanie wideo…</string>
-    <string name="gif_maker_span_with_max">%1$s, maks. %2$s</string>
-    <string name="gif_maker_speed_fast">Szybko</string>
-    <string name="gif_maker_speed_label">Prędkość</string>
-    <string name="gif_maker_speed_medium">Średnio</string>
-    <string name="gif_maker_speed_slow">Wolno</string>
-    <string name="gif_maker_speed_very_fast">Bardzo szybko</string>
-    <string name="gif_maker_speed_very_slow">Bardzo wolno</string>
-    <string name="gif_maker_title">Utwórz GIF</string>
     <string name="if_preferences_security">Bezpieczeństwo</string>
     <string name="interval_minutes_ago">%1$d min</string>
     <string name="interval_month">Ostatnie 30 dni</string>
@@ -341,7 +329,6 @@
     <string name="lock_unlock">Odblokuj</string>
     <string name="lock_vault_lock">Bezpieczny folder zamknięty</string>
     <string name="login_host">Adres URL witryny</string>
-    <string name="make_gif">Utwórz GIF</string>
     <string name="navigation_captured">Przechwycona treść</string>
     <string name="navigation_downloads">Pliki do pobrania</string>
     <string name="navigation_settings">Ustawienia</string>
@@ -511,8 +498,6 @@
     <string name="switch_to_tab_description">Przełącz na kartę</string>
 <string name="task_decryption_finished">Odszyfrowywanie zakończone</string>
     <string name="task_encryption_finished">Szyfrowanie zakończone</string>
-    <string name="task_gif_finished">GIF utworzony</string>
-    <string name="task_gif_cancelled">Tworzenie GIF anulowane</string>
     <string name="task_busy">Trwa inne zadanie. Poczekaj, aż się zakończy, albo najpierw je anuluj.</string>
     <string name="task_audio_cancelled">Wyodrębnianie audio anulowane</string>
     <string name="update_auto_update_success_body">Zaktualizowano do %1$s.</string>
@@ -590,22 +575,6 @@
     </plurals>
     <string name="security_block_ads_trackers">Blokuj reklamy i elementy śledzące</string>
     <string name="tabs_incognito_empty">Brak prywatnych kart</string>
-    <string name="compress">Kompresuj</string>
-    <string name="media_tools">Narzędzia multimedialne</string>
-    <string name="download_saving_compress">Kompresowanie, proszę czekać…</string>
-    <string name="task_compress_finished">Utworzono archiwum</string>
-    <string name="task_compress_failed">Nie udało się utworzyć archiwum</string>
-    <string name="task_compress_cancelled">Anulowano kompresję</string>
-    <string name="extract">Wypakuj</string>
-    <string name="download_saving_extract">Wypakowywanie, proszę czekać…</string>
-    <string name="task_extract_finished">Rozpakowano archiwum</string>
-    <string name="task_extract_failed">Nie udało się rozpakować archiwum</string>
-    <string name="task_extract_cancelled">Anulowano wypakowywanie</string>
-    <string name="save_frame">Zapisz klatkę</string>
-    <string name="download_saving_frame">Zapisywanie klatki, proszę czekać…</string>
-    <string name="task_frame_finished">Zapisano klatkę</string>
-    <string name="task_frame_failed">Nie udało się zapisać klatki</string>
-    <string name="task_frame_cancelled">Anulowano zapisywanie klatki</string>
     <string name="capture_help_menu">Pomoc</string>
     <string name="tabs_more_options">Więcej opcji</string>
     <string name="trackers_info_summary">%1$s zablokowano</string>
@@ -1226,11 +1195,7 @@
     <string name="player_subtitles_track">Ścieżka %1$d</string>
     <string name="player_subtitles_unsupported">Ten plik nie zawiera napisów, które odtwarzacz może wyświetlić</string>
     <string name="player_subtitles_added">Dodano napisy</string>
-    <string name="task_notification_gif">Tworzenie GIF-u</string>
     <string name="task_notification_audio">Wyodrębnianie dźwięku</string>
-    <string name="task_notification_frame">Zapisywanie klatki</string>
-    <string name="task_notification_compress">Kompresowanie plików</string>
-    <string name="task_notification_extract">Wypakowywanie archiwum</string>
     <string name="task_notification_lock">Przenoszenie do bezpiecznego folderu</string>
     <string name="task_notification_unlock">Przenoszenie z bezpiecznego folderu</string>
     <string name="task_notifications_off">Włącz powiadomienia, aby śledzić postęp w tle</string>
@@ -1329,7 +1294,6 @@
     <string name="task_audio_finished">Wyodrębniono dźwięk</string>
     <string name="task_cancel_operation">Czy chcesz zatrzymać bieżącą operację?</string>
     <string name="task_dismiss">Zamknij</string>
-    <string name="task_gif_failed">Nie udało się utworzyć GIF-u</string>
     <string name="task_stop">Zatrzymaj</string>
     <string name="bottom_bar_downloading_percent">%1$s, pobieranie, %2$d%%</string>
     <string name="bottom_bar_downloading">%1$s, pobieranie</string>

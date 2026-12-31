@@ -876,13 +876,12 @@ public class MediaViewerFragment extends Fragment implements SubtitleSheetDialog
                     ? mDownloadEntity.getFileUrl() : mDownloadEntity.getFilePath();
             RequestOptions options = GlideHelper.withFileOptions(
                     new RequestOptions().frame(interval)
-                            .set(GlideRequestOptions.LENGTH, mDownloadEntity.getFileSize())
                             .set(GlideRequestOptions.FRAME, mDownloadEntity.getThumbnailDuration()),
                     mDownloadEntity.getFileMimeType(), mDownloadEntity.getFilePath());
 
             // Same model + options the downloads list uses, so the
             // shared-element transition lands on the same picture the
-            // list cell showed. For audio the FFmpeg decoder pulls
+            // list cell showed. For audio AudioArtDecoder reads the
             // embedded album art (ID3 APIC, M4A covr, FLAC PICTURE);
             // .error() falls back to the mime-tinted music-note when
             // the file has no embedded art so we don't end up with
@@ -1983,8 +1982,7 @@ public class MediaViewerFragment extends Fragment implements SubtitleSheetDialog
      * you could read a timestamp but not see where you were. This adds a
      * SECOND {@link TimeBar.OnScrubListener} that seeks while the finger
      * moves; the surface renders each seek target even with playback
-     * paused, the same mechanism FrameGrabberFragment's slider relies
-     * on, so no second decoder is needed and every source the player can
+     * paused, so no second decoder is needed and every source the player can
      * open (owned path, restored content:// grant, vault) previews.</p>
      *
      * <p>Three things keep it cheap enough to run on every drag:</p>
@@ -2335,7 +2333,7 @@ public class MediaViewerFragment extends Fragment implements SubtitleSheetDialog
      *   3. the app's native ffmpeg reader over a ParcelFileDescriptor —
      *      parses files the platform extractors reject, and (unlike a
      *      path open) works for a foreign-owned restored file via the
-     *      SAF grant, the same fd path Glide's FFmpegPfdDecoder uses.
+     *      SAF grant, the same fd path Glide's decoders use.
      *
      * <p><b>Tiers 2+3 run on a WORKER thread — never re-inline them.</b>
      * They used to run synchronously in onViewCreated, and on a
@@ -2451,8 +2449,8 @@ public class MediaViewerFragment extends Fragment implements SubtitleSheetDialog
         //    *path* (EACCES), but it reads fine from a file DESCRIPTOR:
         //    RestoredFileAccess.openReadOnly() returns a PFD for both an owned
         //    file and, via the persisted SAF tree grant, a foreign-owned one —
-        //    the very same fd path Glide's FFmpegPfdDecoder already uses to
-        //    thumbnail these clips. Feeding that fd's stream to the InputStream
+        //    the very same fd path Glide's decoders use to thumbnail these
+        //    clips. Feeding that fd's stream to the InputStream
         //    metadata reader resolves the 498x334, timescale-100 case MMR can't
         //    (the caller's stored-resolution tier only covers stamped files).
         ParcelFileDescriptor pfd = RestoredFileAccess.openReadOnly(context, filePath);

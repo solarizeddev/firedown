@@ -7,12 +7,10 @@ import android.media.MediaMetadataRetriever;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.util.Base64;
-import android.util.Log;
 
-import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.RestoredFileAccess;
-import com.solarized.firedown.ffmpegutils.FFmpegThumbnailer;
 import com.solarized.firedown.glide.FlatFrame;
+import com.solarized.firedown.glide.FrameSearch;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -65,7 +63,6 @@ public final class VaultThumbnail {
      * them, so this improves NEW backups (and any file re-backed-up, where
      * {@code VaultEngine.backupFile} rewrites the thumb without re-uploading).
      */
-    private static final String TAG = VaultThumbnail.class.getSimpleName();
 
     static final int MAX_DIM = 512;
     /**
@@ -258,11 +255,16 @@ public final class VaultThumbnail {
                 frame = mmr.getFrameAtTime(offsetUs, MediaMetadataRetriever.OPTION_NEXT_SYNC);
             }
             if (frame != null) {
-                // Blank: FFmpeg's, as in the list (VideoFrameDecoder), so the
-                // two still show the same picture.
-                Bitmap found = FlatFrame.is(frame)
-                        ? decodeVideoFrameNative(context, path, offsetUs, maxDim) : null;
-                return FlatFrame.better(frame, found);
+                // Blank: another frame, as in the list (VideoFrameDecoder),
+                // so the two still show the same picture.
+                if (FlatFrame.is(frame)) {
+                    Bitmap found = FrameSearch.unflat(mmr, offsetUs, maxDim * 2, maxDim * 2);
+                    if (found != null) {
+                        frame.recycle();
+                        return found;
+                    }
+                }
+                return frame;
             }
             // A short clip with no keyframe past the offset — take the head frame.
             frame = mmr.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
@@ -273,61 +275,10 @@ public final class VaultThumbnail {
             releaseQuietly(mmr);
             closeQuietly(pfd);
         }
-        // MMR could not decode this clip at all. That is NOT an edge case: MMR is
-        // the platform decoder, so a codec the device's MMR lacks (AV1 is the
-        // documented one) fails here while the very same file thumbnails fine in
-        // the Downloads list, which has always had the native-FFmpeg fallback
-        // (GlideHelper -> FFmpegPfdDecoder / FFmpegUriDecoder). Without this
-        // fallback the stored preview was silently null, and the Backups row only
-        // LOOKED fine on the device holding the file, because it fell back to the
-        // local-file backfill — the other device, restoring the same manifest, got
-        // a mime glyph. Diagnosed exactly that way across two devices sharing one
-        // recovery code.
-        return decodeVideoFrameNative(context, path, frameUs, maxDim);
-    }
-
-    /**
-     * Native-FFmpeg video frame — the fallback for anything the platform
-     * MediaMetadataRetriever cannot open (see the call site). Mirrors the
-     * Downloads list's own fallback chain, and uses the SAME {@code streamPos}
-     * contract as {@code FFmpegThumbnailer}: a positive value is "first keyframe
-     * at/after this µs", and a NEGATIVE value means "no mandate" so the native
-     * side picks its duration-aware offset and skips the black opening frame.
-     * Passing 0 would pin it to the head frame, which is the black one.
-     */
-    private static Bitmap decodeVideoFrameNative(Context context, String path, long frameUs,
-                                                int maxDim) {
-        FFmpegThumbnailer thumbnailer = new FFmpegThumbnailer();
-        ParcelFileDescriptor pfd = null;
-        try {
-            thumbnailer.setTargetSizeHint(maxDim, maxDim);
-            int rc;
-            if (new File(path).canRead()) {
-                rc = thumbnailer.setDataSource(path, null);
-            } else {
-                // Restored foreign-owned file — same SAF grant bindSource() uses.
-                pfd = context != null ? RestoredFileAccess.openReadOnly(context, path) : null;
-                if (pfd == null) {
-                    return null;
-                }
-                rc = thumbnailer.setDataSource(pfd.getFileDescriptor(), null);
-            }
-            if (rc < 0) {
-                if (BuildConfig.DEBUG) {
-                    Log.w(TAG, "native thumbnailer setDataSource failed rc=" + rc);
-                }
-                return null;
-            }
-            return thumbnailer.getBitmap(frameUs > 0 ? frameUs : -1L);
-        } catch (Exception e) {
-            if (BuildConfig.DEBUG) {
-                Log.w(TAG, "native thumbnail failed", e);
-            }
-            return null;
-        } finally {
-            thumbnailer.release();
-            closeQuietly(pfd);
-        }
+        // The platform cannot decode this clip (a codec the phone lacks): no
+        // stored preview, and the Backups row shows the type's glyph, as the
+        // Downloads list does.
+        return null;
     }
 
     /** ~3s in, but never past the clip's midpoint, so a short clip still resolves

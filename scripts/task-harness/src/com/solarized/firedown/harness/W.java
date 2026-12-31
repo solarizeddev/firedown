@@ -6,8 +6,6 @@ import android.app.Sys;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
-import android.graphics.Bitmap;
-import android.media.MediaMetadataRetriever;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -24,7 +22,6 @@ import com.solarized.firedown.data.TaskEvent;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
 import com.solarized.firedown.data.repository.TaskRepository;
-import com.solarized.firedown.ffmpegutils.FFmpegThumbnailer;
 import com.solarized.firedown.ffmpegutils.FakeNative;
 import com.solarized.firedown.manager.ServiceActions;
 import com.solarized.firedown.manager.tasks.HarnessAccess;
@@ -32,7 +29,6 @@ import com.solarized.firedown.manager.tasks.TaskManager;
 import com.solarized.firedown.utils.GalleryPublisher;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -44,8 +40,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 import java.io.StringWriter;
 import java.io.PrintWriter;
 import android.os.Build;
@@ -175,13 +169,7 @@ final class W {
     }
 
     static void resetFakes() {
-        FakeNative.GIF.reset();
         FakeNative.ENC.reset();
-        MediaMetadataRetriever.delayMs = 5;
-        MediaMetadataRetriever.returnNull = false;
-        MediaMetadataRetriever.onGetFrame = null;
-        FFmpegThumbnailer.returnBitmap = true;
-        Bitmap.compressFails = false;
         PowerManager.onAcquire = null;
         onEvent = null;
         sys.refuseForeground = 0;
@@ -197,24 +185,12 @@ final class W {
         GalleryPublisher.FORGOTTEN.clear();
     }
 
-    /* ── the seven tasks ───────────────────────────────────────────────── */
+    /* ── the three tasks ───────────────────────────────────────────────── */
 
     enum K {
-        GIF("gif", IntentActions.DOWNLOAD_START_MAKE_GIF, IntentActions.DOWNLOAD_CANCEL_MAKE_GIF,
-                ServiceActions.MAKE_GIF, ServiceActions.CANCEL_MAKE_GIF, ServiceActions.ERROR_MAKE_GIF,
-                "task_notification_gif", "ic_gif_box_24", true, true),
         AUDIO("audio", IntentActions.DOWNLOAD_START_AUDIO_ENCODE, IntentActions.DOWNLOAD_CANCEL_AUDIO_ENCODE,
                 ServiceActions.AUDIO_ENCODE, ServiceActions.CANCEL_AUDIO_ENCODE, ServiceActions.ERROR_AUDIO_ENCODE,
                 "task_notification_audio", "ic_headphones_24", true, true),
-        FRAME("frame", IntentActions.DOWNLOAD_START_SAVE_FRAME, IntentActions.DOWNLOAD_CANCEL_SAVE_FRAME,
-                ServiceActions.SAVE_FRAME, ServiceActions.CANCEL_SAVE_FRAME, ServiceActions.ERROR_SAVE_FRAME,
-                "task_notification_frame", "ic_photo_camera_24", true, false),
-        COMPRESS("compress", IntentActions.DOWNLOAD_START_COMPRESS, IntentActions.DOWNLOAD_CANCEL_COMPRESS,
-                ServiceActions.COMPRESS, ServiceActions.CANCEL_COMPRESS, ServiceActions.ERROR_COMPRESS,
-                "task_notification_compress", "ic_baseline_archive_24", false, true),
-        EXTRACT("extract", IntentActions.DOWNLOAD_START_EXTRACT, IntentActions.DOWNLOAD_CANCEL_EXTRACT,
-                ServiceActions.EXTRACT, ServiceActions.CANCEL_EXTRACT, ServiceActions.ERROR_EXTRACT,
-                "task_notification_extract", "ic_baseline_unarchive_24", false, true),
         LOCK("lock", IntentActions.START_ENCRYPTION, IntentActions.CANCEL_ENCRYPTION,
                 ServiceActions.ENCRYPTION, null, null, "task_notification_lock", "ic_lock_24", false, true),
         UNLOCK("unlock", IntentActions.START_DECRYPTION, IntentActions.CANCEL_DECRYPTION,
@@ -257,8 +233,6 @@ final class W {
         final List<byte[]> inputBytes = new ArrayList<>();
         final List<DownloadEntity> entities = new ArrayList<>();
         final List<File> outputs = new ArrayList<>();
-        long gifStart = 1000, gifEnd = 3000, framePosMs = 1500;
-        int gifFps = 10, gifWidth = 240;
         int startId;
         Plan(K k, String tag) { this.k = k; this.tag = tag; this.intent = new Intent(ctx, TaskManager.class).setAction(k.start); }
     }
@@ -290,45 +264,16 @@ final class W {
         return e;
     }
 
-    /** n = number of files for the multi-file tasks (compress, lock, unlock). */
+    /** n = number of files for the vault tasks (lock, unlock); audio takes one. */
     static Plan plan(K k, String tag, int n, int size) throws IOException {
         Plan p = new Plan(k, tag);
         switch (k) {
-            case GIF, AUDIO, FRAME -> {
+            case AUDIO -> {
                 byte[] b = bytes(size);
                 File f = file(dl, tag + ".mp4", b);
                 p.inputs.add(f); p.inputBytes.add(b);
                 p.entities.add(entity(f, "video/mp4", false));
-                String out = switch (k) {
-                    case GIF -> tag + ".gif";
-                    case AUDIO -> tag + ".aac";
-                    default -> tag + "_frame.jpg";
-                };
-                p.outputs.add(new File(dl, out));
-            }
-            case COMPRESS -> {
-                for (int i = 1; i <= n; i++) {
-                    byte[] b = bytes(size);
-                    File f = file(dl, tag + "-" + i + ".mp4", b);
-                    p.inputs.add(f); p.inputBytes.add(b);
-                    p.entities.add(entity(f, "video/mp4", false));
-                }
-                p.outputs.add(new File(dl, tag + "-1.zip"));
-            }
-            case EXTRACT -> {
-                File zip = new File(dl, tag + ".zip");
-                try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(zip))) {
-                    for (int i = 1; i <= Math.max(1, n); i++) {
-                        byte[] b = bytes(size);
-                        z.putNextEntry(new ZipEntry("inner/" + tag + "-entry" + i + ".bin"));
-                        z.write(b);
-                        z.closeEntry();
-                        p.inputBytes.add(b);
-                        p.outputs.add(new File(dl, tag + "-entry" + i + ".bin"));
-                    }
-                }
-                p.inputs.add(zip);
-                p.entities.add(entity(zip, "application/zip", false));
+                p.outputs.add(new File(dl, tag + ".aac"));
             }
             case LOCK, UNLOCK -> {
                 File from = k == K.LOCK ? dl : safe;
@@ -343,23 +288,6 @@ final class W {
             }
         }
         p.intent.putParcelableArrayListExtra(Keys.ITEM_LIST_ID, new ArrayList<>(p.entities));
-        if (k == K.GIF) {
-            p.intent.putExtra(Keys.GIF_START_MS, p.gifStart);
-            p.intent.putExtra(Keys.GIF_END_MS, p.gifEnd);
-            p.intent.putExtra(Keys.GIF_FPS, p.gifFps);
-            p.intent.putExtra(Keys.GIF_WIDTH, p.gifWidth);
-        }
-        if (k == K.FRAME) p.intent.putExtra(Keys.FRAME_POSITION_MS, p.framePosMs);
-        return p;
-    }
-
-    static Plan gifPlan(String tag, long startMs, long endMs, int fps, int width) throws IOException {
-        Plan p = plan(K.GIF, tag, 1, 32 * 1024);
-        p.gifStart = startMs; p.gifEnd = endMs; p.gifFps = fps; p.gifWidth = width;
-        p.intent.putExtra(Keys.GIF_START_MS, startMs);
-        p.intent.putExtra(Keys.GIF_END_MS, endMs);
-        p.intent.putExtra(Keys.GIF_FPS, fps);
-        p.intent.putExtra(Keys.GIF_WIDTH, width);
         return p;
     }
 

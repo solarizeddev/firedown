@@ -26,7 +26,6 @@ import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.bumptech.glide.Glide;
 import com.solarized.firedown.GlideHelper;
-import com.solarized.firedown.IntentActions;
 import com.solarized.firedown.R;
 import com.solarized.firedown.StoragePaths;
 import com.solarized.firedown.data.Download;
@@ -34,8 +33,6 @@ import com.solarized.firedown.data.RestoredFileAccess;
 import com.solarized.firedown.data.di.RepositoryEntryPoint;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
-import com.solarized.firedown.manager.ItemLists;
-import com.solarized.firedown.manager.tasks.TaskManager;
 import com.solarized.firedown.ui.LCEERecyclerView;
 import com.solarized.firedown.ui.adapters.DownloadItemAdapter;
 
@@ -47,12 +44,9 @@ import org.junit.runner.RunWith;
 import java.io.File;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.Enumeration;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 import dagger.hilt.android.EntryPointAccessors;
 
@@ -65,7 +59,7 @@ import dagger.hilt.android.EntryPointAccessors;
  * <p>The situation is rebuilt with the test's OWN files: the adb shell copies
  * them into {@code Download/Firedown}, so the app does not own them — exactly
  * like a previous install's files — and rows point at them. Then: access,
- * metadata, thumbnail, Regenerate, rename, compress, playback, delete. The
+ * metadata, thumbnail, Regenerate, rename, playback, delete. The
  * phone's real restored downloads are only READ (access, metadata,
  * thumbnail). Moving to the vault needs the vault unlock and is not covered.
  * Logcat tag {@code RestoredTest}; each check logs PASS / FAIL.
@@ -171,7 +165,6 @@ public class RestoredFilesDeviceTest {
         mScenario.close();
         mScenario = ActivityScenario.launch(new Intent(mApp, DownloadsActivity.class));
         SystemClock.sleep(2000);
-        check("compress rtest_a + rtest_d", () -> compress(List.of(fresh(mRows.get(0)), fresh(mRows.get(3)))));
         check("delete all four", this::deleteAll);
 
         Log.i(TAG, "failures: " + mFailures);
@@ -364,42 +357,6 @@ public class RestoredFilesDeviceTest {
         }
         if (!state.get().startsWith("READY")) throw new AssertionError(state.get());
         return state.get();
-    }
-
-    /** The compress task, started as the list's action does; the zip holds both files whole. */
-    private String compress(List<DownloadEntity> rows) throws Exception {
-        long t0 = System.currentTimeMillis();
-        List<Integer> before = new ArrayList<>();
-        for (DownloadEntity e : mRepo.getAllRawList()) before.add(e.getId());
-        Intent intent = new Intent(mApp, TaskManager.class);
-        ItemLists.put(intent, new ArrayList<>(rows));
-        intent.setAction(IntentActions.DOWNLOAD_START_COMPRESS);
-        mScenario.onActivity(a -> a.startService(intent));
-        long until = SystemClock.uptimeMillis() + 90_000;
-        DownloadEntity zip = null;
-        while (SystemClock.uptimeMillis() < until && zip == null) {
-            SystemClock.sleep(500);
-            for (DownloadEntity e : mRepo.getAllRawList()) {
-                if (!before.contains(e.getId()) && e.getFileStatus() == Download.FINISHED
-                        && e.getFilePath() != null && e.getFilePath().endsWith(".zip")) zip = e;
-            }
-        }
-        if (zip == null) throw new AssertionError("no finished zip within 90 s");
-        mExtraPaths.add(zip.getFilePath());
-        int entries = 0;
-        long bytes = 0;
-        try (ZipFile z = new ZipFile(new File(zip.getFilePath()))) {
-            for (Enumeration<? extends ZipEntry> en = z.entries(); en.hasMoreElements(); ) {
-                ZipEntry ze = en.nextElement();
-                entries++;
-                bytes += ze.getSize();
-            }
-        }
-        long expected = 0;
-        for (DownloadEntity e : rows) expected += e.getFileSize();
-        if (entries != rows.size()) throw new AssertionError(entries + " entries, expected " + rows.size());
-        if (bytes != expected) throw new AssertionError(bytes + " bytes inside, expected " + expected);
-        return entries + " entries, " + bytes + " bytes, in " + (System.currentTimeMillis() - t0) + " ms";
     }
 
     private String deleteAll() throws Exception {

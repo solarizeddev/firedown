@@ -2,6 +2,7 @@ package android.content;
 import android.app.Sys;
 import android.content.res.Resources;
 import android.os.PowerManager;
+import java.io.File;
 import java.lang.reflect.Field;
 /** What the task service reads: strings (resolved to their R names, so the
  *  harness can assert WHICH string a notification uses), the power service,
@@ -21,5 +22,7 @@ public class Context {
         throw new IllegalArgumentException("Resources$NotFoundException: String resource ID #0x" + Integer.toHexString(id));
     }
     public Resources getResources() { return Resources.INSTANCE; }
+    /** AudioEncodeTask's scratch dir for a restored source's private copy. */
+    public File getCacheDir() { return new File(System.getProperty("java.io.tmpdir")); }
     public Object startService(Intent intent) { return Sys.get().startService(intent, false); }
 }

@@ -74,7 +74,6 @@
     <string name="download_ongoing_notification">Incendio</string>
     <string name="download_queued">In attesa di…</string>
     <string name="download_rename_error">Il nome del file è già in uso.</string>
-    <string name="download_saving_gif">Creazione GIF in corso, attendere…</string>
     <string name="downloading">Download in corso…</string>
     <string name="edit">Modifica</string>
     <string name="empty_learn_more">Ulteriori informazioni</string>
@@ -115,16 +114,6 @@
     <string name="exit_fullscreen_with_back_button_short">Trascina dall’alto e premi indietro per uscire</string>
     <string name="file_view">Visualizza</string>
     <string name="finish_origin">Fine</string>
-    <string name="gif_maker_create">Crea GIF</string>
-    <string name="gif_maker_invalid_range">Seleziona un intervallo non vuoto</string>
-    <string name="gif_maker_not_ready">In attesa del caricamento del video…</string>
-    <string name="gif_maker_speed_fast">Veloce</string>
-    <string name="gif_maker_speed_label">Velocità</string>
-    <string name="gif_maker_speed_medium">Media</string>
-    <string name="gif_maker_speed_slow">Lento</string>
-    <string name="gif_maker_speed_very_fast">Molto veloce</string>
-    <string name="gif_maker_speed_very_slow">Molto lento</string>
-    <string name="gif_maker_title">Crea GIF</string>
     <string name="interval_minutes_ago">%1$d min</string>
     <string name="interval_month">Ultimi 30 giorni</string>
     <string name="interval_now">Ora</string>
@@ -145,7 +134,6 @@
     <string name="lock_unlock">Sblocca</string>
     <string name="lock_vault_lock">Cartella di sicurezza bloccata</string>
     <string name="login_host">URL del sito web</string>
-    <string name="make_gif">Crea GIF</string>
     <string name="navigation_captured">Contenuto catturato</string>
     <string name="navigation_downloads">Download</string>
     <string name="navigation_settings">Impostazioni</string>
@@ -274,8 +262,6 @@
     <string name="switch_to_tab_description">Passa alla scheda</string>
 <string name="task_decryption_finished">Decifratura completata</string>
     <string name="task_encryption_finished">Crittografia completata</string>
-    <string name="task_gif_finished">GIF creata</string>
-    <string name="task_gif_cancelled">Creazione GIF annullata</string>
     <string name="task_audio_cancelled">Estrazione audio annullata</string>
     <string name="vault_decrypting">Decifratura file, attendere…</string>
     <string name="vault_encrypting">Crittografia file, attendere…</string>
@@ -314,21 +300,6 @@
     </plurals>
     <string name="security_block_ads_trackers">Blocca annunci e tracker</string>
     <string name="tabs_incognito_empty">Nessuna scheda privata</string>
-    <string name="compress">Comprimi</string>
-    <string name="download_saving_compress">Compressione in corso, attendere…</string>
-    <string name="task_compress_finished">Archivio creato</string>
-    <string name="task_compress_failed">Impossibile creare l\'archivio</string>
-    <string name="task_compress_cancelled">Compressione annullata</string>
-    <string name="extract">Estrai</string>
-    <string name="download_saving_extract">Estrazione in corso, attendere…</string>
-    <string name="task_extract_finished">Archivio estratto</string>
-    <string name="task_extract_failed">Impossibile estrarre l\'archivio</string>
-    <string name="task_extract_cancelled">Estrazione annullata</string>
-    <string name="save_frame">Salva fotogramma</string>
-    <string name="download_saving_frame">Salvataggio del fotogramma, attendere…</string>
-    <string name="task_frame_finished">Fotogramma salvato</string>
-    <string name="task_frame_failed">Impossibile salvare il fotogramma</string>
-    <string name="task_frame_cancelled">Salvataggio annullato</string>
     <string name="capture_help_menu">Aiuto</string>
     <string name="bookmark_export">Esporta segnalibri</string>
     <string name="bookmark_export_done">%1$d segnalibri esportati in Download/Firedown/backup</string>

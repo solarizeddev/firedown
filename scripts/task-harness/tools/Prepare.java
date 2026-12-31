@@ -19,10 +19,11 @@ import java.util.stream.Stream;
  * Builds the source tree the task harness compiles, from app/src, never by
  * re-typing the code under test:
  * <ul>
- * <li>COPIES TaskManager, TaskRunnable, GifMakerArgs and every task in
- *     manager/tasks, TaskRepository, TaskEvent, SingleLiveEvent, Download,
- *     ServiceActions, IntentActions, Keys, NotificationID, FFmpegListener;</li>
- * <li>copies FFmpegGifMaker and FFmpegEncoder with each
+ * <li>COPIES TaskManager, TaskRunnable and every task in manager/tasks,
+ *     TaskRepository, TaskEvent, SingleLiveEvent, Download, ServiceActions,
+ *     IntentActions, Keys, NotificationID, FFmpegListener, ItemLists,
+ *     ProgressThrottle;</li>
+ * <li>copies FFmpegEncoder with each
  *     {@code private native T name(args);} turned into a call to
  *     {@code FakeNative.name(this, args)} (the fake JNI side, stub/);</li>
  * <li>SPLICES Utils.isFileWriteable / Utils.changeExtension and
@@ -54,10 +55,10 @@ public class Prepare {
         }
         for (String f : List.of("data/repository/TaskRepository.java", "data/TaskEvent.java", "data/SingleLiveEvent.java",
                 "data/Download.java", "data/DownloadProgress.java", "manager/ServiceActions.java", "IntentActions.java", "Keys.java",
-                "utils/NotificationID.java", "ffmpegutils/FFmpegListener.java", "manager/ItemLists.java")) {
+                "utils/NotificationID.java", "ffmpegutils/FFmpegListener.java", "manager/ItemLists.java",
+                "manager/ProgressThrottle.java")) {
             copy(f);
         }
-        rewriteNatives("ffmpegutils/FFmpegGifMaker.java");
         rewriteNatives("ffmpegutils/FFmpegEncoder.java");
         spliceUtils();
         spliceUrlParser();
@@ -196,8 +197,8 @@ public class Prepare {
                     new Edit("manager/tasks/TaskManager.java",
                             Pattern.quote("private static volatile TaskRunnable sCurrentRunnable;"),
                             "private volatile TaskRunnable sCurrentRunnable; /* MUTANT: instance field */", 1)),
-            // The old shared inputs: the running task reads whatever the
-            // LATEST start carried.
+            // The old shared inputs: the running task reads the file list
+            // the LATEST start carried.
             "shared-inputs", List.of(
                     new Edit("manager/tasks/TaskManager.java",
                             Pattern.quote("private static volatile Job sCurrentJob;"),
@@ -206,8 +207,8 @@ public class Prepare {
                             Pattern.quote("mTaskRepository.onTaskQueued();"),
                             "mTaskRepository.onTaskQueued();\n            sLatestJob = job; /* MUTANT */", 1),
                     new Edit("manager/tasks/TaskManager.java",
-                            "(public (?:ArrayList<DownloadEntity> getQueueList|GifMakerArgs getGifMakerArgs|long getFramePosMs)\\(\\) \\{\\s*Job job = )sCurrentJob;",
-                            "$1sLatestJob; /* MUTANT */", 3)),
+                            "(public ArrayList<DownloadEntity> getQueueList\\(\\) \\{\\s*Job job = )sCurrentJob;",
+                            "$1sLatestJob; /* MUTANT */", 1)),
             // The original AudioEncodeTask.stop(): no null check on the
             // encoder, so a Cancel before it exists (or run()'s own stop()
             // after an early return) throws.
@@ -227,12 +228,14 @@ public class Prepare {
                     new Edit("manager/tasks/TaskManager.java",
                             "(private static boolean namesArePrivate\\(String action, @NonNull ArrayList<DownloadEntity> entities\\) \\{)",
                             "$1\n        if (true) return false; /* MUTANT */", 1)),
-            // The line read at every re-post: it follows the task renaming
-            // its entity (the source .mp4 becomes the .gif mid-task).
+            // The browser's Cancelled (not the task's) clearing the running
+            // task: a screen that comes up mid-task shows no bar.
             "cancel-clears-running", List.of(
                     new Edit("data/repository/TaskRepository.java",
                             Pattern.quote("} else if (event instanceof TaskEvent.Finished) {"),
                             "} else if (event instanceof TaskEvent.Finished || event instanceof TaskEvent.Cancelled) { /* MUTANT */", 1)),
+            // The line read at every re-post: it follows the task renaming
+            // its entity (the source .mp4 becomes the .aac mid-task).
             "live-text", List.of(
                     new Edit("manager/tasks/TaskManager.java",
                             Pattern.quote(".setContentText(job.notificationText)"),

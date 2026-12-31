@@ -10,15 +10,6 @@ import java.util.Random;
 
 public class FlatFrameTest {
 
-    @Test
-    public void aFrameOnItsSide_isNotTakenForAnUprightOne() {
-        assertTrue(FlatFrame.sameWay(1920, 1080, 512, 288));
-        assertTrue(FlatFrame.sameWay(1080, 1920, 180, 320));
-        assertFalse(FlatFrame.sameWay(1080, 1920, 512, 288));
-        assertFalse(FlatFrame.sameWay(1920, 1080, 180, 320));
-        assertTrue("a square has no side", FlatFrame.sameWay(720, 720, 512, 288));
-    }
-
     private static int[] frame(int color) {
         int[] out = new int[48 * 27];
         Arrays.fill(out, color);

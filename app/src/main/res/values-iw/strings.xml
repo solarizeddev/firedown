@@ -70,7 +70,6 @@
     <string name="download_ongoing_notification">Firedown</string>
     <string name="download_queued">ממתין ל…</string>
     <string name="download_rename_error">שם הקובץ כבר בשימוש.</string>
-    <string name="download_saving_gif">יוצר GIF, אנא המתן…</string>
     <string name="downloading">מוריד…</string>
     <string name="edit">לַעֲרוֹך</string>
     <string name="empty_learn_more">מידע נוסף</string>
@@ -111,16 +110,6 @@
     <string name="exit_fullscreen_with_back_button_short">יש לגרור מלמעלה וללחוץ על כפתור החזרה כדי לצאת</string>
     <string name="file_view">לצפייה</string>
     <string name="finish_origin">סיים</string>
-    <string name="gif_maker_create">יצירת GIF</string>
-    <string name="gif_maker_invalid_range">בחר טווח לא ריק</string>
-    <string name="gif_maker_not_ready">ממתין לטעינת הסרטון…</string>
-    <string name="gif_maker_speed_fast">מהיר</string>
-    <string name="gif_maker_speed_label">מהירות</string>
-    <string name="gif_maker_speed_medium">בינוני</string>
-    <string name="gif_maker_speed_slow">איטי</string>
-    <string name="gif_maker_speed_very_fast">מהיר מאוד</string>
-    <string name="gif_maker_speed_very_slow">איטי מאוד</string>
-    <string name="gif_maker_title">יצירת GIF</string>
     <string name="interval_minutes_ago">%1$d ד\'</string>
     <string name="interval_month">30 הימים האחרונים</string>
     <string name="interval_now">עכשיו</string>
@@ -141,7 +130,6 @@
     <string name="lock_unlock">לבטל נעילה</string>
     <string name="lock_vault_lock">תיקייה בטוחה נעולה</string>
     <string name="login_host">כתובת אתר</string>
-    <string name="make_gif">יצירת GIF</string>
     <string name="navigation_captured">תוכן שנלכד</string>
     <string name="navigation_downloads">הורדות</string>
     <string name="navigation_settings">הגדרות</string>
@@ -256,8 +244,6 @@
     <string name="switch_to_tab_description">מעבר ללשונית</string>
 <string name="task_decryption_finished">הפענוח הסתיים</string>
     <string name="task_encryption_finished">ההצפנה הסתיימה</string>
-    <string name="task_gif_finished">GIF נוצר</string>
-    <string name="task_gif_cancelled">יצירת GIF בוטלה</string>
     <string name="task_audio_cancelled">חילוץ אודיו בוטל</string>
     <string name="vault_decrypting">מפענח קובץ, אנא המתן…</string>
     <string name="vault_encrypting">מצפין קובץ, אנא המתן…</string>
@@ -294,21 +280,6 @@
         <item quantity="other">%d בקשות נחסמו בעמוד זה</item>
     </plurals>
     <string name="security_block_ads_trackers">חסום פרסומות ומעקבים</string>
-    <string name="compress">דחיסה</string>
-    <string name="download_saving_compress">מתבצעת דחיסה, נא להמתין…</string>
-    <string name="task_compress_finished">הארכיון נוצר</string>
-    <string name="task_compress_failed">לא ניתן ליצור את הארכיון</string>
-    <string name="task_compress_cancelled">הדחיסה בוטלה</string>
-    <string name="extract">חילוץ</string>
-    <string name="download_saving_extract">מתבצע חילוץ, נא להמתין…</string>
-    <string name="task_extract_finished">הארכיון חולץ</string>
-    <string name="task_extract_failed">לא ניתן לחלץ את הארכיון</string>
-    <string name="task_extract_cancelled">החילוץ בוטל</string>
-    <string name="save_frame">שמירת פריים</string>
-    <string name="download_saving_frame">הפריים נשמר, נא להמתין…</string>
-    <string name="task_frame_finished">הפריים נשמר</string>
-    <string name="task_frame_failed">לא ניתן לשמור את הפריים</string>
-    <string name="task_frame_cancelled">שמירת הפריים בוטלה</string>
     <string name="capture_help_menu">עזרה</string>
     <string name="bookmark_export">ייצוא סימניות</string>
     <string name="bookmark_export_done">%1$d סימניות יוצאו אל Download/Firedown/backup</string>

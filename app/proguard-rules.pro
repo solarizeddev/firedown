@@ -100,12 +100,6 @@
     public <methods>;
 }
 
--keepclassmembers class com.solarized.firedown.ffmpegutils.FFmpegGifMaker {
-	private <methods>;
-    public <methods>;
-    *** mNativeGifMaker;
-}
-
 -keepclassmembers class com.solarized.firedown.ffmpegutils.FFmpegDownloader {
 	native <methods>;
 	private <methods>;
@@ -122,12 +116,6 @@
 	native <methods>;
 	private <methods>;
     *** mNativeMetadataReader;
-}
-
--keepclassmembers class com.solarized.firedown.ffmpegutils.FFmpegThumbnailer {
-	native <methods>;
-	private <methods>;
-    *** mNativeThumbnailer;
 }
 
 -keepclassmembers class com.solarized.firedown.ffmpegutils.FFmpegSVGDecoder {

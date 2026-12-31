@@ -14,11 +14,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * The JNI side of FFmpegGifMaker and FFmpegEncoder. The Java classes are the
- * REAL ones, copied from app/src with each {@code private native} method
+ * The JNI side of FFmpegEncoder. The Java class is the REAL one, copied from app/src with each {@code private native} method
  * rewritten to call the method of the same name here (tools/Prepare.java),
- * so their locking (interrupt vs free under mNativeLock, the freed flag) is
- * what runs. This side mirrors app/src/main/cpp/ffmpegutils:
+ * so its locking (interrupt vs free under mNativeLock, the freed flag) is
+ * what runs. This side mirrors app/src/main/cpp/ffmpegutils/encoder.c:
  * <ul>
  * <li>init allocates the struct and stores it in the object's field
  *     ({@link #FIELD}); dealloc sets interrupt, takes mutex_operation (so it
@@ -26,9 +25,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * <li>start runs under mutex_operation, in steps, calling the Java progress
  *     callback (as the native loop does, on the starting thread) and
  *     returning a negative code at the first step that sees interrupt;</li>
- * <li>gifmaker.c: an interrupt set BEFORE start is kept and start returns
- *     -ERROR_INTERRUPTED at once (the flag is never cleared);</li>
- * <li>encoder.c: an interrupt set before start returns -ERROR_COULD_NOT_READ;
+ * <li>an interrupt set before start returns -ERROR_COULD_NOT_READ;
  *     otherwise start clears the flag once, then runs;</li>
  * <li>interrupt only writes the flag (no lock), reading the struct pointer
  *     first: a dealloc between the read and the write is a use-after-free,
@@ -39,7 +36,6 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 public final class FakeNative {
 
-    public static final int ERROR_INTERRUPTED = -20;
     public static final int ERROR_COULD_NOT_READ = -11;
     public static final int ERROR_OPEN_INPUT = -5;
     public static final int ERROR_PATHS = -3;
@@ -58,7 +54,6 @@ public final class FakeNative {
         public void reset() { steps = 8; stepMs = 5; initResult = 0; failAtStep = -1; onInit = null; }
     }
 
-    public static final Config GIF = new Config();
     public static final Config ENC = new Config();
 
     public static final class State {
@@ -67,8 +62,7 @@ public final class FakeNative {
         public volatile boolean interrupt, freed;
         public volatile int startCalls, stopCalls, interruptCalls, deallocCalls;
         public volatile String in, out, startThread;
-        public volatile long startMs, endMs;
-        public volatile int fps, width, video, audio;
+        public volatile int video, audio;
         public volatile int stepsDone;
         public volatile boolean completed, interruptedBeforeStart;
         public volatile int result = Integer.MIN_VALUE;
@@ -184,39 +178,6 @@ public final class FakeNative {
         s.completed = true;
         return 0;
     }
-
-    /* ── gifmaker.c ───────────────────────────────────────────────────── */
-
-    public static int initGifMaker(Object self) { return init(self, "gif", GIF); }
-
-    public static int startGifMaker(Object self, String inputPath, String outputPath, long startMs, long endMs, int fps, int width) {
-        State s = FIELD.get(self);
-        if (s == null) return ERROR_ALLOCATE;
-        if (inputPath == null || outputPath == null) return ERROR_PATHS;
-        s.op.lock();
-        try {
-            s.startCalls++;
-            s.startThread = Thread.currentThread().getName();
-            s.startedAtNs = System.nanoTime();
-            s.in = inputPath; s.out = outputPath; s.startMs = startMs; s.endMs = endMs; s.fps = fps; s.width = width;
-            if (s.interrupt) {
-                s.interruptedBeforeStart = true;
-                s.result = ERROR_INTERRUPTED;
-                return s.result;
-            }
-            s.result = runLoop(self, s, GIF, "gifMakerProgress", ERROR_INTERRUPTED, outputPath, "GIF89a".getBytes());
-            return s.result;
-        } finally {
-            s.returnedAtNs = System.nanoTime();
-            s.op.unlock();
-        }
-    }
-
-    public static void stopGifMaker(Object self) { stop(self); }
-
-    public static void interruptGifMaker(Object self) { interrupt(self); }
-
-    public static void deallocGifMaker(Object self) { dealloc(self); }
 
     /* ── encoder.c ────────────────────────────────────────────────────── */
 

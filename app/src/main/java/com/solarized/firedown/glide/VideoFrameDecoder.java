@@ -1,8 +1,11 @@
 package com.solarized.firedown.glide;
 
 import android.graphics.Bitmap;
+import android.media.MediaMetadataRetriever;
 import android.os.ParcelFileDescriptor;
-import android.util.Log;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -11,6 +14,7 @@ import com.bumptech.glide.load.Options;
 import com.bumptech.glide.load.ResourceDecoder;
 import com.bumptech.glide.load.engine.Resource;
 import com.bumptech.glide.load.engine.bitmap_recycle.BitmapPool;
+import com.bumptech.glide.load.resource.bitmap.BitmapResource;
 import com.bumptech.glide.load.resource.bitmap.VideoDecoder;
 import com.solarized.firedown.GlideRequestOptions;
 import com.solarized.firedown.utils.FileUriHelper;
@@ -18,22 +22,22 @@ import com.solarized.firedown.utils.FileUriHelper;
 import java.io.IOException;
 
 /**
- * Glide's own video frame decoder, and FFmpeg's when that one fails or its
- * frame is one flat colour: black in the film, or never decoded
- * ({@link FlatFrame}). Registered before it, for a finished download's video at
- * a position ({@link GlideRequestOptions#FRAME}); every other request is
- * Glide's, unchanged. FFmpeg comes in here, not later in Glide's own order,
- * because Glide's decoder would first fail on the same file once more (for an
- * FLV, crash Samsung's media.extractor a second time).
+ * Glide's own video frame decoder, and another frame of the same file when
+ * Glide's is one flat colour (black in the film, or never decoded:
+ * {@link FlatFrame}) or when there is none: no keyframe at or after the
+ * position (a short clip of one GOP, a Regenerate position past the last
+ * keyframe), where Glide's decoder throws. Registered before Glide's, for a
+ * finished download's video at a position ({@link GlideRequestOptions#FRAME});
+ * every other request is Glide's, unchanged.
  */
 public final class VideoFrameDecoder implements ResourceDecoder<ParcelFileDescriptor, Bitmap> {
 
     private final ResourceDecoder<ParcelFileDescriptor, Bitmap> mGlide;
-    private final FFmpegPfdDecoder mFfmpeg;
+    private final BitmapPool mPool;
 
     public VideoFrameDecoder(BitmapPool pool) {
         mGlide = VideoDecoder.parcel(pool);
-        mFfmpeg = new FFmpegPfdDecoder(pool);
+        mPool = pool;
     }
 
     @Override
@@ -47,29 +51,74 @@ public final class VideoFrameDecoder implements ResourceDecoder<ParcelFileDescri
     @Override
     public Resource<Bitmap> decode(@NonNull ParcelFileDescriptor source, int width, int height,
                                    @NonNull Options options) throws IOException {
-        Resource<Bitmap> frame;
+        Resource<Bitmap> frame = null;
+        Exception failure = null;
         try {
             frame = mGlide.decode(source, width, height, options);
         } catch (IOException | RuntimeException e) {
-            Resource<Bitmap> found = ffmpeg(source, width, height, options);
-            if (found == null) throw e;
-            return found;
+            failure = e;
         }
-        if (frame != null && !FlatFrame.is(frame.get())) return frame;
-        Resource<Bitmap> found = ffmpeg(source, width, height, options);
-        if (frame == null || found == null) return frame == null ? found : frame;
-        boolean better = FlatFrame.better(frame.get(), found.get()) != frame.get();
-        (better ? frame : found).recycle();
-        return better ? found : frame;
+        if (frame != null && !FlatFrame.is(frame.get())) {
+            return frame;
+        }
+        Long position = options.get(GlideRequestOptions.FRAME);
+        Bitmap found = search(source, position != null ? position : 0L,
+                cover(width), cover(height), frame == null);
+        if (found != null) {
+            if (frame != null) {
+                frame.recycle();
+            }
+            return BitmapResource.obtain(found, mPool);
+        }
+        if (frame != null) {
+            return frame;
+        }
+        if (failure instanceof IOException io) {
+            throw io;
+        }
+        if (failure instanceof RuntimeException runtime) {
+            throw runtime;
+        }
+        return null;
     }
 
+    /**
+     * Twice the target: Glide's own frame covers the target box and
+     * {@code centerCrop} cuts it down, while MediaMetadataRetriever's scaled
+     * read fits INSIDE the box it is given (a portrait clip in a landscape
+     * tile came back a third of the tile's width and was stretched).
+     */
+    private static int cover(int size) {
+        return size > 0 ? size * 2 : size;
+    }
+
+    /**
+     * A frame that is not flat ({@link FrameSearch}); when Glide had none at
+     * all, also the keyframe BEFORE the position, flat or not: a picture beats
+     * the glyph.
+     */
     @Nullable
-    private Resource<Bitmap> ffmpeg(ParcelFileDescriptor source, int width, int height, Options options) {
+    private static Bitmap search(ParcelFileDescriptor source, long frameUs, int width, int height,
+                                 boolean anyFrame) {
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
         try {
-            return mFfmpeg.handles(source, options) ? mFfmpeg.decode(source, width, height, options) : null;
-        } catch (RuntimeException e) {
-            Log.w("VideoFrameDecoder", "FFmpeg frame", e);
+            // Glide's decoder read the descriptor before and left its offset.
+            Os.lseek(source.getFileDescriptor(), 0, OsConstants.SEEK_SET);
+            mmr.setDataSource(source.getFileDescriptor());
+            Bitmap found = FrameSearch.unflat(mmr, frameUs, width, height);
+            if (found == null && anyFrame) {
+                found = FrameSearch.grab(mmr, frameUs, MediaMetadataRetriever.OPTION_PREVIOUS_SYNC,
+                        width, height);
+            }
+            return found;
+        } catch (ErrnoException | RuntimeException e) {
             return null;
+        } finally {
+            try {
+                mmr.release();
+            } catch (IOException | RuntimeException ignored) {
+                // Nothing to do: the frame, if any, is already copied out.
+            }
         }
     }
 }

@@ -3,7 +3,6 @@ package com.solarized.firedown.glide;
 import android.graphics.Bitmap;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 
 /**
  * Whether a frame MediaMetadataRetriever returned is one flat colour, and so
@@ -12,9 +11,8 @@ import androidx.annotation.Nullable;
  * <p>It may be a black frame, or no frame at all: in a file spliced from two
  * encodes (an ad or a rating card before the film: two sets of H.264
  * parameters) an Exynos phone returned solid green for EVERY keyframe past the
- * splice, whatever it shows, while playback and FFmpeg were right. So FFmpeg
- * reads the position again; it also skips frames that really are flat, by the
- * same test (thumbnailer.c, frame_is_flat).
+ * splice, whatever it shows, while playback and the exact-frame read were
+ * right. {@link FrameSearch} then reads another frame.
  */
 public final class FlatFrame {
 
@@ -26,21 +24,6 @@ public final class FlatFrame {
     private static final int COLUMNS = 48, ROWS = 27;
 
     private FlatFrame() {
-    }
-
-    /**
-     * FFmpeg's frame in place of a flat platform one, or the platform's when
-     * there is none, or when it lies the other way: the native side ignores a
-     * phone video's rotation, and black upright beats a picture on its side.
-     */
-    @NonNull
-    public static Bitmap better(@NonNull Bitmap platform, @Nullable Bitmap ffmpeg) {
-        return ffmpeg != null && sameWay(platform.getWidth(), platform.getHeight(),
-                ffmpeg.getWidth(), ffmpeg.getHeight()) ? ffmpeg : platform;
-    }
-
-    static boolean sameWay(int w1, int h1, int w2, int h2) {
-        return Integer.signum(w1 - h1) * Integer.signum(w2 - h2) >= 0;
     }
 
     /** Whether a frame is one flat colour, whatever the colour. */

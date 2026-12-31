@@ -8,8 +8,6 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 
-import androidx.activity.ComponentDialog;
-import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.ArrayRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -56,27 +54,9 @@ public class DownloadsOptionDialogFragment extends BaseBottomSheetDialogFragment
     private boolean mBackupInFlight;
 
     private RecyclerView mRecyclerView;
-    private View mQuickRow;
-    private List<OptionItem> mRootItems;
-    // Quick-action header (Share / Open with / Rename) shows for finished-file
-    // cases; the video case also has the "Media tools" group → sub-list.
+    // Quick-action header (Share / Open with / Rename / Send) shows for the
+    // finished-file cases.
     private boolean mShowQuickHeader;
-    // True while the "Media tools" sub-sheet is showing — system BACK then
-    // returns to the root list instead of dismissing the whole sheet, matching
-    // the in-sheet navigation the group row's chevron promises.
-    private boolean mInTools;
-
-    /**
-     * Back inside "Media tools" returns to the root list. A back callback, not
-     * a KEYCODE_BACK listener: Android 16 (targetSdk 36) no longer sends the
-     * key event, so the listener left Back closing the whole sheet.
-     */
-    private final OnBackPressedCallback mToolsBack = new OnBackPressedCallback(false) {
-        @Override
-        public void handleOnBackPressed() {
-            showRoot();
-        }
-    };
 
 
     @Override
@@ -103,11 +83,7 @@ public class DownloadsOptionDialogFragment extends BaseBottomSheetDialogFragment
             dialog.setOnShowListener(d -> dismissAllowingStateLoss());
             return dialog;
         }
-        Dialog dialog = super.onCreateDialog(savedInstanceState);
-        if (dialog instanceof ComponentDialog) {
-            ((ComponentDialog) dialog).getOnBackPressedDispatcher().addCallback(this, mToolsBack);
-        }
-        return dialog;
+        return super.onCreateDialog(savedInstanceState);
     }
 
     @Nullable
@@ -126,22 +102,24 @@ public class DownloadsOptionDialogFragment extends BaseBottomSheetDialogFragment
 
         // resolveArrayPair also sets mShowQuickHeader for this download's case.
         int[] arrayPair = resolveArrayPair();
-        mRootItems = loadOptionItems(arrayPair[0], arrayPair[1]);
+        List<OptionItem> items = loadOptionItems(arrayPair[0], arrayPair[1]);
+        if (mShowQuickHeader) {
+            groupFinishedFile(items);
+        }
 
-        mRecyclerView.setAdapter(new OptionsAdapter(mRootItems, this));
+        mRecyclerView.setAdapter(new OptionsAdapter(items, this));
         // No setHasFixedSize: inside the wrap-height bottom sheet the
         // recycler is measured AT_MOST (effectively wrap in the scroll
-        // direction — lint InvalidSetHasFixedSize). Harmless here because
-        // the Media-tools sub-list swaps via a fresh setAdapter() (which
-        // always relayouts), but the flag buys nothing and would silently
-        // break the sheet's height if a notifyItem* ever appears.
+        // direction — lint InvalidSetHasFixedSize); the flag buys nothing
+        // and would silently break the sheet's height if a notifyItem*
+        // ever appears.
 
-        // Quick-action header: Share / Open with / Rename, lifted out of the
-        // list. Each button dispatches through the same icon-keyed path as a
-        // list row. Shown only for finished-file cases.
-        mQuickRow = mView.findViewById(R.id.options_quick_row);
+        // Quick-action header: Share / Open with / Rename / Send, lifted out
+        // of the list. Each button dispatches through the same icon-keyed
+        // path as a list row. Shown only for finished-file cases.
+        View quickRow = mView.findViewById(R.id.options_quick_row);
         if (mShowQuickHeader) {
-            mQuickRow.setVisibility(View.VISIBLE);
+            quickRow.setVisibility(View.VISIBLE);
             mView.findViewById(R.id.qa_share).setOnClickListener(v -> dispatch(R.drawable.ic_share_24));
             mView.findViewById(R.id.qa_open_with).setOnClickListener(v -> dispatch(R.drawable.ic_web_24));
             mView.findViewById(R.id.qa_rename).setOnClickListener(v -> dispatch(R.drawable.ic_edit_24));
@@ -153,10 +131,27 @@ public class DownloadsOptionDialogFragment extends BaseBottomSheetDialogFragment
     }
 
     /**
+     * A finished file's list as groups: the rows that act on the file, then
+     * for a video the rows that make something from it (Extract audio,
+     * Regenerate thumbnail), then Delete on a card of its own. The first group
+     * is the same for every file type, so its rows never move.
+     */
+    private void groupFinishedFile(List<OptionItem> items) {
+        OptionItem delete = items.remove(items.size() - 1);
+        if (FileUriHelper.isVideo(mDownloadEntity.getFileMimeType())) {
+            items.add(OptionItem.separator());
+            items.addAll(loadOptionItems(R.array.download_options_media_type,
+                    R.array.download_options_media_icon));
+        }
+        items.add(OptionItem.separator());
+        items.add(delete);
+    }
+
+    /**
      * Returns {labelArrayRes, iconArrayRes} based on download state, and sets
-     * {@link #mShowQuickHeader} (the Share/Open with/Rename header shows for
-     * the finished-file cases — video, non-video, archive — but not for the
-     * in-progress / errored / encrypted cases).
+     * {@link #mShowQuickHeader} (the Share/Open with/Rename/Send header shows
+     * for a finished file, but not for the in-progress / errored / encrypted
+     * cases).
      */
     private int[] resolveArrayPair() {
         mShowQuickHeader = false;
@@ -170,13 +165,7 @@ public class DownloadsOptionDialogFragment extends BaseBottomSheetDialogFragment
             return new int[]{R.array.download_options_encrypted_type, R.array.download_options_encrypted_icon};
         }
         mShowQuickHeader = true;
-        if (FileUriHelper.isZip(mDownloadEntity.getFileMimeType())) {
-            return new int[]{R.array.download_options_archive_type, R.array.download_options_archive_icon};
-        }
-        if (!FileUriHelper.isVideo(mDownloadEntity.getFileMimeType())) {
-            return new int[]{R.array.download_options_no_thumb_type, R.array.download_options_no_thumb_icon};
-        }
-        return new int[]{R.array.download_options_type, R.array.download_options_icon};
+        return new int[]{R.array.download_options_file_type, R.array.download_options_file_icon};
     }
 
     private List<OptionItem> loadOptionItems(@ArrayRes int labelsRes, @ArrayRes int iconsRes) {
@@ -188,11 +177,7 @@ public class DownloadsOptionDialogFragment extends BaseBottomSheetDialogFragment
         try {
             for (int i = 0; i < labels.length; i++) {
                 int iconResId = icons.getResourceId(i, 0);
-                // The "Media tools" group row gets a trailing chevron to
-                // signal it opens a sub-list rather than firing an action.
-                if (iconResId == R.drawable.ic_movie_24) {
-                    items.add(new OptionItem(labels[i], iconResId, 0, R.drawable.ic_chevron_right_24));
-                } else if (iconResId == R.drawable.cloud_upload_24) {
+                if (iconResId == R.drawable.cloud_upload_24) {
                     items.add(new OptionItem(backupLabel(labels[i]), iconResId));
                 } else {
                     items.add(new OptionItem(labels[i], iconResId));
@@ -234,32 +219,6 @@ public class DownloadsOptionDialogFragment extends BaseBottomSheetDialogFragment
     }
 
     /**
-     * Swaps the list to the video-only "Media tools" sub-sheet in place
-     * (Extract audio / Create GIF / Save frame / Regenerate thumbnail),
-     * led by a back row. No destructive final item, so it's bound with the
-     * no-final adapter. The quick-action header is hidden here.
-     */
-    private void showTools() {
-        List<OptionItem> tools = new ArrayList<>();
-        tools.add(new OptionItem(getString(R.string.media_tools), R.drawable.ic_arrow_back_24));
-        tools.add(OptionItem.separator());
-        tools.addAll(loadOptionItems(R.array.download_options_tools_type,
-                R.array.download_options_tools_icon));
-        mRecyclerView.setAdapter(new OptionsAdapter(tools, this, false));
-        if (mQuickRow != null) mQuickRow.setVisibility(View.GONE);
-        mInTools = true;
-        mToolsBack.setEnabled(true);
-    }
-
-    /** Returns from the "Media tools" sub-sheet to the root list. */
-    private void showRoot() {
-        mRecyclerView.setAdapter(new OptionsAdapter(mRootItems, this));
-        if (mQuickRow != null && mShowQuickHeader) mQuickRow.setVisibility(View.VISIBLE);
-        mInTools = false;
-        mToolsBack.setEnabled(false);
-    }
-
-    /**
      * Pops back to the Downloads list with the chosen action, keyed by its
      * icon res id (the dispatch contract handleOptionSelection switches on).
      * Shared by list-row clicks and the quick-action header buttons.
@@ -296,18 +255,7 @@ public class DownloadsOptionDialogFragment extends BaseBottomSheetDialogFragment
         if (position == RecyclerView.NO_POSITION)
             return;
 
-        int iconRes = item.getIconRes();
-        // The "Media tools" group row and the sub-sheet's back row navigate
-        // within the sheet rather than firing a download action.
-        if (iconRes == R.drawable.ic_movie_24) {
-            showTools();
-            return;
-        }
-        if (iconRes == R.drawable.ic_arrow_back_24) {
-            showRoot();
-            return;
-        }
-        dispatch(iconRes);
+        dispatch(item.getIconRes());
     }
 }
 

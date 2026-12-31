@@ -212,7 +212,7 @@ public interface DownloadDao {
      * Glide load listener after every decoder in the chain has failed
      * for a completed file, so subsequent paging accesses can short-
      * circuit to the static mime icon instead of re-running the
-     * MediaMetadataRetriever / FFmpegThumbnailer chain.
+     * MediaMetadataRetriever chain.
      */
     @Query("UPDATE download SET file_thumbnail_unavailable = :unavailable WHERE uid = :id")
     void setThumbnailUnavailableSync(int id, boolean unavailable);

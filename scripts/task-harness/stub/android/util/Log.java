@@ -16,6 +16,7 @@ public class Log {
     public static int d(String t, String m) { return p("D", t, m); }
     public static int w(String t, String m) { return p("W", t, m); }
     public static int e(String t, String m) { return p("E", t, m); }
+    public static int d(String t, String m, Throwable x) { return p("D", t, m + " " + x); }
     public static int e(String t, String m, Throwable x) { return p("E", t, m + " " + x); }
     public static int w(String t, String m, Throwable x) { return p("W", t, m + " " + x); }
     public static int w(String t, Throwable x) { return p("W", t, String.valueOf(x)); }

@@ -133,13 +133,6 @@ public class Keys {
     public static final String UPDATE_CHANGELOG_KEPT_VERSION_CODE = "com.solarized.firedown.UPDATE_CHANGELOG_KEPT_VERSION_CODE";
     public static final String UPDATE_CHANGELOG_KEPT_TEXT = "com.solarized.firedown.UPDATE_CHANGELOG_KEPT_TEXT";
 
-    public static final String GIF_START_MS = "com.solarized.firedown.GIF_START_MS";
-    public static final String GIF_END_MS = "com.solarized.firedown.GIF_END_MS";
-    public static final String GIF_FPS = "com.solarized.firedown.GIF_FPS";
-    public static final String GIF_WIDTH = "com.solarized.firedown.GIF_WIDTH";
-
-    public static final String FRAME_POSITION_MS = "com.solarized.firedown.FRAME_POSITION_MS";
-
     /** A favicon (data: URI or URL) carried beside {@link #SHARE_URL} + {@link #TITLE}. */
     public static final String ICON = "com.solarized.firedown.ICON";
 
