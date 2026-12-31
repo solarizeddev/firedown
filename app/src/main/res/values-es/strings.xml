@@ -321,6 +321,7 @@
     <string name="error_needs_login">Debes iniciar sesión para continuar</string>
     <string name="error_system_timeout">Detenido por el sistema. Reinténtalo para reanudar.</string>
     <string name="error_stream_refused">El enlace ha caducado. Vuelve a abrir la página para descargar.</string>
+    <string name="error_no_captions">Estos subtítulos están vacíos.</string>
     <string name="error_youtube_unavailable">YouTube no reproduce este vídeo aquí. Puede estar restringido o no disponible.</string>
     <string name="error_private_tabs_closed">Se cerraron las pestañas privadas. Vuelve a intentarlo para descargar.</string>
     <string name="error_no_space_left">No queda espacio en el dispositivo</string>

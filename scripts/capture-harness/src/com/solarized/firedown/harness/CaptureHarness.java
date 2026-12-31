@@ -350,6 +350,38 @@ public class CaptureHarness {
         && !CaptureRenditions.isPart(live, signedVideo));
     check("parts: known limit, beside a master of unknown length only the path tells a playlist apart",
         CaptureRenditions.isPart(live, clip(197, part("https", "v720", "v=another-video"), 1280, 720, 0, 1)));
+    // Subtitles a video's own playlist lists belong to it, however many videos the page has.
+    {
+      BrowserDownloadEntity va = group(201, CDN + "a/hi.m3u8", new String[] {CDN + "a/lo.m3u8", CDN + "a/hi.m3u8"}, new int[] {360, 720});
+      BrowserDownloadEntity vb = group(202, CDN + "b/hi.m3u8", new String[] {CDN + "b/lo.m3u8", CDN + "b/hi.m3u8"}, new int[] {360, 720});
+      BrowserDownloadEntity aEn = caption(203, "A [en].vtt", 201), aEs = caption(204, "A [es].vtt", 201), bDe = caption(205, "B [de].vtt", 202);
+      BrowserDownloadEntity loose = caption(206, "Loose [en].vtt", 0), orphan = caption(207, "Gone [en].vtt", 299);
+      CaptureChoice.Captions c = CaptureChoice.Captions.of(List.of(aEn, va, loose, vb, bDe, aEs, orphan));
+      check("own captions: no tile of their own; a loose or an orphaned one on a page of two videos keeps its tile",
+          c.ridesWithVideo(aEn) && c.ridesWithVideo(aEs) && c.ridesWithVideo(bDe) && !c.ridesWithVideo(loose) && !c.ridesWithVideo(orphan));
+      check("own captions: a video's page offers its own first, never another video's",
+          c.tracksOf(va).subList(0, 2).equals(List.of(aEn, aEs)) && !c.tracksOf(va).contains(bDe) && c.tracksOf(va).contains(loose)
+          && c.tracksOf(vb).get(0) == bDe && !c.tracksOf(vb).contains(aEn));
+      CaptureChoice.Setting en = new CaptureChoice.Setting(0, true, List.of("en-US", "en"));
+      CaptureChoice ofA = CaptureChoice.of(va, en, c, ORDER), ofB = CaptureChoice.of(vb, en, c, ORDER);
+      check("own captions: a tap saves the phone's language, and not a loose track of unknown owner",
+          ofA.caption == aEn && ofA.captionsApply && ofA.options && ofB.caption == null && ofB.captionMissing && ofB.captionsApply);
+      CaptureChoice.Captions one = CaptureChoice.Captions.of(List.of(va, aEs, loose));
+      check("own captions: on a page with one video the page's own tracks count too",
+          CaptureChoice.of(va, en, one, ORDER).caption == loose && one.ridesWithVideo(loose));
+      check("own captions: off is off", CaptureChoice.of(va, new CaptureChoice.Setting(0, false, List.of("en")), c, ORDER).caption == null);
+      BrowserDownloadRepository r9 = new BrowserDownloadRepository();
+      BrowserDownloadEntity first = textMaster(208, "http", "t=1", 265_465_000L), copy = textMaster(209, "https", "t=2", 265_465_000L);
+      r9.addValue(first); r9.addValue(copy);
+      check("own captions: only the capture that is listed brings its own", r9.holds(first) && !r9.holds(copy));
+      // Its address is one of the parts the video folded.
+      BrowserDownloadEntity s0 = caption(210, "LA store [en].vtt", 208); s0.url = part("http", "s0", "t=1");
+      r9.addValue(s0); r9.addValue(s0);
+      r9.addValue(textMaster(211, "https", "t=3", 265_465_000L));
+      l = listed(r9);
+      check("own captions: listed beside the video whose playlist names them, once, and they stay",
+          l.size() == 2 && l.contains(s0) && !CaptureRenditions.covers(first, s0));
+    }
     // The page's player names its sound track; the clip has the page's title.
     for (boolean trackFirst : new boolean[] {true, false}) {
       BrowserDownloadEntity track = clip(194, part("https", "a0", "t=77"), 0, 0, 265_400_000L, 1);
@@ -386,6 +418,12 @@ public class CaptureHarness {
     check("same renditions: known limit, only the query tells two equally long videos apart", CaptureRenditions.sameRenditions(k1, k2));
     k2.durationUs = 62_000_000L;
     check("same renditions: ...another length does", !CaptureRenditions.sameRenditions(k1, k2));
+  }
+
+  static BrowserDownloadEntity caption(int uid, String name, int of) {
+    BrowserDownloadEntity e = clip(uid, CDN + uid + "/list.m3u8", 0, 0, 0, 0);
+    e.mime = "text/vtt"; e.name = name; e.captionOf = of; e.type = 13; e.streams = null;
+    return e;
   }
 
   static String part(String scheme, String name, String token) {

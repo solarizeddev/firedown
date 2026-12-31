@@ -15,7 +15,10 @@ public enum UrlType {
     // ciphertext, so DeezerStrategy resolves the real CDN URL (getUserData →
     // song.getData → get_url) and Blowfish-decrypts the stream. NOT DRM — the key
     // is derived offline from SNG_ID + a static secret (see DeezerCrypto).
-    DEEZER(12);
+    DEEZER(12),
+    // One language of an HLS master's subtitles: a playlist of WebVTT pieces,
+    // joined into one file by HlsSubtitleStrategy.
+    HLS_SUBTITLE(13);
 
     private final int value;
 

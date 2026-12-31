@@ -66,6 +66,10 @@ public class MessageHelper {
      */
     public static final int PRIVATE_TABS_CLOSED = 18;
 
+    /** A subtitle track whose pieces hold no text. (19 and 20 are taken on
+     *  claude/java-hls-experiment; the code is stored with the download.) */
+    public static final int NO_CAPTIONS = 21;
+
     public static int getResourceIdFromCode(int error) {
         return switch (error) {
             case BAD_REQUEST, HttpURLConnection.HTTP_BAD_REQUEST -> R.string.error_http_400;
@@ -90,6 +94,7 @@ public class MessageHelper {
             case NEEDS_LOGIN -> R.string.error_needs_login;
             case SYSTEM_TIMEOUT -> R.string.error_system_timeout;
             case STREAM_REFUSED -> R.string.error_stream_refused;
+            case NO_CAPTIONS -> R.string.error_no_captions;
             case YOUTUBE_UNAVAILABLE -> R.string.error_youtube_unavailable;
             case PRIVATE_TABS_CLOSED -> R.string.error_private_tabs_closed;
             default -> R.string.error_http_400;

@@ -143,7 +143,7 @@ public final class CaptureRenditions {
      * capture that offers renditions itself is never covered.
      */
     public static boolean covers(@NonNull BrowserDownloadEntity rich, @NonNull BrowserDownloadEntity single) {
-        if (rich == single || single.getHasVariants()) {
+        if (rich == single || single.getHasVariants() || single.getCaptionOf() != 0) {
             return false;
         }
         if (rich.getTabId() != single.getTabId()) {

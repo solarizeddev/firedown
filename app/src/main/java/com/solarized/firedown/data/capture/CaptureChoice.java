@@ -32,7 +32,9 @@ import java.util.regex.Pattern;
  *       rendition whose size nothing states (a bitrate or a tier label) can't
  *       be ranked, so the choice stands down and the tap saves what it always
  *       did, as with "Best".</li>
- *   <li><b>Captions</b> are matched to a video by its page's address alone, so
+ *   <li><b>Captions</b> a video's own playlist lists are that video's
+ *       ({@link BrowserDownloadEntity#getCaptionOf}). Others are matched to a
+ *       video by its page's address alone, so
  *       they are only added by themselves when that page has ONE video: with
  *       several, a tap would save another video's track beside this one. One
  *       track, of those that name their language (YouTube, X, TikTok), in the phone's language, a person's before a generated one.</li>
@@ -122,8 +124,10 @@ public final class CaptureChoice {
         List<BrowserDownloadEntity> tracks = captions.tracksOf(entity);
         boolean named = false;
         for (BrowserDownloadEntity track : tracks) named |= languageTag(track.getFileName()) != null;
-        boolean own = named && captions.areOwn(entity);
-        BrowserDownloadEntity caption = setting.captions && own ? pickTrack(tracks, setting.languages) : null;
+        List<BrowserDownloadEntity> sure = captions.ownTracksOf(entity);
+        boolean own = false;
+        for (BrowserDownloadEntity track : sure) own |= languageTag(track.getFileName()) != null;
+        BrowserDownloadEntity caption = setting.captions && own ? pickTrack(sure, setting.languages) : null;
         return new CaptureChoice(stream(entity, setting.maxQuality, order), caption,
                 setting.captions && named && caption == null,
                 hasLadder(streams), own, several || !tracks.isEmpty());
@@ -184,13 +188,19 @@ public final class CaptureChoice {
     /** A tab's subtitle tracks and videos by page address. */
     public static final class Captions {
 
-        public static final Captions NONE = new Captions(Collections.emptyMap(), Collections.emptyMap());
+        public static final Captions NONE =
+                new Captions(Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap());
 
+        /** The tracks no listed video claims, by page. */
         private final Map<String, List<BrowserDownloadEntity>> mTracks;
+        /** The tracks a listed video's playlist names, by that video's uid. */
+        private final Map<Integer, List<BrowserDownloadEntity>> mListed;
         private final Map<String, Integer> mVideos;
 
-        private Captions(Map<String, List<BrowserDownloadEntity>> tracks, Map<String, Integer> videos) {
+        private Captions(Map<String, List<BrowserDownloadEntity>> tracks,
+                         Map<Integer, List<BrowserDownloadEntity>> listed, Map<String, Integer> videos) {
             mTracks = tracks;
+            mListed = listed;
             mVideos = videos;
         }
 
@@ -198,8 +208,16 @@ public final class CaptureChoice {
         public static Captions of(@Nullable Collection<BrowserDownloadEntity> tab) {
             if (tab == null || tab.isEmpty()) return NONE;
             Map<String, List<BrowserDownloadEntity>> tracks = new HashMap<>();
+            Map<Integer, List<BrowserDownloadEntity>> listed = new HashMap<>();
             Map<String, Integer> videos = new HashMap<>();
             for (BrowserDownloadEntity e : tab) {
+                if (e != null && CaptureSections.isVideo(e)) listed.put(e.getUid(), new ArrayList<>());
+            }
+            for (BrowserDownloadEntity e : tab) {
+                if (e != null && isListed(e, listed)) {
+                    listed.get(e.getCaptionOf()).add(e);
+                    continue;
+                }
                 String origin = e != null ? e.getFileOrigin() : null;
                 if (origin == null || origin.isEmpty()) continue;
                 if (FileUriHelper.isSubtitle(e.getMimeType())) {
@@ -208,19 +226,34 @@ public final class CaptureChoice {
                     videos.merge(origin, 1, Integer::sum);
                 }
             }
-            return new Captions(tracks, videos);
+            return new Captions(tracks, listed, videos);
         }
 
-        /** Every track of the video's page: what its options page lists. */
+        /** A track of a video that is itself listed. */
+        private static boolean isListed(@NonNull BrowserDownloadEntity e,
+                                        @NonNull Map<Integer, List<BrowserDownloadEntity>> listed) {
+            return e.getCaptionOf() != 0 && FileUriHelper.isSubtitle(e.getMimeType())
+                    && listed.containsKey(e.getCaptionOf());
+        }
+
+        /** What the video's options page lists: the tracks of its own playlist,
+         *  then every track of its page no other video claims. */
         @NonNull
-        List<BrowserDownloadEntity> tracksOf(@NonNull BrowserDownloadEntity video) {
-            List<BrowserDownloadEntity> tracks = mTracks.get(video.getFileOrigin());
-            return tracks != null ? tracks : Collections.emptyList();
+        public List<BrowserDownloadEntity> tracksOf(@NonNull BrowserDownloadEntity video) {
+            List<BrowserDownloadEntity> tracks = new ArrayList<>(listedOf(video));
+            tracks.addAll(mTracks.getOrDefault(video.getFileOrigin(), Collections.emptyList()));
+            return tracks;
         }
 
-        /** The page has this one video, so its tracks are this video's. */
-        boolean areOwn(@NonNull BrowserDownloadEntity video) {
-            return Integer.valueOf(1).equals(mVideos.get(video.getFileOrigin()));
+        /** The tracks that are surely this video's: its playlist lists them, or
+         *  its page has no other video. */
+        @NonNull
+        List<BrowserDownloadEntity> ownTracksOf(@NonNull BrowserDownloadEntity video) {
+            return Integer.valueOf(1).equals(mVideos.get(video.getFileOrigin())) ? tracksOf(video) : listedOf(video);
+        }
+
+        private List<BrowserDownloadEntity> listedOf(@NonNull BrowserDownloadEntity video) {
+            return mListed.getOrDefault(video.getUid(), Collections.emptyList());
         }
 
         /**
@@ -231,6 +264,7 @@ public final class CaptureChoice {
          * language (a plain site's .vtt), which "My language" can't match.
          */
         public boolean ridesWithVideo(@NonNull BrowserDownloadEntity e) {
+            if (isListed(e, mListed)) return true;
             return FileUriHelper.isSubtitle(e.getMimeType()) && e.getFileOrigin() != null
                     && languageTag(e.getFileName()) != null
                     && Integer.valueOf(1).equals(mVideos.get(e.getFileOrigin()));

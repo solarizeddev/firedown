@@ -255,6 +255,7 @@
     <string name="error_needs_login">आपको जारी रखने के लिए लॉग इन करना होगा</string>
     <string name="error_system_timeout">सिस्टम ने रोक दिया. फिर से शुरू करने के लिए दोबारा कोशिश करें.</string>
     <string name="error_stream_refused">लिंक की समय-सीमा समाप्त हो गई. डाउनलोड करने के लिए पेज फिर से खोलें.</string>
+    <string name="error_no_captions">ये कैप्शन खाली हैं.</string>
     <string name="error_youtube_unavailable">YouTube यह वीडियो यहाँ नहीं चलाएगा. यह प्रतिबंधित या अनुपलब्ध हो सकता है.</string>
     <string name="error_private_tabs_closed">निजी टैब बंद कर दिए गए. डाउनलोड करने के लिए फिर से प्रयास करें.</string>
     <string name="error_no_space_left">डिवाइस पर कोई जगह शेष नहीं</string>

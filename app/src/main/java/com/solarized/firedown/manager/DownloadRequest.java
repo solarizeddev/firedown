@@ -128,7 +128,8 @@ public class DownloadRequest implements Parcelable {
     public static boolean titleFromCapture(BrowserDownloadEntity entity) {
         int type = entity.getType();
         return entity.isNamedByPage() && !entity.isFileNameForced()
-                && type != UrlType.SUBTITLE.getValue() && type != UrlType.TIMEDTEXT.getValue();
+                && type != UrlType.SUBTITLE.getValue() && type != UrlType.TIMEDTEXT.getValue()
+                && type != UrlType.HLS_SUBTITLE.getValue();
     }
 
     static boolean keepsCapturedName(BrowserDownloadEntity entity) {

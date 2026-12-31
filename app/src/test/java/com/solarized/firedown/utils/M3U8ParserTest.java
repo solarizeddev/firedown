@@ -125,4 +125,31 @@ public class M3U8ParserTest {
         assertFalse(v.getJSONObject(0).has("audioUrl"));
         assertTrue(v.getJSONObject(1).getString("audioUrl").endsWith("/en.m3u8"));
     }
+
+    private static String subtitlesOf(String... media) {
+        StringBuilder text = new StringBuilder("#EXTM3U\n");
+        for (String m : media) text.append("#EXT-X-MEDIA:").append(m).append("\r\n");
+        StringBuilder out = new StringBuilder();
+        for (M3U8Parser.Subtitle s : M3U8Parser.subtitles(text + "#EXT-X-STREAM-INF:BANDWIDTH=9\nv.m3u8\n", BASE)) {
+            out.append(s.language).append(' ').append(s.url.substring(s.url.lastIndexOf('/') + 1)).append('|');
+        }
+        return out.toString();
+    }
+
+    @Test
+    public void subtitlesOnePerLanguage() {
+        assertEquals("en rendition.m3u8?t=1|", subtitlesOf("TYPE=SUBTITLES,GROUP-ID=\"s\",NAME=\"English\",DEFAULT=YES,LANGUAGE=\"en\",URI=\"https://m.example/s0/rendition.m3u8?t=1\""));
+        assertEquals("de de.m3u8|es-419 es.m3u8|und x.m3u8|", subtitlesOf(
+                "TYPE=SUBTITLES,NAME=\"German\",FORCED=NO,URI=\"subtitles/de.m3u8\",LANGUAGE=\"de\"",
+                "TYPE=AUDIO,NAME=\"a\",LANGUAGE=\"en\",URI=\"a.m3u8\"",
+                "TYPE=CLOSED-CAPTIONS,NAME=\"cc\",LANGUAGE=\"en\",INSTREAM-ID=\"CC1\"",
+                "TYPE=SUBTITLES,LANGUAGE=\"es-419\",URI=\"es.m3u8\"", "TYPE=SUBTITLES,NAME=\"?\",URI=\"x.m3u8\"",
+                "TYPE=SUBTITLES,LANGUAGE=\"it\""));
+        // Forced lines are not the film's subtitles; alone they are what there is.
+        assertEquals("en full.m3u8|fr f.m3u8|", subtitlesOf(
+                "TYPE=SUBTITLES,LANGUAGE=\"en\",FORCED=YES,URI=\"forced.m3u8\"", "TYPE=SUBTITLES,LANGUAGE=\"en\",URI=\"full.m3u8\"",
+                "TYPE=SUBTITLES,LANGUAGE=\"en\",URI=\"sdh.m3u8\"", "TYPE=SUBTITLES,LANGUAGE=\"fr\",URI=\"f.m3u8\",FORCED=YES"));
+        assertTrue(M3U8Parser.subtitles(null, BASE).isEmpty());
+        assertEquals("en", M3U8Parser.subtitles(BRIGHTCOVE, BASE).get(0).language);
+    }
 }

@@ -321,6 +321,7 @@
     <string name="error_needs_login">Vous devez vous connecter pour continuer</string>
     <string name="error_system_timeout">Arrêté par le système. Réessayez pour reprendre.</string>
     <string name="error_stream_refused">Le lien a expiré. Rouvrez la page pour télécharger.</string>
+    <string name="error_no_captions">Ces sous-titres sont vides.</string>
     <string name="error_youtube_unavailable">YouTube ne lit pas cette vidéo ici. Elle est peut-être restreinte ou indisponible.</string>
     <string name="error_private_tabs_closed">Les onglets privés ont été fermés. Réessayez pour télécharger.</string>
     <string name="error_no_space_left">Pas d\'espace disponible sur le périphérique</string>

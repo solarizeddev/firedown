@@ -1577,6 +1577,34 @@ rendition in hls.c) would close those. Pinned by `HlsPlaylistFactsTest`,
 `M3U8ParserTest` and the capture harness's `text master:`, `same renditions:`
 and `parts:` checks.
 
+**A video's HLS subtitles are options of the video, one per language, not a tile
+per piece.** A subtitle rendition is a playlist of WebVTT pieces (Fox News: nine
+of 30 s, each its own `segmentN.vtt` tile before). `GeckoInspectTask.addSubtitles`
+lists each language of a generic, finished master once the video itself is listed:
+type `HLS_SUBTITLE`, name "title [lang]", `captionOf` = the video's uid. Such a
+track is that video's even on a page with several
+(`CaptureChoice.Captions`; tracks of unknown owner keep the page rule), has no
+tile, and is never a copy of the video although the video folded its address
+(`isPresent`, `covers`). Its playlist is read first: no pieces, encrypted, byte
+ranges, or no `.vtt` (TTML in MP4) is not offered. Not for the parsers' masters:
+Kick lists ten languages whose pieces are all empty.
+- `HlsSubtitleStrategy` joins the pieces into one .vtt (`WebVttJoiner`). The first
+  piece's `X-TIMESTAMP-MAP` is taken for the video's start (true for Fox, 0, and
+  Kick, 62 s in); the video's own first PTS is not read, so a stream whose map
+  starts elsewhere is off by that much. After a declared break a new map counts
+  from the piece's place; a clock that restarts without a word, or a missing first
+  piece, is told by a first cue outside its piece's stretch of the playlist. A cue
+  cut at a border is one cue.
+- Pieces the server does not give are left out (all of them: its answer is the
+  error); no text at all is `NO_CAPTIONS`, not an empty file.
+- The extension drops the pieces (`reject:hls-caption-piece`): a playlist with two
+  or more .vtt marks their FOLDERS (`captionDirs`; a film has hundreds). A playlist
+  of one whole .vtt is left alone. On a page whose master is never listed the
+  pieces are lost without a replacement.
+Pinned by `WebVttJoinerTest`, `HlsSubtitlePlaylistTest`, `M3U8ParserTest`, the
+capture harness's `own captions:` checks and the smoke's `hls-captions` /
+`subtitle rendition` ones.
+
 **Kick VODs are read from what the page declares, not from an API the
 parser calls** (`listenerKickVodDocument` / `listenerKickPlayback`). The
 player stopped asking `kick.com/api/v1/video/<uuid>` (the parser's old
