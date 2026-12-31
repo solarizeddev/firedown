@@ -13534,8 +13534,13 @@ MP4):
   "never before what the lane wrote" pushed every next part later (0.8 s
   over 25 splices, found on a phone): a sound-only lane's part goes at its
   playlist time when it overlaps by up to `MAX_OVERHANG_US` (0.5 s), the
-  overlapping frames at its start dropped, so the error stays under half a
-  frame and does not add up. Video keeps the rule. A pair whose first samples are far apart
+  overlapping frames at its start dropped, and the rest follows the last
+  written frame by a WHOLE number of frames (the playlist position rounded
+  to the nearest frame): a partial step shortened the frame before each
+  join by half, and a player that plays decoded sound back to back fell
+  10.7 ms further behind at every join (288 ms over 24 joins on a phone).
+  Each part is placed from its own playlist time, so the error stays under
+  half a frame in both readings and does not add up. Video keeps the rule. A pair whose first samples are far apart
   starts each lane at zero instead of refusing. The audio track's
   backward clamp hides a placement that ignores the playlist, so the
   harness pins it with a 4 s EXT-X-GAP hole both renditions share (only

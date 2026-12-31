@@ -188,7 +188,9 @@ PY
     mutate "CENC: pattern ignored" HlsRemuxer.java \
         'cryptoData.encryptedBlocks, cryptoData.clearBlocks,' '0, 0,'
     mutate "pair by time: a sound part's overhang pushes the next" HlsRemuxer.java \
-        'if (want != C.TIME_UNSET && end > want && end - want <= MAX_OVERHANG_US' 'if (false && end > want'
+        'if (want != C.TIME_UNSET && end - want <= MAX_OVERHANG_US' 'if (false && end > want'
+    mutate "pair by time: a sound part placed off the whole-frame grid" HlsRemuxer.java \
+        'l.sequenceOffsetUs = end + steps * frame - first;' 'l.sequenceOffsetUs = ideal;'
     mutate "no closing packet (last frame lost)" HlsRemuxer.java \
         'if (l.extractorContainer == CONTAINER_TS && !l.tsVideoPids.isEmpty()) {' 'if (false) {'
     mutate "a segment's last frame put on the next segment's clock" HlsRemuxer.java \

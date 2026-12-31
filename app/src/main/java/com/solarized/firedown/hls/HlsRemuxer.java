@@ -774,17 +774,29 @@ public final class HlsRemuxer implements Closeable {
             end = Math.max(end, t.endUs());
         }
         long want = l.playlistStartUs;
-        if (want != C.TIME_UNSET && end > want && end - want <= MAX_OVERHANG_US
-                && l.has(audio) && !l.has(video)) {
-            // A sound part carries more than its EXTINF (priming, a rounded-up
-            // last frame): placed after the overhang, every part would push the
-            // next later. It goes where the playlist says; the frames at its
-            // start that overlap what was written go.
-            l.sequenceOffsetUs = want - l.earliestHeld();
-            long half = audio.frameUs != Long.MAX_VALUE ? audio.frameUs / 2 : 0;
-            long cut = end - half;
-            long offset = l.sequenceOffsetUs;
-            l.held.removeIf(h -> h.track == audio && h.timeUs + offset < cut);
+        if (want != C.TIME_UNSET && end - want <= MAX_OVERHANG_US
+                && l.has(audio) && !l.has(video) && audio.frameUs != Long.MAX_VALUE) {
+            // A sound part goes where its playlist says, in WHOLE frames after
+            // what was written. A part carries more than its EXTINF (priming, a
+            // rounded-up last frame), so the frames at its start that overlap
+            // what was written go; the rest follows the last written frame
+            // after a whole number of frames, the playlist's position rounded
+            // to the nearest one. A partial step would shorten or lengthen the
+            // last frame before the join, and a player that plays the decoded
+            // sound back to back would fall behind by it at every join. Each
+            // part is placed from its own playlist time, so the rounding (under
+            // half a frame) never adds up.
+            long frame = audio.frameUs;
+            long ideal = want - l.earliestHeld();
+            long cut = end - frame / 2;
+            l.held.removeIf(h -> h.track == audio && h.timeUs + ideal < cut);
+            long first = l.earliestHeld();
+            if (first == Long.MAX_VALUE) {
+                l.sequenceOffsetUs = ideal;
+                return;
+            }
+            long steps = Math.max(0, Math.round((double) (first + ideal - end) / frame));
+            l.sequenceOffsetUs = end + steps * frame - first;
             return;
         }
         long target = want != C.TIME_UNSET ? Math.max(end, want) : end;

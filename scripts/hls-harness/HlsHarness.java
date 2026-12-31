@@ -2985,6 +2985,17 @@ public final class HlsHarness {
                         + fmt(aEnd - vEnd) + " s after the picture, nearest frame to the last part " + fmt(lastPartA - lastPartV) + ")",
                 v.size() == 900 && Math.abs(aEnd - vEnd) < 0.06 && Math.abs(lastPartA - lastPartV) < 0.03);
         check("pair by time, sound parts longer than their EXTINF: decodes cleanly", decodeErrors(drift).isEmpty());
+        // Whole frames at every join: played back to back (as a player that
+        // follows the decoded sound does), the sound stays where its times say.
+        double frame = a.get(1) - a.get(0);
+        double worstStep = 0;
+        for (int i = 1; i < a.size(); i++) {
+            worstStep = Math.max(worstStep, Math.abs(a.get(i) - a.get(i - 1) - frame));
+        }
+        double backToBack = a.get(0) + (a.size() - 1) * frame;
+        check("pair by time, sound parts longer than their EXTINF: every step a whole frame (worst "
+                        + fmt(worstStep) + " s off; played back to back the last frame lands " + fmt(backToBack - aEnd) + " s off)",
+                worstStep < 0.001 && Math.abs(backToBack - aEnd) < 0.002);
 
         Path other = pair("pAds/v.m3u8", "pTwo/a.m3u8", "pair-other-splices.mp4");
         v = sorted(other, "v");
