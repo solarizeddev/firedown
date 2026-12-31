@@ -529,21 +529,17 @@ public class BrowserDownloadViewModel extends ViewModel {
     }
 
     /**
-     * Subtitle entities captured for the given video origin, current tab only.
-     * Used by the variant picker to render its captions multi-select section.
-     * Returns an empty list if the origin is unknown or has no captions.
+     * The subtitle tracks the given video offers (its playlist's, its page's),
+     * current tab only. Used by the variant picker to render its captions
+     * multi-select section.
      */
-    public List<BrowserDownloadEntity> subtitlesForOrigin(@Nullable String origin) {
-        if (origin == null || origin.isEmpty()) return Collections.emptyList();
+    public List<BrowserDownloadEntity> subtitlesFor(@NonNull BrowserDownloadEntity video) {
         List<BrowserDownloadEntity> entities = mBrowserDownloadRepository.getData().getValue();
         if (entities == null) return Collections.emptyList();
         int currentTabId = mGeckoRuntimeHelper.getTabId();
-        return entities.stream()
-                .filter(e -> e != null
-                        && e.getTabId() == currentTabId
-                        && FileUriHelper.isSubtitle(e.getMimeType())
-                        && origin.equals(e.getFileOrigin()))
-                .collect(Collectors.toList());
+        return CaptureChoice.Captions.of(entities.stream()
+                .filter(e -> e != null && e.getTabId() == currentTabId)
+                .collect(Collectors.toList())).tracksOf(video);
     }
 
     /** The track a tap would save with this video, or null: what the options

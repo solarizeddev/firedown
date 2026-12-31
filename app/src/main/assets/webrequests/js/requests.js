@@ -879,6 +879,13 @@ function decideCapture(data, listenerName, skipClassify = false) {
     return reject('hls-child-of-master');
   }
 
+  // A PIECE of a subtitle rendition: a few seconds of one language. The master's
+  // capture offers the whole track (GeckoInspectTask.addSubtitles).
+  if (data.type === 'subtitle' && isCaptionPiece(data)) {
+    if (interesting) dlog('reject:hls-caption-piece', data.url);
+    return reject('hls-caption-piece');
+  }
+
   // A rendition the page-state bridge already folded into its one entity for
   // this clip (see claimPlayerMedia): the wire fetching it on play, or the
   // content script scraping it off the embed's og:video, is that clip again.
@@ -1762,6 +1769,42 @@ function parseHlsInitSegments(text, playlistUrl) {
   return out;
 }
 
+// The folders a media playlist's WebVTT pieces are in: a subtitle rendition cut
+// like the video, hundreds of files for a film, so the folder is kept and not
+// each name. A playlist of ONE .vtt names a whole file, a capture like any
+// other. Returns [] for a playlist of anything else.
+function parseHlsCaptionDirs(text, playlistUrl) {
+  if (!text || !text.includes('#EXTINF') || !/\.(?:web)?vtt/i.test(text)) return [];
+  const dirs = new Set();
+  let pieces = 0;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#') || !/\.(?:web)?vtt$/i.test(line.split(/[?#]/)[0])) continue;
+    pieces++;
+    const dir = folderOf(line, playlistUrl);
+    if (dir) dirs.add(dir);
+  }
+  return pieces > 1 ? [...dirs] : [];
+}
+
+function folderOf(url, base) {
+  try {
+    const u = new URL(url, base);
+    return dropDefaultPort(u.origin + u.pathname.slice(0, u.pathname.lastIndexOf('/') + 1));
+  } catch (e) {
+    return null;
+  }
+}
+
+function isCaptionPiece(data) {
+  const dir = folderOf(data.url);
+  if (!dir) return false;
+  const states = (typeof data.tabId === 'number' && data.tabId >= 0)
+    ? [peekTabState(data.tabId), peekTabState(-1)].filter(Boolean)
+    : Array.from(allTabStates());
+  return states.some((s) => s.captionDirs.has(dir));
+}
+
 function rememberHlsChildren(children, tabId, master) {
   const set = tabState(tabId).hlsChildren;
   for (const child of children) set.set(child, master);
@@ -2162,6 +2205,9 @@ function armHlsMasterReader(data) {
         rememberHlsChildren(children, typeof data.tabId === 'number' ? data.tabId : -1, data.url);
         if (DEBUG) dlog('hls-master', data.url, `children=${children.length} tab=${data.tabId}`);
       }
+      for (const dir of parseHlsCaptionDirs(text, data.url)) {
+        tabState(typeof data.tabId === 'number' ? data.tabId : -1).captionDirs.set(dir, data.url);
+      }
     } catch (e) {
       if (DEBUG) dlog('hls-master:err', data.url, e && e.message);
     }
@@ -2273,7 +2319,7 @@ browser.webRequest.onBeforeRequest.addListener(
   ['blocking']
 );
 
-export { parseHlsMasterChildren, parseHlsInitSegments, decideVtt, isRedirectStatus };
+export { parseHlsMasterChildren, parseHlsInitSegments, parseHlsCaptionDirs, decideVtt, isRedirectStatus };
 
 // ---------------------------------------------------------------------------
 // Native port

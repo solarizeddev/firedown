@@ -95,6 +95,10 @@ public class BrowserDownloadRepository {
         // Same uid → exact dup, fast path
         if (oldEntity.getUid() == newEntity.getUid()) return true;
 
+        // A subtitle track of a listed video: its address is one of the parts
+        // that video folded, and it is a capture all the same.
+        if (oldEntity.getCaptionOf() != 0 || newEntity.getCaptionOf() != 0) return false;
+
         String oldUrl = oldEntity.getFileUrl();
         String newUrl = newEntity.getFileUrl();
         if (oldUrl == null || newUrl == null) return false;
@@ -233,6 +237,20 @@ public class BrowserDownloadRepository {
         // Throttled emit, outside the list lock (see scheduleEmit / mEmitRunnable).
         if (added) {
             scheduleEmit();
+        }
+    }
+
+    /** Whether this very capture is listed: not dropped as a copy of another. */
+    public boolean holds(BrowserDownloadEntity browserDownloadEntity) {
+        synchronized (mInterceptedList) {
+            for (BrowserDownloadEntity entity : mInterceptedList) {
+                if (entity.getUid() == browserDownloadEntity.getUid()
+                        && entity.getTabId() == browserDownloadEntity.getTabId()
+                        && java.util.Objects.equals(entity.getFileUrl(), browserDownloadEntity.getFileUrl())) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 

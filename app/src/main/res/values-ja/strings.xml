@@ -313,6 +313,7 @@
     <string name="error_needs_login">継続するためにはログインしなければなりません</string>
     <string name="error_system_timeout">システムによって停止されました。再試行すると再開します。</string>
     <string name="error_stream_refused">リンクの有効期限が切れました。ダウンロードするにはページを開き直してください。</string>
+    <string name="error_no_captions">この字幕には内容がありません。</string>
     <string name="error_youtube_unavailable">YouTube はこの動画をここで再生しません。制限されているか、利用できない可能性があります。</string>
     <string name="error_private_tabs_closed">プライベートタブが閉じられました。もう一度ダウンロードしてください。</string>
     <string name="error_drm_protected">この動画はDRMで保護されているため、ダウンロードできません。</string>

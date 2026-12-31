@@ -73,6 +73,10 @@ public final class M3U8Parser {
     private static final Pattern AUDIO_ATTR = Pattern.compile("AUDIO=\"([^\"]+)\"");
     private static final Pattern CODECS_ATTR = Pattern.compile("CODECS=\"([^\"]+)\"");
     private static final Pattern GROUP_ID = Pattern.compile("GROUP-ID=\"([^\"]+)\"");
+    private static final Pattern IS_SUBTITLES = Pattern.compile("[,:]TYPE=SUBTITLES(?:,|$)");
+    private static final Pattern IS_FORCED = Pattern.compile("[,:]FORCED=YES(?:,|$)");
+    // [,:] keeps it from matching ASSOC-LANGUAGE; a tag only, it goes into a file name.
+    private static final Pattern LANGUAGE_ATTR = Pattern.compile("[,:]LANGUAGE=\"([A-Za-z0-9-]+)\"");
     private static final Pattern IS_DEFAULT = Pattern.compile("[,:]DEFAULT=YES(?:,|$)");
     private static final Pattern DESCRIBES_VIDEO =
             Pattern.compile("CHARACTERISTICS=\"[^\"]*public\\.accessibility\\.describes-video");
@@ -309,6 +313,50 @@ public final class M3U8Parser {
 
         log("parseMaster -> " + out.length() + " variant(s)");
         return out;
+    }
+
+    /** One language of a master's subtitles. */
+    public static final class Subtitle {
+        public final String url;
+        /** "en", "es-419"; "und" when the master names none. */
+        public final String language;
+
+        Subtitle(String url, String language) {
+            this.url = url;
+            this.language = language;
+        }
+    }
+
+    /**
+     * The subtitle playlists a master names, one per language, in its order: a
+     * full track before one of forced lines only (the foreign bits of a film),
+     * and the first of several full ones.
+     */
+    public static List<Subtitle> subtitles(String text, String baseUrl) {
+        Map<String, Subtitle> full = new LinkedHashMap<>();
+        Map<String, Subtitle> forced = new LinkedHashMap<>();
+        if (text != null) {
+            for (String raw : text.split("\\r?\\n")) {
+                String line = raw.trim();
+                if (!line.startsWith("#EXT-X-MEDIA:") || !IS_SUBTITLES.matcher(line).find()) {
+                    continue;
+                }
+                String uri = firstGroup(URI_ATTR, line);
+                if (uri == null || uri.isEmpty()) {
+                    continue;
+                }
+                String language = firstGroup(LANGUAGE_ATTR, line);
+                if (language == null) {
+                    language = "und";
+                }
+                (IS_FORCED.matcher(line).find() ? forced : full)
+                        .putIfAbsent(language, new Subtitle(resolveUrl(uri, baseUrl), language));
+            }
+        }
+        for (Map.Entry<String, Subtitle> entry : forced.entrySet()) {
+            full.putIfAbsent(entry.getKey(), entry.getValue());
+        }
+        return new ArrayList<>(full.values());
     }
 
     /**

@@ -30,6 +30,7 @@ class TabState {
     this.urls = new MetaCache(64, 30_000);                   // url and origin+path → last seen (tab-URL cache)
     this.headers = new MetaCache(512, 10 * 60 * 1000);       // url → { headers, fromExtensionContext }
     this.hlsChildren = new MetaCache(512, 30 * 60 * 1000);   // child playlist url → master url
+    this.captionDirs = new MetaCache(64, 30 * 60 * 1000);    // folder of a subtitle playlist's pieces → the playlist
     this.claimedFrames = new ClaimSet(10 * 60 * 1000, 128);  // frame document url (player claims)
     this.claimedMasters = new MetaCache(64, 10 * 60 * 1000); // bridge master url → its emit (requests.js claimMaster)
     this.claimedUrls = new ClaimSet(10 * 60 * 1000, 512);    // media url (player claims)

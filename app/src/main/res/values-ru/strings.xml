@@ -294,6 +294,7 @@
     <string name="error_needs_login">Вы должны войти, чтобы продолжить</string>
     <string name="error_system_timeout">Остановлено системой. Повторите, чтобы продолжить.</string>
     <string name="error_stream_refused">Срок действия ссылки истёк. Откройте страницу снова, чтобы скачать.</string>
+    <string name="error_no_captions">Эти субтитры пусты.</string>
     <string name="error_youtube_unavailable">YouTube не воспроизводит это видео здесь. Возможно, оно ограничено или недоступно.</string>
     <string name="error_private_tabs_closed">Приватные вкладки были закрыты. Повторите попытку, чтобы скачать.</string>
     <string name="error_drm_protected">Это видео защищено DRM, его нельзя скачать.</string>

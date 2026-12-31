@@ -282,6 +282,7 @@
     <string name="error_needs_login">Трябва да влезете, за да продължите</string>
     <string name="error_system_timeout">Спряно от системата. Опитайте отново, за да продължите.</string>
     <string name="error_stream_refused">Срокът на връзката е изтекъл. Отворете страницата отново, за да изтеглите.</string>
+    <string name="error_no_captions">Тези субтитри са празни.</string>
     <string name="error_youtube_unavailable">YouTube не възпроизвежда този видеоклип тук. Може да е ограничен или недостъпен.</string>
     <string name="error_private_tabs_closed">Частните раздели бяха затворени. Опитайте отново, за да изтеглите.</string>
     <string name="error_drm_protected">Това видео използва DRM и не може да бъде изтеглено.</string>

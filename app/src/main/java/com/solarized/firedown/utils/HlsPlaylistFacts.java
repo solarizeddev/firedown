@@ -49,7 +49,7 @@ public final class HlsPlaylistFacts {
                 String line = raw.trim();
                 if (!hls) {
                     // A byte order mark before the first tag is not content.
-                    if (line.startsWith("﻿")) line = line.substring(1);
+                    if (line.startsWith("\uFEFF")) line = line.substring(1);
                     if (line.isEmpty()) continue;
                     if (!line.startsWith("#EXTM3U")) break;
                     hls = true;

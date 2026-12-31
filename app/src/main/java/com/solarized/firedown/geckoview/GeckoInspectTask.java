@@ -24,6 +24,7 @@ import com.solarized.firedown.utils.BrowserHeaders;
 import com.solarized.firedown.utils.DebugLog;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.HlsPlaylistFacts;
+import com.solarized.firedown.utils.HlsSubtitlePlaylist;
 import com.solarized.firedown.utils.JsonHelper;
 import com.solarized.firedown.utils.M3U8Parser;
 import com.solarized.firedown.utils.UrlStringUtils;
@@ -35,7 +36,9 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -131,6 +134,10 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     private final String mCookieHeader;
     private final long mFileLength;
     private FFmpegMetaDataReader mFFmpegMetaDataReader;
+    /** At most this many languages of one video are offered. */
+    private static final int MAX_SUBTITLES = 24;
+    /** The subtitles the capture's master lists: captures of their own, once it is listed. */
+    private List<M3U8Parser.Subtitle> mSubtitles = Collections.emptyList();
 
     /**
      * Cooperative cancellation for a *running* probe (the executor calls
@@ -238,6 +245,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             if (processed && !isCancelled()) {
                 applyDisplayName(entity);
                 mBrowserDownloadRepository.addValue(entity);
+                addSubtitles(entity);
             }
         } catch (Exception e) {
             Log.e(TAG, "Processing failed for: " + mUrl, e);
@@ -457,6 +465,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         if (facts.durationUs > 0) {
             entity.setFileDuration(facts.durationUs);
         }
+        if (!facts.live) mSubtitles = M3U8Parser.subtitles(master, mUrl);
         // The player's own requests for the parts are this capture again.
         entity.setSiblingUrls(new ArrayList<>(M3U8Parser.playlists(master, mUrl)));
         offerRenditions(entity, variants, false);
@@ -552,6 +561,10 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     }
 
     private void appendLanguageTag(BrowserDownloadEntity entity) {
+        appendLanguageTag(entity, mLanguage);
+    }
+
+    private void appendLanguageTag(BrowserDownloadEntity entity, String language) {
         // A long page title is cut HERE, before the tag (and also when there
         // is no tag): the engine does not shorten a subtitle's name
         // (DownloadRequest.titleFromCapture), so the "[lang]" that tells the
@@ -561,14 +574,14 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             existing = FileUriHelper.shortenTitle(existing);
             entity.setFileName(existing);
         }
-        if (TextUtils.isEmpty(mLanguage)) return;
+        if (TextUtils.isEmpty(language)) return;
         if (!TextUtils.isEmpty(existing)) {
-            entity.setFileName(existing + " [" + mLanguage + "]");
+            entity.setFileName(existing + " [" + language + "]");
         }
         // Also surface the language as a visible chip in the Capture fragment
         // (the filename suffix only shows once the row is expanded). Humanised,
         // e.g. "en" -> "English", "en-auto" -> "English (auto)".
-        String display = localizeLanguage(mLanguage);
+        String display = localizeLanguage(language);
         if (TextUtils.isEmpty(display)) return;
         ArrayList<FFmpegTagEntity> tags = entity.getTags();
         if (tags == null) tags = new ArrayList<>();
@@ -629,7 +642,47 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         }
 
         offerRenditions(entity, variants, mMeasure);
+        // A player's master the page-state bridge read. Not a parser's: Kick
+        // lists ten languages with nothing in them.
+        if (mMeasure && entity.getDurationTime() > 0) mSubtitles = M3U8Parser.subtitles(master, mUrl);
         return true;
+    }
+
+    /**
+     * Lists the subtitles of a listed video's master, one capture per language,
+     * tied to the video ({@code captionOf}): its options page and the Captions
+     * choice offer them, no tile of their own. Nothing for a capture that turned
+     * out to be another one's copy: that one brought them.
+     */
+    private void addSubtitles(BrowserDownloadEntity video) {
+        if (mSubtitles.isEmpty() || !mBrowserDownloadRepository.holds(video)) return;
+        int asked = 0;
+        for (M3U8Parser.Subtitle subtitle : mSubtitles) {
+            if (isCancelled() || asked++ >= MAX_SUBTITLES) return;
+            // Its playlist says whether HlsSubtitleStrategy can read it (WebVTT, not TTML in MP4).
+            Map<String, String> headers = new HashMap<>(mRequestHeaders);
+            if (!CredentialHeaders.sameHost(mUrl, subtitle.url)) CredentialHeaders.dropAuthorization(headers);
+            HlsSubtitlePlaylist list = HlsSubtitlePlaylist.parse(readText(subtitle.url, headers), subtitle.url);
+            if (list.pieces.isEmpty() || list.unsupported) continue;
+            BrowserDownloadEntity track = new BrowserDownloadEntity();
+            track.setUid(subtitle.url.hashCode());
+            track.setCaptionOf(video.getUid());
+            track.setFileUrl(subtitle.url);
+            track.setType(UrlType.HLS_SUBTITLE.getValue());
+            track.setMimeType(FileUriHelper.MIMETYPE_VTT);
+            track.setFileOrigin(video.getFileOrigin());
+            track.setHeaders(headers);
+            track.setTabId(mTabId);
+            track.setVisitId(mVisitId);
+            track.setPendingLoadSeq(mPendingLoadSeq);
+            track.setUpdateTime(mArrivedAt);
+            track.setIncognito(mIncognito);
+            track.setFileName(video.getFileName());
+            track.setNamedByPage(video.isNamedByPage());
+            track.setPageTitled(video.isPageTitled());
+            appendLanguageTag(track, subtitle.language);
+            mBrowserDownloadRepository.addValue(track);
+        }
     }
 
     /** A playlist's text; asked for once more when nothing came (one lost request must not cost the capture). */

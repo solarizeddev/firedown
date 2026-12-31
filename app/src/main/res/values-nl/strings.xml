@@ -286,6 +286,7 @@
     <string name="error_needs_login">U moet ingelogd zijn om door te gaan</string>
     <string name="error_system_timeout">Gestopt door het systeem. Probeer opnieuw om te hervatten.</string>
     <string name="error_stream_refused">Link verlopen. Open de pagina opnieuw om te downloaden.</string>
+    <string name="error_no_captions">Deze ondertiteling is leeg.</string>
     <string name="error_youtube_unavailable">YouTube speelt deze video hier niet af. Mogelijk is hij beperkt of niet beschikbaar.</string>
     <string name="error_private_tabs_closed">Privétabbladen zijn gesloten. Probeer opnieuw om te downloaden.</string>
     <string name="error_drm_protected">Deze video gebruikt DRM en kan niet worden gedownload.</string>

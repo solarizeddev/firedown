@@ -958,7 +958,7 @@ expect(!matchInParserBlocklist("https://e-cdns-images.dzcdn.net/images/cover/x/5
 // HLS master → child suppression + WebVTT sprite verdict + redirect gate (the
 // pure halves; the listeners around them are counted in the inventory above).
 {
-  const { parseHlsMasterChildren, parseHlsInitSegments, decideVtt, isRedirectStatus } = await import(pathToFileURL(join(ext, "js/requests.js")));
+  const { parseHlsMasterChildren, parseHlsInitSegments, parseHlsCaptionDirs, decideVtt, isRedirectStatus } = await import(pathToFileURL(join(ext, "js/requests.js")));
   const master = [
     "#EXTM3U",
     '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="en",URI="audio/en.m3u8"',
@@ -994,6 +994,15 @@ expect(!matchInParserBlocklist("https://e-cdns-images.dzcdn.net/images/cover/x/5
     `hls-init: both EXT-X-MAP URIs read, the first resolved against the playlist (got ${inits.join(" ")})`);
   expect(parseHlsInitSegments(master, "https://h/m.m3u8").length === 0 && parseHlsInitSegments(media, "https://h/x.m3u8").length === 0,
     "hls-init: a playlist with no EXT-X-MAP names none");
+
+  // A subtitle rendition cut like the video: the folder of its pieces.
+  const pieces = "#EXTM3U\n#EXTINF:30,\nseg0.vtt?t=1\n#EXTINF:30,\n/other/seg1.webvtt\n#EXTINF:9,\nhttps://c.example:443/x/2.vtt\n#EXT-X-ENDLIST\n";
+  expect(JSON.stringify(parseHlsCaptionDirs(pieces, "https://h/subs/en/list.m3u8?q=1"))
+    === JSON.stringify(["https://h/subs/en/", "https://h/other/", "https://c.example/x/"]), "hls-captions: the folders of a subtitle playlist's pieces");
+  expect(parseHlsCaptionDirs("#EXTM3U\n#EXTINF:300,\nwhole.vtt\n#EXT-X-ENDLIST\n", "https://h/s.m3u8").length === 0
+    && parseHlsCaptionDirs(media, "https://h/x.m3u8").length === 0 && parseHlsCaptionDirs(master, "https://h/m.m3u8").length === 0
+    && parseHlsCaptionDirs("#EXTM3U\n#EXTINF:3,\na.ts?x=.vtt\n#EXTINF:3,\nb.ts?x=.vtt\n", "https://h/m.m3u8").length === 0,
+    "hls-captions: a whole file, video pieces and a master name none");
 
   expect(decideVtt("WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nEvU8KrK5-120.jpg#xywh=0,0,120,68\n") === "sprite",
     "vtt: JW strip (xywh cue) is a sprite");
@@ -2023,6 +2032,17 @@ expect(!matchInParserBlocklist("https://e-cdns-images.dzcdn.net/images/cover/x/5
     expect(r.action === "reject" && r.reason === "hls-child-of-master", `decide: an init segment named by a playlist the tab read is rejected (got ${JSON.stringify(r)})`);
     r = decide(wire("d-init2", INIT, { tabId: 82, type: "xmlhttprequest", responseHeaders: ct("video/mp4", 858) }));
     expect(r.action === "emit", "decide: the same file in a tab that never read the playlist still emits");
+    // The pieces of a subtitle rendition go with the video; the same file in a
+    // tab that never read its playlist, and one in another folder, stay.
+    const SUBS = "https://vod.example/clip/aa895d28/rendition.m3u8?t=1";
+    for (const fn of headersReceived) fn(wire("d-sp", SUBS, { tabId: 81, type: "xmlhttprequest", responseHeaders: ct("application/x-mpegurl", 200) }));
+    for (const f of filters.get("d-sp") ?? []) { if (f.ondata) f.ondata({ data: new TextEncoder().encode("#EXTM3U\n#EXTINF:30,\nsegment0.vtt\n#EXTINF:30,\nsegment1.vtt\n#EXT-X-ENDLIST\n").buffer }); if (f.onstop) f.onstop(); }
+    await new Promise((res) => setTimeout(res, 120));
+    const vtt = (rid, url, tabId) => decide(wire(rid, url, { tabId, type: "xmlhttprequest", responseHeaders: ct("text/vtt", 900) }));
+    r = vtt("d-v0", "https://vod.example/clip/aa895d28/segment1.vtt", 81);
+    expect(r.action === "reject" && r.reason === "hls-caption-piece", `decide: a subtitle rendition's piece is rejected (got ${JSON.stringify(r)})`);
+    expect(vtt("d-v1", "https://vod.example/clip/aa895d28/segment1.vtt", 82).action === "emit", "decide: ...not in a tab that never read the playlist");
+    expect(vtt("d-v2", "https://vod.example/clip/text/captions.vtt", 81).action === "emit", "decide: ...nor a whole file beside it");
     // Player claims.
     const F = "https://content.jwplatform.com/players/Decide1-CvpF1PaY.html";
     const R = "https://cdn.jwplayer.com/videos/Decide1-ypQMtiJ2.mp4";
