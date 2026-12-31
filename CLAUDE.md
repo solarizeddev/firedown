@@ -13345,16 +13345,16 @@ route. The rules, each pinned by `sh scripts/hls-harness/run.sh`:
   - **An HTML/XML/JSON answer** (an error page, a login wall) is
     `STREAM_UNSUPPORTED`; an ICY stream goes raw (HttpDownloadStrategy
     records it live); a **DASH manifest** goes to FFmpeg.
-  - **A streamed TS feeds the extractor whole packets only, and a stream
-    that stopped before its end gets no end-of-stream flush**
-    (`HlsRemuxer.ConcatReader`, `Lane.cutShort`). Found by the stop check:
-    a stop or a cut mid-packet left part of a packet in the extractor, the
-    `TsTail` packets completed it, and that PID's last frame was written
-    with stuffing in its second half; with whole packets the flush then
-    closed a video frame that never finished arriving. Now a partial packet
-    is dropped, and after a stop or a cut the unfinished last frames are
-    left out (one frame at most). This also applies to a Finish during any
-    streamed HLS segment.
+  - **A streamed TS that stopped before its end gets no end-of-stream
+    flush** (`Lane.cutShort`: a stop, an error, or the input ending inside
+    a packet, `ConcatReader.endedInsidePacket`; decided by the segment fed
+    last, reset for every feed). Found by the stop check: part of a packet
+    was left in the extractor, the `TsTail` packets completed it, and that
+    PID's last frame was written with stuffing in its second half (and a
+    flush after a cut closes a video frame that never finished arriving).
+    The unfinished last frames are left out (one frame at most). This also
+    applies to a Finish during any streamed HLS segment. Residual: a
+    chunked answer closed cleanly ON a packet boundary looks complete.
   - Names come from the answer's Location and Content-Disposition unless
     the name is forced.
   - `HttpDownloadStrategy`'s manifest backstop (a "file" whose body is a

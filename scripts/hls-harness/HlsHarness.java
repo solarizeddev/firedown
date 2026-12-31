@@ -80,6 +80,8 @@ public final class HlsHarness {
     static final Set<String> cutClean = ConcurrentHashMap.newKeySet();
     /** Paths answered as a slow internet radio stream: icy-* headers, 2 KB, then a long wait. */
     static final Set<String> icySlow = ConcurrentHashMap.newKeySet();
+    /** Paths answered chunked up to this offset, then held open (a stall a stop ends). */
+    static final Map<String, Integer> stallAt = new ConcurrentHashMap<>();
     /** Paths answered chunked and closed cleanly at this offset (mid TS packet). */
     static final Map<String, Integer> cutAt = new ConcurrentHashMap<>();
     /** Paths answered whole with no Content-Length (chunked), when no Range is asked for. */
@@ -1275,6 +1277,17 @@ public final class HlsHarness {
             return;
         }
         String range = ex.getRequestHeaders().getFirst("Range");
+        if (stallAt.containsKey(path)) {
+            ex.sendResponseHeaders(200, 0);
+            ex.getResponseBody().write(b, 0, Math.min(b.length, stallAt.get(path)));
+            ex.getResponseBody().flush();
+            try {
+                Thread.sleep(20_000);
+            } catch (InterruptedException ignored) {
+            }
+            ex.close();
+            return;
+        }
         if (cutAt.containsKey(path)) {
             ex.sendResponseHeaders(200, 0);
             ex.getResponseBody().write(b, 0, Math.min(b.length, cutAt.get(path)));

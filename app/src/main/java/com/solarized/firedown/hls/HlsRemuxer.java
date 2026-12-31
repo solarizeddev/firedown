@@ -237,7 +237,8 @@ public final class HlsRemuxer implements Closeable {
         /** The segment is read as a stream ({@link #feedStream}): its samples are written as they pass. */
         boolean streaming;
         /**
-         * The streamed TS stopped before its end (a stop, or a cut mid-packet):
+         * The streamed TS fed last stopped before its end (a stop, an error,
+         * or a cut mid-packet):
          * its last frames never finished arriving, so the end-of-stream flush
          * ({@link TsTail}, the PUSI to the DTS/MPEG-4 readers) is not run: it
          * would write them half empty.
@@ -488,22 +489,21 @@ public final class HlsRemuxer implements Closeable {
         // Only fMP4 addresses its samples by position.
         long base = container == CONTAINER_FMP4 ? segmentPosition : 0;
         segmentPosition = 0;
+        // What a cut stream left (cutShort) is decided by the segment fed last.
+        l.cutShort = false;
         if (rest == null) {
             run(l, data, base);
         } else {
             l.streaming = true;
-            l.cutShort = false;
             ConcatReader reader = new ConcatReader(data, rest, container == CONTAINER_TS);
+            boolean completed = false;
             try {
                 runStream(l, reader, base);
-            } catch (IOException e) {
-                l.cutShort = container == CONTAINER_TS;
-                throw e;
+                completed = true;
             } finally {
                 l.streaming = false;
-                if (reader.droppedPartial) {
-                    l.cutShort = true;
-                }
+                // A stop, an error, or the input ending inside a packet.
+                l.cutShort = container == CONTAINER_TS && (!completed || reader.endedInsidePacket);
             }
         }
         video.carryOver = false;
@@ -1772,38 +1772,32 @@ public final class HlsRemuxer implements Closeable {
         private static final int TS_PACKET = 188;
         private final byte[] head;
         private final DataReader rest;
+        private final boolean ts;
         private int headPos;
         private long position;
         private final byte[] skipBuffer = new byte[64 * 1024];
         /**
-         * MPEG-TS: only whole packets reach the extractor, and a partial one
-         * at the end is dropped and reported ({@link #droppedPartial}), so a
-         * cut is known (no end-of-stream flush after it, see
-         * {@code Lane.cutShort}) rather than left to the extractor's resync:
-         * part of a packet followed by the {@link TsTail} packets could
-         * complete that PID's last frame with stuffing bytes.
+         * MPEG-TS that ended inside a packet (a cut): known, so no
+         * end-of-stream flush runs after it ({@code Lane.cutShort}), which
+         * could complete the partial packet's frame with stuffing or close a
+         * video frame that never finished arriving. The bytes are all
+         * delivered: a packet that spans two segments is completed by the next.
          */
-        @Nullable private final byte[] packets;
-        private int packetsStart;
-        private int packetsAligned;
-        private int packetsEnd;
-        /** The input ended inside a packet (a cut): that packet was dropped. */
-        boolean droppedPartial;
+        boolean endedInsidePacket;
 
-        ConcatReader(byte[] head, DataReader rest, boolean wholeTsPackets) {
+        ConcatReader(byte[] head, DataReader rest, boolean ts) {
             this.head = head;
             this.rest = rest;
-            this.packets = wholeTsPackets ? new byte[TS_PACKET * 349] : null;
+            this.ts = ts;
         }
 
-        /** The bytes read from the segment so far (seeks are fMP4's: no packets held then). */
         long position() {
             return position;
         }
 
         void skipTo(long to) throws IOException {
             while (position < to) {
-                int n = rawRead(skipBuffer, 0, (int) Math.min(skipBuffer.length, to - position));
+                int n = read(skipBuffer, 0, (int) Math.min(skipBuffer.length, to - position));
                 if (n == C.RESULT_END_OF_INPUT) {
                     throw new EOFException("streamed segment ends before " + to);
                 }
@@ -1812,35 +1806,6 @@ public final class HlsRemuxer implements Closeable {
 
         @Override
         public int read(byte[] buffer, int offset, int length) throws IOException {
-            byte[] b = packets;
-            if (b == null) {
-                return rawRead(buffer, offset, length);
-            }
-            if (length == 0) {
-                return 0;
-            }
-            while (packetsStart >= packetsAligned) {
-                // The partial packet goes to the front: the buffer starts on a packet.
-                int partial = packetsEnd - packetsAligned;
-                System.arraycopy(b, packetsAligned, b, 0, partial);
-                packetsStart = 0;
-                packetsAligned = 0;
-                packetsEnd = partial;
-                int n = rawRead(b, packetsEnd, b.length - packetsEnd);
-                if (n == C.RESULT_END_OF_INPUT) {
-                    droppedPartial = packetsEnd > 0;
-                    return n;
-                }
-                packetsEnd += n;
-                packetsAligned = packetsEnd - packetsEnd % TS_PACKET;
-            }
-            int n = Math.min(length, packetsAligned - packetsStart);
-            System.arraycopy(b, packetsStart, buffer, offset, n);
-            packetsStart += n;
-            return n;
-        }
-
-        private int rawRead(byte[] buffer, int offset, int length) throws IOException {
             if (length == 0) {
                 return 0;
             }
@@ -1852,6 +1817,8 @@ public final class HlsRemuxer implements Closeable {
             } else {
                 n = rest.read(buffer, offset, length);
                 if (n == C.RESULT_END_OF_INPUT) {
+                    // The head starts on a packet (unwrapped to the TS sync).
+                    endedInsidePacket = ts && position % TS_PACKET != 0;
                     return n;
                 }
             }

@@ -7,8 +7,10 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -221,25 +223,105 @@ final class SingleFiles {
         // Cut mid-packet with no length (a clean close): the partial packet is
         // dropped, not completed by the end-of-stream packets (a last frame
         // half stuffing bytes).
+        // Cut (a clean close) or stalled-then-stopped 100 bytes into a packet,
+        // at a dozen packets of each kind past the middle: whether the bytes
+        // after a partial packet would complete a frame depends on where in
+        // the frame the cut lands, so one position proves little.
         byte[] plain = Files.readAllBytes(HlsHarness.work.resolve("files/plain.ts"));
-        for (String kind : new String[]{"video", "audio"}) {
-            // 100 bytes into the first packet of that kind's PID past the middle.
-            int pid = kind.equals("video") ? 0x100 : 0x101;
-            int at = -1;
-            for (int p = (plain.length / 2) / 188 * 188; p + 188 <= plain.length; p += 188) {
-                if ((((plain[p + 1] & 0x1F) << 8) | (plain[p + 2] & 0xFF)) == pid) {
-                    at = p + 100;
-                    break;
+        for (String how : new String[]{"cut", "stop"}) {
+            for (String kind : new String[]{"video", "audio"}) {
+                int pid = kind.equals("video") ? 0x100 : 0x101;
+                List<Integer> positions = new ArrayList<>();
+                for (int p = (plain.length / 2) / 188 * 188; p + 188 <= plain.length && positions.size() < 12; p += 188) {
+                    if ((((plain[p + 1] & 0x1F) << 8) | (plain[p + 2] & 0xFF)) == pid) {
+                        positions.add(p + 100);
+                    }
                 }
+                int bad = 0;
+                String first = "";
+                for (int at : positions) {
+                    Path cut = HlsHarness.work.resolve("files_" + how + "_" + kind + ".mp4");
+                    if (how.equals("cut")) {
+                        HlsHarness.cutAt.put("/files/plain.ts", at);
+                        try {
+                            download("files/plain.ts", cut.getFileName().toString(), 0, null);
+                        } finally {
+                            HlsHarness.cutAt.clear();
+                        }
+                    } else {
+                        HlsHarness.stallAt.put("/files/plain.ts", at);
+                        HlsDownloader dl = HlsHarness.downloader();
+                        Thread t = new Thread(() -> {
+                            try {
+                                Thread.sleep(1200);
+                            } catch (InterruptedException ignored) {
+                            }
+                            dl.stop();
+                        });
+                        t.start();
+                        try {
+                            dl.downloadFile(HlsHarness.base + "files/plain.ts", 0, cut.toFile(), null);
+                        } finally {
+                            t.join();
+                            HlsHarness.stallAt.clear();
+                        }
+                    }
+                    List<String> errs = HlsHarness.decodeErrors(cut);
+                    double cd = HlsHarness.duration(cut);
+                    if (!errs.isEmpty() || cd < 5 || cd > 15) {
+                        bad++;
+                        if (first.isEmpty()) {
+                            first = " first at " + at + ": " + HlsHarness.fmt(cd) + " s " + errs.subList(0, Math.min(2, errs.size()));
+                        }
+                    }
+                }
+                HlsHarness.check(how + " inside a " + kind + " packet, at " + positions.size()
+                        + " positions: what came plays, every frame whole (" + bad + " bad" + first + ")",
+                        positions.size() == 12 && bad == 0);
             }
-            HlsHarness.cutAt.put("/files/plain.ts", at);
-            Path cut = download("files/plain.ts", "files_cut_" + kind + ".mp4", 0, null);
-            HlsHarness.cutAt.clear();
-            double cd = HlsHarness.duration(cut);
-            List<String> cutErrs = HlsHarness.decodeErrors(cut);
-            HlsHarness.check("cut inside a " + kind + " packet: what came plays, every frame whole (" + HlsHarness.fmt(cd) + " s"
-                            + (cutErrs.isEmpty() ? "" : ", " + cutErrs.subList(0, Math.min(2, cutErrs.size()))) + ")",
-                    at > 0 && cd > 5 && cd < 15 && cutErrs.isEmpty());
+        }
+
+        // A streamed segment that ends inside a packet (junk after it), then
+        // segments small enough to be held whole: the cut is the first
+        // segment's, not the stream's, and the last frame is kept.
+        Path w = HlsHarness.work;
+        Files.createDirectories(w.resolve("padded"));
+        // The playlist starts at the largest of the first two segments (streamed,
+        // 50 bytes of junk after it), the smaller ones after it held whole.
+        long[] sizes = new long[3];
+        for (int k = 0; k < 3; k++) {
+            sizes[k] = Files.size(w.resolve("basic/s" + k + ".ts"));
+        }
+        int first = sizes[0] >= sizes[1] ? 0 : 1;
+        long others = 0;
+        StringBuilder pl = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:5\n#EXT-X-PLAYLIST-TYPE:VOD\n");
+        for (int k = first; k < 3; k++) {
+            byte[] seg = Files.readAllBytes(w.resolve("basic/s" + k + ".ts"));
+            if (k == first) {
+                byte[] pad = new byte[50];
+                Arrays.fill(pad, (byte) 0xFF);
+                seg = concat(seg, pad);
+            } else {
+                others = Math.max(others, seg.length);
+            }
+            Files.write(w.resolve("padded/s" + k + ".ts"), seg);
+            pl.append("#EXTINF:4.0,\ns").append(k).append(".ts\n");
+        }
+        pl.append("#EXT-X-ENDLIST\n");
+        Files.writeString(w.resolve("padded/index.m3u8"), pl.toString());
+        long streamedSize = sizes[first] + 50;
+        HlsHarness.check("fixture: the padded segment is the largest, ending inside a packet ("
+                + streamedSize + " > " + others + ")", streamedSize > others && streamedSize % 188 != 0);
+        long capBefore = HlsHarness.setMaxSegment(others + 1);
+        try {
+            Path padded = HlsHarness.download("padded/index.m3u8", "padded.mp4");
+            int want = 100 * (3 - first);
+            int got = HlsHarness.frames(padded, "v");
+            List<String> perr = HlsHarness.decodeErrors(padded);
+            HlsHarness.check("a streamed segment cut inside a packet, then held ones: every frame, the last included ("
+                    + got + " of " + want + ")", got == want && perr.isEmpty());
+        } finally {
+            HlsHarness.setMaxSegment(capBefore);
         }
 
         // Two programs: the first one's tracks.

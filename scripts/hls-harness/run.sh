@@ -204,9 +204,12 @@ PY
     mutate "single file: ADTS behind a long ID3 saved as MP3" MediaFileKind.java \
         'if (weakMime) {' 'if (false) {'
     mutate "streamed TS: a cut mid-packet not noticed" HlsRemuxer.java \
-        'droppedPartial = packetsEnd > 0;' 'droppedPartial = false;'
+        'endedInsidePacket = ts && position % TS_PACKET != 0;' 'endedInsidePacket = false;'
     mutate "streamed TS: the end-of-stream flush run after a cut" HlsRemuxer.java \
         '!l.tsVideoPids.isEmpty() && !l.cutShort) {' '!l.tsVideoPids.isEmpty()) {'
+    mutate "streamed TS: a cut kept past the next feed" HlsRemuxer.java \
+        '        // What a cut stream left (cutShort) is decided by the segment fed last.
+        l.cutShort = false;' ''
     mutate "SAMPLE-AES: emulation prevention removed twice" SampleAes.java \
         'decryptNal(nal);
                     out.write(nal, 0, nal.length);' 'decryptNal(nal);
