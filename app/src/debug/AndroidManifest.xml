@@ -25,5 +25,13 @@
             android:name="com.solarized.firedown.leakcheck.HiddenPlayersLeakCheck"
             android:exported="true"
             android:permission="android.permission.DUMP" />
+        <!-- Which engine HLS downloads use, for comparing the Java path with
+             FFmpeg on one build: `am broadcast -n
+             com.solarized.firedown/.hlsengine.HlsEngineSwitch --es engine ffmpeg|java`.
+             Shell (DUMP) senders only. -->
+        <receiver
+            android:name="com.solarized.firedown.hlsengine.HlsEngineSwitch"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
     </application>
 </manifest>
