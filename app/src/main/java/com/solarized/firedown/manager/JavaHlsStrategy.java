@@ -6,7 +6,6 @@ import android.util.Log;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.di.NetworkModule;
-import com.solarized.firedown.hls.FetchGovernor;
 import com.solarized.firedown.hls.HlsDownloader;
 import com.solarized.firedown.hls.HlsMasterResolver;
 import com.solarized.firedown.hls.HlsMediaPlaylist;
@@ -43,13 +42,6 @@ public class JavaHlsStrategy implements DownloadStrategy {
 
     /** Debug builds only while the experiment runs. */
     public static volatile boolean ENABLED = BuildConfig.DEBUG;
-
-    static {
-        if (BuildConfig.DEBUG) {
-            // One line per fetch-policy decision: adb logcat -s JavaHlsFetch:*
-            FetchGovernor.trace = m -> Log.d("JavaHlsFetch", m);
-        }
-    }
 
     private volatile boolean stopped;
     private volatile HlsDownloader downloader;
@@ -235,7 +227,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
         if (BuildConfig.DEBUG) {
             Log.d(TAG, "done: samples=" + result.samples + " durationUs=" + result.durationUs
                     + " droppedSequences=" + result.droppedSequences
-                    + " bytes=" + result.bytes + " waitMs=" + result.waitMs + " tookMs=" + result.tookMs + " " + result.fetch
+                    + " bytes=" + result.bytes + " waitMs=" + result.waitMs + " tookMs=" + result.tookMs + " slowed=" + result.slowed
                     + " subtitleCues=" + result.subtitleCues
                     + (result.subtitleError != null ? " (" + result.subtitleError + ")" : "")
                     + " stopped=" + result.stopped + " -> " + file);

@@ -376,32 +376,32 @@ PY
         's.nUmxMinus1 = umxField;' 's.nUmxMinus1 = umx - 1;'
     mutate "exotic: AC-4 presentation id not written" Ac4Dsi.java \
         'w.write(extended ? 0 : p.id, 5);' 'w.write(0, 4);'
-    mutate "fetch: a 429 pauses nothing" FetchGovernor.java \
-        'HOST_PAUSED_UNTIL.put(host, until);' ''
-    mutate "fetch: a request in turn ignores the pause" HlsDownloader.java \
-        'FetchGovernor.awaitHost(url.host(), job::halted);' ''
+    mutate "fetch: a 429 pauses nothing" HostGate.java \
+        'opensNs = opens;' ''
+    mutate "fetch: a playlist ignores the pause" HostGate.java \
+        'if (now - opensNs >= 0 && (!segment || inside < most)) {' 'if (!segment || now - opensNs >= 0 && inside < most) {'
+    mutate "fetch: a playlist waits behind segments" HostGate.java \
+        '(!segment || inside < most)' 'inside < most'
+    mutate "fetch: no cap per host" HostGate.java \
+        'inside < most' 'true'
+    mutate "fetch: a slot never let go" HostGate.java \
+        'inside--;' ''
+    mutate "fetch: a 429 does not halve" HostGate.java \
+        'most = Math.max(1, most / 2);' ''
+    mutate "fetch: every refusal of a burst halves" HostGate.java \
+        'if (now - opensNs >= 0) {
+            // Answers' 'if (true) {
+            // Answers'
+    mutate "fetch: never back to six" HostGate.java \
+        'most++;' ''
+    mutate "fetch: three at once" HlsDownloader.java \
+        'static int fetches = HostGate.MOST;' 'static int fetches = 3;'
+    mutate "fetch: read ahead without an end" HlsDownloader.java \
+        'static final int AHEAD = 8;' 'static final int AHEAD = 100;'
     mutate "fetch: a Retry-After date not read" HlsDownloader.java \
         'ms = ZonedDateTime.parse(v, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - nowMs;' 'return 0;'
-    mutate "fetch: never climbs" FetchGovernor.java \
-        'boolean up = nextUp && !writerBound && limit < ceiling;' 'boolean up = false;'
-    mutate "fetch: no cap per host" FetchGovernor.java \
-        'onHost < Math.max(maxPerHost, fixed)' 'true'
-    mutate "fetch: a 429 does not halve" FetchGovernor.java \
-        'int halved = Math.max(Math.min(floor, limit), limit / 2);' 'int halved = limit;'
-    mutate "fetch: bytes in flight ignored" FetchGovernor.java \
-        'return (int) Math.max(Math.min(START, maxPerHost), Math.min(maxPerHost, bySize));' 'return maxPerHost;'
-    mutate "fetch: waiting slots out of order" FetchGovernor.java \
-        'waiting.first() == ticket && inFlight' 'inFlight'
-    mutate "fetch: climbs while the writer is behind" FetchGovernor.java \
-        'boolean writerBound = (double) phaseWaitNs / Math.max(1, phaseNs) < WRITER_IDLE;' 'boolean writerBound = false;'
-    mutate "fetch: a climb kept without a gain" FetchGovernor.java \
-        'if (mean >= baseline * (1 + need)) {' 'if (true) {'
-    mutate "fetch: no trial down (a lucky climb is never taken back)" FetchGovernor.java \
-        '} else if (limit > START) {
-            // Down:' '} else if (false) {
-            // Down:'
-    mutate "fetch: a transport failure drops below START" FetchGovernor.java \
-        'trouble(why, null, 0, START);' 'trouble(why, null, 0, 1);'
+    mutate "fetch: a Retry-After not passed on" HlsDownloader.java \
+        'gate.slowDown(retryAfterMs);' 'gate.slowDown(0);'
     mutate "exotic: Dolby Vision written by Media3's own box" SourceSampleEntry.java \
         'MimeTypes.VIDEO_DOLBY_VISION, MimeTypes.AUDIO_ALAW,' 'MimeTypes.AUDIO_ALAW,'
     mutate "exotic: PCM not passed through (24-bit and float refused)" SourceSampleEntry.java \

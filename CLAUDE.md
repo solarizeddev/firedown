@@ -13544,11 +13544,10 @@ MP4):
   quick attempts. A 4xx and a wrong byte range do not wait. Past that the row is ERROR and the
   file is KEPT with its index (it plays up to there, as FFmpeg leaves it); a
   Retry starts over.
-- **Segments are fetched ahead of the writer** (`HlsDownloader.Ahead`), as
-  many at once as `hls/FetchGovernor` grants, with room for two rounds
-  waiting (8 at least), within a quarter of the heap over all downloads
-  together (`AHEAD_BYTES`, a hard cap: past it a segment is fetched in its
-  turn), written strictly in the file's order. The order is planned from the
+- **Segments are fetched ahead of the writer** (`HlsDownloader.Ahead`): 6 at
+  once, 8 planned, within a quarter of the heap over all downloads together
+  (`AHEAD_BYTES`, a hard cap: past it a segment is fetched in its turn),
+  written strictly in the file's order. The order is planned from the
   playlists alone (`plan`), so a pair's two lanes stay in step whatever
   arrives first; an error waits for its segment's turn, so all before it is
   in the file. Nothing is fetched ahead before the first sample (the
@@ -13557,54 +13556,32 @@ MP4):
   muxes as bytes arrive: a cut or undecryptable one is asked for again
   before any of it is in the file, and several can come at once; the
   overlap is what makes up for the wait. The log's `waitMs` is how long the
-  writer waited for the network, `tookMs` the whole download, and `fetch=
-  most/mean (reason)` what the governor did.
-- **How many at once is measured, not fixed** (`FetchGovernor`; asked for by
-  the user after a 14 h Kick VOD at 160p, 5159 segments of 360 KB, took
-  760 s cold on an A42 at a fixed 3, 656 s of it waiting). From a desktop on
-  a fast line the same CDN gave 8 MB/s at 3 at once and 24 at 12; on the
-  phone's 2.4 GHz Wi-Fi, 4.4 MB/s at 3 and 3.8 at 8, and the warm run's
-  435 s was that Wi-Fi's limit. So the number climbs only while measured
-  throughput rises: small segments on a fast link are bound by the round
-  trip, large ones and slow links by bandwidth. Rules, each a harness check
-  and a mutant (`HLS_ONLY=fetch`):
-  - Start at 3. Every 2 s window (and at least two fetches per slot) a climb
-    by one is kept when throughput rose by half of what one more slot gives
-    a round-trip-bound download (1/n: +17 % from 3, +4.5 % from 11), else it
-    steps back and tries again 15 s later.
-  - **A lucky climb is taken back**: after a climb that bought nothing, at the
-    top, and while the writer is the slow side, the next trial goes DOWN by
-    one, kept when the lower limit costs less than that slot should give. On
-    the A42's 2.4 GHz Wi-Fi a one-way climb reached 7 and 9 on Kick by noise
-    in single windows (Tulkas, 2026-12). Judging over three windows or
-    against the measured noise was tried and made no difference once the
-    trial down existed (planted bugs survived), so neither is there.
-  - No climb while the writer is the slow side (it waited for the network
-    under 15 % of the window).
-  - The most at once is 8 MB in flight over the mean segment, never under 3:
-    large segments (4K) stay at 3.
-  - At most 12 at once per host, over every download and both lanes of a
-    pair. Waiting fetches take slots in the file's order (tickets).
-  - **A 429 or 503 means slow down**: the host gets no request at all, from
-    any download (one only loading its first playlist too), fetched ahead
-    or in turn, playlists too, for its
-    Retry-After (seconds or an HTTP date, at most 30 s; 1 s without one), the
-    limit halves, below 3 if need be, and after 30 s returns to 3 with no
-    proof, then climbs. A failed fetch halves but never below 3: from 1 a
-    climb back needs +50 % a step (Tulkas's review).
-  - **A live recording does not climb** (its writer waits for the playlist,
-    not the network) and a host pause lasts one target duration at most.
-  - `PARALLEL` > 0 fixes the number (the harness's reference runs).
-  - Debug builds trace every window and decision: `adb logcat -s JavaHlsFetch:*`.
-  The harness's slow server shows each: a 80 ms round trip climbs (3.3 s
-  against 5.1 s at a fixed 3, the same file), a shared 1.5 MB/s link stays
-  near 3, a server refusing above 5 at once settles under it, a Retry-After
-  of 2 s leaves the host alone for 2 s (a live recording's playlist reloads
-  included), two downloads share a cap of 6; in the unit checks a ±30 %
-  jittery bandwidth-bound link averages 3.6. On the A42 (f3f49d3, before the
-  trial down): Vimeo 2160p stayed at 3 ("size"), 87 s against 94 s fixed;
-  Kick 160p peaked at 7 and 9 and was not faster. The policy is Tulkas's to
-  iterate on from here (fixed 3, fixed 6, the size rule, the climb).
+  writer waited for the network, `tookMs` the whole download, `slowed=` how
+  often a server said to slow down.
+- **Each server has one gate** (`hls/HostGate`), which every segment and
+  playlist request goes through: at most 6 segments at once over all
+  downloads (RFC 8216 10: "a reasonable number of concurrent downloads (e.g.,
+  four)"; browsers use six). A **429 or 503** stops every request to that
+  server for its Retry-After (seconds or an HTTP date, at most 30 s, 1 s
+  without one; for a live recording at most one target duration) and halves
+  the 6, a burst of refusals once; one comes back every 30 s. A playlist only
+  waits out the pause, so a live reload is never behind segments. A slot is
+  let go before a retry's backoff. Checks and planted bugs: `HLS_ONLY=fetch`,
+  `MUTANT_ONLY='^fetch'`.
+- **Why a plain 6 and no policy that adapts** (measured Dec 2026, the real
+  engine on a JVM against Kick, Rumble, Apple and Mux, shuffled trials, with
+  slow Wi-Fi, fast Wi-Fi and 5G imitated). Small segments (Kick 160p, 0.4 MB)
+  wait on the round trip: on 5G 14.8 MB/s at 6, 11.9 at 4, 12.1 for a policy
+  that climbed by measured throughput (it needs a 2 s window a step and is
+  late, or climbs on noise). Large ones fill the line with two or three, and
+  6 costs nothing. A rule by segment size gave the same as a plain 6 wherever
+  both ran; 12 at once gave 7 % more on a 25 MB/s link and 27 % with no
+  limit (three trials each), not worth twice the requests. On an A42 on
+  2.4 GHz Wi-Fi (about 5 MB/s, the limit there), against a fixed 3: Vimeo
+  2160p 97 s both, Rumble 1080p 73 s / 75, a Twitch VOD 66 both, a 14 h Kick
+  VOD at 160p 428 / 475, every file byte-identical, up to 36 MB more Java
+  heap. A phone on a fast link is not measured yet. Do not bring a policy back
+  without a measurement that beats 6.
 - **Annex B is split by `hls/NalUnits`**, over the array with nothing
   allocated; Media3's converter (ByteBuffer, four copies a frame) was 20 s of
   a 50 s 4K download on an A42, and is only the harness's reference now.

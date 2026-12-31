@@ -8,6 +8,7 @@ import androidx.media3.common.util.UnstableApi;
 
 import com.solarized.firedown.okhttp.SafeHeaders;
 
+import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -33,6 +34,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 
@@ -108,8 +110,8 @@ public final class HlsDownloader {
         public int liveRestarts;
         /** A pair paired by time, and why (its playlists do not splice alike); null otherwise. */
         @Nullable public String pairByTime;
-        /** The fetch policy's outcome: the most and the mean at once, and why it stopped climbing. */
-        public String fetch = "";
+        /** Times a server said to slow down (429, 503). */
+        public int slowed;
         /** Subtitle cues muxed in ({@link #setSubtitle}); -1 when they could not be. */
         public int subtitleCues;
         /** Why the subtitles were left out, or null. */
@@ -129,13 +131,9 @@ public final class HlsDownloader {
     }
 
     static final int MAX_ATTEMPTS = Patience.MAX_ATTEMPTS;
-    /**
-     * Segments fetched at the same time: 0 lets {@link FetchGovernor} decide
-     * (it climbs from 3 while throughput rises), n fixes it at n. Mutable for
-     * the harness.
-     */
-    static int PARALLEL = 0;
-    /** Planned segments waiting behind the fetches, at least. */
+    /** Segments one download fetches at the same time. Mutable for the harness. */
+    static int fetches = HostGate.MOST;
+    /** Segments planned ahead of the writer, fetched or waiting for a fetch. */
     static final int AHEAD = 8;
     /** What all downloads together may hold ahead of their writers. */
     static long aheadBudget = Math.max(16L << 20, Runtime.getRuntime().maxMemory() / 4);
@@ -182,6 +180,8 @@ public final class HlsDownloader {
     static final int MAX_GONE_IN_A_ROW = 3;
     /** Live segments that fail in a row, for any reason, before the recording ends. */
     static final int MAX_FAILED_IN_A_ROW = 10;
+    /** The longest a Retry-After is waited out. */
+    static final long MAX_PAUSE_MS = 30_000;
     /** Backoff before retry n (1-based), ms. Mutable for the harness. */
     static long backoffBaseMs = 1000;
 
@@ -189,8 +189,8 @@ public final class HlsDownloader {
     private final Map<String, String> headers;
     /** A sample has been written: an outage is waited out ({@link Patience}). */
     private volatile boolean committed;
-    /** The current download's fetch policy: told of 429s, 503s and failed fetches. */
-    @Nullable private volatile FetchGovernor governor;
+    /** Times a server said to slow down (429, 503). */
+    private final AtomicInteger slowed = new AtomicInteger();
 
     @Nullable private File scratchDir;
     /** Whether {@link #load} takes a live playlist (for {@link #record}). */
@@ -845,9 +845,6 @@ public final class HlsDownloader {
         @Nullable private Throwable error;
         /** Null: fetched by the download thread when its turn comes. */
         @Nullable Future<?> task;
-        /** Its place in the file's order for a fetch slot, or -1 (fetched in turn). */
-        long ticket = -1;
-        @Nullable FetchGovernor slots;
         private long reserved;
         private boolean released;
 
@@ -895,24 +892,12 @@ public final class HlsDownloader {
 
         @Override
         public void run() {
-            String host = hostOf(segment.uri);
-            boolean slot = false;
             try {
-                if (slots != null) {
-                    slot = slots.acquire(ticket, host, this::halted);
-                    if (!slot) {
-                        throw new InterruptedIOException("stopped");
-                    }
-                }
                 fetch();
                 reserve(data != null ? data.length : 0);
             } catch (IOException | RuntimeException | OutOfMemoryError e) {
                 error = e;
                 data = null;
-            } finally {
-                if (slot) {
-                    slots.release(host, data != null ? data.length : 0);
-                }
             }
         }
 
@@ -943,13 +928,9 @@ public final class HlsDownloader {
 
     /**
      * Hands the download thread the segments in the file's order, and has the
-     * next ones fetched while it writes: as many at once as {@link FetchGovernor}
-     * grants (3 to start, more while throughput rises, halved on a 429 or a
-     * 503), with room for two rounds waiting ({@link #AHEAD} at least), within
-     * {@link #aheadBudget} bytes over all downloads together. In turn, a 4K
-     * download had its connection idle half the time; three at once, 160p
-     * segments of 360 KB came at 7 a second where the server answers 22 at 3
-     * and 68 at 12.
+     * next ones fetched while it writes: {@link #fetches} at once and
+     * {@link #AHEAD} in all, within {@link #aheadBudget} bytes over all
+     * downloads together, each request through its server's {@link HostGate}.
      *
      * <p>Nothing is fetched ahead before the first sample is written, nor
      * from a server that ignores Range (the whole file would come once per
@@ -958,7 +939,6 @@ public final class HlsDownloader {
      */
     private final class Ahead {
         private final Source[] sources;
-        final FetchGovernor slots = new FetchGovernor(System::nanoTime, PARALLEL);
         private final ArrayDeque<Item> queue = new ArrayDeque<>();
         @Nullable private ExecutorService pool;
         private boolean outOfMemory;
@@ -971,7 +951,6 @@ public final class HlsDownloader {
             this.sources = sources;
             cut = new boolean[sources.length];
             if (sources[0].live()) {
-                slots.setLive(Math.max(1_000, sources[0].targetUs / 1_000));
                 lives = new LiveReload[sources.length];
                 for (int i = 0; i < sources.length; i++) {
                     lives[i] = new LiveReload(sources[i]);
@@ -1124,7 +1103,7 @@ public final class HlsDownloader {
         }
 
         private void fill() {
-            while (committed && !stopped && !outOfMemory && queue.size() < slots.queueSize(AHEAD)) {
+            while (committed && !stopped && !outOfMemory && queue.size() < AHEAD) {
                 for (Source s : sources) {
                     if (s.keepsWhole()) {
                         return;
@@ -1149,17 +1128,13 @@ public final class HlsDownloader {
                     return;
                 }
                 if (pool == null) {
-                    // One thread per slot the governor may grant: a thread
-                    // waits in acquire() for its turn.
-                    pool = Executors.newFixedThreadPool(Math.max(PARALLEL, FetchGovernor.maxPerHost), r -> {
+                    pool = Executors.newFixedThreadPool(fetches, r -> {
                         Thread t = new Thread(r, "hls-ahead");
                         t.setDaemon(true);
                         return t;
                     });
                 }
                 item.reserve(size);
-                item.slots = slots;
-                item.ticket = slots.ticket();
                 try {
                     item.task = pool.submit(item);
                 } catch (OutOfMemoryError e) {
@@ -1572,7 +1547,6 @@ public final class HlsDownloader {
         int goneInARow = 0;
         int failedInARow = 0;
         Ahead ahead = new Ahead(sources);
-        governor = ahead.slots;
         try {
             while (!stopped) {
                 // From the first sample on, giving up costs the file.
@@ -1625,9 +1599,7 @@ public final class HlsDownloader {
                     }
                     throw new IOException("out of memory reading a segment", e);
                 }
-                long waited = System.nanoTime() - t0;
-                waitNs += waited;
-                ahead.slots.writerWaited(waited);
+                waitNs += System.nanoTime() - t0;
                 if (item == null) {
                     break;
                 }
@@ -1731,7 +1703,7 @@ public final class HlsDownloader {
                     remuxer.droppedSequences(), remuxer.pairJumps(), bytes,
                     waitNs / 1_000_000, (System.nanoTime() - startNs) / 1_000_000);
             result.pairByTime = pair && sources[0].byTime ? sources[0].byTimeReason : null;
-            result.fetch = ahead.slots.summary();
+            result.slowed = slowed.get();
             result.subtitleCues = subtitleCues;
             result.subtitleError = subtitleError;
             if (live) {
@@ -2144,7 +2116,6 @@ public final class HlsDownloader {
             if (job.halted()) {
                 throw new InterruptedIOException("stopped");
             }
-            FetchGovernor.awaitHost(url.host(), job::halted);
             Request.Builder rb = new Request.Builder().url(url).headers(SafeHeaders.of(headers));
             if (offset >= 0) {
                 String end = length >= 0 ? String.valueOf(offset + length - 1) : "";
@@ -2157,16 +2128,19 @@ public final class HlsDownloader {
                 // stop() may have looked before the call was there.
                 call.cancel();
             }
-            try (Response r = call.execute()) {
+            HostGate gate = HostGate.of(url.host());
+            // Let go before any wait for a retry.
+            try (Closeable inside = gate.enter(job instanceof Item, job::halted);
+                 Response r = call.execute()) {
                 int code = r.code();
                 if (code == 429 || code == 503) {
-                    // Slow down: this host gets nothing more until its
-                    // Retry-After, and fewer at once after.
                     retryAfterMs = retryAfterMs(r.header("Retry-After"), System.currentTimeMillis());
-                    FetchGovernor g = governor;
-                    if (g != null) {
-                        g.slowDown("HTTP " + code, url.host(), retryAfterMs);
+                    if (s != null && s.live()) {
+                        // Longer, and the segments are gone from the playlist.
+                        retryAfterMs = Math.min(retryAfterMs, Math.max(1_000, s.targetUs / 1_000));
                     }
+                    slowed.incrementAndGet();
+                    gate.slowDown(retryAfterMs);
                 }
                 if (code == 429 || code >= 500) {
                     last = new IOException("HTTP " + code + " for " + url);
@@ -2210,10 +2184,6 @@ public final class HlsDownloader {
                 if (job.halted()) {
                     throw new InterruptedIOException("stopped");
                 }
-                FetchGovernor g = governor;
-                if (g != null && job instanceof Item) {
-                    g.trouble("failed fetch");
-                }
                 last = e;
             } catch (RuntimeException e) {
                 throw e;
@@ -2252,13 +2222,7 @@ public final class HlsDownloader {
                 return 0;
             }
         }
-        return ms <= 0 ? 0 : Math.min(FetchGovernor.MAX_PAUSE_MS, ms);
-    }
-
-    /** The host of a URL, for the per-host fetch cap; "" when it has none. */
-    static String hostOf(String uri) {
-        HttpUrl u = HttpUrl.parse(uri);
-        return u == null ? "" : u.host();
+        return ms <= 0 ? 0 : Math.min(MAX_PAUSE_MS, ms);
     }
 
     /** Waits before retry {@code attempt} (1-based), checking {@code stopped} every 100 ms. */

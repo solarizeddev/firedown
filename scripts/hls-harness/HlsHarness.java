@@ -1,7 +1,6 @@
 import androidx.media3.extractor.mp4.Mp4Extractor;
 import androidx.media3.common.C;
 import androidx.media3.extractor.text.SubtitleParser;
-import com.solarized.firedown.hls.FetchGovernor;
 import com.solarized.firedown.hls.HlsDownloader;
 import com.solarized.firedown.hls.HlsMasterResolver;
 import com.solarized.firedown.hls.HlsMediaPlaylist;
@@ -14,6 +13,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -43,8 +43,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.IntToDoubleFunction;
-import java.util.function.IntUnaryOperator;
+import java.util.function.BooleanSupplier;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
@@ -1229,6 +1228,9 @@ public final class HlsHarness {
         try {
             if (slow > 0) {
                 Thread.sleep(slow);
+            }
+            if (path.equals(holdPath)) {
+                Thread.sleep(holdMs);
             }
             Path file = work.resolve(path.substring(1)).normalize();
             if (busyAbove > 0 && now > busyAbove) {
@@ -3660,10 +3662,34 @@ public final class HlsHarness {
 
     // ---- read-ahead -----------------------------------------------------------
 
+    /** n fetches at once; 0 for the app's own number. */
     static void parallel(int n) throws Exception {
-        Field par = HlsDownloader.class.getDeclaredField("PARALLEL");
+        Field par = HlsDownloader.class.getDeclaredField("fetches");
         par.setAccessible(true);
-        par.setInt(null, n);
+        if (appFetches == 0) {
+            appFetches = par.getInt(null);
+        }
+        par.setInt(null, n > 0 ? n : appFetches);
+    }
+
+    /** What the app sets, read before the first change. */
+    private static int appFetches;
+
+    /** A static long the engine keeps mutable for this harness. */
+    static void tune(String cls, String field, long value) throws Exception {
+        Field f = Class.forName("com.solarized.firedown.hls." + cls).getDeclaredField(field);
+        f.setAccessible(true);
+        f.setLong(null, value);
+    }
+
+    /** The most in flight at any arrival from index {@code from} of {@link #asked} on. */
+    static int mostAsked(int from) {
+        int most = 0;
+        List<String> l = new ArrayList<>(asked);
+        for (String a : l.subList(Math.min(from, l.size()), l.size())) {
+            most = Math.max(most, Integer.parseInt(a.substring(a.lastIndexOf(' ') + 1)));
+        }
+        return most;
     }
 
     static void slowly(Path name, String playlist, long ms) throws Exception {
@@ -3693,14 +3719,15 @@ public final class HlsHarness {
                 frames(three, "v") == 600 && digest(one).equals(digest(three)));
         check("three segments at a time, no more (" + mostInFlight.get() + ")", mostInFlight.get() == 3);
         check("nothing beside the first segment (" + asked.subList(0, 3) + ")", asked.get(1).equals("/many/m0.ts 1"));
-        // A server that is busy: the governor halves (from 3 to 1), a fixed number would not.
+        // A server that is busy: three at once instead of six for a while.
         parallel(0);
         busy429Once.add("/many/m2.ts");
         Path busy = work.resolve("ahead-busy.mp4");
         slowly(busy, "many/index.m3u8", 20);
-        List<String> late = new ArrayList<>(asked.subList(asked.size() - 8, asked.size()));
-        check("a server that is busy (429) is asked one at a time for a while (" + late + ")",
-                frames(busy, "v") == 600 && late.stream().allMatch(l -> l.endsWith(" 1")));
+        int late = mostAsked(asked.size() - 8);
+        check("a server that is busy (429) is asked for half as many (" + late + ")",
+                frames(busy, "v") == 600 && late <= 3);
+        gatesOpen();
         ignoreRange = true;
         slowly(work.resolve("ahead-whole.mp4"), "range/index.m3u8", 20);
         ignoreRange = false;
@@ -3736,6 +3763,9 @@ public final class HlsHarness {
 
     /** Answer 429 to a request that arrives while more than this many are in flight; 0 = off. */
     static volatile int busyAbove;
+    /** One path answered {@link #holdMs} late. */
+    static volatile String holdPath;
+    static volatile long holdMs;
     /** The Retry-After sent with a busy429Once answer, seconds; 0 = none. */
     static volatile int retryAfterSec;
     /** Each request's path and arrival (nanoTime), while the slow server runs. */
@@ -3764,33 +3794,11 @@ public final class HlsHarness {
         }
     }
 
-    static void governor(String field, long value) throws Exception {
-        Field f = FetchGovernor.class.getDeclaredField(field);
+    /** Forgets every server's refusals. */
+    static void gatesOpen() throws Exception {
+        Field f = Class.forName("com.solarized.firedown.hls.HostGate").getDeclaredField("HOSTS");
         f.setAccessible(true);
-        if (f.getType() == int.class) {
-            f.setInt(null, (int) value);
-        } else {
-            f.setLong(null, value);
-        }
-    }
-
-    static void governorPauseClock(FetchGovernor.Clock c) throws Exception {
-        Field f = FetchGovernor.class.getDeclaredField("pauseClock");
-        f.setAccessible(true);
-        f.set(null, c);
-    }
-
-    /** "fetch=8/5.2 (host cap)": the most at once. */
-    static int fetchMost(String summary) {
-        int eq = summary.indexOf('=');
-        int slash = summary.indexOf('/');
-        return eq < 0 || slash < 0 ? -1 : Integer.parseInt(summary.substring(eq + 1, slash));
-    }
-
-    static double fetchMean(String summary) {
-        int slash = summary.indexOf('/');
-        int sp = summary.indexOf(' ', slash);
-        return slash < 0 ? -1 : Double.parseDouble(summary.substring(slash + 1, sp < 0 ? summary.length() : sp));
+        ((Map<?, ?>) f.get(null)).clear();
     }
 
     static HlsDownloader.Result timed(String playlist, Path out) throws Exception {
@@ -3806,36 +3814,37 @@ public final class HlsHarness {
                 + " -f hls -hls_time 0.5 -hls_playlist_type vod -hls_segment_filename tiny/t%d.ts tiny/index.m3u8");
         int segs = 0;
         for (String l : Files.readAllLines(work.resolve("tiny/index.m3u8"))) if (l.endsWith(".ts")) segs++;
-        governorUnit();
-        governor("windowMs", 300);
-        governor("holdMs", 1_000);
-        governor("crowdedHoldMs", 2_000);
-        parallel(0);
+        gate();
+        if (fail > 0) {
+            // A gate that never opens would hang the downloads below.
+            return;
+        }
         try {
-            // A slow round trip, small segments: more at once is faster.
+            // A slow round trip, small segments: six at once, faster than three.
             slowMs = 80;
             parallel(3);
             long t0 = System.nanoTime();
-            HlsDownloader.Result fixed = timed("tiny/index.m3u8", work.resolve("fetch-fixed.mp4"));
-            long fixedMs = (System.nanoTime() - t0) / 1_000_000;
+            Path three = work.resolve("fetch-three.mp4");
+            timed("tiny/index.m3u8", three);
+            long threeMs = (System.nanoTime() - t0) / 1_000_000;
             parallel(0);
             t0 = System.nanoTime();
-            Path climbed = work.resolve("fetch-climb.mp4");
-            HlsDownloader.Result r = timed("tiny/index.m3u8", climbed);
-            long climbMs = (System.nanoTime() - t0) / 1_000_000;
-            check("round-trip bound (" + segs + " segments): climbs past 3 (" + r.fetch + ", at most "
-                    + mostInFlight.get() + " in flight)", fetchMost(r.fetch) >= 6 && mostInFlight.get() > 3);
-            check("round-trip bound: faster than three at once (" + climbMs + " ms against " + fixedMs + ")",
-                    climbMs * 10 < fixedMs * 8);
-            check("round-trip bound: the same file (" + frames(climbed, "v") + " frames)",
-                    digest(climbed).equals(digest(work.resolve("fetch-fixed.mp4"))));
-            check("at most 12 at once (" + mostInFlight.get() + ")", mostInFlight.get() <= 12);
-            // A capped link: more at once only shares it.
-            slowMs = 0;
-            capBytesPerSec = 1_500_000;
-            r = timed("tiny/index.m3u8", work.resolve("fetch-capped.mp4"));
-            check("bandwidth bound: stays near 3 (" + r.fetch + ")", fetchMost(r.fetch) <= 5 && fetchMean(r.fetch) < 4.5);
-            capBytesPerSec = 0;
+            Path six = work.resolve("fetch-six.mp4");
+            timed("tiny/index.m3u8", six);
+            long sixMs = (System.nanoTime() - t0) / 1_000_000;
+            check("small segments (" + segs + "): six at once (" + mostInFlight.get() + "), faster than three ("
+                    + sixMs + " ms against " + threeMs + ")", mostInFlight.get() == 6 && sixMs * 10 < threeMs * 8);
+            check("small segments: the same file (" + frames(six, "v") + " frames)", digest(six).equals(digest(three)));
+            // A segment that is slow to come lets the next ones pile up behind it.
+            int ahead = piledUp();
+            check("read ahead: eight segments (" + ahead + ")", ahead == 8);
+            tune("HostGate", "raiseMs", 100);
+            busy429Once.add("/tiny/t30.ts");
+            timed("tiny/index.m3u8", work.resolve("fetch-raised.mp4"));
+            tune("HostGate", "raiseMs", 30_000);
+            int after = mostAsked(asked.size() - 40);
+            check("without another refusal more are asked for again (" + after + ")", after > 3);
+            gatesOpen();
             // A 429 with Retry-After: 2 tells the whole download to wait.
             slowMs = 20;
             retryAfterSec = 2;
@@ -3843,7 +3852,7 @@ public final class HlsHarness {
             askedAt.clear();
             Path paused = work.resolve("fetch-retry-after.mp4");
             long began = System.nanoTime();
-            r = timed("tiny/index.m3u8", paused);
+            timed("tiny/index.m3u8", paused);
             long tookMs = (System.nanoTime() - began) / 1_000_000;
             retryAfterSec = 0;
             long refusedAt = -1;
@@ -3904,7 +3913,7 @@ public final class HlsHarness {
             check("429 with Retry-After 2: another download's playlist waits for the pause (asked "
                     + secondFirst[0] + " ms after the 429)", secondFirst[0] >= 1_900);
             check("429 with Retry-After 2: nothing asked of the host for 2 s (" + during + " asked, took " + tookMs
-                    + " ms, " + r.fetch + ")", refusedAt > 0 && during == 0 && frames(paused, "v") == 1500);
+                    + " ms)", refusedAt > 0 && during == 0 && frames(paused, "v") == 1500);
             // A live recording: the playlist reloads (made in turn, by the
             // download thread) wait out the pause too.
             if (!Files.exists(work.resolve("lv/s1.ts"))) {
@@ -3932,25 +3941,27 @@ public final class HlsHarness {
             int reloads = 0;
             for (Object[] e : seen) {
                 long at = (long) e[1];
+                // Refused 300 ms after it arrived; a live pause is one target duration, 1 s here.
                 if (refusedAt > 0 && ((String) e[0]).startsWith("/live/")
-                        && at > refusedAt + 100_000_000L && at < refusedAt + 1_900_000_000L) {
+                        && at > refusedAt + 350_000_000L && at < refusedAt + 1_250_000_000L) {
                     reloads++;
                 }
             }
             check("429 with Retry-After 2 on a live segment: no playlist reload in the pause (" + reloads
                     + ", end " + lr.liveEnd + ")", refusedAt > 0 && reloads == 0 && "endlist".equals(lr.liveEnd));
+            gatesOpen();
             // A server that refuses more than 5 at once.
             slowMs = 60;
             busyAbove = 5;
             busyAnswered.set(0);
             Path busy = work.resolve("fetch-busy.mp4");
-            r = timed("tiny/index.m3u8", busy);
-            check("429 above 5 at once: settles below (" + busyAnswered.get() + " refused, " + r.fetch + ")",
-                    busyAnswered.get() <= 12 && frames(busy, "v") == 1500);
+            HlsDownloader.Result r = timed("tiny/index.m3u8", busy);
+            check("429 above 5 at once: settles below (" + busyAnswered.get() + " refused, " + r.slowed + " seen)",
+                    busyAnswered.get() > 0 && busyAnswered.get() <= 12 && r.slowed == busyAnswered.get() && frames(busy, "v") == 1500);
             busyAnswered.set(0);
             busyAbove = 0;
             // Two downloads from one host share its cap.
-            governor("maxPerHost", 6);
+            gatesOpen();
             slowMs = 80;
             asked.clear();
             mostInFlight.set(0);
@@ -3976,211 +3987,102 @@ public final class HlsHarness {
             slowMs = 0;
             capBytesPerSec = 0;
             busyAbove = 0;
-            governor("maxPerHost", 12);
-            governor("windowMs", 2_000);
-            governor("holdMs", 15_000);
-            governor("crowdedHoldMs", 30_000);
+            gatesOpen();
         }
     }
 
-    /** The policy alone, on a hand-cranked clock. */
-    static void governorUnit() throws Exception {
-        long[] now = {0};
-        governor("windowMs", 300);
-        governor("holdMs", 1_000);
-        governor("crowdedHoldMs", 3_000);
+    /** How many of the tiny segments are asked for while the third one is held back. */
+    static int piledUp() throws Exception {
+        holdPath = "/tiny/t2.ts";
+        holdMs = 1_500;
+        slowMs = 5;
+        asked.clear();
         try {
-            // Round-trip bound: throughput grows with the number at once.
-            FetchGovernor g = new FetchGovernor(() -> now[0], 0);
-            crank(g, now, 40, 100_000, true, l -> l * 4);
-            check("governor: round-trip bound climbs to the host cap of 12, checks 11 now and then ("
-                    + g.summary() + ")", g.limit() >= 11 && g.summary().startsWith("fetch=12/"));
-            // Bandwidth bound: the same throughput whatever the number.
-            g = new FetchGovernor(() -> now[0], 0);
-            int most = 3;
-            for (int w = 0; w < 40; w++) {
-                crank(g, now, 1, 100_000, true, l -> 12);
-                most = Math.max(most, g.limit());
-            }
-            check("governor: bandwidth bound stays at 3, tries 4 now and then (" + g.summary() + ")",
-                    g.limit() <= 4 && most == 4);
-            // A noisy link (each window +-30 %) that bandwidth binds: lucky
-            // windows must not ratchet the limit up.
-            Random jitter = new Random(7);
-            g = new FetchGovernor(() -> now[0], 0);
-            crankRate(g, now, 600, l -> 3_600_000 * (0.7 + 0.6 * jitter.nextDouble()));
-            double mean = Double.parseDouble(g.summary().replaceAll(".*fetch=\\d+/([0-9.]+).*", "$1"));
-            check("governor: a noisy bandwidth-bound link stays near 3 (" + g.summary() + ")",
-                    mean <= 4.0 && g.limit() <= 5);
-            // The same noise on a round-trip-bound link: it still climbs.
-            g = new FetchGovernor(() -> now[0], 0);
-            crankRate(g, now, 600, l -> 300_000.0 * l * (0.7 + 0.6 * jitter.nextDouble()));
-            check("governor: a noisy round-trip-bound link still climbs (" + g.summary() + ")", g.limit() >= 8);
-            // Large segments: bytes in flight keep it at 3.
-            g = new FetchGovernor(() -> now[0], 0);
-            crank(g, now, 40, 4_000_000, true, l -> l * 4);
-            check("governor: 4 MB segments stay at 3 (" + g.summary() + ")", g.limit() == 3);
-            // The writer is the slow side: no climb.
-            g = new FetchGovernor(() -> now[0], 0);
-            crank(g, now, 40, 100_000, false, l -> l * 4);
-            check("governor: no climb while the writer is behind (" + g.summary() + ")", g.limit() == 3);
-            // A 429 halves, and nothing climbs before the hold is over.
-            g = new FetchGovernor(() -> now[0], 0);
-            crank(g, now, 40, 100_000, true, l -> l * 4);
-            int before = g.limit();
-            g.trouble("HTTP 429");
-            int halved = g.limit();
-            crank(g, now, 6, 100_000, true, l -> l * 4);
-            int held = g.limit();
-            crank(g, now, 20, 100_000, true, l -> l * 4);
-            check("governor: a 429 halves (" + halved + "), holds (" + held + "), then climbs again (" + g.limit() + ")",
-                    halved == before / 2 && held == halved && g.limit() > halved);
-            // Transport failures: halve, never below 3; a 429 goes lower and
-            // comes back to 3 after the hold with no climb needed.
-            g = new FetchGovernor(() -> now[0], 0);
-            g.trouble("failed fetch");
-            g.trouble("failed fetch");
-            int floor = g.limit();
-            g.slowDown("HTTP 429", "unit-floor", 1);
-            g.slowDown("HTTP 429", "unit-floor", 1);
-            int low = g.limit();
-            crankRate(g, now, 12, l -> 300_000.0);
-            check("governor: transport failures stay at 3 (" + floor + "), a 429 goes to "
-                    + low + " and returns to 3 (" + g.limit() + ")", floor == 3 && low == 1 && g.limit() >= 3);
-            // Live: no climb.
-            g = new FetchGovernor(() -> now[0], 0);
-            g.setLive(2_000);
-            crank(g, now, 40, 100_000, true, l -> l * 4);
-            check("governor: a live recording does not climb (" + g.summary() + ")", g.limit() == 3);
-            // Fixed: never moves.
-            g = new FetchGovernor(() -> now[0], 2);
-            crank(g, now, 20, 100_000, true, l -> l * 4);
-            g.trouble("HTTP 503");
-            check("governor: a fixed number stays (" + g.summary() + ")", g.limit() == 2);
-            // A 429 with Retry-After: the host gets nothing until it has passed,
-            // from this download or another one.
-            governorPauseClock(() -> now[0]);
-            FetchGovernor p1 = new FetchGovernor(() -> now[0], 0);
-            FetchGovernor p2 = new FetchGovernor(() -> now[0], 0);
-            long start = now[0];
-            p1.slowDown("HTTP 429", "paused", 2_000);
-            List<String> got = Collections.synchronizedList(new ArrayList<>());
-            Thread w1 = new Thread(() -> {
+            HlsDownloader d = downloader();
+            int[] n = {0};
+            Thread look = new Thread(() -> {
                 try {
-                    p1.acquire(p1.ticket(), "paused", () -> false);
-                    got.add("a@" + (now[0] - start) / 1_000_000);
-                    p1.release("paused", 1);
-                } catch (IOException e) {
-                    got.add("error");
+                    Thread.sleep(1_100);
+                } catch (InterruptedException e) {
+                    return;
                 }
-            });
-            Thread w2 = new Thread(() -> {
-                try {
-                    FetchGovernor.awaitHost("paused", () -> false);
-                    got.add("b@" + (now[0] - start) / 1_000_000);
-                } catch (IOException e) {
-                    got.add("error");
-                }
-            });
-            w1.start();
-            w2.start();
-            now[0] += 1_500_000_000L;
-            Thread.sleep(300);
-            int early = got.size();
-            now[0] += 600_000_000L;
-            w1.join(2_000);
-            w2.join(2_000);
-            check("governor: a 429's Retry-After pauses the host for every download (" + early + " early, " + got + ")",
-                    early == 0 && got.size() == 2 && !got.contains("error") && p1.limit() == 1);
-            governorPauseClock(System::nanoTime);
-            Method after = HlsDownloader.class.getDeclaredMethod("retryAfterMs", String.class, long.class);
-            after.setAccessible(true);
-            long nowMs = 1_767_225_600_000L; // 2026-01-01T00:00:00Z
-            check("Retry-After: seconds, an HTTP date, the cap, junk ("
-                    + after.invoke(null, "5", nowMs) + ", " + after.invoke(null, "Thu, 01 Jan 2026 00:00:07 GMT", nowMs)
-                    + ", " + after.invoke(null, "3600", nowMs) + ", " + after.invoke(null, "soon", nowMs) + ")",
-                    (long) after.invoke(null, "5", nowMs) == 5_000
-                    && (long) after.invoke(null, "Thu, 01 Jan 2026 00:00:07 GMT", nowMs) == 7_000
-                    && (long) after.invoke(null, "3600", nowMs) == 30_000
-                    && (long) after.invoke(null, "soon", nowMs) == 0
-                    && (long) after.invoke(null, "Wed, 31 Dec 2025 23:00:00 GMT", nowMs) == 0);
-            // Waiting tickets go in order: a later one never takes the slot first.
-            FetchGovernor q = new FetchGovernor(() -> now[0], 1);
-            long t0 = q.ticket();
-            long t1 = q.ticket();
-            long t2 = q.ticket();
-            q.acquire(t0, "h", () -> false);
-            List<Long> order = Collections.synchronizedList(new ArrayList<>());
-            Thread[] waiters = new Thread[2];
-            long[] tickets = {t2, t1};
-            for (int i = 0; i < 2; i++) {
-                long t = tickets[i];
-                waiters[i] = new Thread(() -> {
-                    try {
-                        q.acquire(t, "h", () -> false);
-                        order.add(t);
-                        q.release("h", 1);
-                    } catch (IOException e) {
-                        order.add(-1L);
+                for (String a : new ArrayList<>(asked)) {
+                    if (a.startsWith("/tiny/t") && Integer.parseInt(a.substring(7, a.indexOf('.'))) >= 2) {
+                        n[0]++;
                     }
-                });
-                waiters[i].start();
-                Thread.sleep(150);
-            }
-            q.release("h", 1);
-            for (Thread w : waiters) {
-                w.join();
-            }
-            check("governor: waiting slots in ticket order (" + order + ")", order.equals(List.of(t1, t2)));
+                }
+            });
+            look.start();
+            d.download(d.load(base + "tiny/index.m3u8"), work.resolve("fetch-pile.mp4").toFile(), null);
+            look.join();
+            return n[0];
         } finally {
-            governor("windowMs", 2_000);
-            governor("holdMs", 15_000);
-            governor("crowdedHoldMs", 30_000);
+            holdPath = null;
+            slowMs = 80;
         }
     }
 
-    /**
-     * {@code windows} measurement windows of 300 ms: in each, the number of
-     * fetches {@code perWindow.apply(limit)} of {@code size} bytes, the writer
-     * waiting the whole window or not at all.
-     */
-    static void crank(FetchGovernor g, long[] now, int windows, long size, boolean writerWaits,
-                      IntUnaryOperator perWindow) throws IOException {
-        for (int w = 0; w < windows; w++) {
-            int n = Math.max(2 * g.limit(), perWindow.applyAsInt(g.limit()));
-            if (writerWaits) {
-                g.writerWaited(300_000_000L);
+    /** One server's gate alone: six segments, a playlist past them, a pause for both. */
+    static void gate() throws Exception {
+        Class<?> c = Class.forName("com.solarized.firedown.hls.HostGate");
+        Method of = c.getDeclaredMethod("of", String.class);
+        Method enter = c.getDeclaredMethod("enter", boolean.class, BooleanSupplier.class);
+        Method slow = c.getDeclaredMethod("slowDown", long.class);
+        for (Method m : List.of(of, enter, slow)) m.setAccessible(true);
+        Object g = of.invoke(null, "gate.test");
+        List<Closeable> in = new ArrayList<>();
+        for (int i = 0; i < 6; i++) in.add((Closeable) enter.invoke(g, true, (BooleanSupplier) () -> false));
+        boolean seventh = enters(enter, g, true, within(300));
+        boolean playlist = enters(enter, g, false, within(2_000));
+        in.get(0).close();
+        boolean freed = enters(enter, g, true, within(2_000));
+        slow.invoke(g, 400L);
+        long t = System.nanoTime();
+        enters(enter, g, false, within(2_000));
+        long ms = (System.nanoTime() - t) / 1_000_000;
+        check("a server's gate: no seventh segment (" + seventh + "), a playlist passes (" + playlist
+                + "), a slot freed (" + freed + "), a pause holds a playlist too (" + ms + " ms)",
+                !seventh && playlist && freed && ms >= 390);
+        // A second refusal while it is paused answers a request already on its way.
+        Object burst = of.invoke(null, "burst.test");
+        slow.invoke(burst, 100L);
+        slow.invoke(burst, 100L);
+        int three = 0;
+        BooleanSupplier end = within(500);
+        try {
+            while (three < 9) {
+                enter.invoke(burst, true, end);
+                three++;
             }
-            for (int i = 0; i < n; i++) {
-                if (i == n - 1) {
-                    now[0] += 300_000_000L;
-                }
-                long t = g.ticket();
-                g.acquire(t, "unit", () -> false);
-                g.release("unit", size);
-            }
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            // Halted: no more get in.
         }
+        check("a server's gate: two refusals of one burst halve once (" + three + ")", three == 3);
+        Method after = HlsDownloader.class.getDeclaredMethod("retryAfterMs", String.class, long.class);
+        after.setAccessible(true);
+        long nowMs = 1_767_225_600_000L; // 2026-01-01T00:00:00Z
+        check("Retry-After: seconds, an HTTP date, the cap, junk ("
+                + after.invoke(null, "5", nowMs) + ", " + after.invoke(null, "Thu, 01 Jan 2026 00:00:07 GMT", nowMs)
+                + ", " + after.invoke(null, "3600", nowMs) + ", " + after.invoke(null, "soon", nowMs) + ")",
+                (long) after.invoke(null, "5", nowMs) == 5_000
+                && (long) after.invoke(null, "Thu, 01 Jan 2026 00:00:07 GMT", nowMs) == 7_000
+                && (long) after.invoke(null, "3600", nowMs) == 30_000
+                && (long) after.invoke(null, "soon", nowMs) == 0
+                && (long) after.invoke(null, "Wed, 31 Dec 2025 23:00:00 GMT", nowMs) == 0);
     }
 
-    /**
-     * {@code windows} windows of 300 ms with the writer waiting throughout:
-     * in each, two fetches per slot carrying {@code bytes.applyAsDouble(limit)}
-     * between them.
-     */
-    static void crankRate(FetchGovernor g, long[] now, int windows, IntToDoubleFunction bytes)
-            throws IOException {
-        for (int w = 0; w < windows; w++) {
-            int n = 2 * g.limit();
-            long each = Math.max(1, (long) (bytes.applyAsDouble(g.limit()) / n));
-            g.writerWaited(300_000_000L);
-            for (int i = 0; i < n; i++) {
-                if (i == n - 1) {
-                    now[0] += 300_000_000L;
-                }
-                long t = g.ticket();
-                g.acquire(t, "unit", () -> false);
-                g.release("unit", each);
-            }
+    /** True once {@code ms} have passed. */
+    private static BooleanSupplier within(long ms) {
+        long end = System.nanoTime() + ms * 1_000_000;
+        return () -> System.nanoTime() > end;
+    }
+
+    private static boolean enters(Method enter, Object gate, boolean segment, BooleanSupplier halted) throws Exception {
+        try {
+            ((Closeable) enter.invoke(gate, segment, halted)).close();
+            return true;
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            return false;
         }
     }
 
