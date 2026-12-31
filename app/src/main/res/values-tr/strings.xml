@@ -1284,4 +1284,8 @@
     <string name="site_permissions_note">Sıfırlama yanıtınızı unutur. Site bir dahaki sefere yeniden sorar.</string>
     <string name="shield_protection_on">Koruma açık</string>
     <string name="shield_protection_off_site">Bu sitede koruma kapalı</string>
+    <string name="task_audio_no_track">Bu videoda ses parçası yok</string>
+    <string name="task_audio_unsupported">Bu ses biçimi çıkarılamıyor</string>
+    <string name="task_audio_read_failed">Video okunamadı</string>
+    <string name="task_audio_cut_short">Video erken bitiyor. O noktaya kadarki ses kaydedildi</string>
 </resources>

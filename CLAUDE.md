@@ -6723,11 +6723,11 @@ loaders (PFD + Uri) and `GlideHelper`/`ImageViewerFragment`'s raw-path loads
 (list/grid + viewer thumbnails), `MediaViewerFragment` (ExoPlayer via
 `DefaultDataSource` + the `MediaMetadataRetriever` aspect probe),
 `BaseFocusFragment.viewerUri` (text viewer / open-with) and `PlayerActivity`
-share; and the file tasks. A native reader that
-takes only a path gets a private copy from `readablePath`, deleted when the task
-ends: `AudioEncodeTask` (`cache/audio-input/`); the copy polls
-the task's `isStopped`, refuses when it wouldn't fit, and sweeps copies older
-than a day that a process kill left behind. `InSafeTask` reads through it too and removes the public
+share; and the file tasks. `AudioEncodeTask` reads the file by position
+through `openReadOnly`'s descriptor (no copy since the extraction is Java);
+`readablePath` (a private copy, polling `isStopped`, refusing when it
+wouldn't fit, sweeping copies older than a day) stays for a native reader
+that takes only a path. `InSafeTask` reads through it too and removes the public
 copy BEFORE the row moves, by path, else `deleteViaGrant`; when neither can
 (read-only or no grant), it deletes the vault copy and leaves the file where
 it was, so a "vault" file is never left readable in the public folder.
@@ -12343,10 +12343,8 @@ its own thread and no running task, and did nothing. The invariants:
   call `stopSelf()`, which ended the service under a queued start.
 - **A cancel before the task begins is kept**: `TaskRunnable.run()` no
   longer resets the stopped flag, and a task's
-  `stop()` null-checks its native object (`AudioEncodeTask` NPE'd on a
-  Cancel before the encoder existed). `FFmpegEncoder`
-  serializes `interrupt()` with `free()` (native interrupt reads the struct
-  pointer then writes through it: a free between was a use-after-free).
+  `stop()` null-checks the object it stops (`AudioEncodeTask` NPE'd on a
+  Cancel before its encoder existed; its extractor is null until built).
 - **One task at a time, said in the UI**: `TaskRepository.isTaskInFlight()`
   (the service's own count, process-wide) gates every start in
   `BaseDownloadFragment` (`refuseWhileTaskRuns`, the `task_busy` snackbar);
@@ -12407,10 +12405,10 @@ its own thread and no running task, and did nothing. The invariants:
   open; a read error left a partial file with no row (in the PUBLIC folder
   for an unlock) and abandoned the rest of the batch. A file that fails is
   skipped, the rest still move.
-- **The audio task looks at the stop flag again right before the
-  native start**: `stop()` sets the flag, then interrupts the native object
-  if it exists, so a cancel while it was being built (native init, the
-  first library load) interrupted nothing and the whole encode ran.
+- **The audio task looks at the stop flag again right before it
+  extracts**: `stop()` sets the flag, then stops the extractor if it
+  exists, so a cancel while it was being opened must be seen by the task
+  itself, or the whole extraction ran.
 - **A new instance goes foreground at once even while an old one's task
   unwinds** (`running.service != this`): that instance's foreground went
   with it, and asking only from the worker, later, is refused once the user
@@ -12449,6 +12447,89 @@ GIF maker and frame grabber screens, `FilmstripTrimSlider`, the "Media tools"
 sub-page, the Compress multi-select action, and the gifmaker, filmstrip and
 thumbnailer harnesses. Don't bring one back as a convenience: each was a
 screen, a task, native code and a harness to keep for a rarely used tool.
+
+### Extract audio — a stream copy in Java, no FFmpeg (`hls/AudioExtractor`)
+
+Extract audio copies a video's sound out as its own file, with no
+re-encoding (it was an FFmpeg AAC re-encode: `FFmpegEncoder` and
+`encoder.c` are deleted). Design agreed with Fable (2026-12):
+- **Read**: `TrackFileSource` in its local mode over `LocalBytes` (a
+  `FileChannel` from `RestoredFileAccess.openReadOnly`, read by position;
+  the staging copy is gone). Local mode sniffs MP4, fMP4, Matroska/WebM,
+  MPEG-TS, FLV, Ogg, raw MP3 and ADTS (the HTTP merge still sniffs only
+  MP4 and WebM and keeps the first track); AVI and the rest are refused.
+  `HttpReader` and `LocalBytes` share the `TrackBytes` interface.
+- **The track**: the one the container marks default, never an audio
+  description while another exists, else the first (`TrackFileSource.pick`,
+  among the tracks whose format is known). Media3 sets the default flag for
+  Matroska only and the description role for MPEG-TS only, so an MP4
+  takes its first audio trak (a disabled one included: tkhd is not read)
+  and an MPEG-TS the first stream to send a frame. The chosen trak's own
+  sample entry is used (`sourceEntry`, by its place among the type's). A
+  file with no audio track is refused once the extractor named its tracks
+  (MP4, Matroska, a TS whose PMT has none), without reading on; an FLV
+  always declares one, so a silent FLV is read to its end first. A track
+  with no samples is refused as no audio, and a file that ended before its
+  tracks were named (a lost moov) is a read error.
+- **Written as the codec plays**: AAC, ALAC, AC-3, E-AC-3, DTS, MPEG-H,
+  MP2 → `.m4a` (`Mp4FileWriter`, AAC Main relabelled LC); MP3 → `.mp3`;
+  Opus → `.opus`; Vorbis → `.ogg` (`OggWriter`); FLAC → `.flac`. The MIME
+  is the container's (`audio/mp4`, `audio/mpeg`, `audio/ogg`,
+  `audio/flac`).
+- **Gapless, as the source states it**: an MP4's edit list (Media3's
+  `encoderDelay`/`encoderPadding`; an fMP4's edit read by `Mp4EditLists`
+  becomes the delay in local mode) is written back as the output's edit
+  (`Mp4FileWriter.keepGapless`: media_time = delay, length = the source's
+  edit length, since the last frame's shorter duration is in no sample
+  time; the length is the TRACK's, `TrackOutput.durationUs`, not the
+  movie's). An MP3 gets a Xing/Info frame, decided on the first frame only
+  (frame and byte counts, a 100-entry seek table, and LAME delay/padding
+  when the delay is at least 529, with LAME's 529-sample convention, which
+  FFmpeg, Media3 and Android's reader apply). Opus keeps
+  OpusHead's pre-skip (Media3's MP4 reader hands the dOps body as a
+  version-0, big-endian OpusHead: converted) and the last page's granule
+  leaves out Matroska's DiscardPadding or an MP4's encoder padding (at most
+  the last page's samples, RFC 7845). Media3's Matroska and Ogg readers
+  append 4 bytes to every Vorbis sample (a sample count for Android's
+  decoder): stripped for those two only. FLAC keeps the stream's metadata blocks except
+  PADDING, SEEKTABLE and VORBIS_COMMENT.
+- **Time**: shifted to start at 0 (a video whose sound starts late gives a
+  file that starts with the sound); a repeated or late audio time becomes
+  the frame after the last one.
+- **Tags**: the video's title and author (`MediaTags`) as the MP4 `udta`,
+  ID3v2.3 TIT2/TPE1 (UTF-16), or a Vorbis comment (TITLE/ARTIST).
+- **The row** (`AudioEncodeTask`): a NEW row copied from the video's,
+  beside it (a Safe Folder video's audio stays in the Safe Folder, no
+  gallery), named `<video base>.<ext>` on a path no file and no row holds,
+  title cleared, duration cleared when cut short. Encrypted vault files are
+  not extracted. Messages: no audio track, a format it can't copy, a READ
+  error (`AudioExtractor.ReadException`: the source), no space, and the
+  generic one for a failed write or a folder that takes no new file
+  (tested once, not per candidate name). A source cut short keeps what was
+  read (listed) and says so: one error event; only a READ failure keeps
+  the output, a failed write deletes it. The gallery publish is best
+  effort after the row is written.
+- Verify with `HLS_ONLY=extract MUTANT_ONLY="^extract" sh
+  scripts/hls-harness/run.sh` (`ExtractAudio.java` + `OggWriterCheck.java`,
+  124 checks, ~4 min with its 18 mutants): each fixture's output against
+  `ffmpeg -vn -c:a copy` of the same file (packets by size and MD5,
+  duration, decoded sample count equal to the source's, tags, clean
+  decode, Media3 reading it back) for MP4 AAC (moov first and last, the
+  picture longer), fMP4 AAC with an edit list, WebM Opus and Vorbis, MP4
+  Opus (the dOps conversion), MKV FLAC and MP3, MP4 MP3, FLAC, AC-3 and
+  ALAC, MPEG-TS AAC, Ogg Vorbis; plus the default track, a late start, a
+  video with no sound, an audio trak with no samples, a cut file, a stop,
+  progress, and the Ogg page rules on empty, 255-multiple and multi-page
+  packets. Where FFmpeg's own copy is worse (it keeps an Opus end trim out
+  of Ogg, and no fragmented file's padding), the source's decoded length
+  is the reference. Two trims Media3 does not expose stay in the output,
+  under one frame: Matroska's CodecDelay for MP3 and an Ogg source's end
+  granule. The task half is `sh scripts/task-harness/run.sh` (807 checks;
+  a fake `AudioExtractor` with the real contract; mutants M1–M10, M8–M10
+  for this task: a cut short also announced, the descriptor never closed,
+  the video's id kept). Reviewed by Fable. Not covered: HE-AAC (no
+  encoder here), a file over 4 GB, 5.1 Opus, a write failure mid-file in
+  the real class (the task harness scripts it).
 
 ### Capture-layer headers & cookies (how a re-download authenticates)
 
@@ -16388,6 +16469,12 @@ either). Consequences, accepted:
   (`isFileThumbnailUnavailable`) keeps the list from trying again on every
   scroll. A thumbnail an older build decoded with FFmpeg stays in Glide's disk
   cache until Regenerate.
+- **An audio file's cover art is not a video**: FFmpeg reports an MP4
+  `covr` or an ID3 picture as a one-frame video stream, and the capture
+  probe took an m4a with a cover for a 600p VIDEO saved as .mp4 (found on
+  the A42). `metadatareader.c` reports a stream with
+  `AV_DISPOSITION_ATTACHED_PIC` as an attachment (no size, no frame rate),
+  so the file stays audio. On-device unverified at write time.
 - **The Captured sheet reads no frame from a stream**: a video or audio capture
   the page gave no poster is the glyph (`GlideHelper.load(BrowserDownloadEntity…)`
   and `preloadBrowser` short-circuit it), and a poster that fails is the glyph

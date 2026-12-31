@@ -34,10 +34,6 @@ jobject utils_read_av_entry(JNIEnv *env, char *entry);
 int utils_decode_frame(AVCodecContext *codec_ctx, AVFrame *frame,
                        int *got_frame, AVPacket *packet);
 
-/* Used by encoder.c. */
-int utils_select_channel_layout(const AVCodec *codec, AVChannelLayout *dst);
-enum AVSampleFormat utils_select_sample_fmt(const AVCodec *codec);
-
 /* Used by downloader.c and metadatareader.c. */
 int utils_input_is_adaptive(const AVFormatContext *ctx);
 int utils_input_is_live(const AVFormatContext *ctx);

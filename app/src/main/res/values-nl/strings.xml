@@ -1284,4 +1284,8 @@
     <string name="site_permissions_note">Herstellen vergeet je antwoord. De website vraagt het de volgende keer opnieuw.</string>
     <string name="shield_protection_on">Bescherming staat aan</string>
     <string name="shield_protection_off_site">Bescherming staat uit voor deze website</string>
+    <string name="task_audio_no_track">Deze video heeft geen audiospoor</string>
+    <string name="task_audio_unsupported">Dit audioformaat kan niet worden geëxtraheerd</string>
+    <string name="task_audio_read_failed">Kan de video niet lezen</string>
+    <string name="task_audio_cut_short">De video stopt te vroeg. De audio tot dat punt is opgeslagen</string>
 </resources>

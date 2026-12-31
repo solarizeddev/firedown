@@ -1269,4 +1269,8 @@
     <string name="site_permissions_note">リセットすると回答が消えます。次回、サイトは再び確認します。</string>
     <string name="shield_protection_on">保護はオンです</string>
     <string name="shield_protection_off_site">このサイトでは保護がオフです</string>
+    <string name="task_audio_no_track">この動画には音声トラックがありません</string>
+    <string name="task_audio_unsupported">この音声形式は抽出できません</string>
+    <string name="task_audio_read_failed">動画を読み込めませんでした</string>
+    <string name="task_audio_cut_short">動画が途中で終わっています。そこまでの音声は保存されました</string>
 </resources>

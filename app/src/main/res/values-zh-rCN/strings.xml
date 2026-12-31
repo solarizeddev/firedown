@@ -1269,4 +1269,8 @@
     <string name="site_permissions_note">重置会清除您的回答。网站下次会再次询问。</string>
     <string name="shield_protection_on">保护已开启</string>
     <string name="shield_protection_off_site">已对此网站关闭保护</string>
+    <string name="task_audio_no_track">此视频没有音轨</string>
+    <string name="task_audio_unsupported">无法提取此音频格式</string>
+    <string name="task_audio_read_failed">无法读取视频</string>
+    <string name="task_audio_cut_short">视频提前结束。已保存到该处为止的音频</string>
 </resources>

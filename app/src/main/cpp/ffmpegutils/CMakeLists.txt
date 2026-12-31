@@ -106,7 +106,6 @@ add_library( # Sets the name of the library.
              ffmpeg-jni.c
              downloader.c
              metadatareader.c
-             encoder.c
         )
 
 # Searches for a specified prebuilt library and stores the path as a

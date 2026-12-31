@@ -1285,4 +1285,8 @@
     <string name="site_permissions_note">Lähtestamine unustab sinu vastuse. Sait küsib järgmisel korral uuesti.</string>
     <string name="shield_protection_on">Kaitse on sees</string>
     <string name="shield_protection_off_site">Kaitse on selle saidi jaoks väljas</string>
+    <string name="task_audio_no_track">Sellel videol pole helirada</string>
+    <string name="task_audio_unsupported">Seda helivormingut ei saa eraldada</string>
+    <string name="task_audio_read_failed">Videot ei õnnestunud lugeda</string>
+    <string name="task_audio_cut_short">Video lõpeb ootamatult. Heli kuni selle kohani salvestati</string>
 </resources>

@@ -1249,4 +1249,8 @@
     <string name="site_permissions_note">Setel ulang melupakan jawaban Anda. Situs akan bertanya lagi lain kali.</string>
     <string name="shield_protection_on">Perlindungan aktif</string>
     <string name="shield_protection_off_site">Perlindungan nonaktif untuk situs ini</string>
+    <string name="task_audio_no_track">Video ini tidak memiliki trek audio</string>
+    <string name="task_audio_unsupported">Format audio ini tidak dapat diekstrak</string>
+    <string name="task_audio_read_failed">Tidak dapat membaca video</string>
+    <string name="task_audio_cut_short">Video berakhir lebih awal. Audio sampai titik itu sudah disimpan</string>
 </resources>

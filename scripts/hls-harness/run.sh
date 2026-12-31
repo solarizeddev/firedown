@@ -82,7 +82,7 @@ mkdir -p "$OUT/rt" "$OUT/cls"
 javac -nowarn -d "$OUT/rt" $(find "$HERE/stub/runtime" -name '*.java') -cp "$CP" \
     2>&1 | grep -v 'Picked up' || true
 javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/cls" \
-    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" \
+    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" \
     2>&1 | grep -v 'Picked up\|^Note:' || true
 [ -f "$OUT/cls/HlsHarness.class" ] || { echo "harness compile failed" >&2; exit 1; }
 
@@ -127,7 +127,7 @@ for p, s in files.items():
     open(p, "w").write(s)
 PY
         javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/mut/cls" \
-            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" \
+            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" \
             2>&1 | grep -v 'Picked up\|^Note:' || true
         rm -rf "$OUT/mutwork" && mkdir -p "$OUT/mutwork"
         # The single huge segment (small heap) only for the streaming mutants.
@@ -485,5 +485,44 @@ PY
         'if (boxes == null || boxes.length == 0 || entry.length < VIDEO_ENTRY_HEADER' 'if (boxes != null || entry.length < VIDEO_ENTRY_HEADER'
     mutate "exotic: SEI emulation prevention kept" HdrSei.java \
         'if (zeros >= 2 && b == 3) {' 'if (false) {'
+    # The audio extraction (HLS_ONLY=extract MUTANT_ONLY=extract runs only these, quickly).
+    mutate "extract: Opus granule miscounted" AudioExtractor.java \
+        'granule += n;' 'granule += n + 1;'
+    mutate "extract: Opus pre-skip dropped" AudioExtractor.java \
+        'byte[] head = in.clone();' 'byte[] head = in.clone(); head[10] = 0; head[11] = 0;'
+    mutate "extract: Opus end trim ignored" AudioExtractor.java \
+        'trim = Math.min(trim, granule - pageStart);' 'trim = 0;'
+    mutate "extract: AAC priming left in" AudioExtractor.java \
+        'if (chosen.encoderDelay > 0 || chosen.encoderPadding > 0) {' 'if (false) {'
+    mutate "extract: the source's edit length not kept" Mp4FileWriter.java \
+        'if (t.gaplessPresentedUs > 0) {' 'if (false) {'
+    mutate "extract: fMP4 edit not kept as the delay" TrackFileSource.java \
+        'if (local && wantType == C.TRACK_TYPE_AUDIO && editOffsetUs < 0' 'if (false && editOffsetUs < 0'
+    mutate "extract: the first track, not the default" TrackFileSource.java \
+        'if (f != null && (f.selectionFlags & C.SELECTION_FLAG_DEFAULT) != 0) {' 'if (false) {'
+    mutate "extract: no shift to 0" AudioExtractor.java \
+        'origin = s.timeUs;' 'origin = 0;'
+    mutate "extract: Ogg CRC left 0" OggWriter.java \
+        'putInt(page, 22, crc(page));' 'putInt(page, 22, 0);'
+    mutate "extract: MP3 Xing frame not written" AudioExtractor.java \
+        'put(xing, 0, xing.length);' '// none'
+    mutate "extract: MP3 LAME delay not offset by the decoder's 529" AudioExtractor.java \
+        'int delay = Math.max(0, Math.min(4095, f.encoderDelay - 529));' 'int delay = Math.max(0, Math.min(4095, f.encoderDelay));'
+    mutate "extract: Vorbis samples keep Media3's 4 bytes" AudioExtractor.java \
+        'trailing = samplesCarryCount ? 4 : 0;' 'trailing = 0;'
+    mutate "extract: FLAC comment block not marked last" AudioExtractor.java \
+        'writeBlock(blocks, 4, comment, 0, comment.length, true);' 'writeBlock(blocks, 4, comment, 0, comment.length, false);'
+    mutate "extract: Opus from MP4 left big-endian" AudioExtractor.java \
+        'if (in[8] == 0) {' 'if (false) {'
+    mutate "extract: Ogg packet of 255*n bytes not closed by a 0" OggWriter.java \
+        'if (chunk < 255) {' 'if (chunk < 255 || left == 0) {'
+    mutate "extract: Ogg continued flag never set" OggWriter.java \
+        'pageContinued = at != off;' 'pageContinued = false;'
+    mutate "extract: an empty audio track kept as a file" AudioExtractor.java \
+        'if (samplesWritten == 0) {' 'if (false) {'
+    mutate "extract: a cut file's audio thrown away" AudioExtractor.java \
+        'if (closed) {
+                    throw new CutShort(cause);' 'if (false) {
+                    throw new CutShort(cause);'
 fi
 exit $status

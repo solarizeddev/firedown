@@ -106,12 +106,6 @@
     *** mNativeDownloader;
 }
 
--keepclassmembers class com.solarized.firedown.ffmpegutils.FFmpegEncoder {
-	native <methods>;
-	private <methods>;
-    *** mNativeEncoder;
-}
-
 -keepclassmembers class com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader {
 	native <methods>;
 	private <methods>;

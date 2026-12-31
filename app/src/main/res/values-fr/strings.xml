@@ -1292,4 +1292,8 @@
     <string name="site_permissions_note">Réinitialiser efface votre réponse. Le site demandera à nouveau la prochaine fois.</string>
     <string name="shield_protection_on">Protection activée</string>
     <string name="shield_protection_off_site">Protection désactivée pour ce site</string>
+    <string name="task_audio_no_track">Cette vidéo n\'a pas de piste audio</string>
+    <string name="task_audio_unsupported">Ce format audio ne peut pas être extrait</string>
+    <string name="task_audio_read_failed">Impossible de lire la vidéo</string>
+    <string name="task_audio_cut_short">La vidéo s\'arrête avant la fin. L\'audio jusqu\'à ce point a été enregistré</string>
 </resources>

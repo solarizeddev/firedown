@@ -3,8 +3,11 @@ package com.solarized.firedown.manager.tasks;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
 import com.solarized.firedown.data.repository.TaskRepository;
 
+import com.solarized.firedown.data.entity.DownloadEntity;
+
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.util.List;
 
 /**
  * Same package as TaskManager: does what Hilt does (field injection into the
@@ -51,6 +54,29 @@ public final class HarnessAccess {
             return Modifier.isStatic(TaskManager.class.getDeclaredField("sCurrentRunnable").getModifiers());
         } catch (ReflectiveOperationException e) {
             return false;
+        }
+    }
+
+    /** Renames the running job's entities (the service-side copies the task
+     *  was handed), as a task changing them mid-task would: the notification
+     *  line must not follow. Returns how many were renamed. */
+    @SuppressWarnings("unchecked")
+    public static int renameCurrentJobEntities(String name) {
+        try {
+            Field jf = TaskManager.class.getDeclaredField("sCurrentJob");
+            jf.setAccessible(true);
+            Object job = jf.get(null);
+            if (job == null) return 0;
+            Field ef = job.getClass().getDeclaredField("entities");
+            ef.setAccessible(true);
+            List<DownloadEntity> entities = (List<DownloadEntity>) ef.get(job);
+            int n = 0;
+            for (DownloadEntity e : entities) {
+                if (e != null) { e.setFileName(name); n++; }
+            }
+            return n;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("TaskManager.sCurrentJob.entities is gone", e);
         }
     }
 

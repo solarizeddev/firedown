@@ -1,36 +1,49 @@
 package com.solarized.firedown.manager.tasks;
 
+import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
+import androidx.annotation.Nullable;
+
+import com.solarized.firedown.BuildConfig;
+import com.solarized.firedown.R;
 import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.RestoredFileAccess;
 import com.solarized.firedown.data.TaskEvent;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
-import com.solarized.firedown.ffmpegutils.FFmpegEncoder;
-import com.solarized.firedown.ffmpegutils.FFmpegListener;
+import com.solarized.firedown.hls.AudioExtractor;
 import com.solarized.firedown.manager.ServiceActions;
+import com.solarized.firedown.manager.UrlParser;
 import com.solarized.firedown.utils.FileUriHelper;
-import com.solarized.firedown.StoragePaths;
 import com.solarized.firedown.utils.GalleryPublisher;
+import com.solarized.firedown.utils.MediaTags;
 import com.solarized.firedown.utils.Utils;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.nio.channels.FileChannel;
 import java.util.ArrayList;
+import java.util.Map;
 import java.util.UUID;
 
+/**
+ * Extract audio: a downloaded video's sound copied out as its own file, with
+ * no re-encoding and no FFmpeg ({@link AudioExtractor}). The new file sits
+ * beside the video (a Safe Folder video's stays in the Safe Folder), named
+ * after it with the extension its codec plays in.
+ */
+public class AudioEncodeTask extends TaskRunnable {
 
-public class AudioEncodeTask extends TaskRunnable implements FFmpegListener {
+    private static final String TAG = "AudioExtract";
 
-    private static final String TAG = AudioEncodeTask.class.getSimpleName();
-
-    /* Built on the worker, interrupted from the main thread. */
-
-    private volatile FFmpegEncoder mFFmpegEncoder;
+    /* Built on the worker, stopped from the main thread. */
+    private volatile AudioExtractor mExtractor;
 
     private final DownloadDataRepository mDownloadRepository;
     private final TaskManager mTaskManager;
-
 
     public AudioEncodeTask(TaskManager taskManager, DownloadDataRepository downloadDataRepository) {
         super(taskManager);
@@ -40,168 +53,181 @@ public class AudioEncodeTask extends TaskRunnable implements FFmpegListener {
 
     @Override
     public void stoppableRun() {
-
-        final ArrayList<DownloadEntity> mQueueList = getQueueList();
-
-        File outFile = null;
-
-        /* A private copy of the source when this install can't read it by
-         * path; deleted when the task ends. */
-        File stagedCopy = null;
-
-        DownloadEntity mDownloadEntity = null;
-
-        if(mQueueList == null || mQueueList.isEmpty()){
+        ArrayList<DownloadEntity> queue = getQueueList();
+        if (queue == null || queue.isEmpty()) {
             Log.w(TAG, "Empty Queue");
             return;
         }
+        deliverMessage(new TaskEvent.Started(ServiceActions.AUDIO_ENCODE));
 
+        DownloadEntity source = queue.get(0);
+        File outFile = null;
+        boolean finished = false;
+        int error = R.string.task_audio_failed;
+        ParcelFileDescriptor pfd = null;
         try {
-
-            deliverMessage(new TaskEvent.Started(ServiceActions.AUDIO_ENCODE));
-
-            StoragePaths.ensureDownloadPath(mTaskManager);
-
-            mDownloadEntity = mQueueList.get(0);
-
-            String filePath = mDownloadEntity.getFilePath();
-
-            if (Thread.interrupted() || isStopped()) {
-                Log.d(TAG, "Interrupted");
-                mDownloadEntity.setFileStatus(Download.ERROR);
+            String sourcePath = source.getFilePath();
+            if (sourcePath == null || source.isFileEncrypted()) {
+                // An encrypted Safe Folder file: its bytes are not the video.
                 return;
             }
-
-            //get content address
-
-            Log.d(TAG, "start FFmpeg download");
-
-            mDownloadEntity.setFileStatus(Download.PROGRESS);
-
-            mDownloadEntity.setId(UUID.randomUUID().hashCode());
-
-            mDownloadEntity.setFileDate(System.currentTimeMillis());
-
-            mDownloadEntity.setFileMimeType(FileUriHelper.AUDIO_AAC);
-
-            mFFmpegEncoder = new FFmpegEncoder();
-
-            mFFmpegEncoder.addListener(this);
-
-            outFile = ensureFilePath(Utils.changeExtension(filePath, "aac"));
-
-            mDownloadEntity.setFilePath(outFile.getAbsolutePath());
-
-            mDownloadEntity.setFileImg(null);
-
-            mDownloadEntity.setFileName(outFile.getName());
-
-            /* stop() sets the flag, then interrupts the native object if it
-             * exists. A cancel that landed while it was being built found
-             * none and interrupted nothing, so look at the flag again now
-             * that it is set, before the long native run. */
             if (isStopped()) {
-                Log.d(TAG, "Stopped before start");
-                mDownloadEntity.setFileStatus(Download.ERROR);
                 return;
             }
-
             /* After a reinstall the app doesn't own a restored file in the
-             * public Download folder, so opening its path fails with EACCES.
-             * The native encoder takes only a path, so read the file through
-             * the restore grant into a private copy (RestoredFileAccess). An
-             * own or readable file is used as is. */
-            String inputPath = RestoredFileAccess.readablePath(mTaskManager, filePath,
-                    new File(mTaskManager.getCacheDir(), "audio-input"), this::isStopped);
-            if (inputPath == null) {
-                Log.w(TAG, "Source not readable: " + filePath);
-                mDownloadEntity.setFileStatus(Download.ERROR);
+             * public Download folder; RestoredFileAccess reads it through the
+             * restore grant. The extractor reads by position, no copy. */
+            pfd = RestoredFileAccess.openReadOnly(mTaskManager, sourcePath);
+            if (pfd == null) {
+                Log.w(TAG, "Source not readable");
+                error = R.string.task_audio_read_failed;
                 return;
             }
-            if (!inputPath.equals(filePath)) {
-                stagedCopy = new File(inputPath);
+            try (FileInputStream in = new FileInputStream(pfd.getFileDescriptor());
+                 FileChannel channel = in.getChannel();
+                 AudioExtractor extractor = new AudioExtractor(channel)) {
+                mExtractor = extractor;
+                if (isStopped()) {
+                    return;
+                }
+                AudioExtractor.Kind kind = extractor.open();
+                File sourceFile = new File(sourcePath);
+                String base = FileUriHelper.baseNameOf(sourceFile.getName());
+                outFile = freePath(new File(sourceFile.getParentFile(), base + "." + kind.extension));
+                if (outFile == null) {
+                    Log.w(TAG, "The video's folder takes no new file");
+                    return;
+                }
+                Map<String, String> tags = MediaTags.of(source.getFileTitle(), source.getFileDescription(),
+                        outFile.getAbsolutePath());
+                File scratch = new File(mTaskManager.getCacheDir(), "audio-extract");
+                if (!scratch.isDirectory() && !scratch.mkdirs()) {
+                    Log.w(TAG, "No scratch directory");
+                }
+                if (isStopped()) {
+                    return;
+                }
+                try {
+                    extractor.extract(outFile, scratch, tags,
+                            (doneUs, totalUs) -> publishProgress(Math.min(doneUs, totalUs), totalUs));
+                } catch (AudioExtractor.CutShort e) {
+                    // What was read before the cut plays: listed, and the
+                    // failure said (one event: the error's).
+                    if (BuildConfig.DEBUG) Log.w(TAG, "source cut short", e);
+                    finish(source, outFile, kind, false);
+                    finished = true;
+                    deliverMessage(new TaskEvent.Finished(ServiceActions.ERROR_AUDIO_ENCODE,
+                            R.string.task_audio_cut_short));
+                    return;
+                }
+                finish(source, outFile, kind, true);
+                finished = true;
             }
-
-            if (isStopped()) {
-                Log.d(TAG, "Stopped while staging the source");
-                mDownloadEntity.setFileStatus(Download.ERROR);
-                return;
-            }
-
-            if ((mFFmpegEncoder.start(null, null, inputPath, outFile.getAbsolutePath(), FFmpegEncoder.UNKNOWN_STREAM, FFmpegEncoder.UNKNOWN_STREAM)) < 0) {
-                Log.d(TAG, "FFmpegDownloader start error");
-                mDownloadEntity.setFileStatus(Download.ERROR);
-                return;
-            }
-
-            if (Thread.currentThread().isInterrupted() || isStopped()) {
-                Log.d(TAG, "Thread interrupted");
-                mDownloadEntity.setFileStatus(Download.ERROR);
-                return;
-            }
-
-            mDownloadEntity.setFileSize(outFile.length());
-
-            mDownloadEntity.setFileStatus(Download.FINISHED);
-
-            mDownloadRepository.addSync(mDownloadEntity);
-            GalleryPublisher.publishIfEnabled(mTaskManager, mDownloadEntity.getFilePath(), mDownloadEntity.getFileMimeType());
-
-            // Pass the extracted audio through so the UI can offer a "View"
-            // that opens it regardless of the active downloads filter.
-            deliverMessage(new TaskEvent.Finished(ServiceActions.AUDIO_ENCODE, mDownloadEntity));
-
-        } catch (IllegalArgumentException e) {
-            Log.e(TAG, "IOException ", e);
-            if(mDownloadEntity != null)
-                mDownloadEntity.setFileStatus(Download.ERROR);
+        } catch (AudioExtractor.Refused e) {
+            if (BuildConfig.DEBUG) Log.w(TAG, "refused: " + e.getMessage());
+            error = e.reason == AudioExtractor.Refused.NO_AUDIO
+                    ? R.string.task_audio_no_track : R.string.task_audio_unsupported;
+        } catch (InterruptedIOException e) {
+            if (BuildConfig.DEBUG) Log.d(TAG, "stopped");
+        } catch (AudioExtractor.ReadException e) {
+            if (BuildConfig.DEBUG) Log.w(TAG, "reading the video failed", e);
+            error = R.string.task_audio_read_failed;
+        } catch (IOException | RuntimeException e) {
+            // Writing the output, or a bug: not the video's fault.
+            if (BuildConfig.DEBUG) Log.w(TAG, "extraction failed", e);
+            error = noSpace(e) ? R.string.error_no_space_left : R.string.task_audio_failed;
         } finally {
-            int status = mDownloadEntity != null ? mDownloadEntity.getFileStatus() : Download.ERROR;
-            if(status != Download.FINISHED){
-                if (outFile != null)
-                    outFile.delete();
-                deliverMessage(new TaskEvent.Finished(isStopped() ? ServiceActions.CANCEL_AUDIO_ENCODE : ServiceActions.ERROR_AUDIO_ENCODE, null));
+            mExtractor = null;
+            if (pfd != null) {
+                try {
+                    pfd.close();
+                } catch (IOException ignored) {
+                    // Read only.
+                }
             }
-            if (mFFmpegEncoder != null) {
-                mFFmpegEncoder.stop();
-                mFFmpegEncoder.free();
+            if (!finished) {
+                if (outFile != null && outFile.exists() && !outFile.delete()) {
+                    Log.w(TAG, "Output not deleted");
+                }
+                deliverMessage(new TaskEvent.Finished(isStopped()
+                        ? ServiceActions.CANCEL_AUDIO_ENCODE : ServiceActions.ERROR_AUDIO_ENCODE, error));
             }
-            if (stagedCopy != null && !stagedCopy.delete()) {
-                Log.w(TAG, "Staged source copy not deleted: " + stagedCopy);
-            }
-            Log.d(TAG, "Finished");
         }
+    }
 
+    /** The new row: the video's, as an audio file of its own. */
+    private void finish(DownloadEntity source, File outFile, AudioExtractor.Kind kind, boolean announce) {
+        DownloadEntity audio = new DownloadEntity(source);
+        audio.setId(UUID.randomUUID().hashCode());
+        audio.setFileDate(System.currentTimeMillis());
+        audio.setFilePath(outFile.getAbsolutePath());
+        audio.setFileName(outFile.getName());
+        audio.setFileMimeType(kind.mimeType);
+        audio.setFileImg(null);
+        audio.setFileResolution(null);
+        audio.setFileTitle(null);
+        audio.setFileSize(outFile.length());
+        if (!announce) {
+            // Cut short: the video's length is not this file's.
+            audio.setFileDuration(0);
+            audio.setFileDurationFormatted(null);
+        }
+        audio.setFileStatus(Download.FINISHED);
+        mDownloadRepository.addSync(audio);
+        if (!audio.isFileSafe()) {
+            // Best effort: the row is written, a failure here must not take
+            // its file away (the caller deletes the output when this throws).
+            try {
+                GalleryPublisher.publishIfEnabled(mTaskManager, audio.getFilePath(), audio.getFileMimeType());
+            } catch (RuntimeException e) {
+                Log.w(TAG, "gallery publish failed", e);
+            }
+        }
+        if (announce) {
+            // The extracted audio may be hidden by a video filter: the UI
+            // offers a View that opens it directly.
+            deliverMessage(new TaskEvent.Finished(ServiceActions.AUDIO_ENCODE, audio));
+        }
+    }
 
+    /**
+     * A path no file and no row holds (an errored row still owns its path),
+     * or null when the folder takes no new file: tried once, on the first
+     * free name, not on every candidate.
+     */
+    @Nullable
+    private File freePath(File wanted) {
+        synchronized (mTaskManager) {
+            String path = wanted.getAbsolutePath();
+            File f = new File(path);
+            for (int i = 0; i < 9999 && (f.exists()
+                    || mDownloadRepository.findByFilePath(path) != null); i++) {
+                path = UrlParser.parseFilePath(path);
+                f = new File(path);
+            }
+            if (f.exists() || !Utils.isFileWriteable(f)) {
+                return null;
+            }
+            return f;
+        }
+    }
+
+    private static boolean noSpace(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String m = t.getMessage();
+            if (m != null && (m.contains("ENOSPC") || m.contains("No space left"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
     public void stop() {
         super.stop();
-        Log.d(TAG, "FFmpegRunnable STOP");
-        /* Null until the task builds the encoder: a Cancel before that, or
-         * the stop() that run() makes after an early return, used to throw
-         * here (on the main thread or the worker) and end the process. */
-        FFmpegEncoder encoder = mFFmpegEncoder;
-        if (encoder != null) {
-            encoder.interrupt();
+        AudioExtractor extractor = mExtractor;
+        if (extractor != null) {
+            extractor.stop();
         }
     }
-
-
-    @Override
-    public void onProgress(long downloadedLength, long totalLength) {
-        publishProgress(downloadedLength, totalLength);
-    }
-
-    @Override
-    public void onStarted() {
-
-    }
-
-    @Override
-    public void onFinished() {
-
-    }
-
 }

@@ -8,7 +8,8 @@ import java.util.Map;
 
 /**
  * The tags a download's file carries (FFmpeg's output metadata dictionary,
- * downloader.c / encoder.c, and the SABR muxer's udta, Fmp4Muxer.tagsBox):
+ * downloader.c, the SABR muxer's udta (Fmp4Muxer.tagsBox) and the Java
+ * writers: Mp4FileWriter, the audio extraction's ID3 and Vorbis comments):
  * {@code title}, the capture's full title (the row's file_title: the file
  * name may be cut, this keeps up to {@link #MAX_TITLE_CHARS}), and
  * {@code artist}, its author (an X post's "@handle", a YouTube channel).

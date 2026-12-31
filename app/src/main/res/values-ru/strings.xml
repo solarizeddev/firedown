@@ -1320,4 +1320,8 @@
     <string name="site_permissions_note">Сброс удаляет ваш ответ. В следующий раз сайт спросит снова.</string>
     <string name="shield_protection_on">Защита включена</string>
     <string name="shield_protection_off_site">Защита отключена для этого сайта</string>
+    <string name="task_audio_no_track">В этом видео нет звуковой дорожки</string>
+    <string name="task_audio_unsupported">Этот аудиоформат нельзя извлечь</string>
+    <string name="task_audio_read_failed">Не удалось прочитать видео</string>
+    <string name="task_audio_cut_short">Видео обрывается раньше времени. Звук до этого места сохранён</string>
 </resources>

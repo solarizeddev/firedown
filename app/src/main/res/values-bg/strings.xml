@@ -1285,4 +1285,8 @@
     <string name="site_permissions_note">Нулирането забравя отговора ви. Сайтът ще попита отново следващия път.</string>
     <string name="shield_protection_on">Защитата е включена</string>
     <string name="shield_protection_off_site">Защитата е изключена за този сайт</string>
+    <string name="task_audio_no_track">Това видео няма аудиозапис</string>
+    <string name="task_audio_unsupported">Този аудиоформат не може да се извлече</string>
+    <string name="task_audio_read_failed">Видеото не можа да бъде прочетено</string>
+    <string name="task_audio_cut_short">Видеото свършва рано. Аудиото дотам е запазено</string>
 </resources>

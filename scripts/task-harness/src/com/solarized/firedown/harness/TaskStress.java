@@ -9,7 +9,9 @@ import android.os.PowerManager;
 
 import com.solarized.firedown.data.TaskEvent;
 import com.solarized.firedown.data.entity.DownloadEntity;
-import com.solarized.firedown.ffmpegutils.FakeNative;
+import android.os.ParcelFileDescriptor;
+
+import com.solarized.firedown.hls.FakeExtractor;
 import com.solarized.firedown.manager.ServiceActions;
 
 import java.io.File;
@@ -44,9 +46,10 @@ final class TaskStress {
         clearLog();
         dirs("stress-" + seed);
         int recIdx = sys.records.size();
-        int nativeIdx = FakeNative.ALL.size();
+        int extractorIdx = FakeExtractor.ALL.size();
+        int pfdIdx = ParcelFileDescriptor.ALL.size();
         int crash0 = crashCount();
-        FakeNative.ENC.steps = 6; FakeNative.ENC.stepMs = 2;
+        FakeExtractor.CFG.steps = 6; FakeExtractor.CFG.stepMs = 2;
         System.out.println("stress: " + seconds + " s, seed " + seed);
 
         AtomicInteger starts = new AtomicInteger(), cancels = new AtomicInteger(), others = new AtomicInteger();
@@ -158,10 +161,15 @@ final class TaskStress {
         check(id + ".no-exception", crashCount() == crash0, crashes());
         long workers = HandlerThread.ALL.stream().filter(t -> "TaskManager".equals(t.getName())).count();
         check(id + ".one-idle-worker", workers == 1 && workerIdle(), "workers=" + workers + " idle=" + workerIdle());
-        List<FakeNative.State> st = FakeNative.since(nativeIdx);
-        long unfreed = st.stream().filter(s -> !s.freed).count();
-        check(id + ".native-objects-freed", unfreed == 0 && FakeNative.USE_AFTER_FREE.get() == 0,
-                st.size() + " native objects, unfreed=" + unfreed + ", use-after-free=" + FakeNative.USE_AFTER_FREE.get());
+        List<FakeExtractor.State> st = FakeExtractor.since(extractorIdx);
+        long unclosed = st.stream().filter(s -> !s.closed).count();
+        List<ParcelFileDescriptor> pfds = ParcelFileDescriptor.since(pfdIdx);
+        long openPfds = pfds.stream().filter(d -> !d.closed).count();
+        check(id + ".extractors-and-descriptors-closed", unclosed == 0 && openPfds == 0,
+                st.size() + " extractors, " + unclosed + " not closed; " + pfds.size() + " source descriptors, " + openPfds + " open");
+        long lateStops = st.stream().mapToLong(s -> s.stopAfterClose).sum();
+        info(id, "stop() reaching an extractor already closed (the window between try-with-resources' close and the "
+                + "finally clearing mExtractor; benign for the real one): " + lateStops);
 
         long producedStarted = ev.stream().filter(Ev::started).count();
         List<TaskEvent> got = new ArrayList<>(ui);
