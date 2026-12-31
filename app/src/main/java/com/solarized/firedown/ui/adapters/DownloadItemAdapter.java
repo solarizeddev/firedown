@@ -704,6 +704,26 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         }
     }
 
+    /** The recovery generation this list last looked at; rows bound after
+     *  it read the strikes as they are then. Main thread. */
+    private long mRecoveryHandled = GlideHelper.recoveredGeneration();
+
+    /** Binds again the loaded rows whose thumbnail failed once, showed the
+     *  glyph, and decoded when checked alone since the list last looked. */
+    public void onThumbnailRecovered() {
+        long now = GlideHelper.recoveredGeneration();
+        if (now == mRecoveryHandled) {
+            return;
+        }
+        int n = getItemCount();
+        for (int i = 0; i < n; i++) {
+            if (peek(i) instanceof DownloadEntity e && GlideHelper.recoveredSince(e.getId(), mRecoveryHandled)) {
+                notifyItemChanged(i);
+            }
+        }
+        mRecoveryHandled = now;
+    }
+
     /** What the "Downloading" header was last bound with. Main thread. */
     private long mShownRunningBytes;
 

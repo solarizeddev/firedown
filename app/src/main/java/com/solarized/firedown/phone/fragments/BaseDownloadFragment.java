@@ -1032,6 +1032,11 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
         store.changes().observe(getViewLifecycleOwner(), v -> {
             if (mAdapter != null) mAdapter.onLiveProgressChanged();
         });
+        // A thumbnail that failed once and decoded when checked alone: its
+        // row showed the glyph, so bind it again (GlideHelper's strikes).
+        GlideHelper.thumbnailRecovered().observe(getViewLifecycleOwner(), generation -> {
+            if (mAdapter != null) mAdapter.onThumbnailRecovered();
+        });
     }
 
     protected void configureRecyclerView(DownloadItemAdapter adapter, boolean isGrid) {

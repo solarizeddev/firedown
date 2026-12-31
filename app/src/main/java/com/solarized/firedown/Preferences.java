@@ -655,6 +655,9 @@ public class Preferences {
     public static final String SETTINGS_GALLERY = "com.solarized.firedown.preferences.downloads.gallery";
     /** Internal: the gallery switch's backfill of files downloaded before it was turned on has run. */
     public static final String GALLERY_BACKFILLED = "com.solarized.firedown.preferences.downloads.gallery.backfilled";
+    /** Internal: video rows marked "no thumbnail" before a mark needed two
+     *  failures have been given another try (once). */
+    public static final String THUMBNAIL_MARKS_RESET = "com.solarized.firedown.preferences.downloads.thumbnail.marks.reset";
 
     public static final boolean DEFAULT_SETTINGS_SAVE_ASK = false;
 

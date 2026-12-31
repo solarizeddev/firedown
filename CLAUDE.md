@@ -12199,7 +12199,10 @@ the code, need a look.
 the class or a method → Run/Debug with a device attached; breakpoints work
 in the test AND in the app code it drives, both run in the app's process) or
 from the shell with
-`./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=<fqcn>`;
+`./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=<fqcn>`
+(that task uninstalls the app when it ends, which wipes its data: on a
+phone whose downloads matter, install the test APK by hand, run `am
+instrument` and remove only the test APK);
 the JVM tests under `app/src/test` run with `./gradlew testDebugUnitTest` or
 the same right-click. Beside the live, stress and audit tests above:
 `manager/DownloadIntentsTest` (no service runs — `startService` is
@@ -13703,7 +13706,23 @@ MP4):
       strategy says it again when the run records live (a stream that has
       since become a VOD must not carry it).
     - A recording with no usable media (empty, an MP4 killed before its
-      first checkpoint) is recorded over on its own row, as before.
+      first checkpoint) is recorded over on its own row and its own path:
+      `DownloadTask.onFilePathResolved` deletes the row's own earlier file
+      when a strategy that starts over asks for that same path, only on a
+      Retry (`mRestarted`: a file at a NEW download's path is someone
+      else's), when no other task or row holds it, and never for a live row
+      whose file holds media (a recording from before `file_recording`,
+      which the engine's seal does not see: it keeps the next free name).
+      It took the next free name before, leaving the old file on disk with
+      no row (found on the A42). An HTTP resume never asks (`isResume`).
+    - A Retry clears the row's error type (`DownloadTask.resume`), and both
+      seals (`finishRecordingSync`, the startup `finishRecoveredSync`) set
+      error 0 and progress 100: a recording recovered FINISHED after a later
+      kill kept the first kill's error, and the options sheet offered only
+      Restart. A sealed recording's duration is read from its file
+      (`utils/MediaDuration`, the platform reader): at startup inline, after
+      a Retry seal on the heavy lane (`refreshRecordedDuration`). A Safe
+      Folder recording recovered at startup is not published to the gallery.
     - Related: `HttpDownloadStrategy` starts the file over when a resume is
       answered 200 (the server ignored the Range); it used to append the
       whole body to the partial. An ICY stream keeps appending (its frames
@@ -13713,8 +13732,11 @@ MP4):
       media, `file_live` read as a recording, the new row keeping the old
       name. Also by
       `DownloadDatabaseMigrationTest#fileRecordingIsAddedFalseAndTheChainValidates`.
-      `16.json` was written by hand from 15.json; a real build regenerates
-      it with Room's identity hash.
+      `16.json` was first written by hand; a build does NOT replace an
+      existing schema file, so the hand-written one kept 15's identity hash.
+      Delete the file and build to have Room write it (done on the A42:
+      only `identityHash` changed). On the A42 the migration test passed
+      5/5 and the phone's own database went 15 → 16 with all its rows.
   - LL-HLS parts (EXT-X-PART) are not read, only whole segments: for a
     recorder they buy a few seconds at a Finish, and delta playlists
     (`_HLS_skip`) are worse than useless here (Fable's review, 2026-12).
@@ -16511,6 +16533,40 @@ either). Consequences, accepted:
   (`isFileThumbnailUnavailable`) keeps the list from trying again on every
   scroll. A thumbnail an older build decoded with FFmpeg stays in Glide's disk
   cache until Regenerate.
+- **A file is marked "no thumbnail" only on a second failure, checked
+  alone** (`glide/ThumbnailStrikes`, `GlideHelper.checkStruck`; designed and
+  reviewed with Fable, 2026-12). One file can crash the phone's shared media
+  service: Samsung's MP4 reader aborts on a `btrt` box after a FLAC `dfLa`
+  (an H.264 + FLAC MP4 FFmpeg wrote, as served; our writers never write it;
+  seen on the A42, where Samsung's own player cannot play the file either),
+  and every thumbnail decoding at that moment failed with it and was marked
+  for good. Now:
+  - A first failure only STRIKES the row (in memory, by id): it shows the
+    glyph and is neither decoded in a bind nor preloaded, so the culprit
+    crashes the service once per app session, not on every scroll.
+  - One serial check per strike, 3 s after the last strike or failed check
+    (longer than the service's restart): the list's own request, alone.
+    The wait is re-read after each sleep (a strike during it moves it).
+    Decoded: the strike goes and the list rebinds the loaded rows that
+    recovered since it last looked (`thumbnailRecovered()`, a counter, and
+    `recoveredSince(id, generation)`, the newest 512 recoveries: several can
+    recover while the list is stopped, and the row that failed on screen was
+    bound before its strike existed). Failed with no
+    other strike made meanwhile: marked as before. Failed while another row
+    was struck (`strikeCount` moved): checked again, twice at most, then
+    left undecided, never marked on that evidence. Access failure: the strike
+    goes. Timeout: undecided.
+  - Regenerate clears the strike with the mark. Marks older builds made on
+    a first failure are cleared once for video and audio rows
+    (`MediaListenerWorker.resetThumbnailMarksOnce`, before its row read, so
+    its write-backs can't put a mark back).
+  - Other surfaces (Storage review, the share screen, the backup list) keep
+    the glyph of a recovered row until their next bind.
+  - Cost: after the one-time reset every audio file without cover art fails
+    once and is checked, 3 s apart; a large library takes N × 3 s of
+    background checks to be marked again.
+  - Pinned by `ThumbnailStrikesTest` (JVM). On-device unverified at write
+    time.
 - **An audio file's cover art is not a video**: FFmpeg reports an MP4
   `covr` or an ID3 picture as a one-frame video stream, and the capture
   probe took an m4a with a cover for a 600p VIDEO saved as .mp4 (found on

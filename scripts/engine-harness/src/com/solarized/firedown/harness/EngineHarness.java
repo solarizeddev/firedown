@@ -701,6 +701,8 @@ public class EngineHarness {
                         && old18.getFileSize() == indexed.length && old18.getFileErrorType() == 0, String.valueOf(old18));
         check("18b its file is untouched",
                 Arrays.equals(Files.readAllBytes(recFile.toPath()), indexed), "");
+        check("18b2 the kept recording's length is read from its file",
+                repo.durationRefreshes.contains(1801), String.valueOf(repo.durationRefreshes));
         check("18c the Retry records into a NEW row and a new file beside it",
                 t18.getFileId() != 1801 && !recFile.getAbsolutePath().equals(t18.getFilePath())
                         && new File(t18.getFilePath()).getParent().equals(recFile.getParent())
