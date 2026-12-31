@@ -1,4 +1,5 @@
 import androidx.media3.extractor.mp4.Mp4Extractor;
+import androidx.media3.common.C;
 import androidx.media3.extractor.text.SubtitleParser;
 import com.solarized.firedown.hls.FetchGovernor;
 import com.solarized.firedown.hls.HlsDownloader;
@@ -425,6 +426,7 @@ public final class HlsHarness {
             // A quicker loop on one section: live, master.
             section(only);
             if (only.equals("live")) live();
+            if (only.equals("subs")) subtitles();
             if (only.equals("master")) masters();
             if (only.equals("pairs")) pairs();
             if (only.equals("sampleaes")) sampleAes();
@@ -787,6 +789,9 @@ public final class HlsHarness {
 
         ff("audio", "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 40 -c:a aac -b:a 96k -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename audio/l%d.ts audio/long.m3u8");
         pairs();
+
+        section("muxed subtitles");
+        subtitles();
 
         section("live");
         live();
@@ -1669,6 +1674,195 @@ public final class HlsHarness {
         } finally {
             min.setLong(null, was);
         }
+    }
+
+    // ---- muxed subtitles ----------------------------------------------------
+
+    /** The first video timestamp (90 kHz) of a TS segment. */
+    static long firstPts90k(String seg) throws Exception {
+        String s = probe(work.resolve(seg), "v:0", "packet=pts", "-read_intervals", "%+#1").trim().split("\n")[0].trim();
+        // ffprobe shows a timestamp just under 2^33 as negative: the 33-bit value.
+        long v = Long.parseLong(s.replace(",", ""));
+        return ((v % (1L << 33)) + (1L << 33)) % (1L << 33);
+    }
+
+    static String vttTime(double s) {
+        int ms = (int) Math.round(s * 1000);
+        return String.format(Locale.ROOT, "%02d:%02d:%02d.%03d", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000);
+    }
+
+    /** A WebVTT piece; map null for none. cues: start, end (s, cue time), text. */
+    static String vttPiece(String map, Object... cues) {
+        StringBuilder sb = new StringBuilder("WEBVTT\n");
+        if (map != null) sb.append("X-TIMESTAMP-MAP=").append(map).append('\n');
+        sb.append('\n');
+        for (int i = 0; i + 2 < cues.length; i += 3) {
+            sb.append(vttTime((Double) cues[i])).append(" --> ").append(vttTime((Double) cues[i + 1]))
+                    .append(" line:90%\n").append(cues[i + 2]).append("\n\n");
+        }
+        return sb.toString();
+    }
+
+    /** The cues of the output's subtitle track: {start, end} by text, as FFmpeg reads them. */
+    static Map<String, double[]> srtCues(Path f) throws Exception {
+        String srt = exec("ffmpeg", "-v", "error", "-i", f.toString(), "-map", "0:s:0", "-f", "srt", "-");
+        Map<String, double[]> out = new LinkedHashMap<>();
+        String[] blocks = srt.replace("\r", "").split("\n\n");
+        for (String b : blocks) {
+            String[] l = b.trim().split("\n");
+            if (l.length < 3 || !l[1].contains("-->")) continue;
+            String[] t = l[1].split(" --> ");
+            // FFmpeg writes tx3g's style record as a font tag.
+            String text = String.join("\n", Arrays.copyOfRange(l, 2, l.length)).replaceAll("<[^>]*>", "");
+            for (String one : text.split("\n")) {
+                double[] prev = out.get(one);
+                double a = srtSeconds(t[0]);
+                double e = srtSeconds(t[1]);
+                // One cue may span several samples (a stretch per overlap): join them.
+                out.put(one, prev == null ? new double[]{a, e} : new double[]{Math.min(prev[0], a), Math.max(prev[1], e)});
+            }
+        }
+        return out;
+    }
+
+    static double srtSeconds(String t) {
+        String[] p = t.trim().replace(',', '.').split(":");
+        return Integer.parseInt(p[0]) * 3600 + Integer.parseInt(p[1]) * 60 + Double.parseDouble(p[2]);
+    }
+
+    static boolean near(double[] got, double a, double b) {
+        return got != null && Math.abs(got[0] - a) < 0.002 && Math.abs(got[1] - b) < 0.002;
+    }
+
+    static String show(double[] got) {
+        return got == null ? "missing" : String.format(Locale.ROOT, "%.3f-%.3f", got[0], got[1]);
+    }
+
+    static HlsDownloader.Result downloadWithSubs(String playlist, String subs, String lang, String name) throws Exception {
+        HlsDownloader dl = downloader();
+        dl.setSubtitle(subs == null ? null : base + subs, lang);
+        return dl.download(dl.load(base + playlist), work.resolve(name).toFile(), null);
+    }
+
+    static void subtitles() throws Exception {
+        Path d = work.resolve("subs");
+        Files.createDirectories(d);
+        // 1. Three pieces beside basic's three segments, each mapped to the
+        //    video's first timestamp; one cue straddles a piece boundary and
+        //    is listed in both pieces (written once).
+        long start = firstPts90k("basic/s0.ts");
+        String map = "MPEGTS:" + start + ",LOCAL:00:00:00.000";
+        Files.writeString(d.resolve("p0.vtt"), vttPiece(map, 0.5, 1.5, "first <b>cue</b>", 3.5, 4.5, "straddles"));
+        Files.writeString(d.resolve("p1.vtt"), vttPiece(map, 3.5, 4.5, "straddles", 6.0, 7.0, "middle &amp; more"));
+        Files.writeString(d.resolve("p2.vtt"), vttPiece(map, 10.0, 11.0, "last"));
+        Files.writeString(d.resolve("en.m3u8"), "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+                + "#EXTINF:4.0,\np0.vtt\n#EXTINF:4.0,\np1.vtt\n#EXTINF:4.0,\np2.vtt\n#EXT-X-ENDLIST\n");
+        HlsDownloader.Result r = downloadWithSubs("basic/index.m3u8", "subs/en.m3u8", "en", "subs_basic.mp4");
+        Path f = work.resolve("subs_basic.mp4");
+        String codec = probe(f, "s:0", "stream=codec_name").trim();
+        String lang = probe(f, "s:0", "stream_tags=language").trim();
+        check("subtitles: a mov_text track, language eng (" + codec + ", " + lang + ", " + r.subtitleCues + " cues)",
+                codec.equals("mov_text") && lang.equals("eng") && r.subtitleCues == 4);
+        // The file starts at its earliest sample (the audio's): the video's
+        // first frame, where cue time 0 is mapped, is a little after it.
+        double v0 = firstVideoTime(f);
+        Map<String, double[]> cues = srtCues(f);
+        check("subtitles: cues at their video time, tags and entities resolved (" + cues.keySet() + ", "
+                + show(cues.get("first cue")) + ", video from " + v0 + ")",
+                near(cues.get("first cue"), v0 + 0.5, v0 + 1.5) && near(cues.get("middle & more"), v0 + 6.0, v0 + 7.0)
+                        && near(cues.get("last"), v0 + 10.0, v0 + 11.0));
+        check("subtitles: a cue listed in two pieces is written once (" + show(cues.get("straddles")) + ")",
+                near(cues.get("straddles"), v0 + 3.5, v0 + 4.5) && cues.size() == 4);
+        check("subtitles: the video is untouched (" + frames(f, "v") + " frames)",
+                frames(f, "v") == frames(work.resolve("basic/index.m3u8"), "v") && decodesClean(f));
+        Map<Integer, ExoticCodecs.Track> got = ExoticCodecs.read(
+                new Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED), Files.readAllBytes(f));
+        ExoticCodecs.Track text = got.get(C.TRACK_TYPE_TEXT);
+        check("subtitles: Media3 reads a tx3g track (" + (text == null ? "none" : text.mime) + ")",
+                text != null && "application/x-quicktime-tx3g".equals(text.mime));
+
+        // 2. No X-TIMESTAMP-MAP: cue time 0 is timestamp 0 (RFC 8216 3.5),
+        //    so a cue 1 s after the video's first frame is at its cue time +1.
+        double startS = start / 90000.0;
+        Files.writeString(d.resolve("nomap.vtt"), vttPiece(null, startS + 1.0, startS + 2.0, "unmapped"));
+        Files.writeString(d.resolve("nomap.m3u8"), "#EXTM3U\n#EXT-X-TARGETDURATION:12\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+                + "#EXTINF:12.0,\nnomap.vtt\n#EXT-X-ENDLIST\n");
+        downloadWithSubs("basic/index.m3u8", "subs/nomap.m3u8", null, "subs_nomap.mp4");
+        Path nm = work.resolve("subs_nomap.mp4");
+        double[] u = srtCues(nm).get("unmapped");
+        check("subtitles: no timestamp map = cue time on the media clock (" + show(u) + ", "
+                + probe(nm, "s:0", "stream_tags=language").trim() + ")",
+                near(u, firstVideoTime(nm) + 1.0, firstVideoTime(nm) + 2.0));
+
+        // 3. An ad splice: partA, then partB on a clock 5000 s later. Each
+        //    sequence's piece maps to its own clock; partB's cues move to
+        //    where partB's frames went (6 s on). Its map has a LOCAL time.
+        long startA = firstPts90k("partA/a0.ts");
+        long startB = firstPts90k("partB/b0.ts");
+        Files.writeString(d.resolve("a.vtt"), vttPiece("MPEGTS:" + startA + ",LOCAL:00:00:00.000",
+                1.0, 2.0, "before the break"));
+        Files.writeString(d.resolve("b.vtt"), vttPiece("MPEGTS:" + startB + ",LOCAL:00:00:10.000",
+                11.0, 12.0, "after the break"));
+        Files.writeString(d.resolve("splice.m3u8"), "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+                + "#EXTINF:6.0,\na.vtt\n#EXT-X-DISCONTINUITY\n#EXTINF:6.0,\nb.vtt\n#EXT-X-ENDLIST\n");
+        downloadWithSubs("discont/index.m3u8", "subs/splice.m3u8", "es", "subs_splice.mp4");
+        Path sp = work.resolve("subs_splice.mp4");
+        Map<String, double[]> sc = srtCues(sp);
+        double bStart = srtStartOfSecondPart(sp);
+        check("subtitles: across an ad splice each part's cues follow its frames (before "
+                + show(sc.get("before the break")) + ", after " + show(sc.get("after the break"))
+                + ", part B at " + String.format(Locale.ROOT, "%.3f", bStart) + ")",
+                near(sc.get("before the break"), firstVideoTime(sp) + 1.0, firstVideoTime(sp) + 2.0)
+                        && near(sc.get("after the break"), bStart + 1.0, bStart + 2.0));
+
+        // 4. A PTS wrap: the stream crosses 2^33 in its second segment; that
+        //    piece maps to its small post-wrap timestamp.
+        long w0 = firstPts90k("wrap/s0.ts");
+        long w2 = firstPts90k("wrap/s2.ts");
+        Files.writeString(d.resolve("w0.vtt"), vttPiece("MPEGTS:" + w0 + ",LOCAL:00:00:00.000", 0.5, 1.0, "pre-wrap"));
+        Files.writeString(d.resolve("w2.vtt"), vttPiece("MPEGTS:" + w2 + ",LOCAL:00:00:00.000", 0.5, 1.0, "post-wrap"));
+        Files.writeString(d.resolve("wrap.m3u8"), "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+                + "#EXTINF:4.0,\nw0.vtt\n#EXTINF:4.0,\nnomap.vtt\n#EXTINF:4.0,\nw2.vtt\n#EXT-X-ENDLIST\n");
+        downloadWithSubs("wrap/index.m3u8", "subs/wrap.m3u8", "en", "subs_wrap.mp4");
+        Path wf = work.resolve("subs_wrap.mp4");
+        double wv0 = firstVideoTime(wf);
+        double seg2 = wv0 + (((w2 - w0) % (1L << 33) + (1L << 33)) % (1L << 33)) / 90000.0;
+        Map<String, double[]> wc = srtCues(wf);
+        check("subtitles: across a PTS wrap (pre " + show(wc.get("pre-wrap")) + ", post " + show(wc.get("post-wrap"))
+                + ", segment 2 at " + String.format(Locale.ROOT, "%.3f", seg2) + ", wrapped: " + (w2 < w0) + ")",
+                w2 < w0 && near(wc.get("pre-wrap"), wv0 + 0.5, wv0 + 1.0) && near(wc.get("post-wrap"), seg2 + 0.5, seg2 + 1.0));
+
+        // 5. A subtitle URL that fails: the video is downloaded, without it.
+        HlsDownloader.Result bad = downloadWithSubs("basic/index.m3u8", "subs/missing.m3u8", "en", "subs_bad.mp4");
+        Path bf = work.resolve("subs_bad.mp4");
+        String streams = probe(bf, "s", "stream=index").trim();
+        check("subtitles: a failed subtitle playlist leaves the video whole and no text track ("
+                + bad.subtitleCues + ", " + bad.subtitleError + ")",
+                bad.subtitleCues == -1 && bad.subtitleError != null && streams.isEmpty()
+                        && frames(bf, "v") == frames(work.resolve("basic/index.m3u8"), "v"));
+    }
+
+    static double firstVideoTime(Path f) throws Exception {
+        double best = Double.MAX_VALUE;
+        for (String l : probe(f, "v:0", "packet=pts_time").split("\n")) {
+            l = l.trim().replace(",", "");
+            if (!l.isEmpty()) best = Math.min(best, Double.parseDouble(l));
+        }
+        return best;
+    }
+
+    /** Where the second part of the spliced fixture starts in the file: the first video frame after a 1 s jump. */
+    static double srtStartOfSecondPart(Path f) throws Exception {
+        String s = probe(f, "v:0", "packet=pts_time");
+        double prev = -1;
+        List<Double> t = new ArrayList<>();
+        for (String l : s.split("\n")) {
+            l = l.trim().replace(",", "");
+            if (!l.isEmpty()) t.add(Double.parseDouble(l));
+        }
+        Collections.sort(t);
+        // partA is 6 s of 25 fps: the part B frames start at the 151st.
+        return t.size() > 150 ? t.get(150) : prev;
     }
 
     static boolean decodesClean(Path f) throws Exception {

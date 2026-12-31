@@ -258,6 +258,9 @@ public class BrowserOptionVariantsFragment extends BaseFocusFragment implements 
                     captionRequests.add(DownloadRequest.from(caption));
                 }
                 optionEntity.setDownloadRequests(captionRequests);
+                // The first HLS caption also goes inside the MP4.
+                optionEntity.setDownloadRequest(
+                        DownloadRequest.withMuxedCaption(request, selectedCaptions.get(0)));
             }
         }
 

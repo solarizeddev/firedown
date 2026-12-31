@@ -170,6 +170,8 @@ public class JavaMergeStrategy implements DownloadStrategy {
         // The capture's title and author as the file's tags (MediaTags), as
         // the FFmpeg strategies write them.
         d.setTags(MediaTags.of(request.getTitle(), request.getDescription(), file.getAbsolutePath()));
+        // The caption chosen with the video, inside the MP4 too (DownloadRequest.withMuxedCaption).
+        d.setSubtitle(request.getSubtitleUrl(), request.getSubtitleLanguage());
         if (userStopped(context)) {
             return;
         }
@@ -216,6 +218,8 @@ public class JavaMergeStrategy implements DownloadStrategy {
                     + " droppedSequences=" + result.droppedSequences
                     + " pairJumps=" + result.pairJumps + " byTime=" + result.pairByTime
                     + " bytes=" + result.bytes + " waitMs=" + result.waitMs + " tookMs=" + result.tookMs + " " + result.fetch
+                    + " subtitleCues=" + result.subtitleCues
+                    + (result.subtitleError != null ? " (" + result.subtitleError + ")" : "")
                     + " stopped=" + result.stopped + " -> " + file);
             if (live) {
                 Log.d(TAG, "live: end=" + result.liveEnd + " skipped=" + result.liveSkipped

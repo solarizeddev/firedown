@@ -177,11 +177,43 @@ public final class HlsRemuxer implements Closeable {
         return new HlsRemuxer(muxer, true);
     }
 
+    /**
+     * Where a stretch of the video's stream landed in the file: from
+     * {@code firstRawUs} (the stream's own unwrapped timestamp, µs) on, a
+     * timestamp t is at {@code t + adjusterOffsetUs + sequenceOffsetUs}.
+     * Recorded per sequence (its order among the playlist's discontinuity
+     * sequences) and again at each re-anchor inside one, so a subtitle cue,
+     * stamped on the stream's clock, is placed where its frames went.
+     */
+    private static final class Anchor {
+        final int ordinal;
+        final long firstRawUs;
+        final long adjusterOffsetUs;
+        final long sequenceOffsetUs;
+
+        Anchor(int ordinal, long firstRawUs, long adjusterOffsetUs, long sequenceOffsetUs) {
+            this.ordinal = ordinal;
+            this.firstRawUs = firstRawUs;
+            this.adjusterOffsetUs = adjusterOffsetUs;
+            this.sequenceOffsetUs = sequenceOffsetUs;
+        }
+    }
+
+    /** 2^33 ticks of 90 kHz, in µs: where an MPEG timestamp wraps. */
+    private static final long PTS_PERIOD_US = (1L << 33) * 100 / 9;
+
+    private final List<Anchor> anchors = new ArrayList<>();
+
     /** One playlist's way in: its extractor and where its sequence stands. */
     private static final class Lane {
         final LogicalTrack[] tracks;
         @Nullable Extractor extractor;
         int extractorDiscontinuity = Integer.MIN_VALUE;
+        /** Discontinuity sequences seen, in order: the current one's index. */
+        int ordinal = -1;
+        /** The anchor last recorded for this lane: a new one when either changes. */
+        @Nullable TimestampAdjuster anchoredAdjuster;
+        long anchoredOffsetUs = Long.MIN_VALUE;
         int extractorContainer;
         @Nullable byte[] extractorInit;
         /** The current TS extractor's readers that need an end of stream (endOfStream). */
@@ -602,6 +634,9 @@ public final class HlsRemuxer implements Closeable {
             // sample reads 0); anchor() places the sequence on the timeline.
             adjuster = new TimestampAdjuster(0);
         }
+        if (discontinuitySequence != l.extractorDiscontinuity) {
+            l.ordinal++;
+        }
         l.adjuster = adjuster;
         l.packedEndUs = 0;
         l.packedLastUs = C.TIME_UNSET;
@@ -915,6 +950,7 @@ public final class HlsRemuxer implements Closeable {
     }
 
     private void writeHeld(Lane l) {
+        recordAnchor(l);
         // Track by track: each track's samples of the segment are one chunk.
         for (LogicalTrack t : l.tracks) {
             for (Held h : l.held) {
@@ -931,6 +967,60 @@ public final class HlsRemuxer implements Closeable {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /** Notes where this stretch of the video lane lands (see {@link Anchor}). */
+    private void recordAnchor(Lane l) {
+        Lane subtitleLane = lanes[isPair() ? VIDEO_LANE : 0];
+        TimestampAdjuster a = l.adjuster;
+        if (l != subtitleLane || a == null || l.held.isEmpty()
+                || (a == l.anchoredAdjuster && l.sequenceOffsetUs == l.anchoredOffsetUs)) {
+            return;
+        }
+        long offset = a.getTimestampOffsetUs();
+        if (offset == C.TIME_UNSET) {
+            return;
+        }
+        long first = l.earliestHeld();
+        anchors.add(new Anchor(l.ordinal, first - offset, offset, l.sequenceOffsetUs));
+        l.anchoredAdjuster = a;
+        l.anchoredOffsetUs = l.sequenceOffsetUs;
+    }
+
+    /**
+     * Where in the file a moment of the video's stream is: {@code pts90k} a
+     * 90 kHz timestamp (modulo 2^33) in the {@code ordinal}-th discontinuity
+     * sequence; {@link C#TIME_UNSET} when that sequence wrote nothing.
+     */
+    long fileTimeUs(int ordinal, long pts90k) {
+        long raw = pts90k * 100 / 9;
+        // The stretch that holds the moment: the latest start at or before it,
+        // else (a cue before the first frame) the sequence's first stretch.
+        Anchor best = null;
+        long bestUs = 0;
+        boolean bestHolds = false;
+        for (Anchor a : anchors) {
+            if (a.ordinal != ordinal) {
+                continue;
+            }
+            long k = Math.round((double) (a.firstRawUs - raw) / PTS_PERIOD_US);
+            long u = raw + k * PTS_PERIOD_US;
+            boolean holds = u >= a.firstRawUs;
+            if (best == null || (holds && (!bestHolds || a.firstRawUs > best.firstRawUs))) {
+                best = a;
+                bestUs = u;
+                bestHolds = holds;
+            }
+        }
+        if (best == null) {
+            return C.TIME_UNSET;
+        }
+        return bestUs + best.adjusterOffsetUs + best.sequenceOffsetUs;
+    }
+
+    /** The muxer, for a subtitle track added once the media is in. */
+    Mp4FileWriter muxer() {
+        return muxer;
     }
 
     /**

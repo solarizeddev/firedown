@@ -13876,6 +13876,24 @@ MP4):
   clear fMP4 HLS itself (init patched to encv/enca + sinf/tenc, a senc per
   fragment, trun offsets moved) and FFmpeg's own MP4 demuxer decrypts both
   fixtures back to the clear frames; three mutants.
+- **The caption chosen with a video is also muxed into its MP4** (VOD
+  only; `HlsDownloader.setSubtitle`, from `DownloadRequest.withMuxedCaption`
+  when the caption is an `HLS_SUBTITLE` rendition; the `.vtt` is still saved
+  beside it). After the media, the WebVTT pieces are read (`WebVttCues`:
+  plain text, tags and entities resolved, each piece's `X-TIMESTAMP-MAP`;
+  no map = cue time 0 is timestamp 0, RFC 8216 3.5) and written as ONE
+  `tx3g` track (handler `sbtl`, `nmhd`, language in mdhd from the caption's
+  "[en]"): Android's MediaPlayer, ExoPlayer, VLC and FFmpeg read it, `wvtt`
+  only ExoPlayer and FFmpeg. A cue goes where its moment of the stream went:
+  the remuxer records an anchor per sequence and re-anchor
+  (`HlsRemuxer.fileTimeUs`: the piece's discontinuity sequence by ORDER, the
+  33-bit wrap unfolded), so cues after an ad splice move with the frames. A
+  cue two pieces repeat is written once; overlapping cues share samples.
+  Best effort: any failure leaves the subtitles out (`Result.subtitleCues`
+  -1 + `subtitleError`), never the video. Timed metadata (ID3 in TS) is
+  dropped, as FFmpeg drops it. Pinned by the harness's `subs` section (cue
+  times to 2 ms, an ad splice, a PTS wrap, the no-map rule, a failed URL,
+  Media3 reading the track) and six mutants.
 - DASH manifests (MPD) are later work.
 
 ### Per-site request quirks live in the parser, never the transport

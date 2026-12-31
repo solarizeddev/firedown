@@ -722,8 +722,10 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
     private static DownloadRequest requestOf(@NonNull CaptureItem item) {
         FFmpegEntity stream = item.choice.stream;
         // The capture's default goes the way it always did.
-        return stream == null || stream == CaptureFacts.defaultVariant(item.entity, FFmpegUtils.FFmpegEntityComparator)
+        DownloadRequest request = stream == null
+                || stream == CaptureFacts.defaultVariant(item.entity, FFmpegUtils.FFmpegEntityComparator)
                 ? DownloadRequest.from(item.entity) : DownloadRequest.from(item.entity, stream);
+        return DownloadRequest.withMuxedCaption(request, item.choice.caption);
     }
 
     @NonNull

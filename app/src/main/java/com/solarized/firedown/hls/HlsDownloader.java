@@ -27,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -109,6 +110,10 @@ public final class HlsDownloader {
         @Nullable public String pairByTime;
         /** The fetch policy's outcome: the most and the mean at once, and why it stopped climbing. */
         public String fetch = "";
+        /** Subtitle cues muxed in ({@link #setSubtitle}); -1 when they could not be. */
+        public int subtitleCues;
+        /** Why the subtitles were left out, or null. */
+        @Nullable public String subtitleError;
 
         Result(boolean stopped, long durationUs, long samples, int droppedSequences, int pairJumps,
                long bytes, long waitMs, long tookMs) {
@@ -194,6 +199,8 @@ public final class HlsDownloader {
     @Nullable private String lastText;
     @Nullable private HttpUrl lastUrl;
     @Nullable private Map<String, String> tags;
+    @Nullable private String subtitleUrl;
+    @Nullable private String subtitleLanguage;
     private boolean indexWritten;
 
     private volatile boolean stopped;
@@ -212,6 +219,17 @@ public final class HlsDownloader {
     /** Where the MP4 writer spills its sample index (an app cache dir); default the output's dir. */
     public void setScratchDir(@Nullable File dir) {
         scratchDir = dir;
+    }
+
+    /**
+     * A WebVTT subtitle rendition to mux in as a text track (a VOD; a live
+     * recording leaves it out), its language a BCP 47 tag or null. Best
+     * effort: anything that goes wrong with it leaves the subtitles out, never
+     * the video.
+     */
+    public void setSubtitle(@Nullable String playlistUrl, @Nullable String language) {
+        this.subtitleUrl = playlistUrl;
+        this.subtitleLanguage = language;
     }
 
     /** The file's title and author (MediaTags), written into the moov; null for none. */
@@ -1402,6 +1420,117 @@ public final class HlsDownloader {
         }
     }
 
+    /** Pieces and text of a subtitle rendition read at most: subtitles are small. */
+    static final int MAX_SUBTITLE_PIECES = 4000;
+    static final long MAX_SUBTITLE_CHARS = 8L << 20;
+
+    /**
+     * Reads the subtitle rendition and writes its cues as a tx3g track, each
+     * cue placed where the remuxer put its moment of the stream (an ad splice
+     * moves everything after it; the subtitles move with it). Pieces are
+     * matched to the video's discontinuity sequences by order, as a pair's
+     * playlists are. Overlapping cues become one sample each stretch they
+     * share; a cue repeated by two pieces is written once.
+     *
+     * @return the cues written
+     */
+    private int muxSubtitles(HlsRemuxer remuxer) throws IOException, HlsUnsupportedException {
+        HlsMediaPlaylist p = load(subtitleUrl);
+        if (p.master) {
+            throw new HlsUnsupportedException("the subtitle URL is a master playlist");
+        }
+        List<long[]> times = new ArrayList<>();
+        List<String> texts = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        long end = remuxer.writtenEndUs();
+        int ordinal = -1;
+        int lastDsn = Integer.MIN_VALUE;
+        long chars = 0;
+        int pieces = 0;
+        for (HlsMediaPlaylist.Segment seg : p.segments) {
+            if (stopped) {
+                break;
+            }
+            if (seg.discontinuitySequence != lastDsn) {
+                ordinal++;
+                lastDsn = seg.discontinuitySequence;
+            }
+            if (seg.gap || seg.isEncrypted() || seg.byteLength >= 0) {
+                continue;
+            }
+            if (++pieces > MAX_SUBTITLE_PIECES) {
+                break;
+            }
+            String text = fetchText(seg.uri);
+            chars += text.length();
+            if (chars > MAX_SUBTITLE_CHARS) {
+                break;
+            }
+            WebVttCues piece = WebVttCues.parse(text);
+            if (piece == null) {
+                continue;
+            }
+            for (WebVttCues.Cue c : piece.cues) {
+                long a = remuxer.fileTimeUs(ordinal, piece.pts90k(c.startUs));
+                long b = remuxer.fileTimeUs(ordinal, piece.pts90k(c.endUs));
+                if (a == C.TIME_UNSET || b == C.TIME_UNSET) {
+                    continue;
+                }
+                a = Math.max(0, a);
+                b = Math.min(end, b);
+                if (b <= a || !seen.add(a / 1000 + "|" + b / 1000 + "|" + c.text)) {
+                    continue;
+                }
+                times.add(new long[]{a, b});
+                texts.add(c.text);
+            }
+        }
+        if (times.isEmpty()) {
+            return 0;
+        }
+        Mp4FileWriter writer = remuxer.muxer();
+        int track = writer.addTextTrack(subtitleLanguage);
+        // Every edge where the set of cues shown changes; one sample per stretch.
+        TreeSet<Long> edges = new TreeSet<>();
+        edges.add(0L);
+        for (long[] t : times) {
+            edges.add(t[0]);
+            edges.add(t[1]);
+        }
+        Long prev = null;
+        for (long e : edges) {
+            if (prev != null) {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < times.size(); i++) {
+                    long[] t = times.get(i);
+                    if (t[0] <= prev && t[1] > prev) {
+                        if (sb.length() > 0) {
+                            sb.append('\n');
+                        }
+                        sb.append(texts.get(i));
+                    }
+                }
+                writeText(writer, track, sb.toString(), prev);
+            }
+            prev = e;
+        }
+        // The last cue ends: an empty sample there.
+        writeText(writer, track, "", prev);
+        return times.size();
+    }
+
+    /** One tx3g sample: a 16-bit length, then UTF-8 text. */
+    private static void writeText(Mp4FileWriter writer, int track, String text, long timeUs)
+            throws IOException {
+        byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+        int len = Math.min(utf8.length, 0xFFFF);
+        byte[] sample = new byte[2 + len];
+        sample[0] = (byte) (len >>> 8);
+        sample[1] = (byte) len;
+        System.arraycopy(utf8, 0, sample, 2, len);
+        writer.writeSample(track, sample, 0, sample.length, timeUs, true);
+    }
+
     private Result run(Source[] sources, File output, @Nullable Listener listener)
             throws IOException, HlsUnsupportedException {
         indexWritten = false;
@@ -1583,6 +1712,16 @@ public final class HlsDownloader {
                 // One lane can be a segment ahead of the other when it stops.
                 remuxer.endTogether();
             }
+            int subtitleCues = 0;
+            String subtitleError = null;
+            if (subtitleUrl != null && !live && !stopped) {
+                try {
+                    subtitleCues = muxSubtitles(remuxer);
+                } catch (IOException | HlsUnsupportedException | RuntimeException e) {
+                    subtitleCues = -1;
+                    subtitleError = e.getMessage() != null ? e.getMessage() : e.toString();
+                }
+            }
             remuxer.close();
             ok = true;
             Result result = new Result(stopped, remuxer.writtenEndUs(), remuxer.samplesWritten(),
@@ -1590,6 +1729,8 @@ public final class HlsDownloader {
                     waitNs / 1_000_000, (System.nanoTime() - startNs) / 1_000_000);
             result.pairByTime = pair && sources[0].byTime ? sources[0].byTimeReason : null;
             result.fetch = ahead.slots.summary();
+            result.subtitleCues = subtitleCues;
+            result.subtitleError = subtitleError;
             if (live) {
                 Source s = sources[0];
                 result.liveError = liveError;

@@ -67,6 +67,10 @@ public class DownloadRequest implements Parcelable {
     @Nullable private final String sabrAudioTrackId;
     private final int sabrTargetHeight;
     private final boolean saveToVault;
+    /** A WebVTT subtitle playlist muxed into the MP4 (the Java HLS path), or null. */
+    @Nullable private final String subtitleUrl;
+    /** Its language (BCP 47, "en"), or null. */
+    @Nullable private final String subtitleLanguage;
 
     private DownloadRequest(Builder builder) {
         this.url = builder.url;
@@ -104,6 +108,36 @@ public class DownloadRequest implements Parcelable {
         this.sabrAudioTrackId = builder.sabrAudioTrackId;
         this.sabrTargetHeight = builder.sabrTargetHeight;
         this.saveToVault = builder.saveToVault;
+        this.subtitleUrl = builder.subtitleUrl;
+        this.subtitleLanguage = builder.subtitleLanguage;
+    }
+
+    /**
+     * The video's request with the caption chosen for it muxed in as a text
+     * track, when the caption is an HLS subtitle rendition the Java HLS path
+     * can read (the caption is still saved as its own .vtt as well: players
+     * differ in what they show). Any other caption leaves the request as it is.
+     */
+    public static DownloadRequest withMuxedCaption(DownloadRequest video,
+                                                   @Nullable BrowserDownloadEntity caption) {
+        if (caption == null || caption.getType() != UrlType.HLS_SUBTITLE.getValue()
+                || TextUtils.isEmpty(caption.getFileUrl())) {
+            return video;
+        }
+        return video.toBuilder()
+                .subtitleUrl(caption.getFileUrl())
+                .subtitleLanguage(bracketedLanguage(caption.getFileName()))
+                .build();
+    }
+
+    /** The "[en]" a subtitle's name ends with, or null. */
+    @Nullable
+    static String bracketedLanguage(@Nullable String name) {
+        if (name == null) return null;
+        int close = name.lastIndexOf(']');
+        int open = close > 0 ? name.lastIndexOf('[', close) : -1;
+        if (open < 0 || close - open < 2) return null;
+        return name.substring(open + 1, close).trim();
     }
 
     // ========================================================================
@@ -337,7 +371,9 @@ public class DownloadRequest implements Parcelable {
                 .sabrAudioXtags(sabrAudioXtags)
                 .sabrAudioTrackId(sabrAudioTrackId)
                 .sabrTargetHeight(sabrTargetHeight)
-                .saveToVault(saveToVault);
+                .saveToVault(saveToVault)
+                .subtitleUrl(subtitleUrl)
+                .subtitleLanguage(subtitleLanguage);
     }
 
     // ========================================================================
@@ -364,6 +400,8 @@ public class DownloadRequest implements Parcelable {
     public boolean isTitleFromCapture()     { return titleFromCapture; }
     @Nullable public String getTitle()      { return title; }    public int getSessionId()               { return sessionId; }
     public boolean isSaveToVault() { return saveToVault; }
+    @Nullable public String getSubtitleUrl() { return subtitleUrl; }
+    @Nullable public String getSubtitleLanguage() { return subtitleLanguage; }
 
     // SABR getters
     @Nullable public String getSabrUrl()                { return sabrUrl; }
@@ -435,6 +473,8 @@ public class DownloadRequest implements Parcelable {
         private String sabrAudioTrackId;
         private int sabrTargetHeight;
         private boolean saveToVault;
+        private String subtitleUrl;
+        private String subtitleLanguage;
 
         public Builder(String url) {
             this.url = url;
@@ -476,6 +516,8 @@ public class DownloadRequest implements Parcelable {
         public Builder sabrTargetHeight(int height)         { this.sabrTargetHeight = height; return this; }
 
         public Builder saveToVault(boolean vault) { this.saveToVault = vault; return this; }
+        public Builder subtitleUrl(String url) { this.subtitleUrl = url; return this; }
+        public Builder subtitleLanguage(String language) { this.subtitleLanguage = language; return this; }
 
         public DownloadRequest build() {
             return new DownloadRequest(this);
@@ -522,6 +564,8 @@ public class DownloadRequest implements Parcelable {
         sabrAudioTrackId = in.readString();
         sabrTargetHeight = in.readInt();
         saveToVault = in.readByte() != 0;
+        subtitleUrl = in.readString();
+        subtitleLanguage = in.readString();
     }
 
     @Override
@@ -561,6 +605,8 @@ public class DownloadRequest implements Parcelable {
         dest.writeString(sabrAudioTrackId);
         dest.writeInt(sabrTargetHeight);
         dest.writeByte((byte) (saveToVault ? 1 : 0));
+        dest.writeString(subtitleUrl);
+        dest.writeString(subtitleLanguage);
     }
 
     @Override

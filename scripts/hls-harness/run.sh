@@ -423,6 +423,19 @@ PY
         'reader = new PesReader(new LazyTracks(new DtsReader(' 'reader = new PesReader((new DtsReader('
     mutate "exotic: mhaC reference channel layout left 0" ExtraSampleEntries.java \
         'body.write(referenceChannelLayout(config));' 'body.write(0);'
+    mutate "subtitles: the PTS wrap not unfolded" HlsRemuxer.java \
+        'long k = Math.round((double) (a.firstRawUs - raw) / PTS_PERIOD_US);' 'long k = 0;'
+    mutate "subtitles: cues not placed by their sequence" HlsDownloader.java \
+        'long a = remuxer.fileTimeUs(ordinal, piece.pts90k(c.startUs));' 'long a = remuxer.fileTimeUs(0, piece.pts90k(c.startUs));' \
+        'long b = remuxer.fileTimeUs(ordinal, piece.pts90k(c.endUs));' 'long b = remuxer.fileTimeUs(0, piece.pts90k(c.endUs));'
+    mutate "subtitles: a cue in two pieces written twice" HlsDownloader.java \
+        '|| !seen.add(a / 1000 + "|" + b / 1000 + "|" + c.text)' '|| false'
+    mutate "subtitles: the map's LOCAL time ignored" WebVttCues.java \
+        'Math.round((cueUs - localUs) * 0.09)' 'Math.round(cueUs * 0.09)'
+    mutate "subtitles: the language left und" Mp4FileWriter.java \
+        'b.u16(packedLanguage(tt.t.format.language));' 'b.u16(0x55C4);'
+    mutate "subtitles: a subtitle failure fails the download" HlsDownloader.java \
+        'subtitleCues = -1;' 'if (true) throw new IOException(e);'
     mutate "checkpoint: a live recording never checkpoints" Mp4FileWriter.java \
         'if (!checkpoints || closed || mdatStart < 0 || samples == 0' 'if (true || !checkpoints || closed || mdatStart < 0 || samples == 0'
     mutate "checkpoint: the previous checkpoint left a moov (two indexes)" Mp4FileWriter.java \

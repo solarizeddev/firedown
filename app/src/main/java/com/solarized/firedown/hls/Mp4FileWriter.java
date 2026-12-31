@@ -16,7 +16,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.MissingResourceException;
 
 /**
  * A classic (non-fragmented) MP4 writer whose memory does not grow with the
@@ -355,6 +357,55 @@ final class Mp4FileWriter implements Closeable {
         return tracks.size() - 1;
     }
 
+    /**
+     * Adds a subtitle track: 3GPP timed text ({@code tx3g}), which Android's
+     * MediaPlayer, ExoPlayer, VLC, QuickTime and FFmpeg read (WebVTT in MP4,
+     * {@code wvtt}, is ExoPlayer and FFmpeg only). Its samples are a 16-bit
+     * length and UTF-8 text, contiguous: an empty one fills a gap. Written
+     * enabled (the user chose it), language in mdhd.
+     *
+     * @param language a language tag ("en") or ISO 639-2 code, or null for "und"
+     */
+    int addTextTrack(@Nullable String language) throws IOException {
+        Format format = new Format.Builder()
+                .setSampleMimeType(MimeTypes.APPLICATION_TX3G)
+                .setLanguage(language)
+                .build();
+        return addTrack(format, tx3gEntry());
+    }
+
+    /** A tx3g sample entry (3GPP TS 26.245 5.16): centred at the bottom, white, one font. */
+    static byte[] tx3gEntry() {
+        byte[] font = "Serif".getBytes(StandardCharsets.ISO_8859_1);
+        int ftab = 8 + 2 + 2 + 1 + font.length;
+        int size = 8 + 8 + 4 + 1 + 1 + 4 + 8 + 12 + ftab;
+        byte[] e = new byte[size];
+        putInt(e, 0, size);
+        putFourcc(e, 4, "tx3g");
+        e[15] = 1;                    // data_reference_index
+        int p = 16 + 4;               // displayFlags 0
+        e[p++] = 1;                   // horizontal: centre
+        e[p++] = (byte) 0xFF;         // vertical: bottom
+        p += 4;                       // background: transparent
+        p += 8;                       // BoxRecord: the whole frame
+        p += 4;                       // StyleRecord: startChar, endChar 0
+        e[p + 1] = 1;                 // font ID 1
+        p += 2;
+        p += 1;                       // face: plain
+        e[p++] = 0x12;                // size 18
+        e[p++] = (byte) 0xFF;         // white
+        e[p++] = (byte) 0xFF;
+        e[p++] = (byte) 0xFF;
+        e[p++] = (byte) 0xFF;
+        putInt(e, p, ftab);
+        putFourcc(e, p + 4, "ftab");
+        e[p + 9] = 1;                 // one entry
+        e[p + 11] = 1;                // font ID 1
+        e[p + 12] = (byte) font.length;
+        System.arraycopy(font, 0, e, p + 13, font.length);
+        return e;
+    }
+
     /** Writes one sample (Annex B for H.264/H.265; the bytes are not kept). */
     void writeSample(int trackIndex, byte[] data, int offset, int length, long presentationUs,
                      boolean keyframe) throws IOException {
@@ -526,7 +577,7 @@ final class Mp4FileWriter implements Closeable {
         long end = Long.MAX_VALUE;
         int withSamples = 0;
         for (TrackState t : tracks) {
-            if (t.count > 0) {
+            if (t.count > 0 && !t.text) {
                 end = Math.min(end, t.maxPtsUs);
                 withSamples++;
             }
@@ -541,7 +592,7 @@ final class Mp4FileWriter implements Closeable {
             return;
         }
         for (TrackState t : tracks) {
-            if (t.count == 0 || t.maxPtsUs <= end) {
+            if (t.count == 0 || t.text || t.maxPtsUs <= end) {
                 continue;
             }
             IndexFile.Reader r = t.index.reader();
@@ -688,6 +739,7 @@ final class Mp4FileWriter implements Closeable {
         final TrackState t;
         final int timescale;
         final boolean video;
+        final boolean text;
         int sttsEntries;
         int cttsEntries;
         int syncCount;
@@ -703,8 +755,9 @@ final class Mp4FileWriter implements Closeable {
         TrackTables(TrackState t) throws IOException {
             this.t = t;
             video = MimeTypes.isVideo(t.format.sampleMimeType);
+            text = t.text;
             int rate = t.format.sampleRate;
-            timescale = video ? VIDEO_TIMESCALE : (rate > 0 ? rate : VIDEO_TIMESCALE);
+            timescale = video ? VIDEO_TIMESCALE : text ? MOVIE_TIMESCALE : (rate > 0 ? rate : VIDEO_TIMESCALE);
             stscEntries = t.stscEntries();
             Pass p = new Pass(this);
             long prevDelta = Long.MIN_VALUE;
@@ -984,7 +1037,7 @@ final class Mp4FileWriter implements Closeable {
     }
 
     private static String handlerName(TrackTables tt) {
-        return tt.video ? "VideoHandler" : "SoundHandler";
+        return tt.video ? "VideoHandler" : tt.text ? "SubtitleHandler" : "SoundHandler";
     }
 
     private int hdlrSize(TrackTables tt) {
@@ -992,7 +1045,7 @@ final class Mp4FileWriter implements Closeable {
     }
 
     private long minfSize(TrackTables tt, boolean co64) {
-        int mhd = tt.video ? 20 : 16;
+        int mhd = tt.video ? 20 : tt.text ? 12 : 16;
         int dinf = 8 + 16 + 12;
         return 8 + mhd + dinf + stblSize(tt, co64);
     }
@@ -1064,7 +1117,7 @@ final class Mp4FileWriter implements Closeable {
         b.zeros(8);
         b.u16(0); // layer
         b.u16(0); // alternate group
-        b.u16(tt.video ? 0 : 0x0100);
+        b.u16(tt.video || tt.text ? 0 : 0x0100);
         b.u16(0);
         b.matrix();
         Format f = tt.t.format;
@@ -1100,12 +1153,12 @@ final class Mp4FileWriter implements Closeable {
             b.u32(tt.timescale);
             b.u32(tt.mediaDurationTicks);
         }
-        b.u16(0x55C4); // "und"
+        b.u16(packedLanguage(tt.t.format.language));
         b.u16(0);
         String name = handlerName(tt);
         b.fullHeader(hdlrSize(tt), "hdlr", 0, 0);
         b.u32(0);
-        b.fourcc(tt.video ? "vide" : "soun");
+        b.fourcc(tt.video ? "vide" : tt.text ? "sbtl" : "soun");
         b.zeros(12);
         b.bytes(name.getBytes(StandardCharsets.ISO_8859_1));
         b.u8(0);
@@ -1114,6 +1167,9 @@ final class Mp4FileWriter implements Closeable {
         if (tt.video) {
             b.fullHeader(20, "vmhd", 0, 1);
             b.zeros(8);
+        } else if (tt.text) {
+            // A null media header, as FFmpeg writes for tx3g in MP4.
+            b.fullHeader(12, "nmhd", 0, 0);
         } else {
             b.fullHeader(16, "smhd", 0, 0);
             b.zeros(4);
@@ -1262,6 +1318,8 @@ final class Mp4FileWriter implements Closeable {
         final int nalLengthSize;
         /** AC-4: each sample loses its sync header. */
         final boolean ac4;
+        /** A subtitle track (tx3g). */
+        final boolean text;
         /** Still looking for HDR static metadata in the samples' SEI. */
         boolean hdrSearch;
         /** The mdcv and clli boxes found in SEI so far. */
@@ -1310,6 +1368,7 @@ final class Mp4FileWriter implements Closeable {
             this.format = format;
             this.entry = entry;
             this.ac4 = MimeTypes.AUDIO_AC4.equals(format.sampleMimeType);
+            this.text = MimeTypes.APPLICATION_TX3G.equals(format.sampleMimeType);
             if (sourceEntry) {
                 // VVC from the extractor has start codes; the entry declares its field.
                 this.annexB = sourceNalLengthSize > 0;
@@ -1487,6 +1546,26 @@ final class Mp4FileWriter implements Closeable {
                 return true;
             }
         }
+    }
+
+    /**
+     * mdhd's packed ISO 639-2/T code, from a language tag as Media3 keeps it
+     * ("en", normalized to two letters where one exists) or a three-letter
+     * code; "und" for none or anything else.
+     */
+    static int packedLanguage(@Nullable String language) {
+        String l = "und";
+        if (language != null && !language.isEmpty()) {
+            try {
+                l = Locale.forLanguageTag(language).getISO3Language();
+            } catch (MissingResourceException e) {
+                l = "und";
+            }
+        }
+        if (l.length() != 3 || !l.chars().allMatch(c -> c >= 'a' && c <= 'z')) {
+            l = "und";
+        }
+        return ((l.charAt(0) - 0x60) << 10) | ((l.charAt(1) - 0x60) << 5) | (l.charAt(2) - 0x60);
     }
 
     // ---- helpers ----------------------------------------------------------
