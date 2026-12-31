@@ -1614,14 +1614,24 @@ public final class HlsHarness {
         c = HlsMasterResolver.resolve(adFirst, b, "1280x720", "en");
         check("master: an audio description listed first is passed over (" + c.audioUrl + ")",
                 "https://cdn.example/show/main.m3u8".equals(c.audioUrl));
-        for (String r : new String[]{"854x480", null}) {
-            try {
-                HlsMasterResolver.resolve(MASTER, b, r, "en");
-                bad("master: " + r + " must not be guessed");
-            } catch (HlsUnsupportedException e) {
-                ok("master: " + (r == null ? "no frame size" : r + ", not in the master") + " is left to FFmpeg (" + e.getMessage() + ")");
-            }
-        }
+        c = HlsMasterResolver.resolve(MASTER, b, "854x480", "en");
+        check("master: a size not listed takes the nearest rung at or below it (" + c.why + ")", c.videoUrl.endsWith("v/360.m3u8"));
+        c = HlsMasterResolver.resolve(MASTER, b, "320x180", "en");
+        check("master: a size below every rung takes the smallest (" + c.why + ")", c.videoUrl.endsWith("v/360.m3u8"));
+        c = HlsMasterResolver.resolve(MASTER, b, "3840x2160", "en");
+        check("master: a size above every rung takes the largest (" + c.why + ")", c.videoUrl.endsWith("v/1080.m3u8"));
+        c = HlsMasterResolver.resolve(MASTER, b, null, "en");
+        check("master: no frame size asked for: the highest bit rate with video (" + c.why + ")",
+                c.videoUrl.endsWith("v/1080.m3u8") && !c.audioOnly);
+        String unsized = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=4000000\nhigh.m3u8\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=2000000\nmid.m3u8\n";
+        c = HlsMasterResolver.resolve(unsized, b, "1280x720", "en");
+        check("master: no RESOLUTION anywhere: the highest bit rate (" + c.why + ")", c.videoUrl.endsWith("high.m3u8"));
+        String audioOnly = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS=\"mp4a.40.5\"\nlo.m3u8\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=320000,CODECS=\"mp4a.40.2\"\nhi.m3u8\n";
+        c = HlsMasterResolver.resolve(audioOnly, b, null, "en");
+        check("master: sound only, several bit rates: the highest, marked sound only (" + c.why + ")",
+                c.videoUrl.endsWith("hi.m3u8") && c.audioOnly);
         String one = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000\nbasic/index.m3u8\n";
         c = HlsMasterResolver.resolve(one, HttpUrl.parse(base + "master.m3u8"), null, "en");
         check("master: one variant with no RESOLUTION is taken", c.videoUrl.equals(base + "basic/index.m3u8"));

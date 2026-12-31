@@ -123,7 +123,7 @@ public final class HlsMasterResolver {
      * @param base       the URL that answered it (relative URIs resolve against it)
      * @param resolution the picked rendition's frame size, "WxH", or null
      * @param language   the phone's language ("en"), or null
-     * @throws HlsUnsupportedException when no variant can be named with certainty
+     * @throws HlsUnsupportedException when the master lists no variant
      */
     public static Choice resolve(String text, HttpUrl base, @Nullable String resolution,
                                  @Nullable String language) throws HlsUnsupportedException {
@@ -144,14 +144,21 @@ public final class HlsMasterResolver {
                 why = "near " + resolution;
             }
             if (pick == null) {
-                throw new HlsUnsupportedException("no variant of " + resolution + " in the master");
+                pick = nearest(variants, wanted);
+                why = "nearest to " + resolution;
+            }
+            if (pick == null) {
+                // No variant states a frame size: the best one.
+                pick = highest(variants);
+                why = "no sizes listed, the highest bit rate";
             }
         } else {
             pick = unambiguous(variants);
-            if (pick == null) {
-                throw new HlsUnsupportedException("master playlist, no frame size to pick a variant by");
-            }
             why = "the only video variant";
+            if (pick == null) {
+                pick = highest(variants);
+                why = "the highest bit rate";
+            }
         }
         String audioUrl = audioFor(pick, audio, language);
         boolean audioOnly = pick.codecs != null && !pick.hasVideo() && audioUrl == null;
@@ -176,6 +183,51 @@ public final class HlsMasterResolver {
                 continue;
             }
             if (best == null || better(v, best)) {
+                best = v;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * A sized video variant nearest the wanted short side: the largest not
+     * above it (the quality asked for, or less), else the smallest above.
+     */
+    @Nullable
+    private static Variant nearest(List<Variant> variants, int[] wanted) {
+        int want = Math.min(wanted[0], wanted[1]);
+        Variant below = null;
+        Variant above = null;
+        for (Variant v : variants) {
+            if (!v.sized() || !v.hasVideo()) {
+                continue;
+            }
+            int side = v.shortSide();
+            if (side <= want) {
+                if (below == null || side > below.shortSide()
+                        || (side == below.shortSide() && better(v, below))) {
+                    below = v;
+                }
+            } else if (above == null || side < above.shortSide()
+                    || (side == above.shortSide() && better(v, above))) {
+                above = v;
+            }
+        }
+        return below != null ? below : above;
+    }
+
+    /** The variant with video (any, when none has) and the highest bit rate. */
+    private static Variant highest(List<Variant> variants) {
+        Variant best = null;
+        boolean anyVideo = false;
+        for (Variant v : variants) {
+            anyVideo |= v.codecs == null || v.hasVideo();
+        }
+        for (Variant v : variants) {
+            if (anyVideo && v.codecs != null && !v.hasVideo()) {
+                continue;
+            }
+            if (best == null || v.bandwidth > best.bandwidth) {
                 best = v;
             }
         }

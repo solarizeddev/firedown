@@ -13494,6 +13494,10 @@ MP4):
   equals, then bandwidth, never FFmpeg's stream numbers; its own AUDIO
   group, DEFAULT then AUTOSELECT in the phone's language then the first,
   never an audio description; a group with no URI is audio in the variant.
+  A size not listed takes the nearest rung at or below it, else the
+  smallest above; with no size asked for, or none listed, the highest bit
+  rate with video (several sound-only variants: the highest, `audioOnly`).
+  Only a master with no variant is refused.
   A pair goes to `JavaMergeStrategy.executeHlsPair`, VOD or live.
   `HlsDownloader.MasterPlaylistException` + `lastPlaylistUrl()` carry it.
 - **EXT-X-DEFINE** (NAME/VALUE, QUERYPARAM) is substituted in URIs and
