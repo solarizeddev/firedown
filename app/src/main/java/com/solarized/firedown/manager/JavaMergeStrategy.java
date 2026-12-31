@@ -113,22 +113,36 @@ public class JavaMergeStrategy implements DownloadStrategy {
     }
 
     /** A video playlist and an audio playlist, both finished (VOD). */
+    /**
+     * Two HLS media playlists, named by a master {@link JavaHlsStrategy}
+     * resolved: their URLs need not say ".m3u8" (content decides).
+     */
+    void executeHlsPair(DownloadRequest request, String videoUrl, String audioUrl,
+                        DownloadContext context, DownloadCallback callback) throws IOException {
+        mergeHls(request, videoUrl, audioUrl, context, callback);
+    }
+
     private void mergeHls(DownloadRequest request, String videoUrl, String audioUrl,
                           DownloadContext context, DownloadCallback callback) throws IOException {
         HlsDownloader d = new HlsDownloader(context.getOkHttpClient(), context.getHeaders());
         if (context.getContext() != null) {
             d.setScratchDir(context.getContext().getCacheDir());
         }
+        d.setRecordLive(true);
         hls = d;
         if (stopped) {
             d.stop();
         }
         HlsMediaPlaylist video;
         HlsMediaPlaylist audio;
+        boolean live;
         try {
             video = d.load(videoUrl);
             audio = d.load(audioUrl);
-            HlsDownloader.checkPair(video, audio);
+            live = !video.isFinished() || !audio.isFinished();
+            if (!live) {
+                HlsDownloader.checkPair(video, audio);
+            }
         } catch (HlsUnsupportedException | IOException | RuntimeException e) {
             if (!userStopped(context)) {
                 runFallback("playlist: " + e.getMessage(), request, context, callback);
@@ -136,6 +150,10 @@ public class JavaMergeStrategy implements DownloadStrategy {
             return;
         }
 
+        if (live) {
+            // First: DownloadTask.isLive decides how the timeout seals the row.
+            callback.onLiveStream(true);
+        }
         callback.onMimeResolved(FileUriHelper.MIMETYPE_MP4);
         File file = context.getOutputFile();
         file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + ".mp4");
@@ -147,26 +165,28 @@ public class JavaMergeStrategy implements DownloadStrategy {
             return;
         }
 
+        HlsDownloader.Listener listener = new HlsDownloader.Listener() {
+            @Override
+            public void onProgress(long doneUs, long totalUs, long bytes) {
+                long now = System.currentTimeMillis();
+                if (now - lastProgress >= PROGRESS_EVERY_MS) {
+                    lastProgress = now;
+                    int percent = totalUs > 0 ? (int) Math.min(99, doneUs * 100 / totalUs) : 0;
+                    callback.onProgress(percent, doneUs, totalUs);
+                }
+            }
+
+            @Override
+            public void onFinishing() {
+                if (!userStopped(context)) {
+                    callback.onProcessing();
+                }
+            }
+        };
         HlsDownloader.Result result;
         try {
-            result = d.downloadPair(video, audio, file, new HlsDownloader.Listener() {
-                @Override
-                public void onProgress(long doneUs, long totalUs, long bytes) {
-                    long now = System.currentTimeMillis();
-                    if (now - lastProgress >= PROGRESS_EVERY_MS) {
-                        lastProgress = now;
-                        int percent = totalUs > 0 ? (int) Math.min(99, doneUs * 100 / totalUs) : 0;
-                        callback.onProgress(percent, doneUs, totalUs);
-                    }
-                }
-
-                @Override
-                public void onFinishing() {
-                    if (!userStopped(context)) {
-                        callback.onProcessing();
-                    }
-                }
-            });
+            result = live ? d.recordPair(videoUrl, video, audioUrl, audio, file, listener)
+                    : d.downloadPair(video, audio, file, listener);
         } catch (HlsUnsupportedException e) {
             runFallback("segments: " + e.getMessage(), request, context, callback);
             return;
@@ -187,6 +207,11 @@ public class JavaMergeStrategy implements DownloadStrategy {
                     + " pairJumps=" + result.pairJumps
                     + " bytes=" + result.bytes + " waitMs=" + result.waitMs + " tookMs=" + result.tookMs
                     + " stopped=" + result.stopped + " -> " + file);
+            if (live) {
+                Log.d(TAG, "live: end=" + result.liveEnd + " skipped=" + result.liveSkipped
+                        + " missed=" + result.liveMissed + " restarts=" + result.liveRestarts,
+                        result.liveError);
+            }
         }
         finished(result.stopped, file, context, callback);
     }

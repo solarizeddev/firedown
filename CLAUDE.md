@@ -13189,8 +13189,8 @@ javax.crypto, retries) → `hls/HlsRemuxer` (each segment read by Media3's own
 `TsExtractor` / `FragmentedMp4Extractor`, the way ExoPlayer reads it, every
 sample written by Media3's pure-Java `Mp4Muxer`, `media3-muxer`). Anything it
 does not take goes to `FFmpegMuxStrategy` unchanged, BEFORE a byte is
-committed (`HlsUnsupportedException`): a master playlist, a live pair, a
-key method other than NONE/AES-128, a codec `Mp4Muxer` does not write (MP3,
+committed (`HlsUnsupportedException`): a master that names no variant
+with certainty, a key method other than NONE/AES-128, a codec `Mp4Muxer` does not write (MP3,
 AC-3 in TS), a segment that is neither TS nor fMP4, any error loading the
 playlist. So turning it on can only change the downloads it takes. The rules,
 each pinned by `sh scripts/hls-harness/run.sh`:
@@ -13429,9 +13429,8 @@ MP4):
   `onLiveStream(true)` first (`DownloadTask.isLive` decides how the 6 h
   timeout seals the row), runs the same `PrerollWait` as the FFmpeg path,
   loads the playlist again and records from its last 3 segments (FFmpeg's
-  `live_start_index -3`; an EVENT playlist too, from its edge). A live PAIR
-  (video + audio playlists) and a master still go to FFmpeg. Rules, each a
-  harness case and most a mutant (`-- live`, a simulated server whose
+  `live_start_index -3`; an EVENT playlist too, from its edge). Rules, each
+  a harness case and most a mutant (`-- live`, a simulated server whose
   window slides with the clock):
   - **Reloads** (`LiveReload`): a target duration after one that added
     segments, half of one after one that did not (RFC 8216 6.3.4), on
@@ -13469,10 +13468,36 @@ MP4):
     mdat; memory flat as for long VODs (segments already planned are
     dropped, `DROP_CONSUMED`; AES keys bounded, `MAX_KEYS`). Progress has
     no total (`-1`), so the row reads as live.
+  - A discontinuity right at a reload's boundary counts: the first new
+    segment is compared with our last one as the reload lists it.
+  - **A live PAIR** (video + audio playlists, `recordPair`, from
+    `JavaMergeStrategy`; Fable's design, 2026-12): the video starts at its
+    edge, the audio at the segment holding the same moment, by
+    EXT-X-PROGRAM-DATE-TIME (now parsed, `Segment.dateMs`) or else the same
+    media time from the end, never by media sequence; both lanes' clocks
+    share one origin (`pairEdges`' offset). Sequences are numbered by
+    DECLARED discontinuities only, by how much the playlist's number rose,
+    so both lanes number alike; a lane's own splits (missed or skipped
+    segments) keep the sequence and leave a gap on that lane. A lane is
+    never planned more than one of the other's target durations ahead
+    (`planLivePair`); when one ends, the other is written up to where it
+    ended, then cut (an unannounced stop overshoots by at most that one
+    target). A restart ends a pair. No preroll wait for pairs.
   - Residual: the moov is written at close, so a process death (or a kill
     during the 6 h timeout's unwind) loses the whole recording; FFmpeg's
-    classic MP4 has the same exposure. LL-HLS parts (EXT-X-PART) are not
-    read, only whole segments.
+    classic MP4 has the same exposure (a periodic index checkpoint is the
+    planned answer). LL-HLS parts (EXT-X-PART) are not read, only whole
+    segments.
+- **A master is resolved in Java** (`HlsMasterResolver`, pure, harness
+  `-- master`): the variant by the request's frame size (exact, then within
+  16 rows on the short side, portrait or landscape), H.264 first among
+  equals, then bandwidth, never FFmpeg's stream numbers; its own AUDIO
+  group, DEFAULT then AUTOSELECT in the phone's language then the first,
+  never an audio description; a group with no URI is audio in the variant.
+  A pair goes to `JavaMergeStrategy.executeHlsPair`, VOD or live.
+  `HlsDownloader.MasterPlaylistException` + `lastPlaylistUrl()` carry it.
+- **EXT-X-DEFINE** (NAME/VALUE, QUERYPARAM) is substituted in URIs and
+  attributes, in media playlists and masters; IMPORT is not yet.
 - DASH manifests (MPD) are later work.
 
 ### Per-site request quirks live in the parser, never the transport

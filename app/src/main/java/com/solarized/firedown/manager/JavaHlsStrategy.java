@@ -7,6 +7,7 @@ import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.di.NetworkModule;
 import com.solarized.firedown.hls.HlsDownloader;
+import com.solarized.firedown.hls.HlsMasterResolver;
 import com.solarized.firedown.hls.HlsMediaPlaylist;
 import com.solarized.firedown.hls.HlsUnsupportedException;
 import com.solarized.firedown.utils.FileUriHelper;
@@ -18,6 +19,7 @@ import org.apache.commons.io.FilenameUtils;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Locale;
 
 /**
  * EXPERIMENTAL: an HLS download with no FFmpeg (see {@link HlsDownloader}).
@@ -49,8 +51,8 @@ public class JavaHlsStrategy implements DownloadStrategy {
     @Override
     public void execute(DownloadRequest request, DownloadContext context, DownloadCallback callback)
             throws IOException {
-        String url = WebUtils.deParameterize(request.getUrl());
-        if (TextUtils.isEmpty(url)) {
+        String requestUrl = WebUtils.deParameterize(request.getUrl());
+        if (TextUtils.isEmpty(requestUrl)) {
             callback.onError(MessageHelper.IOEXCEPTION);
             return;
         }
@@ -63,8 +65,49 @@ public class JavaHlsStrategy implements DownloadStrategy {
         downloader = d;
 
         HlsMediaPlaylist playlist;
+        String mediaUrl = requestUrl;
         try {
-            playlist = d.load(url);
+            playlist = d.load(requestUrl);
+        } catch (HlsDownloader.MasterPlaylistException e) {
+            // A master (the generic catcher's capture): the variant the user
+            // picked, by its frame size, never FFmpeg's stream numbers.
+            HlsMasterResolver.Choice choice;
+            try {
+                choice = HlsMasterResolver.resolve(d.lastPlaylistText(), d.lastPlaylistUrl(),
+                        request.getResolution(), Locale.getDefault().getLanguage());
+            } catch (HlsUnsupportedException m) {
+                runFallback("master: " + m.getMessage(), request, context, callback);
+                return;
+            }
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "master: " + choice.why + " -> " + choice.videoUrl
+                        + (choice.audioUrl != null ? " + " + choice.audioUrl : ""));
+            }
+            if (choice.audioUrl != null) {
+                // Its audio is a playlist of its own: the HLS pair path.
+                DownloadRequest pair = request.toBuilder().url(choice.videoUrl)
+                        .audioUrl(choice.audioUrl).build();
+                JavaMergeStrategy m = new JavaMergeStrategy();
+                fallback = m;
+                if (stopped || context.isInterrupted()) {
+                    return;
+                }
+                m.executeHlsPair(pair, choice.videoUrl, choice.audioUrl, context, callback);
+                return;
+            }
+            mediaUrl = choice.videoUrl;
+            try {
+                playlist = d.load(mediaUrl);
+            } catch (HlsUnsupportedException m) {
+                runFallback("variant playlist: " + m.getMessage(), request, context, callback);
+                return;
+            } catch (IOException m) {
+                if (stopped || context.isInterrupted()) {
+                    return;
+                }
+                runFallback("variant playlist fetch: " + m.getMessage(), request, context, callback);
+                return;
+            }
         } catch (HlsUnsupportedException e) {
             runFallback("playlist: " + e.getMessage(), request, context, callback);
             return;
@@ -75,6 +118,8 @@ public class JavaHlsStrategy implements DownloadStrategy {
             runFallback("playlist fetch: " + e.getMessage(), request, context, callback);
             return;
         }
+        // The media playlist recorded and reloaded (a master's resolved variant).
+        final String url = mediaUrl;
 
         boolean live = !playlist.isFinished();
         if (live) {

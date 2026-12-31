@@ -1,4 +1,5 @@
 import com.solarized.firedown.hls.HlsDownloader;
+import com.solarized.firedown.hls.HlsMasterResolver;
 import com.solarized.firedown.hls.HlsMediaPlaylist;
 import com.solarized.firedown.hls.HlsUnsupportedException;
 import com.solarized.firedown.hls.TrackMerger;
@@ -140,6 +141,10 @@ public final class HlsHarness {
         // Live sources: 1 s segments, a keyframe at each, two programmes for a splice.
         String gop1 = "-c:v libx264 -g 25 -keyint_min 25 -sc_threshold 0 -bf 2 -pix_fmt yuv420p -preset ultrafast";
         ff("lv", av + " -t 20 " + gop1 + " " + aac + " -f hls -hls_time 1 -hls_playlist_type vod -hls_segment_filename lv/s%d.ts lv/index.m3u8");
+        ff("lp", "-f lavfi -i testsrc2=size=320x240:rate=25 -t 20 " + gop1 + " -an -muxdelay 0 -muxpreload 0 -output_ts_offset 10 -f hls -hls_time 1 -hls_playlist_type vod -hls_segment_filename lp/v%d.ts lp/v.m3u8");
+        ff("lp", "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 20 " + aac + " -muxdelay 0 -muxpreload 0 -output_ts_offset 10 -f hls -hls_time 2 -hls_playlist_type vod -hls_segment_filename lp/a%d.ts lp/a.m3u8");
+        // A programme 12 s later on the clock: a jump the remuxer does not take for a splice by itself.
+        ff("lw2", "-f lavfi -i testsrc=size=320x240:rate=25 -f lavfi -i sine=frequency=880:sample_rate=44100 -t 16 " + gop1 + " " + aac + " -output_ts_offset 20 -f hls -hls_time 1 -hls_playlist_type vod -hls_segment_filename lw2/s%d.ts lw2/index.m3u8");
         ff("lw", "-f lavfi -i testsrc=size=320x240:rate=25 -f lavfi -i sine=frequency=880:sample_rate=44100 -t 10 " + gop1 + " " + aac + " -output_ts_offset 5000 -f hls -hls_time 1 -hls_playlist_type vod -hls_segment_filename lw/s%d.ts lw/index.m3u8");
         String basicText = Files.readString(work.resolve("basic/index.m3u8"));
         Files.writeString(work.resolve("basic/live.m3u8"), basicText.replace("#EXT-X-ENDLIST\n", "").replace("#EXT-X-PLAYLIST-TYPE:VOD\n", ""));
@@ -367,10 +372,12 @@ public final class HlsHarness {
         shiftTfdt(work.resolve("mg/a_live.m4a"), 36000.5);
 
         // ---- cases --------------------------------------------------------
-        if ("live".equals(System.getenv("HLS_ONLY"))) {
-            // A quicker loop while working on live recording.
-            section("live");
-            live();
+        String only = System.getenv("HLS_ONLY");
+        if (only != null) {
+            // A quicker loop on one section: live, master.
+            section(only);
+            if (only.equals("live")) live();
+            if (only.equals("master")) masters();
             return;
         }
         section("parse");
@@ -679,6 +686,9 @@ public final class HlsHarness {
 
         section("live");
         live();
+
+        section("master");
+        masters();
 
         section("read-ahead");
         readAhead();
@@ -1090,6 +1100,10 @@ public final class HlsHarness {
         int initial = 4;
         int window = 8;
         double rate = 4;
+        /** Each segment's length. */
+        double segSec = 1;
+        /** EXT-X-PROGRAM-DATE-TIME of segment 0, epoch ms, or -1 for none. */
+        long dateBase = -1;
         boolean endList = true;
         boolean discSeqTag = true;
         /** MEDIA-SEQUENCE stays 0 while the window slides. */
@@ -1112,7 +1126,11 @@ public final class HlsHarness {
         }
 
         LiveSim add(String dir, int count) {
-            for (int i = 0; i < count; i++) files.add(dir + "/s" + i + ".ts");
+            return add(dir, "s", count);
+        }
+
+        LiveSim add(String dir, String prefix, int count) {
+            for (int i = 0; i < count; i++) files.add(dir + "/" + prefix + i + ".ts");
             return this;
         }
 
@@ -1155,7 +1173,11 @@ public final class HlsHarness {
             }
             for (int i = first; i < avail; i++) {
                 if (i > first && discBefore.contains(i)) sb.append("#EXT-X-DISCONTINUITY\n");
-                sb.append("#EXTINF:1.000,\n");
+                if (dateBase >= 0 && i == first) {
+                    sb.append("#EXT-X-PROGRAM-DATE-TIME:")
+                            .append(java.time.Instant.ofEpochMilli(dateBase + (long) (i * segSec * 1000))).append('\n');
+                }
+                sb.append("#EXTINF:").append(String.format(Locale.ROOT, "%.3f", segSec)).append(",\n");
                 long id = restartAt >= 0 ? seq(i, avail) : i;
                 sb.append("/lsseg/").append(name).append('/').append(id).append(".ts\n");
             }
@@ -1233,6 +1255,108 @@ public final class HlsHarness {
         }
     }
 
+    static HlsDownloader.Result recordPair(LiveSim v, LiveSim a, String out, HlsDownloader dl) throws Exception {
+        liveSims.put(v.name, v);
+        liveSims.put(a.name, a);
+        dl.setRecordLive(true);
+        String vu = base + "live/" + v.name + ".m3u8";
+        String au = base + "live/" + a.name + ".m3u8";
+        Thread watchdog = new Thread(() -> {
+            try {
+                Thread.sleep(60_000);
+                dl.stop();
+            } catch (InterruptedException ignored) {
+            }
+        });
+        watchdog.setDaemon(true);
+        watchdog.start();
+        try {
+            return dl.recordPair(vu, dl.load(vu), au, dl.load(au), work.resolve(out).toFile(), null);
+        } finally {
+            watchdog.interrupt();
+        }
+    }
+
+    /** A live pair: video in 1 s segments, audio in 2 s ones, on one clock. */
+    static LiveSim[] livePair(String name, boolean dates) {
+        LiveSim v = new LiveSim(name + "v").add("lp", "v", 20);
+        LiveSim a = new LiveSim(name + "a").add("lp", "a", 10);
+        // Video lists 8 s (8 segments), audio the same 8 s (4): the edge's
+        // moment is the audio's third segment, not its sixth.
+        v.initial = 8;
+        v.rate = 4;
+        a.initial = 4;
+        a.rate = 2;
+        a.segSec = 2;
+        // A window that reaches back past the edge: a wrong start is visible.
+        a.window = 8;
+        if (dates) {
+            v.dateBase = 1_700_000_000_000L;
+            a.dateBase = 1_700_000_000_000L;
+        }
+        return new LiveSim[] {v, a};
+    }
+
+    static void livePairs() throws Exception {
+        for (boolean dates : new boolean[]{true, false}) {
+            LiveSim[] p = livePair(dates ? "pd" : "pn", dates);
+            HlsDownloader.Result r = recordPair(p[0], p[1], "live_pair_" + dates + ".mp4", downloader());
+            Path f = work.resolve("live_pair_" + dates + ".mp4");
+            List<Double> v = sorted(f, "v");
+            List<Double> a = sorted(f, "a");
+            String label = "live pair (" + (dates ? "PROGRAM-DATE-TIME" : "no dates, by time from the end") + ")";
+            check(label + ": video from the edge to ENDLIST (" + v.size() + " / 375, " + r.liveEnd + ")", v.size() == 375 && "endlist".equals(r.liveEnd));
+            check(label + ": audio starts where the edge's moment is (lead " + fmt(v.get(0) - a.get(0)) + " s, 1 expected)",
+                    Math.abs(v.get(0) - a.get(0) - 1.0) < 0.06);
+            check(label + ": they end together (" + fmt(v.get(v.size() - 1)) + " / " + fmt(a.get(a.size() - 1)) + ")",
+                    Math.abs(v.get(v.size() - 1) - a.get(a.size() - 1)) < 0.1);
+            check(label + ": decodes cleanly", decodeErrors(f).isEmpty());
+        }
+        // An audio segment the server dropped: a gap on that lane, sync kept.
+        LiveSim[] g = livePair("pg", true);
+        notFound.add("/lsseg/pga/5.ts");
+        HlsDownloader.Result gr = recordPair(g[0], g[1], "live_pair_gap.mp4", downloader());
+        notFound.remove("/lsseg/pga/5.ts");
+        Path gf = work.resolve("live_pair_gap.mp4");
+        List<Double> gv = sorted(gf, "v");
+        List<Double> ga = sorted(gf, "a");
+        check("live pair, an audio segment gone: skipped, the video whole (" + gr.liveSkipped + ", " + gv.size() + ")",
+                gr.liveSkipped == 1 && gv.size() == 375);
+        check("live pair, an audio segment gone: still together at the end (" + fmt(gv.get(gv.size() - 1)) + " / " + fmt(ga.get(ga.size() - 1)) + ")",
+                Math.abs(gv.get(gv.size() - 1) - ga.get(ga.size() - 1)) < 0.1);
+        // The audio stops while the video goes on: the video is cut where it stopped.
+        LiveSim[] q = livePair("pq", true);
+        q[1].produce = 6;
+        q[1].endList = false;
+        q[0].endList = false;
+        HlsDownloader.Result qr = recordPair(q[0], q[1], "live_pair_quiet.mp4", downloader());
+        Path qf = work.resolve("live_pair_quiet.mp4");
+        List<Double> qv = sorted(qf, "v");
+        List<Double> qa = sorted(qf, "a");
+        check("live pair, the audio stops: the video cut where it stopped (" + fmt(qv.get(qv.size() - 1)) + " / "
+                        + fmt(qa.get(qa.size() - 1)) + ", " + qr.liveEnd + ")",
+                // At most one of the audio's segments (2 s) past it: the stop is unannounced.
+                qv.get(qv.size() - 1) - qa.get(qa.size() - 1) < 2.1 && "quiet".equals(qr.liveEnd));
+        // Finish mid-recording.
+        LiveSim[] s2 = livePair("ps", true);
+        s2[0].endList = false;
+        s2[1].endList = false;
+        HlsDownloader sd = downloader();
+        Thread t = new Thread(() -> {
+            try {
+                Thread.sleep(2000);
+            } catch (InterruptedException ignored) {
+            }
+            sd.stop();
+        });
+        t.start();
+        HlsDownloader.Result sr = recordPair(s2[0], s2[1], "live_pair_stop.mp4", sd);
+        t.join();
+        Path sf = work.resolve("live_pair_stop.mp4");
+        check("live pair: stopped mid-recording, the file plays (" + frames(sf, "v") + ", " + frames(sf, "a") + ")",
+                sr.stopped && frames(sf, "v") > 0 && frames(sf, "a") > 0 && decodeErrors(sf).isEmpty());
+    }
+
     static void setStatic(String name, long v) throws Exception {
         Field f = HlsDownloader.class.getDeclaredField(name);
         f.setAccessible(true);
@@ -1265,6 +1389,14 @@ public final class HlsHarness {
                     frames(sp, "v") == 475);
             continuous("live splice " + (tag ? "kept" : "dropped"), sp, 19, 0.2);
         }
+
+        // A discontinuity exactly at the first reload's first new segment.
+        LiveSim bnd = new LiveSim("splicebnd").add("lv", 4).add("lw2", 16);
+        bnd.discBefore.add(4);
+        record(bnd, "live_splicebnd.mp4", downloader());
+        Path bp0 = work.resolve("live_splicebnd.mp4");
+        check("live: a discontinuity at a reload's boundary is a new sequence (" + frames(bp0, "v") + " / 475)", frames(bp0, "v") == 475);
+        continuous("live splice at a reload boundary", bp0, 19, 0.2);
 
         // A stale copy from another edge: nothing twice.
         LiveSim stale = new LiveSim("stale").add("lv", 20);
@@ -1357,6 +1489,8 @@ public final class HlsHarness {
         check("live: stopped mid-recording, the file plays (" + or.liveEnd + ", " + frames(op, "v") + " frames)",
                 or.stopped && frames(op, "v") > 0 && decodeErrors(op).isEmpty());
 
+        livePairs();
+
         // A finished playlist through record(): a VOD.
         HlsDownloader vd = downloader();
         vd.setRecordLive(true);
@@ -1366,6 +1500,89 @@ public final class HlsHarness {
                 vr.liveEnd == null && frames(work.resolve("live_vod.mp4"), "v") == 300);
         setStatic("liveEndMs", 90_000);
         setStatic("liveSegmentOutageMs", 30_000);
+    }
+
+    // ---- master ------------------------------------------------------------
+
+    static final String MASTER = String.join("\n",
+            "#EXTM3U",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\",LANGUAGE=\"en\",AUTOSELECT=YES,URI=\"a/en.m3u8\"",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Español\",LANGUAGE=\"es-ES\",AUTOSELECT=YES,URI=\"a/es.m3u8\"",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"AD\",LANGUAGE=\"es\",AUTOSELECT=YES,CHARACTERISTICS=\"public.accessibility.describes-video\",URI=\"a/ad.m3u8\"",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"def\",NAME=\"Main\",DEFAULT=YES,URI=\"a/main.m3u8\"",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"def\",NAME=\"Dub\",LANGUAGE=\"en\",AUTOSELECT=YES,URI=\"a/dub.m3u8\"",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"muxed\",NAME=\"In the video\",DEFAULT=YES",
+            "#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\",AUDIO=\"def\"",
+            "v/1080.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=2600000,RESOLUTION=1280x720,CODECS=\"hvc1.1.6.L93.B0,mp4a.40.2\",AUDIO=\"aud\"",
+            "v/720h.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=3000000,AVERAGE-BANDWIDTH=2800000,RESOLUTION=1280x720,CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"aud\"",
+            "v/720.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS=\"avc1.4d401e,mp4a.40.2\",AUDIO=\"muxed\"",
+            "v/360.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS=\"mp4a.40.2\"",
+            "a/only.m3u8", "");
+
+    static void masters() throws Exception {
+        HttpUrl db = HttpUrl.parse("https://cdn.example/live/media.m3u8?tok=abc123");
+        HlsMediaPlaylist defined = HlsMediaPlaylist.parse("#EXTM3U\n#EXT-X-DEFINE:NAME=\"host\",VALUE=\"https://edge.example\"\n"
+                + "#EXT-X-DEFINE:QUERYPARAM=\"tok\"\n#EXT-X-KEY:METHOD=AES-128,URI=\"{$host}/k?t={$tok}\"\n"
+                + "#EXTINF:4,\n{$host}/s0.ts?t={$tok}\n#EXTINF:4,\nseg{$undefined}.ts\n#EXT-X-ENDLIST\n", db);
+        check("EXT-X-DEFINE: VALUE and QUERYPARAM substituted in URIs and attributes ("
+                        + defined.segments.get(0).uri + ", " + defined.segments.get(0).key.uri + ")",
+                defined.segments.get(0).uri.equals("https://edge.example/s0.ts?t=abc123")
+                        && "https://edge.example/k?t=abc123".equals(defined.segments.get(0).key.uri));
+        check("EXT-X-DEFINE: an undefined name is left as written (" + defined.segments.get(1).uri + ")",
+                defined.segments.get(1).uri.contains("%7B$undefined%7D") || defined.segments.get(1).uri.contains("{$undefined}"));
+        HttpUrl b = HttpUrl.parse("https://cdn.example/show/master.m3u8");
+        HlsMasterResolver.Choice c = HlsMasterResolver.resolve(MASTER, b, "1280x720", "es");
+        check("master: 720p picks the H.264 rung over the HEVC one (" + c.videoUrl + ")",
+                c.videoUrl.equals("https://cdn.example/show/v/720.m3u8"));
+        check("master: its AUDIO group, the phone's language (" + c.audioUrl + ")",
+                "https://cdn.example/show/a/es.m3u8".equals(c.audioUrl));
+        c = HlsMasterResolver.resolve(MASTER, b, "1280x720", "fr");
+        check("master: no language match: the group's first, never the audio description (" + c.audioUrl + ")",
+                "https://cdn.example/show/a/en.m3u8".equals(c.audioUrl));
+        c = HlsMasterResolver.resolve(MASTER, b, "1920x1080", "en");
+        check("master: DEFAULT=YES wins over a language match (" + c.audioUrl + ")",
+                "https://cdn.example/show/a/main.m3u8".equals(c.audioUrl) && c.videoUrl.endsWith("v/1080.m3u8"));
+        c = HlsMasterResolver.resolve(MASTER, b, "640x360", "en");
+        check("master: a group with no URI is audio in the variant (" + c.audioUrl + ")",
+                c.audioUrl == null && c.videoUrl.endsWith("v/360.m3u8"));
+        c = HlsMasterResolver.resolve(MASTER, b, "1280x718", "en");
+        check("master: a frame size a few rows off is the same rung (" + c.videoUrl + ")", c.videoUrl.endsWith("v/720.m3u8"));
+        c = HlsMasterResolver.resolve(MASTER, b, "720x1280", "en");
+        check("master: a portrait size matches its rung (" + c.videoUrl + ")", c.videoUrl.endsWith("v/720.m3u8"));
+        String adFirst = "#EXTM3U\n"
+                + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"g\",NAME=\"AD\",LANGUAGE=\"en\",AUTOSELECT=YES,CHARACTERISTICS=\"public.accessibility.describes-video\",URI=\"ad.m3u8\"\n"
+                + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"g\",NAME=\"Main\",LANGUAGE=\"en\",AUTOSELECT=YES,URI=\"main.m3u8\"\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720,CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"g\"\nv.m3u8\n";
+        c = HlsMasterResolver.resolve(adFirst, b, "1280x720", "en");
+        check("master: an audio description listed first is passed over (" + c.audioUrl + ")",
+                "https://cdn.example/show/main.m3u8".equals(c.audioUrl));
+        for (String r : new String[]{"854x480", null}) {
+            try {
+                HlsMasterResolver.resolve(MASTER, b, r, "en");
+                bad("master: " + r + " must not be guessed");
+            } catch (HlsUnsupportedException e) {
+                ok("master: " + (r == null ? "no frame size" : r + ", not in the master") + " is left to FFmpeg (" + e.getMessage() + ")");
+            }
+        }
+        String one = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000\nbasic/index.m3u8\n";
+        c = HlsMasterResolver.resolve(one, HttpUrl.parse(base + "master.m3u8"), null, "en");
+        check("master: one variant with no RESOLUTION is taken", c.videoUrl.equals(base + "basic/index.m3u8"));
+
+        // End to end: the downloader says master, the resolver names the variant.
+        HlsDownloader dl = downloader();
+        try {
+            dl.load(base + "master.m3u8");
+            bad("master: load must say master");
+        } catch (HlsDownloader.MasterPlaylistException e) {
+            HlsMasterResolver.Choice mc = HlsMasterResolver.resolve(dl.lastPlaylistText(), dl.lastPlaylistUrl(), null, "en");
+            Path mo = work.resolve("master_resolved.mp4");
+            dl.download(dl.load(mc.videoUrl), mo.toFile(), null);
+            check("master: resolved and downloaded (" + frames(mo, "v") + ")", frames(mo, "v") == 300);
+        }
     }
 
     static final int LONG_REPEATS = 2700;

@@ -151,6 +151,8 @@ public final class HlsDownloader {
     static final int MAX_SEEN = 4096;
     /** AES keys remembered per playlist. */
     static final int MAX_KEYS = 32;
+    /** No discontinuity number to compare with. */
+    static final int NO_DSN = Integer.MIN_VALUE;
     /** Planned segments a live source keeps before it drops them. */
     static final int DROP_CONSUMED = 256;
     /** The longest a live segment is waited for: past it the server has dropped it. Mutable for the harness. */
@@ -172,8 +174,9 @@ public final class HlsDownloader {
     @Nullable private File scratchDir;
     /** Whether {@link #load} takes a live playlist (for {@link #record}). */
     private boolean recordLive;
-    /** The last playlist text {@link #load} read. */
+    /** The last playlist text {@link #load} read, and the URL that answered it. */
     @Nullable private String lastText;
+    @Nullable private HttpUrl lastUrl;
     @Nullable private Map<String, String> tags;
     private boolean indexWritten;
 
@@ -205,6 +208,12 @@ public final class HlsDownloader {
     @Nullable
     public String lastPlaylistText() {
         return lastText;
+    }
+
+    /** The URL that answered the playlist {@link #load} last read (after redirects). */
+    @Nullable
+    public HttpUrl lastPlaylistUrl() {
+        return lastUrl;
     }
 
     /** Fetches a playlist's text, with the capture's headers and the usual retries. */
@@ -242,6 +251,7 @@ public final class HlsDownloader {
         Fetched f = fetch(new Job(null), url, -1, -1, MAX_PLAYLIST_BYTES);
         String text = new String(f.bytes, StandardCharsets.UTF_8);
         lastText = text;
+        lastUrl = f.url;
         HlsMediaPlaylist playlist;
         try {
             playlist = HlsMediaPlaylist.parse(text, f.url);
@@ -261,7 +271,7 @@ public final class HlsDownloader {
     /** What this path does not take, in a playlist first loaded or reloaded. */
     static void checkShape(HlsMediaPlaylist playlist) throws HlsUnsupportedException {
         if (playlist.master) {
-            throw new HlsUnsupportedException("master playlist");
+            throw new MasterPlaylistException();
         }
         if (playlist.iFramesOnly) {
             throw new HlsUnsupportedException("I-frame playlist");
@@ -306,6 +316,76 @@ public final class HlsDownloader {
             return download(playlist, output, listener);
         }
         return run(new Source[] {new Source(playlist, url)}, output, listener);
+    }
+
+    /**
+     * Records a live video playlist and its live audio playlist into one MP4,
+     * from aligned points near their edges ({@link #pairEdges}). Both are
+     * {@link #load}ed with {@link #setRecordLive}. Ends as {@link #record}
+     * does; when one lane ends first, the other is written up to where it
+     * ended. Lanes that drift apart end the recording (or, before the first
+     * sample, go to FFmpeg).
+     */
+    public Result recordPair(String videoUrl, HlsMediaPlaylist video, String audioUrl,
+                             HlsMediaPlaylist audio, File output, @Nullable Listener listener)
+            throws IOException, HlsUnsupportedException {
+        HttpUrl vu = HttpUrl.parse(videoUrl);
+        HttpUrl au = HttpUrl.parse(audioUrl);
+        if (vu == null || au == null) {
+            throw new HlsUnsupportedException("not an http(s) URL");
+        }
+        if (video.isFinished() && audio.isFinished()) {
+            return downloadPair(video, audio, output, listener);
+        }
+        if (video.isFinished() || audio.isFinished()) {
+            throw new HlsUnsupportedException("one playlist live, the other finished");
+        }
+        long[] edges = pairEdges(video, audio);
+        return run(new Source[] {new Source(video, vu, (int) edges[0], true, 0),
+                new Source(audio, au, (int) edges[1], true, edges[2])}, output, listener);
+    }
+
+    /**
+     * Where a live pair starts: the video at its last
+     * {@link #LIVE_EDGE_SEGMENTS} segments, the audio at the segment that
+     * holds the same moment. By EXT-X-PROGRAM-DATE-TIME when both carry it,
+     * else the same media time from the end. Never by media sequence: two
+     * renditions need not number alike. Within a segment is enough; the
+     * remuxer places samples by their timestamps.
+     */
+    static long[] pairEdges(HlsMediaPlaylist video, HlsMediaPlaylist audio) {
+        List<HlsMediaPlaylist.Segment> v = video.segments;
+        List<HlsMediaPlaylist.Segment> a = audio.segments;
+        int vs = Math.max(0, v.size() - LIVE_EDGE_SEGMENTS);
+        if (a.isEmpty() || v.isEmpty()) {
+            return new long[] {vs, 0, 0};
+        }
+        long date = v.get(vs).dateMs;
+        if (date != HlsMediaPlaylist.NO_DATE && a.get(0).dateMs != HlsMediaPlaylist.NO_DATE) {
+            int as = 0;
+            for (int i = 0; i < a.size(); i++) {
+                if (a.get(i).dateMs != HlsMediaPlaylist.NO_DATE && a.get(i).dateMs <= date) {
+                    as = i;
+                }
+            }
+            // The audio's start against the video's, on the video's clock.
+            long offsetUs = (a.get(as).dateMs - date) * 1000;
+            return new long[] {vs, as, offsetUs};
+        }
+        long fromEnd = 0;
+        for (int i = vs; i < v.size(); i++) {
+            fromEnd += v.get(i).durationUs;
+        }
+        long sum = 0;
+        int as = a.size() - 1;
+        for (int i = a.size() - 1; i >= 0; i--) {
+            sum += a.get(i).durationUs;
+            as = i;
+            if (sum >= fromEnd) {
+                break;
+            }
+        }
+        return new long[] {vs, as, fromEnd - sum};
     }
 
     /**
@@ -374,6 +454,8 @@ public final class HlsDownloader {
 
         /** A live recording: the URL reloaded (as typed), null for a finished playlist. */
         @Nullable final HttpUrl liveUrl;
+        /** One lane of a live pair: sequences are numbered by declared discontinuities only. */
+        boolean pairLive;
         /** The playlist said it ends (ENDLIST): no more reloads. */
         boolean liveEnded;
         long targetUs;
@@ -399,6 +481,7 @@ public final class HlsDownloader {
         Source(HlsMediaPlaylist playlist) {
             this.playlist = playlist;
             this.liveUrl = null;
+            this.pairLive = false;
             this.liveEnded = true;
             int order = -1;
             int last = 0;
@@ -417,9 +500,20 @@ public final class HlsDownloader {
 
         /** A live recording, started on the last {@link #LIVE_EDGE_SEGMENTS} segments. */
         Source(HlsMediaPlaylist playlist, HttpUrl url) {
+            this(playlist, url, edge(playlist), false, 0);
+        }
+
+        /**
+         * A live recording from segment {@code start}; one lane of a pair
+         * when {@code pairLive}, its clock starting at {@code clockUs} (the
+         * lanes' clocks share one origin, so they can be compared).
+         */
+        Source(HlsMediaPlaylist playlist, HttpUrl url, int start, boolean pairLive, long clockUs) {
             this.playlist = playlist;
             this.liveUrl = url;
-            finish(playlist, appendFrom(playlist, edge(playlist), false));
+            this.pairLive = pairLive;
+            this.liveEndUs = clockUs;
+            finish(playlist, appendFrom(playlist, start, false, NO_DSN));
             if (sequences == 0) {
                 sequences = 1;
             }
@@ -461,7 +555,11 @@ public final class HlsDownloader {
                     behind = 0;
                     restarts++;
                     seen.clear();
-                    return finish(p, appendFrom(p, edge(p), true));
+                    if (pairLive) {
+                        // Two lanes cannot be re-edged in step: the pair ends.
+                        return finish(p, 0);
+                    }
+                    return finish(p, appendFrom(p, edge(p), true, NO_DSN));
                 }
                 return finish(p, 0);
             }
@@ -476,7 +574,9 @@ public final class HlsDownloader {
                 }
             }
             if (at >= 0) {
-                return finish(p, appendFrom(p, at + 1, false));
+                // Compared with our last segment as THIS reload lists it: a
+                // discontinuity right at the reload's boundary counts too.
+                return finish(p, appendFrom(p, at + 1, false, list.get(at).discontinuitySequence));
             }
             int start = 0;
             while (start < list.size() && seen.containsKey(key(list.get(start)))) {
@@ -487,9 +587,12 @@ public final class HlsDownloader {
             }
             HlsMediaPlaylist.Segment first = list.get(start);
             if (lastMediaSequence != Long.MIN_VALUE && first.mediaSequence > lastMediaSequence + 1) {
-                missed += first.mediaSequence - lastMediaSequence - 1;
+                long lost = first.mediaSequence - lastMediaSequence - 1;
+                missed += lost;
+                // Keep the lane's clock near real time (a pair compares two).
+                liveEndUs += lost * lastDurationUs;
             }
-            return finish(p, appendFrom(p, start, lastKey != null));
+            return finish(p, appendFrom(p, start, lastKey != null, lastDsn));
         }
 
         private int finish(HlsMediaPlaylist p, int added) {
@@ -503,11 +606,15 @@ public final class HlsDownloader {
         }
 
         /**
-         * Appends {@code p}'s segments from {@code start}; the first starts a
-         * new sequence when {@code split}, the others when the playlist's
-         * discontinuity number changes.
+         * Appends {@code p}'s segments from {@code start}. A declared
+         * discontinuity (the playlist's number rises from the segment before,
+         * {@code prevDsn} for the first) starts a new sequence; so does
+         * {@code split} for the first, a split of our own (missed segments, a
+         * restart). In a live PAIR only declared ones count, and by how much
+         * the number rose, so both lanes number their sequences alike; a
+         * lane's own splits keep its sequence and leave a gap on that lane.
          */
-        private int appendFrom(HlsMediaPlaylist p, int start, boolean split) {
+        private int appendFrom(HlsMediaPlaylist p, int start, boolean split, int prevDsn) {
             List<HlsMediaPlaylist.Segment> list = p.segments;
             int added = 0;
             for (int i = start; i < list.size(); i++) {
@@ -516,21 +623,36 @@ public final class HlsDownloader {
                 if (seen.containsKey(key)) {
                     continue;
                 }
-                boolean newSequence = i == start ? split
-                        : seg.discontinuitySequence != list.get(i - 1).discontinuitySequence;
-                int order = lastOrder < 0 ? 0 : lastOrder + (newSequence ? 1 : 0);
+                int before = i == start ? prevDsn : list.get(i - 1).discontinuitySequence;
+                // A number that falls: a server not keeping DISCONTINUITY-SEQUENCE.
+                int declared = before == NO_DSN || seg.discontinuitySequence <= before
+                        ? 0 : seg.discontinuitySequence - before;
+                int order;
+                if (lastOrder < 0) {
+                    order = 0;
+                } else if (pairLive) {
+                    order = lastOrder + declared;
+                } else {
+                    order = lastOrder + ((i == start && split) || declared > 0 ? 1 : 0);
+                }
                 segments.add(seg.rebased(liveEndUs, order));
                 sequence.add(order);
                 lastOrder = order;
                 sequences = order + 1;
                 liveEndUs += seg.durationUs;
+                lastDurationUs = seg.durationUs;
                 lastMediaSequence = seg.mediaSequence;
+                lastDsn = seg.discontinuitySequence;
                 lastKey = key;
                 seen.put(key, Boolean.TRUE);
                 added++;
             }
             return added;
         }
+
+        /** The playlist's discontinuity number of the last segment appended. */
+        int lastDsn = NO_DSN;
+        long lastDurationUs;
 
         /** The sequence of the last segment appended, kept when consumed ones are dropped. */
         int lastOrder = -1;
@@ -738,39 +860,109 @@ public final class HlsDownloader {
         private final ArrayDeque<Item> queue = new ArrayDeque<>();
         @Nullable private ExecutorService pool;
         private boolean outOfMemory;
-        /** A live recording's reloads, or null. */
-        @Nullable final LiveReload live;
+        /** A live recording's reloads, one per source, or null. */
+        @Nullable final LiveReload[] lives;
+        /** A live pair's lane written up to where the other ended. */
+        private final boolean[] cut;
 
         Ahead(Source[] sources) {
             this.sources = sources;
-            live = sources.length == 1 && sources[0].live() ? new LiveReload(sources[0]) : null;
+            cut = new boolean[sources.length];
+            if (sources[0].live()) {
+                lives = new LiveReload[sources.length];
+                for (int i = 0; i < sources.length; i++) {
+                    lives[i] = new LiveReload(sources[i]);
+                }
+            } else {
+                lives = null;
+            }
+        }
+
+        /** Why the recording ended: the first lane's reason, or null. */
+        @Nullable
+        String endReason() {
+            if (lives == null) {
+                return null;
+            }
+            for (LiveReload l : lives) {
+                if (l.endReason != null) {
+                    return l.endReason;
+                }
+            }
+            return null;
+        }
+
+        /** A lane that may still list segments. */
+        private boolean open(int lane) {
+            return lives != null && lives[lane].endReason == null && !cut[lane];
+        }
+
+        private boolean anyOpen() {
+            if (lives == null) {
+                return false;
+            }
+            for (int i = 0; i < lives.length; i++) {
+                if (open(i)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** Reloads the open lanes that are due; a failure is kept for after what is listed. */
+        private void reloadDue(boolean deferErrors) throws IOException {
+            for (int i = 0; i < lives.length; i++) {
+                LiveReload l = lives[i];
+                if (!open(i) || !l.due()) {
+                    continue;
+                }
+                try {
+                    l.reload();
+                } catch (LiveReloadException e) {
+                    if (!deferErrors) {
+                        throw e;
+                    }
+                    // What is already listed is written first.
+                    l.deferred = e;
+                    l.endReason = e.getMessage();
+                }
+            }
+        }
+
+        private void waitForDue() throws IOException {
+            long earliest = Long.MAX_VALUE;
+            LiveReload first = null;
+            for (int i = 0; i < lives.length; i++) {
+                if (open(i) && lives[i].dueNs < earliest) {
+                    earliest = lives[i].dueNs;
+                    first = lives[i];
+                }
+            }
+            if (first != null) {
+                first.waitUntilDue();
+            }
         }
 
         /** The next segment with its bytes, or null at the end. */
         @Nullable
         Item next() throws IOException {
-            if (live != null && live.endReason == null && live.due()) {
+            if (lives != null) {
                 // On schedule even while the writer is behind: what the
                 // reload lists is fetched ahead before it slides out.
-                try {
-                    live.reload();
-                } catch (LiveReloadException e) {
-                    // What is already listed is written first.
-                    live.deferred = e;
-                    live.endReason = e.getMessage();
-                }
+                reloadDue(true);
             }
             fill();
             Item item = queue.poll();
             if (item == null) {
                 item = plan();
             }
-            while (item == null && live != null && live.endReason == null && !stopped) {
-                live.waitUntilDue();
+            while (item == null && anyOpen() && !stopped) {
+                waitForDue();
                 if (stopped) {
                     break;
                 }
-                live.reload();
+                // A pair keeps the other lane going while one fails.
+                reloadDue(sources.length > 1);
                 fill();
                 item = queue.poll();
                 if (item == null) {
@@ -778,10 +970,14 @@ public final class HlsDownloader {
                 }
             }
             if (item == null) {
-                if (live != null && live.deferred != null && !stopped) {
-                    LiveReloadException e = live.deferred;
-                    live.deferred = null;
-                    throw e;
+                if (lives != null && !stopped) {
+                    for (LiveReload l : lives) {
+                        if (l.deferred != null) {
+                            LiveReloadException e = l.deferred;
+                            l.deferred = null;
+                            throw e;
+                        }
+                    }
                 }
                 return null;
             }
@@ -872,6 +1068,9 @@ public final class HlsDownloader {
         /** The next segment in the file's order. It depends on the playlists alone. */
         @Nullable
         private Item plan() {
+            if (lives != null && sources.length == 2) {
+                return planLivePair();
+            }
             boolean pair = sources.length == 2;
             int lane = 0;
             if (sources[0].ended()) {
@@ -896,6 +1095,59 @@ public final class HlsDownloader {
                 source.dropConsumed();
             }
             return item;
+        }
+
+        /**
+         * A live pair's next segment: the lane behind, never more than one of
+         * the other's target durations ahead of it (its next reload may still
+         * list what pairs with it), and a lane whose partner has ended is
+         * written up to where the partner ended, then cut. The bound is also
+         * how far a lane can run past a partner that stops without saying so.
+         */
+        @Nullable
+        private Item planLivePair() {
+            for (int i = 0; i < 2; i++) {
+                Source s = sources[i];
+                Source o = sources[1 - i];
+                if (!cut[i] && done(1 - i) && !s.ended() && s.segments.get(s.next).startUs >= o.liveEndUs) {
+                    cut[i] = true;
+                }
+            }
+            int lane = -1;
+            for (int i = 0; i < 2; i++) {
+                if (cut[i] || sources[i].ended()) {
+                    continue;
+                }
+                if (lane < 0 || sources[i].before(sources[lane])) {
+                    lane = i;
+                }
+            }
+            if (lane < 0) {
+                return null;
+            }
+            Source source = sources[lane];
+            Source other = sources[1 - lane];
+            long start = source.segments.get(source.next).startUs;
+            if (!done(1 - lane)) {
+                long slack = other.targetUs > 0 ? other.targetUs : DEFAULT_TARGET_MS * 1000;
+                long frontier = other.ended() ? other.liveEndUs : other.segments.get(other.next).startUs;
+                if (start > frontier + slack) {
+                    return null;
+                }
+            }
+            int order = source.nextSequence();
+            boolean absent = other.fed != order
+                    && (done(1 - lane) || (!other.ended() && other.nextSequence() > order));
+            Item item = new Item(source, lane, source.segments.get(source.next), order, absent);
+            source.next++;
+            source.fed = order;
+            source.dropConsumed();
+            return item;
+        }
+
+        /** A lane that will list nothing more and has nothing left. */
+        private boolean done(int lane) {
+            return cut[lane] || (lives[lane].endReason != null && sources[lane].ended());
         }
 
         /** Lets go of what was fetched ahead; each is fetched again when its turn comes. */
@@ -1006,6 +1258,8 @@ public final class HlsDownloader {
             schedule(added > 0);
             if (source.liveEnded) {
                 endReason = "endlist";
+            } else if (source.pairLive && source.restarts > 0) {
+                endReason = "stream restarted";
             } else if (quietMs >= endAfterMs()) {
                 endReason = "quiet";
             }
@@ -1063,7 +1317,7 @@ public final class HlsDownloader {
         indexWritten = false;
         committed = false;
         boolean pair = sources.length == 2;
-        boolean live = !pair && sources[0].live();
+        boolean live = sources[0].live();
         long durationUs = 0;
         if (!live) {
             for (Source s : sources) {
@@ -1122,7 +1376,10 @@ public final class HlsDownloader {
                     }
                     if (live && skippable(e)) {
                         skipped++;
-                        liveBump++;
+                        if (!pair) {
+                            // A pair keeps the sequence: the gap stays on that lane.
+                            liveBump++;
+                        }
                         failedInARow++;
                         goneInARow = e instanceof HttpStatusException ? goneInARow + 1 : 0;
                         if (goneInARow < MAX_GONE_IN_A_ROW && failedInARow < MAX_FAILED_IN_A_ROW) {
@@ -1222,11 +1479,11 @@ public final class HlsDownloader {
                 result.liveError = liveError;
                 result.liveEnd = stopped ? "stopped"
                         : liveError != null ? liveError.getMessage()
-                        : ahead.live != null && ahead.live.endReason != null ? ahead.live.endReason
+                        : ahead.endReason() != null ? ahead.endReason()
                         : "ended";
                 result.liveSkipped = skipped;
-                result.liveMissed = s.missed;
-                result.liveRestarts = s.restarts;
+                result.liveMissed = s.missed + (pair ? sources[1].missed : 0);
+                result.liveRestarts = s.restarts + (pair ? sources[1].restarts : 0);
             }
             return result;
         } catch (HlsUnsupportedException e) {
@@ -1594,6 +1851,16 @@ public final class HlsDownloader {
     private static final class WrongRangeException extends IOException {
         WrongRangeException(String message) {
             super(message);
+        }
+    }
+
+    /**
+     * The playlist is a master: {@link HlsMasterResolver} names the media
+     * playlists it stands for (its text is {@link #lastPlaylistText}).
+     */
+    public static final class MasterPlaylistException extends HlsUnsupportedException {
+        MasterPlaylistException() {
+            super("master playlist");
         }
     }
 

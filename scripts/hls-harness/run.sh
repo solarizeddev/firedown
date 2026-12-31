@@ -254,6 +254,20 @@ PY
         'if (behind > MAX_BEHIND) {' 'if (false) {'
     mutate "live: playlist 404s waited out" HlsDownloader.java \
         'if (++goneReloads >= 2) {' 'if (++goneReloads >= 2000) {'
+    mutate "live pair: no watermark" HlsDownloader.java \
+        'if (start > frontier + slack) {' 'if (false) {'
+    mutate "live pair: lane clocks not aligned" HlsDownloader.java \
+        'new Source(audio, au, (int) edges[1], true, edges[2])' 'new Source(audio, au, (int) edges[1], true, 0)'
+    mutate "live pair: started by media sequence" HlsDownloader.java \
+        'return new long[] {vs, as, fromEnd - sum};' 'return new long[] {vs, vs, 0};'
+    mutate "live: a discontinuity at a reload boundary missed" HlsDownloader.java \
+        'return finish(p, appendFrom(p, at + 1, false, list.get(at).discontinuitySequence));' 'return finish(p, appendFrom(p, at + 1, false, NO_DSN));'
+    mutate "EXT-X-DEFINE ignored" HlsMediaPlaylist.java \
+        'line = substitute(line, vars);' ''
+    mutate "master: H.264 not preferred among equals" HlsMasterResolver.java \
+        'if (a.avc() != b.avc()) {' 'if (false) {'
+    mutate "master: an audio description picked" HlsMasterResolver.java \
+        'if (r.group.equals(v.audioGroup) && !r.describesVideo) {' 'if (r.group.equals(v.audioGroup)) {'
     mutate "a NAL unit's trailing start code missed" NalUnits.java \
         '} else if (d[i] == 0 && d[i + 1] == 0) {' '} else if (d[i] == 0 && d[i + 1] == 0 && c == 1) {'
 fi

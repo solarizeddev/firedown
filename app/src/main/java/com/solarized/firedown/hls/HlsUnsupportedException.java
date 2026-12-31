@@ -6,7 +6,7 @@ package com.solarized.firedown.hls;
  * does not take). Thrown before anything is committed, so the caller can hand
  * the download to FFmpeg instead.
  */
-public final class HlsUnsupportedException extends Exception {
+public class HlsUnsupportedException extends Exception {
     public HlsUnsupportedException(String message) {
         super(message);
     }

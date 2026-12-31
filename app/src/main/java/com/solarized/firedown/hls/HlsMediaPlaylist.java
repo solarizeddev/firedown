@@ -2,10 +2,15 @@ package com.solarized.firedown.hls;
 
 import androidx.annotation.Nullable;
 
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import okhttp3.HttpUrl;
 
@@ -23,6 +28,8 @@ public final class HlsMediaPlaylist {
 
     public static final String METHOD_NONE = "NONE";
     public static final String METHOD_AES_128 = "AES-128";
+    /** A segment with no program date. */
+    public static final long NO_DATE = Long.MIN_VALUE;
 
     /** One EXT-X-KEY in effect for a segment. */
     public static final class Key {
@@ -87,10 +94,16 @@ public final class HlsMediaPlaylist {
         @Nullable public final InitSection init;
         /** EXT-X-GAP: the segment is missing; a client must not load it. */
         public final boolean gap;
+        /**
+         * Wall-clock time of its first sample (EXT-X-PROGRAM-DATE-TIME, stated
+         * or carried forward by EXTINF), epoch ms, or {@link #NO_DATE}.
+         */
+        public final long dateMs;
 
         Segment(String uri, long durationUs, long startUs, long mediaSequence,
                 int discontinuitySequence, long byteOffset, long byteLength,
-                @Nullable Key key, @Nullable InitSection init, boolean gap) {
+                @Nullable Key key, @Nullable InitSection init, boolean gap, long dateMs) {
+            this.dateMs = dateMs;
             this.uri = uri;
             this.durationUs = durationUs;
             this.startUs = startUs;
@@ -110,7 +123,7 @@ public final class HlsMediaPlaylist {
         /** This segment placed on another timeline: a live recording's own clock and splices. */
         Segment rebased(long startUs, int discontinuitySequence) {
             return new Segment(uri, durationUs, startUs, mediaSequence, discontinuitySequence,
-                    byteOffset, byteLength, key, init, gap);
+                    byteOffset, byteLength, key, init, gap, dateMs);
         }
     }
 
@@ -183,6 +196,7 @@ public final class HlsMediaPlaylist {
         int discontinuitySequence = 0;
         long timeUs = 0;
         long targetUs = 0;
+        long dateMs = NO_DATE;
 
         long pendingDurationUs = -1;
         long pendingOffset = -1;
@@ -194,11 +208,17 @@ public final class HlsMediaPlaylist {
         long sequence = -1;
         boolean pendingGap = false;
 
+        Map<String, String> vars = new HashMap<>();
         for (i = i + 1; i < lines.length; i++) {
             String line = lines[i].trim();
             if (line.isEmpty()) {
                 continue;
             }
+            if (line.startsWith("#EXT-X-DEFINE:")) {
+                define(line.substring(14), baseUrl, vars);
+                continue;
+            }
+            line = substitute(line, vars);
             if (line.startsWith("#")) {
                 if (!line.startsWith("#EXT")) {
                     continue;
@@ -207,6 +227,8 @@ public final class HlsMediaPlaylist {
                     master = true;
                 } else if (line.startsWith("#EXTINF:")) {
                     pendingDurationUs = parseDurationUs(line.substring(8));
+                } else if (line.startsWith("#EXT-X-PROGRAM-DATE-TIME:")) {
+                    dateMs = parseDate(line.substring(25));
                 } else if (line.startsWith("#EXT-X-TARGETDURATION:")) {
                     targetUs = Math.max(0, parseDurationUs(line.substring(22)));
                 } else if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
@@ -264,8 +286,12 @@ public final class HlsMediaPlaylist {
             }
             long dur = Math.max(0, pendingDurationUs);
             segments.add(new Segment(uri, dur, timeUs, sequence, discontinuitySequence,
-                    offset, length, key, init, pendingGap));
+                    offset, length, key, init, pendingGap, dateMs));
             timeUs += dur;
+            if (dateMs != NO_DATE) {
+                // Carried forward: the next segment starts where this one ends.
+                dateMs += dur / 1000;
+            }
             sequence++;
             pendingDurationUs = -1;
             pendingOffset = -1;
@@ -323,6 +349,53 @@ public final class HlsMediaPlaylist {
         return new InitSection(u.toString(), offset, length, key, sequence);
     }
 
+    /**
+     * EXT-X-DEFINE (RFC 8216bis 4.4.2.3): NAME/VALUE, or QUERYPARAM from the
+     * playlist's own URL. IMPORT (a master's variable) is not known here and
+     * is left undefined, so its references stay as written.
+     */
+    static void define(String attrs, HttpUrl base, Map<String, String> vars) {
+        String name = attr(attrs, "NAME");
+        String value = attr(attrs, "VALUE");
+        if (name != null && value != null) {
+            vars.put(name, value);
+            return;
+        }
+        String query = attr(attrs, "QUERYPARAM");
+        if (query != null) {
+            String q = base.queryParameter(query);
+            if (q != null) {
+                vars.put(query, q);
+            }
+        }
+    }
+
+    /** Replaces every {$name} defined; an undefined one is left as written. */
+    static String substitute(String line, Map<String, String> vars) {
+        if (vars.isEmpty() || line.indexOf("{$") < 0) {
+            return line;
+        }
+        StringBuilder out = new StringBuilder(line.length());
+        int i = 0;
+        while (i < line.length()) {
+            int open = line.indexOf("{$", i);
+            if (open < 0) {
+                out.append(line, i, line.length());
+                break;
+            }
+            int close = line.indexOf('}', open + 2);
+            if (close < 0) {
+                out.append(line, i, line.length());
+                break;
+            }
+            String v = vars.get(line.substring(open + 2, close));
+            out.append(line, i, open);
+            out.append(v != null ? v : line.substring(open, close + 1));
+            i = close + 1;
+        }
+        return out.toString();
+    }
+
     /** One attribute's value from an attribute list, quotes removed. */
     @Nullable
     static String attr(String attrs, String name) {
@@ -367,6 +440,29 @@ public final class HlsMediaPlaylist {
             return Math.round(Double.parseDouble(num) * 1_000_000d);
         } catch (NumberFormatException e) {
             return 0;
+        }
+    }
+
+    /** An ISO 8601 date-time, epoch ms, or {@link #NO_DATE}. */
+    static long parseDate(String s) {
+        String t = s.trim();
+        try {
+            return Instant.parse(t).toEpochMilli();
+        } catch (DateTimeParseException e) {
+            // An offset instead of Z ("+00:00"); "+0000" with no colon too.
+            try {
+                return OffsetDateTime.parse(t).toInstant().toEpochMilli();
+            } catch (DateTimeParseException e2) {
+                if (t.matches(".*[+-]\\d{4}$")) {
+                    String fixed = t.substring(0, t.length() - 2) + ":" + t.substring(t.length() - 2);
+                    try {
+                        return OffsetDateTime.parse(fixed).toInstant().toEpochMilli();
+                    } catch (DateTimeParseException ignored) {
+                        // Falls through.
+                    }
+                }
+                return NO_DATE;
+            }
         }
     }
 
