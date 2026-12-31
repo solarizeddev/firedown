@@ -26,6 +26,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -43,6 +44,7 @@ import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 import okhttp3.Call;
+import okhttp3.Headers;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -297,7 +299,10 @@ public final class HlsDownloader {
         }
         Fetched f;
         try {
-            f = fetch(new Job(null), url, -1, -1, MAX_PLAYLIST_BYTES);
+            f = fetch(new Job(null), url, -1, -1, MAX_PLAYLIST_BYTES, true);
+        } catch (HeadOnly h) {
+            // A media file (or a DASH manifest): nothing past its head was read.
+            throw new NotPlaylistException(h);
         } catch (TooLargeException e) {
             // A media file, not a playlist.
             throw HlsUnsupportedException.notHls("not a playlist: " + e.getMessage());
@@ -343,6 +348,19 @@ public final class HlsDownloader {
     public Result download(HlsMediaPlaylist playlist, File output, @Nullable Listener listener)
             throws IOException, HlsUnsupportedException {
         return run(new Source[] {new Source(playlist)}, output, listener);
+    }
+
+    /**
+     * Remuxes one media file (MPEG-TS or fragmented MP4, not a playlist) into
+     * {@code output}, as a one-segment playlist read as a stream: everything
+     * the remuxer does for a segment applies. {@code expectedDurationUs} is
+     * the capture's length (0 when unknown): it sizes the index's reserve.
+     */
+    public Result downloadFile(String url, long expectedDurationUs, File output, @Nullable Listener listener)
+            throws IOException, HlsUnsupportedException {
+        Source s = new Source(HlsMediaPlaylist.singleFile(url, expectedDurationUs));
+        s.wholeFile = true;
+        return run(new Source[] {s}, output, listener);
     }
 
     /**
@@ -511,6 +529,8 @@ public final class HlsDownloader {
         @Nullable byte[] wholeBytes;
         /** The stream's TS segments are not whole packets on the server: no refetch for that. */
         volatile boolean oddLengthStream;
+        /** One media file, not a playlist ({@link #downloadFile}): its one segment is read as a stream. */
+        boolean wholeFile;
         /** The largest segment so far, to reckon with for the next ones. */
         volatile long largest;
 
@@ -875,7 +895,7 @@ public final class HlsDownloader {
                 init = segment.init != null ? initSection(this, segment.init) : null;
             }
             sampleAes = segment.isSampleAes() ? sampleAes(this, segment) : null;
-            if (segment.byteLength > maxSegmentBytes) {
+            if (source.wholeFile || segment.byteLength > maxSegmentBytes) {
                 streamed = true;
                 return;
             }
@@ -1960,13 +1980,16 @@ public final class HlsDownloader {
             } else {
                 plain = Arrays.copyOf(raw64, n);
             }
-            if (listener != null && totalUs > 0 && raw - lastProgressAt >= 1 << 20) {
+            if (listener != null && raw - lastProgressAt >= 1 << 20) {
                 lastProgressAt = raw;
                 long size = length >= 0 ? length : reader.length();
-                if (size > 0) {
-                    long at = seg.startUs + seg.durationUs * Math.min(raw, size) / size;
-                    listener.onProgress(at, totalUs, bytesBefore + raw);
+                long at = seg.startUs;
+                if (totalUs > 0 && size > 0) {
+                    at = seg.startUs + seg.durationUs * Math.min(raw, size) / size;
                 }
+                // With no length in time (one media file of unknown
+                // duration), the bytes are the progress.
+                listener.onProgress(at, totalUs, bytesBefore + raw);
             }
         }
     }
@@ -2100,6 +2123,16 @@ public final class HlsDownloader {
      * to the end.
      */
     private Fetched fetch(Job job, HttpUrl url, long offset, long length, long max) throws IOException {
+        return fetch(job, url, offset, length, max, false);
+    }
+
+    /**
+     * {@link #fetch(Job, HttpUrl, long, long, long)}; with {@code sniffPlaylist}
+     * a body that does not start as a playlist ends the read at its head
+     * ({@link HeadOnly}), so a media file is not read for {@link #MAX_PLAYLIST_BYTES}.
+     */
+    private Fetched fetch(Job job, HttpUrl url, long offset, long length, long max,
+                          boolean sniffPlaylist) throws IOException {
         Source s = job.source;
         byte[] whole = offset >= 0 && s != null ? s.whole(url.toString(), offset, length) : null;
         if (whole != null) {
@@ -2148,6 +2181,14 @@ public final class HlsDownloader {
                     throw new HttpStatusException(code, url);
                 } else {
                     ResponseBody body = r.body();
+                    if (sniffPlaylist) {
+                        // A radio stream (ICY) is classified from its first
+                        // bytes: 256 KB of a 32 kbps stream is a minute.
+                        byte[] head = notPlaylistHead(body.source(), isIcy(r) ? 1024 : FILE_HEAD_BYTES);
+                        if (head != null) {
+                            throw new HeadOnly(head, url, r);
+                        }
+                    }
                     long declared = body.contentLength();
                     if (declared > max) {
                         throw new TooLargeException(declared, url);
@@ -2175,7 +2216,7 @@ public final class HlsDownloader {
                     }
                     return new Fetched(bytes, r.request().url());
                 }
-            } catch (HttpStatusException | TooLargeException e) {
+            } catch (HttpStatusException | TooLargeException | HeadOnly e) {
                 throw e;
             } catch (WrongRangeException e) {
                 wrongAnswer.failed(e);
@@ -2338,6 +2379,103 @@ public final class HlsDownloader {
     static final class InitSectionException extends IOException {
         InitSectionException(IOException cause) {
             super("init section: " + cause.getMessage(), cause);
+        }
+    }
+
+    /** How much of a non-playlist body is kept for {@link MediaFileKind}: what {@link SegmentBytes} unwraps. */
+    static final int FILE_HEAD_BYTES = SegmentBytes.MAX_PREFIX;
+
+    /**
+     * Null when the body starts as an HLS playlist (after a BOM and
+     * whitespace), else its first {@link #FILE_HEAD_BYTES}, read through a
+     * peek. A body of whitespace only counts as a playlist (the parser says
+     * what is wrong with it).
+     */
+    @Nullable
+    static byte[] notPlaylistHead(BufferedSource source, int headBytes) throws IOException {
+        BufferedSource start = source.peek();
+        start.request(1024);
+        byte[] first = start.readByteArray(Math.min(1024, start.getBuffer().size()));
+        int p = 0;
+        if (first.length >= 3 && (first[0] & 0xFF) == 0xEF && (first[1] & 0xFF) == 0xBB
+                && (first[2] & 0xFF) == 0xBF) {
+            p = 3;
+        }
+        while (p < first.length && (first[p] == ' ' || first[p] == '\t' || first[p] == '\r' || first[p] == '\n')) {
+            p++;
+        }
+        if (p >= first.length) {
+            return null;
+        }
+        byte[] tag = "#EXTM3U".getBytes(StandardCharsets.US_ASCII);
+        boolean playlist = first.length - p >= tag.length;
+        for (int i = 0; playlist && i < tag.length; i++) {
+            playlist = first[p + i] == tag[i];
+        }
+        if (playlist) {
+            return null;
+        }
+        if (headBytes <= first.length) {
+            return first;
+        }
+        BufferedSource head = source.peek();
+        head.request(headBytes);
+        return head.readByteArray(Math.min(headBytes, head.getBuffer().size()));
+    }
+
+    /** An internet radio answer (SHOUTcast/Icecast {@code icy-*} headers). */
+    static boolean isIcy(Response r) {
+        Headers h = r.headers();
+        for (int i = 0; i < h.size(); i++) {
+            if (h.name(i).toLowerCase(Locale.ROOT).startsWith("icy-")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Inside {@link #fetch}: the body is not a playlist; its head and the response's facts. */
+    private static final class HeadOnly extends IOException {
+        final byte[] head;
+        final HttpUrl asked;
+        final HttpUrl url;
+        final Headers headers;
+        final long contentLength;
+
+        HeadOnly(byte[] head, HttpUrl asked, Response r) {
+            super("not a playlist");
+            this.head = head;
+            this.asked = asked;
+            this.url = r.request().url();
+            this.headers = r.headers();
+            this.contentLength = r.body().contentLength();
+        }
+    }
+
+    /**
+     * The URL serves no playlist: a media file or a DASH manifest
+     * ({@link MediaFileKind}). Only its head was read; the caller asks for
+     * the file again.
+     */
+    public static final class NotPlaylistException extends HlsUnsupportedException {
+        /** The body's first bytes, at most {@link #FILE_HEAD_BYTES}. */
+        public final byte[] head;
+        /** The URL asked for (before redirects): the file's URL to download. */
+        public final String askedUrl;
+        /** The URL that answered (after redirects). */
+        public final String url;
+        /** The answer's headers (Content-Type, Content-Disposition, Location, icy-*). */
+        public final Headers headers;
+        /** Content-Length, -1 when not stated. */
+        public final long contentLength;
+
+        NotPlaylistException(HeadOnly h) {
+            super(Kind.NOT_HLS, "not a playlist");
+            this.head = h.head;
+            this.askedUrl = h.asked.toString();
+            this.url = h.url.toString();
+            this.headers = h.headers;
+            this.contentLength = h.contentLength;
         }
     }
 

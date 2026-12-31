@@ -26,6 +26,14 @@ public interface DownloadCallback {
 
     void onMimeResolved(String mimeType);
 
+    /**
+     * The download is another {@link UrlType} than the row says (a "file"
+     * whose body is a playlist): kept on the row, so a Retry picks the
+     * strategy that wrote the file, not a byte-range resume onto it.
+     */
+    default void onTypeResolved(int fileType) {
+    }
+
     void onFileSizeKnown(long size);
 
     String onFilePathResolved(String path);

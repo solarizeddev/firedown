@@ -12459,8 +12459,8 @@ re-encoding (it was an FFmpeg AAC re-encode: `FFmpegEncoder` and
 - **Read**: `TrackFileSource` in its local mode over `LocalBytes` (a
   `FileChannel` from `RestoredFileAccess.openReadOnly`, read by position;
   the staging copy is gone). Local mode sniffs MP4, fMP4, Matroska/WebM,
-  MPEG-TS, FLV, Ogg, raw MP3 and ADTS (the HTTP merge still sniffs only
-  MP4 and WebM and keeps the first track); AVI and the rest are refused.
+  MPEG-TS, FLV, Ogg, raw MP3 and ADTS (the HTTP merge sniffs the same and
+  keeps the first track); AVI and the rest are refused.
   `HttpReader` and `LocalBytes` share the `TrackBytes` interface.
 - **The track**: the one the container marks default, never an audio
   description while another exists, else the first (`TrackFileSource.pick`,
@@ -13295,9 +13295,10 @@ javax.crypto, retries) → `hls/HlsRemuxer` (each segment read by Media3's own
 `TsExtractor` / `FragmentedMp4Extractor`, the way ExoPlayer reads it, every
 sample written by `hls/Mp4FileWriter`, below). **No HLS stream goes to
 FFmpeg** (2026-12): `HlsUnsupportedException` carries a `Kind`, and only
-`NOT_HLS` (the URL is not a playlist at all: a DASH manifest, a progressive
-file, a body over 16 MB, two merge files that are not MP4 or WebM) is handed
-to `FFmpegMuxStrategy` / `FFmpegMergeStrategy`. `DRM` (a key system's
+`NOT_HLS` reaches FFmpeg, now for two inputs: a DASH manifest
+(`FFmpegMuxStrategy`, until a DASH reader exists) and a master's rendition
+pair whose URL serves a file (`FFmpegMergeStrategy`). A URL that serves no
+playlist at all is routed by its bytes (next bullet). `DRM` (a key system's
 KEYFORMAT, an `skd:` URI) is the row's `DRM_PROTECTED` error ("This video
 uses DRM and can't be downloaded."), `UNSUPPORTED` (a codec nothing writes, a
 segment that is neither TS, fMP4 nor packed audio, a master with no variant)
@@ -13307,8 +13308,68 @@ its status, and a spent single-use key is `STREAM_REFUSED` ("Link expired").
 FFmpeg could not read any of these either. A download that fails before its
 first sample leaves no file. Check a site with `adb logcat -s JavaHls:*
 JavaMerge:*`: `refused:` and `playlist failed:` lines are errors, `to FFmpeg:`
-only ever names a non-HLS input. The rules, each pinned by
-`sh scripts/hls-harness/run.sh`:
+only ever names a DASH manifest, `not a playlist:` names a single file's
+route. The rules, each pinned by `sh scripts/hls-harness/run.sh`:
+
+- **A URL that serves no playlist is routed by its head** (design agreed
+  with Fable, 2026-12; `hls/MediaFileKind`, the harness's `files` section).
+  `HlsDownloader.load` sniffs AS IT FETCHES: a body that does not start with
+  `#EXTM3U` (after a BOM and whitespace) ends the read at a 256 KB peek (the
+  first KB for an `icy-*` answer: 256 KB of a 32 kbps radio is a minute) and
+  throws `NotPlaylistException` (head, URL asked, URL answered, headers,
+  length), so a playlist is still fetched once (a master's URL starts a
+  session per GET) and a media file is not read for 16 MB first. The box
+  walk is on longs (a crafted size must not throw), and a DASH root element
+  is looked for in the whole head (a long comment first). Then:
+  - **MPEG-TS** (after `SegmentBytes.unwrap`: a PNG or junk before it) and
+    **fragmented MP4** (a top-level `moof`/`styp`, or `mvex` inside the
+    `moov`) are remuxed to MP4 (an .m4a for an audio capture) as a
+    one-segment playlist (`HlsDownloader.downloadFile`, `Source.wholeFile`:
+    always streamed, never held), so every segment rule applies (codec
+    boxes, the last frame, splices, the first program of a multi-program
+    TS). Progress is by bytes when the duration is unknown (with no
+    Content-Length it is reported with no total, so the row reads as live,
+    as FFmpeg's path reported it); the capture's duration sizes the index's
+    reserve (moov first).
+  - **Every other media file is saved as served**
+    (`HttpDownloadStrategy(false)`, under its container's mime from the
+    magic number: classic MP4, MKV/WebM, FLV, Ogg, FLAC, WAV, AVI, MPEG-PS,
+    ADTS, MP3, an ID3 tag past the head): byte exact, resumable, tags kept
+    (FFmpeg kept an audio file's own container too). A packed-audio or PS
+    file is not remuxed: only the streamed head would get the ID3 and PS
+    fix-ups. A raw file's mime never names a playlist
+    (`MediaFileKind.rawMime`): a MEDIA row's own mime is a playlist's. An
+    MP4 an audio capture names stays `audio/mp4` (an `isom` m4a has no
+    brand to say so), and an ID3 tag past the head takes a stated audio
+    mime (AAC behind the tag, not MP3).
+  - **An HTML/XML/JSON answer** (an error page, a login wall) is
+    `STREAM_UNSUPPORTED`; an ICY stream goes raw (HttpDownloadStrategy
+    records it live); a **DASH manifest** goes to FFmpeg.
+  - **A streamed TS feeds the extractor whole packets only, and a stream
+    that stopped before its end gets no end-of-stream flush**
+    (`HlsRemuxer.ConcatReader`, `Lane.cutShort`). Found by the stop check:
+    a stop or a cut mid-packet left part of a packet in the extractor, the
+    `TsTail` packets completed it, and that PID's last frame was written
+    with stuffing in its second half; with whole packets the flush then
+    closed a video frame that never finished arriving. Now a partial packet
+    is dropped, and after a stop or a cut the unfinished last frames are
+    left out (one frame at most). This also applies to a Finish during any
+    streamed HLS segment.
+  - Names come from the answer's Location and Content-Disposition unless
+    the name is forced.
+  - `HttpDownloadStrategy`'s manifest backstop (a "file" whose body is a
+    playlist) hands to `JavaHlsStrategy` while it is enabled, on any 200,
+    a resume included (a partial file of playlist text must not be appended
+    to), and sets the row's type to MEDIA (`DownloadCallback.onTypeResolved`),
+    so a Retry reaches the strategy that wrote the file rather than a range
+    resume onto it (a 206 appended playlist text, a 416 sealed a partial
+    remux as complete). The Java path calls it back with the backstop off,
+    so an mpegurl-typed TS cannot loop. These routing rules have no harness
+    check (the harness compiles hls/ only); check them on a device.
+  - Not built: a LIVE single file (an endless TS with no length) is streamed
+    until Finish with no percentage, as FFmpeg did, but with no live flag,
+    no checkpoints, and a dropped connection asks a Range (a live server's
+    200 is then skipped through).
 
 - **Content decides, never names.** The playlist is parsed whatever its URL
   or type says (`stream.txt` works); a segment is TS or fMP4 by its bytes,
@@ -13528,9 +13589,13 @@ MP4):
 - **Laced audio** (Matroska lacing gives several frames one timestamp) is
   spread by the codec's own frame (Opus 960, AAC 1024 samples) until a real
   step is known; a clamped time never becomes the step.
-- **FFmpeg only for two files that are not MP4 or WebM** (`NOT_HLS`): any
+- **No FFmpeg for two track files**: `TrackFileSource` reads every
+  container a page serves over HTTP as on the phone (MP4, fMP4, MKV/WebM,
+  MPEG-TS, FLV, Ogg, FLAC, MP3, ADTS; a TS track's duration read costs a few
+  ranged requests), and a pair it cannot read is `STREAM_UNSUPPORTED`. Any
   other failure is the row's error (its HTTP status, or the stream format),
-  and before the first sample it leaves no file. A stop keeps a playable
+  and before the first sample it leaves no file. An FLV video keeps its
+  B-frame delay (no edit list hides it, as FFmpeg's MP4 writer does). A stop keeps a playable
   file (the index is written), or deletes an empty one.
 - **An HLS pair** (a video playlist and an audio playlist: Vimeo, Pluto TV)
   goes to `HlsDownloader.downloadPair` when both URLs hold `.m3u8`

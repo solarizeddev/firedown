@@ -78,6 +78,12 @@ public final class HlsHarness {
     static final Set<String> rangeOnly = ConcurrentHashMap.newKeySet();
     /** Sends the first half with no length and closes cleanly, on every request. */
     static final Set<String> cutClean = ConcurrentHashMap.newKeySet();
+    /** Paths answered as a slow internet radio stream: icy-* headers, 2 KB, then a long wait. */
+    static final Set<String> icySlow = ConcurrentHashMap.newKeySet();
+    /** Paths answered chunked and closed cleanly at this offset (mid TS packet). */
+    static final Map<String, Integer> cutAt = new ConcurrentHashMap<>();
+    /** Paths answered whole with no Content-Length (chunked), when no Range is asked for. */
+    static final Set<String> chunked = ConcurrentHashMap.newKeySet();
     static final Map<String, AtomicInteger> hits = new ConcurrentHashMap<>();
 
     public static void main(String[] args) throws Exception {
@@ -451,6 +457,8 @@ public final class HlsHarness {
             if (only.equals("packed")) packed();
             if (only.equals("cenc")) commonEncryption();
             if (only.equals("exotic")) ExoticCodecs.run();
+            if (only.equals("files")) SingleFiles.run();
+            if (only.equals("merge")) mergeFiles();
             if (only.equals("stream")) {
                 streamed();
                 hugeSegment();
@@ -750,74 +758,13 @@ public final class HlsHarness {
         streamed();
 
         section("merge: separate video and audio files");
-        mergeSameAsFfmpeg("DASH SegmentBase pair (fMP4 + sidx)", "mg/dash-stream0.mp4", "mg/dash-stream1.mp4");
-        mergeSameAsFfmpeg("classic MP4 video with its moov at the end", "mg/v_end.mp4", "mg/a.m4a");
-        mergeSameAsFfmpeg("WebM VP9 + Opus", "mg/v.webm", "mg/a.webm");
-        mergeSameAsFfmpeg("MP4 video + Opus in MP4", "mg/v_end.mp4", "mg/a_opus.mp4");
-        double srcV = firstPts(work.resolve("mg/v_live.mp4"), "v");
-        double srcA = firstPts(work.resolve("mg/a_live.m4a"), "a");
-        check("fixture: the live-cut tracks start 10 h in (" + fmt(srcV) + " / " + fmt(srcA) + ")", srcV > 35999 && srcA > 35999);
-        Path live = merge("mg/v_live.mp4", "mg/a_live.m4a", "mg_live.mp4");
-        double lv = firstPts(live, "v");
-        double la = firstPts(live, "a");
-        check("live-cut pair: starts near 0, not 10 h (" + fmt(Math.min(lv, la)) + ")", Math.min(lv, la) < 0.2);
-        check("live-cut pair: audio keeps its offset to the video (" + fmt(la - lv) + " vs " + fmt(srcA - srcV) + ")", Math.abs((la - lv) - (srcA - srcV)) < 0.03);
-        check("live-cut pair: decodes cleanly", decodeErrors(live).isEmpty());
-        dropOnce.add("/mg/dash-stream0.mp4");
-        Path dropped = merge("mg/dash-stream0.mp4", "mg/dash-stream1.mp4", "mg_drop.mp4");
-        check("merge: a connection dropped mid-file resumes, nothing lost (" + frames(dropped, "v") + ")", frames(dropped, "v") == 200 && dropOnce.isEmpty());
-        rangeOnly.add("/mg/v_end.mp4");
-        Path ro = merge("mg/v_end.mp4", "mg/a.m4a", "mg_rangeonly.mp4");
-        rangeOnly.clear();
-        check("merge: a server that refuses a plain GET is asked with Range: bytes=0- (" + frames(ro, "v") + ")", frames(ro, "v") == 200);
-        cutClean.add("/mg/dash-stream0.mp4");
-        try {
-            merge("mg/dash-stream0.mp4", "mg/dash-stream1.mp4", "mg_cut.mp4");
-            bad("merge: a track file closed cleanly mid-file must not finish as complete");
-        } catch (HlsUnsupportedException e) {
-            bad("merge: a cut file after samples were written is an error, not a fallback: " + e.getMessage());
-        } catch (IOException e) {
-            ok("merge: a track file closed cleanly mid-file is an error (" + e.getMessage() + ")");
-        }
-        cutClean.clear();
-        ignoreRange = true;
-        Path noRange = merge("mg/v_end.mp4", "mg/a.m4a", "mg_norange.mp4");
-        ignoreRange = false;
-        check("merge: a server that ignores Range still merges (" + frames(noRange, "v") + ")", frames(noRange, "v") == 200 && decodeErrors(noRange).isEmpty());
-        TrackMerger mStopper = merger();
-        File stoppedMerge = work.resolve("mg_stopped.mp4").toFile();
-        TrackMerger.Result mr = mStopper.merge(base + "mg/dash-stream0.mp4", base + "mg/dash-stream1.mp4", stoppedMerge,
-                (bytes, total) -> {
-                    if (bytes > total / 2) mStopper.stop();
-                });
-        double msd = duration(stoppedMerge.toPath());
-        check("merge: stopped halfway, the partial file plays (" + fmt(msd) + " s)", mr.stopped && msd > 2 && msd < 7 && decodeErrors(stoppedMerge.toPath()).isEmpty());
-        stall.add("/mg/dash-stream1.mp4");
-        TrackMerger staller = merger();
-        Thread t = new Thread(() -> {
-            try {
-                Thread.sleep(1500);
-            } catch (InterruptedException ignored) {
-            }
-            staller.stop();
-        });
-        t.start();
-        long mt0 = System.nanoTime();
-        TrackMerger.Result st = null;
-        try {
-            st = staller.merge(base + "mg/dash-stream0.mp4", base + "mg/dash-stream1.mp4", work.resolve("mg_stall.mp4").toFile(), null);
-        } catch (HlsUnsupportedException | IOException e) {
-            System.out.println("     stalled merge threw " + e);
-        }
-        t.join();
-        stall.clear();
-        long mms = (System.nanoTime() - mt0) / 1_000_000;
-        check("merge: a stop during a stalled read returns at once, stopped (" + mms + " ms)", st != null && st.stopped && mms < 4000);
-        mergeUnsupported("an HLS playlist is left to FFmpeg", "basic/index.m3u8", "mg/a.m4a");
-        mergeUnsupported("MP3 audio is left to FFmpeg", "mg/v_end.mp4", "mp3/s0.ts");
+        mergeFiles();
 
         ff("audio", "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 40 -c:a aac -b:a 96k -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename audio/l%d.ts audio/long.m3u8");
         pairs();
+
+        section("single media files (not a playlist)");
+        SingleFiles.run();
 
         section("muxed subtitles");
         subtitles();
@@ -1328,6 +1275,31 @@ public final class HlsHarness {
             return;
         }
         String range = ex.getRequestHeaders().getFirst("Range");
+        if (cutAt.containsKey(path)) {
+            ex.sendResponseHeaders(200, 0);
+            ex.getResponseBody().write(b, 0, Math.min(b.length, cutAt.get(path)));
+            ex.close();
+            return;
+        }
+        if (icySlow.contains(path)) {
+            ex.getResponseHeaders().add("icy-name", "harness radio");
+            ex.getResponseHeaders().add("icy-metaint", "0");
+            ex.sendResponseHeaders(200, 0);
+            ex.getResponseBody().write(b, 0, Math.min(b.length, 2048));
+            ex.getResponseBody().flush();
+            try {
+                Thread.sleep(8000);
+            } catch (InterruptedException ignored) {
+            }
+            ex.close();
+            return;
+        }
+        if (chunked.contains(path) && range == null) {
+            ex.sendResponseHeaders(200, 0);
+            ex.getResponseBody().write(b);
+            ex.close();
+            return;
+        }
         if (range != null && !ignoreRange && range.startsWith("bytes=")) {
             String[] r = range.substring(6).split("-", -1);
             long start = Long.parseLong(r[0]);
@@ -3365,6 +3337,85 @@ public final class HlsHarness {
         return -1;
     }
 
+    static void mergeFiles() throws Exception {
+        mergeSameAsFfmpeg("DASH SegmentBase pair (fMP4 + sidx)", "mg/dash-stream0.mp4", "mg/dash-stream1.mp4");
+        mergeSameAsFfmpeg("classic MP4 video with its moov at the end", "mg/v_end.mp4", "mg/a.m4a");
+        mergeSameAsFfmpeg("WebM VP9 + Opus", "mg/v.webm", "mg/a.webm");
+        mergeSameAsFfmpeg("MP4 video + Opus in MP4", "mg/v_end.mp4", "mg/a_opus.mp4");
+        double srcV = firstPts(work.resolve("mg/v_live.mp4"), "v");
+        double srcA = firstPts(work.resolve("mg/a_live.m4a"), "a");
+        check("fixture: the live-cut tracks start 10 h in (" + fmt(srcV) + " / " + fmt(srcA) + ")", srcV > 35999 && srcA > 35999);
+        Path live = merge("mg/v_live.mp4", "mg/a_live.m4a", "mg_live.mp4");
+        double lv = firstPts(live, "v");
+        double la = firstPts(live, "a");
+        check("live-cut pair: starts near 0, not 10 h (" + fmt(Math.min(lv, la)) + ")", Math.min(lv, la) < 0.2);
+        check("live-cut pair: audio keeps its offset to the video (" + fmt(la - lv) + " vs " + fmt(srcA - srcV) + ")", Math.abs((la - lv) - (srcA - srcV)) < 0.03);
+        check("live-cut pair: decodes cleanly", decodeErrors(live).isEmpty());
+        dropOnce.add("/mg/dash-stream0.mp4");
+        Path dropped = merge("mg/dash-stream0.mp4", "mg/dash-stream1.mp4", "mg_drop.mp4");
+        check("merge: a connection dropped mid-file resumes, nothing lost (" + frames(dropped, "v") + ")", frames(dropped, "v") == 200 && dropOnce.isEmpty());
+        rangeOnly.add("/mg/v_end.mp4");
+        Path ro = merge("mg/v_end.mp4", "mg/a.m4a", "mg_rangeonly.mp4");
+        rangeOnly.clear();
+        check("merge: a server that refuses a plain GET is asked with Range: bytes=0- (" + frames(ro, "v") + ")", frames(ro, "v") == 200);
+        cutClean.add("/mg/dash-stream0.mp4");
+        try {
+            merge("mg/dash-stream0.mp4", "mg/dash-stream1.mp4", "mg_cut.mp4");
+            bad("merge: a track file closed cleanly mid-file must not finish as complete");
+        } catch (HlsUnsupportedException e) {
+            bad("merge: a cut file after samples were written is an error, not a fallback: " + e.getMessage());
+        } catch (IOException e) {
+            ok("merge: a track file closed cleanly mid-file is an error (" + e.getMessage() + ")");
+        }
+        cutClean.clear();
+        ignoreRange = true;
+        Path noRange = merge("mg/v_end.mp4", "mg/a.m4a", "mg_norange.mp4");
+        ignoreRange = false;
+        check("merge: a server that ignores Range still merges (" + frames(noRange, "v") + ")", frames(noRange, "v") == 200 && decodeErrors(noRange).isEmpty());
+        TrackMerger mStopper = merger();
+        File stoppedMerge = work.resolve("mg_stopped.mp4").toFile();
+        TrackMerger.Result mr = mStopper.merge(base + "mg/dash-stream0.mp4", base + "mg/dash-stream1.mp4", stoppedMerge,
+                (bytes, total) -> {
+                    if (bytes > total / 2) mStopper.stop();
+                });
+        double msd = duration(stoppedMerge.toPath());
+        check("merge: stopped halfway, the partial file plays (" + fmt(msd) + " s)", mr.stopped && msd > 2 && msd < 7 && decodeErrors(stoppedMerge.toPath()).isEmpty());
+        stall.add("/mg/dash-stream1.mp4");
+        TrackMerger staller = merger();
+        Thread t = new Thread(() -> {
+            try {
+                Thread.sleep(1500);
+            } catch (InterruptedException ignored) {
+            }
+            staller.stop();
+        });
+        t.start();
+        long mt0 = System.nanoTime();
+        TrackMerger.Result st = null;
+        try {
+            st = staller.merge(base + "mg/dash-stream0.mp4", base + "mg/dash-stream1.mp4", work.resolve("mg_stall.mp4").toFile(), null);
+        } catch (HlsUnsupportedException | IOException e) {
+            System.out.println("     stalled merge threw " + e);
+        }
+        t.join();
+        stall.clear();
+        long mms = (System.nanoTime() - mt0) / 1_000_000;
+        check("merge: a stop during a stalled read returns at once, stopped (" + mms + " ms)", st != null && st.stopped && mms < 4000);
+        mergeUnsupported("an HLS playlist is not a track file", "basic/index.m3u8", "mg/a.m4a");
+        // Track files in every container a page serves (no FFmpeg merge).
+        String tone = "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 6";
+        ff("mg", tone + " -c:a libmp3lame mg/a.mp3");
+        ff("mg", tone + " -c:a aac -b:a 96k -f adts mg/a.aac");
+        ff("mg", "-f lavfi -i sine=frequency=440:sample_rate=48000 -t 6 -c:a libopus mg/a.opus");
+        ff("mg", tone + " -c:a aac -b:a 96k -muxdelay 0 -muxpreload 0 -f mpegts mg/a_ts.ts");
+        ff("mg", "-f lavfi -i testsrc2=size=320x240:rate=25 -t 8 -c:v libx264 -g 25 -bf 2 -pix_fmt yuv420p -preset ultrafast -f flv mg/v.flv");
+        mergeSameAsFfmpeg("MP4 video + MP3 audio file", "mg/v_end.mp4", "mg/a.mp3");
+        mergeSameAsFfmpeg("MP4 video + ADTS AAC file", "mg/v_end.mp4", "mg/a.aac");
+        mergeSameAsFfmpeg("MP4 video + Ogg Opus file", "mg/v_end.mp4", "mg/a.opus");
+        mergeSameAsFfmpeg("MP4 video + MPEG-TS audio file", "mg/v_end.mp4", "mg/a_ts.ts");
+        mergeSameAsFfmpeg("FLV video + MP4 audio", "mg/v.flv", "mg/a.m4a", true);
+    }
+
     static TrackMerger merger() {
         OkHttpClient c = new OkHttpClient.Builder().readTimeout(5, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build();
         return new TrackMerger(c, new HashMap<>(Map.of("User-Agent", "harness")));
@@ -3378,6 +3429,15 @@ public final class HlsHarness {
 
     /** Our merge against ffmpeg's own copy-merge of the same two files. */
     static void mergeSameAsFfmpeg(String label, String v, String a) throws Exception {
+        mergeSameAsFfmpeg(label, v, a, false);
+    }
+
+    /**
+     * {@code offsetFromSources}: the A/V start offset is checked against the
+     * two source files' own first times, not FFmpeg's output (an FLV's
+     * composition delay, which FFmpeg's MP4 writer hides behind an edit list).
+     */
+    static void mergeSameAsFfmpeg(String label, String v, String a, boolean offsetFromSources) throws Exception {
         String name = "mg_" + v.replaceAll("[^A-Za-z0-9]", "_") + ".mp4";
         Path out = merge(v, a, name);
         Path ref = work.resolve("ref_" + name);
@@ -3392,8 +3452,11 @@ public final class HlsHarness {
         double rd = duration(ref);
         check(label + ": duration " + fmt(d) + " vs ffmpeg " + fmt(rd), Math.abs(d - rd) < 0.1);
         double off = firstPts(out, "a") - firstPts(out, "v");
-        double roff = firstPts(ref, "a") - firstPts(ref, "v");
-        check(label + ": A/V start offset " + fmt(off) + " vs ffmpeg " + fmt(roff), Math.abs(off - roff) < 0.03);
+        double roff = offsetFromSources
+                ? firstPts(work.resolve(a), "a") - firstPts(work.resolve(v), "v")
+                : firstPts(ref, "a") - firstPts(ref, "v");
+        check(label + ": A/V start offset " + fmt(off) + " vs " + (offsetFromSources ? "the sources " : "ffmpeg ") + fmt(roff),
+                Math.abs(off - roff) < 0.03);
         List<String> errs = decodeErrors(out);
         check(label + ": decodes cleanly" + (errs.isEmpty() ? "" : " " + errs.subList(0, Math.min(3, errs.size()))), errs.isEmpty());
         seekable(label, out, 4.3);

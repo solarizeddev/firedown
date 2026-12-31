@@ -10,6 +10,8 @@ import com.solarized.firedown.hls.HlsDownloader;
 import com.solarized.firedown.hls.HlsMasterResolver;
 import com.solarized.firedown.hls.HlsMediaPlaylist;
 import com.solarized.firedown.hls.HlsUnsupportedException;
+import com.solarized.firedown.hls.MediaFileKind;
+import com.solarized.firedown.utils.BrowserHeaders;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.MediaTags;
 import com.solarized.firedown.utils.MessageHelper;
@@ -21,6 +23,8 @@ import java.io.File;
 import java.io.IOException;
 import java.util.Locale;
 
+import okhttp3.HttpUrl;
+
 /**
  * EXPERIMENTAL: an HLS download with no FFmpeg (see {@link HlsDownloader}).
  *
@@ -28,10 +32,13 @@ import java.util.Locale;
  * media playlist of MPEG-TS, fragmented-MP4 or packed audio segments, clear,
  * AES-128, SAMPLE-AES or Common Encryption with the playlist's key, a live one
  * recorded from its edge ({@link HlsDownloader#record}) after a stitched
- * preroll is waited out ({@link PrerollWait}). Only what is not HLS at all (a
- * DASH manifest, a progressive file) goes to {@link FFmpegMuxStrategy}; an
- * HLS stream nothing here reads (DRM, an unknown codec) is an error, since
- * FFmpeg could not read it either.
+ * preroll is waited out ({@link PrerollWait}). A URL that serves no playlist
+ * is routed by its first bytes ({@link MediaFileKind}): a single MPEG-TS or
+ * fragmented MP4 file is remuxed here like a one-segment playlist, any other
+ * media file is saved as served ({@link HttpDownloadStrategy}), and only a
+ * DASH manifest goes to {@link FFmpegMuxStrategy}. An HLS stream nothing here
+ * reads (DRM, an unknown codec) is an error, since FFmpeg could not read it
+ * either.
  *
  * <p>Off in release builds ({@link #ENABLED}).
  */
@@ -170,12 +177,161 @@ public class JavaHlsStrategy implements DownloadStrategy {
             return;
         }
 
+        final File out = file;
+        final HlsMediaPlaylist loaded = playlist;
+        transfer(d, out, live, false, -1, listener -> live
+                ? d.record(url, loaded, out, listener) : d.download(loaded, out, listener),
+                request, context, callback);
+    }
+
+    /**
+     * The URL serves no playlist: routed by its first bytes
+     * ({@link MediaFileKind}). TS and fragmented MP4 are remuxed here, a DASH
+     * manifest goes to FFmpeg, an error page is an error, and any other media
+     * file is saved as served, under its own container's name.
+     */
+    private void mediaFile(HlsDownloader.NotPlaylistException e, DownloadRequest request,
+                           DownloadContext context, DownloadCallback callback) throws IOException {
+        MediaFileKind kind = MediaFileKind.of(e.head);
+        boolean icy = isIcy(e);
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "not a playlist: " + kind + (icy ? " (ICY)" : "") + " length=" + e.contentLength
+                    + " url=" + e.url);
+        }
+        if (userStopped(context) || context.isInterrupted()) {
+            return;
+        }
+        if (kind.route == MediaFileKind.Route.DASH) {
+            runFallback("DASH manifest", request, context, callback);
+            return;
+        }
+        if (kind.route == MediaFileKind.Route.NOT_MEDIA) {
+            callback.onError(MessageHelper.STREAM_UNSUPPORTED);
+            return;
+        }
+        if (icy || kind.route == MediaFileKind.Route.RAW) {
+            // An internet radio stream (ICY) is raw too: HttpDownloadStrategy
+            // records it as live.
+            // The request's own URL, unless the file is a master's variant.
+            HttpUrl own = HttpUrl.parse(WebUtils.deParameterize(request.getUrl()));
+            DownloadRequest file = own != null && e.askedUrl.equals(own.toString())
+                    ? request : request.toBuilder().url(e.askedUrl).build();
+            raw(file, kind.rawMime(e.headers.get("Content-Type"), request.getMimeType()), context, callback);
+            return;
+        }
+        remuxFile(e, request, context, callback);
+    }
+
+    /** One MPEG-TS or fragmented MP4 file, remuxed to MP4 (an .m4a for an audio capture). */
+    private void remuxFile(HlsDownloader.NotPlaylistException e, DownloadRequest request,
+                           DownloadContext context, DownloadCallback callback) throws IOException {
+        HlsDownloader d = downloader;
+        if (d == null) {
+            return;
+        }
+        resolveNames(e, request, callback);
+        String captured = request.getMimeType();
+        boolean audioOnly = FileUriHelper.isAudio(captured) && !FileUriHelper.isFFmpeg(captured)
+                && !captured.toLowerCase(Locale.ROOT).contains("mpegurl");
+        callback.onMimeResolved(audioOnly ? FileUriHelper.MIMETYPE_AUDIO_MP4 : FileUriHelper.MIMETYPE_MP4);
+        if (TextUtils.isEmpty(request.getDescription())) {
+            callback.onDescriptionResolved(WebUtils.getTitle(request.getOrigin()));
+        }
+        File file = context.getOutputFile();
+        file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + (audioOnly ? ".m4a" : ".mp4"));
+        final File out = new File(callback.onFilePathResolved(file.getAbsolutePath()));
+        d.setTags(MediaTags.of(request.getTitle(), request.getDescription(), out.getAbsolutePath()));
+        if (stopped || context.isInterrupted()) {
+            return;
+        }
+        // The URL as asked for, with the capture's headers (a redirect is
+        // followed again); the capture's duration sizes the index's reserve.
+        final String url = e.askedUrl;
+        long expectedUs = Math.max(0, request.getDurationTime());
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "file: remux " + url + " expectedUs=" + expectedUs);
+        }
+        transfer(d, out, false, true, e.contentLength,
+                listener -> d.downloadFile(url, expectedUs, out, listener),
+                request, context, callback);
+    }
+
+    /**
+     * A media file saved as served, named for its container
+     * ({@code mime}): {@link HttpDownloadStrategy}, which never hands it back
+     * here (its manifest backstop is off for this call).
+     */
+    private void raw(DownloadRequest request, String mime, DownloadContext context,
+                     DownloadCallback callback) throws IOException {
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "file: raw " + mime);
+        }
+        HttpDownloadStrategy h = new HttpDownloadStrategy(false);
+        fallback = h;
+        if (stopped || context.isInterrupted()) {
+            return;
+        }
+        h.execute(request.toBuilder().mimeType(mime).build(), context, callback);
+    }
+
+    /** A file's own name, as the raw path names it: a redirect's Location, the Content-Disposition. */
+    private static void resolveNames(HlsDownloader.NotPlaylistException e, DownloadRequest request,
+                                     DownloadCallback callback) {
+        if (request.isFileNameForced()) {
+            return;
+        }
+        String location = e.headers.get(BrowserHeaders.LOCATION);
+        if (!TextUtils.isEmpty(location)) {
+            callback.onNameResolved(WebUtils.getFileNameFromURL(location));
+        }
+        String disposition = e.headers.get(BrowserHeaders.CONTENT_DISPOSITION);
+        if (disposition != null) {
+            String name = WebUtils.getFileNameFromDisposition(disposition);
+            if (name != null) {
+                callback.onNameResolved(FileUriHelper.sanitizeFileName(name));
+            }
+        }
+    }
+
+    private static boolean isIcy(HlsDownloader.NotPlaylistException e) {
+        for (int i = 0; i < e.headers.size(); i++) {
+            if (e.headers.name(i).toLowerCase(Locale.ROOT).startsWith("icy-")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** A download of {@code d} into {@code file}, run by {@code run}. */
+    private interface Run {
+        HlsDownloader.Result run(HlsDownloader.Listener listener) throws IOException, HlsUnsupportedException;
+    }
+
+    /**
+     * Runs {@code run} and settles the row: progress, Finishing, the kept file
+     * on a stop or an error with an index, FINISHED. For a {@code singleFile}
+     * of unknown duration its bytes are the progress: against
+     * {@code fileLength} when the answer stated one, else with no total
+     * (the row shows no percentage, as FFmpeg's path reported it).
+     */
+    private void transfer(HlsDownloader d, File file, boolean live, boolean singleFile, long fileLength, Run run,
+                          DownloadRequest request, DownloadContext context, DownloadCallback callback)
+            throws IOException {
         HlsDownloader.Listener listener = new HlsDownloader.Listener() {
             @Override
             public void onProgress(long doneUs, long totalUs, long bytes) {
                 long now = System.currentTimeMillis();
                 if (now - lastProgress >= PROGRESS_EVERY_MS || (totalUs > 0 && doneUs >= totalUs)) {
                     lastProgress = now;
+                    if (singleFile && totalUs <= 0) {
+                        // One media file of unknown duration: by its bytes.
+                        if (fileLength > 0) {
+                            callback.onProgress((int) Math.min(100, bytes * 100 / fileLength), bytes, fileLength);
+                        } else {
+                            callback.onProgress(0, bytes, -1);
+                        }
+                        return;
+                    }
                     int percent = totalUs > 0 ? (int) Math.min(100, doneUs * 100 / totalUs) : 0;
                     callback.onProgress(percent, doneUs, totalUs);
                 }
@@ -190,7 +346,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
         };
         HlsDownloader.Result result;
         try {
-            result = live ? d.record(url, playlist, file, listener) : d.download(playlist, file, listener);
+            result = run.run(listener);
         } catch (HlsUnsupportedException e) {
             // Nothing was written.
             deleteQuietly(file);
@@ -289,6 +445,10 @@ public class JavaHlsStrategy implements DownloadStrategy {
      */
     private void refuse(String where, HlsUnsupportedException e, DownloadRequest request,
                         DownloadContext context, DownloadCallback callback) throws IOException {
+        if (e instanceof HlsDownloader.NotPlaylistException) {
+            mediaFile((HlsDownloader.NotPlaylistException) e, request, context, callback);
+            return;
+        }
         if (e.kind == HlsUnsupportedException.Kind.NOT_HLS) {
             runFallback(where + e.getMessage(), request, context, callback);
             return;

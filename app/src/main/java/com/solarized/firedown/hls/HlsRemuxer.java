@@ -236,6 +236,13 @@ public final class HlsRemuxer implements Closeable {
         long heldBytes;
         /** The segment is read as a stream ({@link #feedStream}): its samples are written as they pass. */
         boolean streaming;
+        /**
+         * The streamed TS stopped before its end (a stop, or a cut mid-packet):
+         * its last frames never finished arriving, so the end-of-stream flush
+         * ({@link TsTail}, the PUSI to the DTS/MPEG-4 readers) is not run: it
+         * would write them half empty.
+         */
+        boolean cutShort;
         boolean anchored;
         long sequenceOffsetUs;
         /** A pair: the last sequence this lane's first segment is in of, or that it has none of. */
@@ -485,10 +492,18 @@ public final class HlsRemuxer implements Closeable {
             run(l, data, base);
         } else {
             l.streaming = true;
+            l.cutShort = false;
+            ConcatReader reader = new ConcatReader(data, rest, container == CONTAINER_TS);
             try {
-                runStream(l, new ConcatReader(data, rest), base);
+                runStream(l, reader, base);
+            } catch (IOException e) {
+                l.cutShort = container == CONTAINER_TS;
+                throw e;
             } finally {
                 l.streaming = false;
+                if (reader.droppedPartial) {
+                    l.cutShort = true;
+                }
             }
         }
         video.carryOver = false;
@@ -591,12 +606,13 @@ public final class HlsRemuxer implements Closeable {
         if (e == null) {
             return;
         }
-        if (l.extractorContainer == CONTAINER_TS && !l.tsVideoPids.isEmpty()) {
+        if (l.extractorContainer == CONTAINER_TS && !l.tsVideoPids.isEmpty() && !l.cutShort) {
             run(l, TsTail.packets(l.tsVideoPids));
         }
-        if (l.extractorContainer == CONTAINER_TS) {
+        if (l.extractorContainer == CONTAINER_TS && !l.cutShort) {
             endOfStream(l);
         }
+        l.cutShort = false;
         anchor(l);
         e.release();
         l.extractor = null;
@@ -1753,24 +1769,41 @@ public final class HlsRemuxer implements Closeable {
      * {@link DataReader} that knows its position (read and skipped).
      */
     private static final class ConcatReader implements DataReader {
+        private static final int TS_PACKET = 188;
         private final byte[] head;
         private final DataReader rest;
         private int headPos;
         private long position;
         private final byte[] skipBuffer = new byte[64 * 1024];
+        /**
+         * MPEG-TS: only whole packets reach the extractor, and a partial one
+         * at the end is dropped and reported ({@link #droppedPartial}), so a
+         * cut is known (no end-of-stream flush after it, see
+         * {@code Lane.cutShort}) rather than left to the extractor's resync:
+         * part of a packet followed by the {@link TsTail} packets could
+         * complete that PID's last frame with stuffing bytes.
+         */
+        @Nullable private final byte[] packets;
+        private int packetsStart;
+        private int packetsAligned;
+        private int packetsEnd;
+        /** The input ended inside a packet (a cut): that packet was dropped. */
+        boolean droppedPartial;
 
-        ConcatReader(byte[] head, DataReader rest) {
+        ConcatReader(byte[] head, DataReader rest, boolean wholeTsPackets) {
             this.head = head;
             this.rest = rest;
+            this.packets = wholeTsPackets ? new byte[TS_PACKET * 349] : null;
         }
 
+        /** The bytes read from the segment so far (seeks are fMP4's: no packets held then). */
         long position() {
             return position;
         }
 
         void skipTo(long to) throws IOException {
             while (position < to) {
-                int n = read(skipBuffer, 0, (int) Math.min(skipBuffer.length, to - position));
+                int n = rawRead(skipBuffer, 0, (int) Math.min(skipBuffer.length, to - position));
                 if (n == C.RESULT_END_OF_INPUT) {
                     throw new EOFException("streamed segment ends before " + to);
                 }
@@ -1779,6 +1812,35 @@ public final class HlsRemuxer implements Closeable {
 
         @Override
         public int read(byte[] buffer, int offset, int length) throws IOException {
+            byte[] b = packets;
+            if (b == null) {
+                return rawRead(buffer, offset, length);
+            }
+            if (length == 0) {
+                return 0;
+            }
+            while (packetsStart >= packetsAligned) {
+                // The partial packet goes to the front: the buffer starts on a packet.
+                int partial = packetsEnd - packetsAligned;
+                System.arraycopy(b, packetsAligned, b, 0, partial);
+                packetsStart = 0;
+                packetsAligned = 0;
+                packetsEnd = partial;
+                int n = rawRead(b, packetsEnd, b.length - packetsEnd);
+                if (n == C.RESULT_END_OF_INPUT) {
+                    droppedPartial = packetsEnd > 0;
+                    return n;
+                }
+                packetsEnd += n;
+                packetsAligned = packetsEnd - packetsEnd % TS_PACKET;
+            }
+            int n = Math.min(length, packetsAligned - packetsStart);
+            System.arraycopy(b, packetsStart, buffer, offset, n);
+            packetsStart += n;
+            return n;
+        }
+
+        private int rawRead(byte[] buffer, int offset, int length) throws IOException {
             if (length == 0) {
                 return 0;
             }

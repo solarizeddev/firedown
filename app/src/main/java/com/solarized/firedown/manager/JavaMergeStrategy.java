@@ -95,6 +95,17 @@ public class JavaMergeStrategy implements DownloadStrategy {
             });
         } catch (HlsUnsupportedException e) {
             deleteQuietly(file);
+            // Two files neither the merge nor FFmpeg's would make one of
+            // (TrackFileSource reads every container a page serves).
+            if (e.kind == HlsUnsupportedException.Kind.NOT_HLS) {
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG, "refused: files: " + e.getMessage());
+                }
+                if (!userStopped(context)) {
+                    callback.onError(MessageHelper.STREAM_UNSUPPORTED);
+                }
+                return;
+            }
             refuse("files: ", e, request, context, callback);
             return;
         } catch (IOException | RuntimeException e) {
@@ -236,9 +247,9 @@ public class JavaMergeStrategy implements DownloadStrategy {
     }
 
     /**
-     * Not merged here: FFmpeg takes two files that are not MP4 or WebM (and a
-     * pair that is not HLS); anything else is an error, as it would be for
-     * FFmpeg.
+     * Not merged here: FFmpeg takes a pair named as HLS that is not (a
+     * master's rendition served as a file); anything else is an error, as it
+     * would be for FFmpeg.
      */
     private void refuse(String where, HlsUnsupportedException e, DownloadRequest request,
                         DownloadContext context, DownloadCallback callback) throws IOException {

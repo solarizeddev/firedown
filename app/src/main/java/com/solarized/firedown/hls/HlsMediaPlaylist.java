@@ -162,6 +162,19 @@ public final class HlsMediaPlaylist {
         this.durationUs = durationUs;
     }
 
+    /**
+     * One media file as a finished one-segment playlist: a single MPEG-TS or
+     * fragmented MP4 file is remuxed like a segment of HLS
+     * ({@link HlsDownloader#downloadFile}). {@code durationUs} is what the
+     * capture said, 0 when unknown.
+     */
+    static HlsMediaPlaylist singleFile(String url, long durationUs) {
+        long d = Math.max(0, durationUs);
+        List<Segment> one = new ArrayList<>();
+        one.add(new Segment(url, d, 0, 0, 0, 0, -1, null, null, false, NO_DATE));
+        return new HlsMediaPlaylist(one, false, true, false, "VOD", d, d);
+    }
+
     /** Whether the playlist will not change: ENDLIST, or PLAYLIST-TYPE:VOD. */
     public boolean isFinished() {
         return endList || "VOD".equals(playlistType);
@@ -196,6 +209,10 @@ public final class HlsMediaPlaylist {
      * named this playlist, for its EXT-X-DEFINE IMPORT.
      */
     public static HlsMediaPlaylist parse(String text, HttpUrl baseUrl, Map<String, String> imported) {
+        if (text.startsWith("\uFEFF")) {
+            // A BOM, then possibly blank lines before #EXTM3U.
+            text = text.substring(1);
+        }
         String[] lines = text.split("\r\n|\r|\n");
         int i = 0;
         while (i < lines.length && lines[i].trim().isEmpty()) {

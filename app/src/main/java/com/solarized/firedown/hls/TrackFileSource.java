@@ -45,8 +45,9 @@ import okhttp3.OkHttpClient;
  * One track of a whole file over HTTP (a DASH SegmentBase track: Bilibili's
  * {@code .m4s}, Meta's DASH tracks, a page's {@code video.mp4} plus
  * {@code audio.m4a}), streamed through Media3's extractor for its container:
- * fragmented MP4, classic MP4, or Matroska/WebM, chosen by Media3's own sniff.
- * Only the first track of the wanted type is kept.
+ * fragmented MP4, classic MP4, Matroska/WebM, MPEG-TS, FLV, Ogg, FLAC, raw
+ * MP3 or ADTS, chosen by Media3's own sniff. Only the first track of the
+ * wanted type is kept.
  *
  * <p>Pull model ({@link #advance()}): each call reads until at least one
  * sample is queued or the file ends, so two sources can be interleaved by
@@ -61,8 +62,7 @@ import okhttp3.OkHttpClient;
  * as the HLS path does; Mp4Extractor applies its own.
  *
  * <p>A file on the phone ({@link #local}, the audio extraction) is read the
- * same way through {@link LocalBytes}, with more containers (MPEG-TS, FLV,
- * Ogg, raw MP3 and ADTS), the default-flagged track of the wanted type
+ * same way through {@link LocalBytes}, with the default-flagged track of the wanted type
  * rather than the first, an fMP4 audio edit kept as the format's encoder
  * delay instead of a shift, and each Opus block's DiscardPadding kept.
  */
@@ -149,17 +149,15 @@ final class TrackFileSource implements Closeable {
                         null, null, ImmutableList.of(), null),
                 new Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED,
                         Mp4Extractor.FLAG_EMIT_RAW_SUBTITLE_DATA)));
-        if (local) {
-            // Containers a page serves as one file and a download keeps:
-            // only for a file on the phone (the HTTP merge reads MP4 and WebM).
-            // The raw audio sniffs come last: they scan for sync words.
-            sniffed.add(new TsExtractor());
-            sniffed.add(new FlvExtractor());
-            sniffed.add(new OggExtractor());
-            sniffed.add(new FlacExtractor());
-            sniffed.add(new Mp3Extractor());
-            sniffed.add(new AdtsExtractor());
-        }
+        // Containers a page serves as one file, a file on the phone and a
+        // track of a merge alike (a TS track's duration read is a few ranged
+        // requests). The raw audio sniffs come last: they scan for sync words.
+        sniffed.add(new TsExtractor());
+        sniffed.add(new FlvExtractor());
+        sniffed.add(new OggExtractor());
+        sniffed.add(new FlacExtractor());
+        sniffed.add(new Mp3Extractor());
+        sniffed.add(new AdtsExtractor());
         for (Extractor e : sniffed) {
             boolean match;
             try {
@@ -175,8 +173,7 @@ final class TrackFileSource implements Closeable {
             }
         }
         if (extractor == null) {
-            throw HlsUnsupportedException.notHls(local ? "a container this path does not read"
-                    : "not MP4 or WebM");
+            throw HlsUnsupportedException.notHls("a container this path does not read");
         }
         if (extractor instanceof FragmentedMp4Extractor || extractor instanceof Mp4Extractor) {
             // A moov at the start (fragmented, or a classic file written for

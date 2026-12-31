@@ -53,6 +53,20 @@ public class HttpDownloadStrategy implements DownloadStrategy {
     // Set when the response turns out to be an HLS/DASH manifest and we hand off
     // to ffmpeg mid-execute; stop() must forward cancellation to it.
     private volatile DownloadStrategy mDelegate;
+    /**
+     * Off when the Java HLS path sent this file here: it already read the
+     * body as no playlist, and handing it back on a Content-Type alone (an
+     * mpegurl-typed TS file) would loop.
+     */
+    private final boolean mManifestHandoff;
+
+    public HttpDownloadStrategy() {
+        this(true);
+    }
+
+    public HttpDownloadStrategy(boolean manifestHandoff) {
+        mManifestHandoff = manifestHandoff;
+    }
 
     @Override
     public void execute(DownloadRequest request, DownloadContext context, DownloadCallback callback) throws IOException {
@@ -155,14 +169,24 @@ public class HttpDownloadStrategy implements DownloadStrategy {
             // inspects ground truth (the bytes the server returned), so it catches
             // anything that reached this raw path misclassified — most importantly
             // the generic catcher's obfuscated/tokenized manifests that carry no
-            // .m3u8/.mpd extension to classify by. Only on a fresh request: a
-            // resume body is a byte range, not the document head.
-            if (!isResume && looksLikeManifest(httpResponse)) {
-                Log.w(TAG, "execute: body is an HLS/DASH manifest — handing off to ffmpeg: " + downloadUrl);
+            // .m3u8/.mpd extension to classify by. Whenever the answer is the
+            // whole document (a 200, also to a resume: a partial file that is
+            // playlist text must not be appended to); a 206 is a byte range,
+            // not the document head. The Java path reads HLS itself and sends
+            // only DASH on to FFmpeg.
+            if (mManifestHandoff && status == HttpURLConnection.HTTP_OK && looksLikeManifest(httpResponse)) {
+                Log.w(TAG, "execute: body is an HLS/DASH manifest — handing off: " + downloadUrl);
                 closeQuietly(null, null, body, httpResponse);
                 body = null;
                 httpResponse = null;
-                mDelegate = new FFmpegMuxStrategy();
+                mDelegate = JavaHlsStrategy.ENABLED ? new JavaHlsStrategy() : new FFmpegMuxStrategy();
+                if (stopped) {
+                    return;
+                }
+                // A Retry of this row must reach the same strategy: a range
+                // resume would append playlist bytes to its output (a 206) or
+                // seal a partial remux as complete (a 416).
+                callback.onTypeResolved(UrlType.MEDIA.getValue());
                 mDelegate.execute(request, context, callback);
                 return;
             }

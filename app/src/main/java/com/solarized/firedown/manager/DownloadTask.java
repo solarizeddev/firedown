@@ -547,6 +547,12 @@ public class DownloadTask implements DownloadCallback {
     }
 
     @Override
+    public void onTypeResolved(int fileType) {
+        if (sealed.get()) return;
+        entity.setFileType(fileType);
+    }
+
+    @Override
     public void onFileSizeKnown(long size) {
         // Allow through even when sealed — file size and accumulated
         // metadata (img path) need to be persisted for thumbnail generation

@@ -82,7 +82,7 @@ mkdir -p "$OUT/rt" "$OUT/cls"
 javac -nowarn -d "$OUT/rt" $(find "$HERE/stub/runtime" -name '*.java') -cp "$CP" \
     2>&1 | grep -v 'Picked up' || true
 javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/cls" \
-    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" \
+    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" \
     2>&1 | grep -v 'Picked up\|^Note:' || true
 [ -f "$OUT/cls/HlsHarness.class" ] || { echo "harness compile failed" >&2; exit 1; }
 
@@ -127,7 +127,7 @@ for p, s in files.items():
     open(p, "w").write(s)
 PY
         javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/mut/cls" \
-            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" \
+            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" \
             2>&1 | grep -v 'Picked up\|^Note:' || true
         rm -rf "$OUT/mutwork" && mkdir -p "$OUT/mutwork"
         # The single huge segment (small heap) only for the streaming mutants.
@@ -159,10 +159,10 @@ PY
     mutate "streamed: samples held to the end of a huge segment" HlsRemuxer.java \
         'if (lane.streaming && lane.heldBytes >= streamFlushBytes' 'if (false && lane.heldBytes >= streamFlushBytes'
     mutate "streamed: a segment over the cap refused" HlsDownloader.java \
-        'if (segment.byteLength > maxSegmentBytes) {
+        'if (source.wholeFile || segment.byteLength > maxSegmentBytes) {
                 streamed = true;
                 return;
-            }' 'if (segment.byteLength > maxSegmentBytes) {
+            }' 'if (source.wholeFile || segment.byteLength > maxSegmentBytes) {
                 throw new TooLargeException(segment.byteLength, HttpUrl.parse(segment.uri));
             }' \
         '} catch (TooLargeException e) {
@@ -171,6 +171,42 @@ PY
             }' '} catch (TooLargeException e) {
                 throw e;
             }'
+    mutate "single file: a non-playlist read whole by load" HlsDownloader.java \
+        'if (sniffPlaylist) {
+                        // A radio stream' 'if (false) {
+                        // A radio stream'
+    mutate "single file: fragmented MP4 by its moov alone" MediaFileKind.java \
+        'if (fourcc(b, (int) c + 4).equals("mvex")) {' 'if (true) {'
+    mutate "single file: no unwrap before the TS test" MediaFileKind.java \
+        'byte[] b = SegmentBytes.unwrap(head);' 'byte[] b = head;'
+    mutate "single file: held whole like a segment" HlsDownloader.java \
+        'if (source.wholeFile || segment.byteLength > maxSegmentBytes) {' 'if (segment.byteLength > maxSegmentBytes) {'
+    mutate "single file: progress only with a duration" HlsDownloader.java \
+        'if (listener != null && raw - lastProgressAt >= 1 << 20) {' 'if (listener != null && totalUs > 0 && raw - lastProgressAt >= 1 << 20) {'
+    mutate "single file: an ID3 tag past the head not taken for MP3" MediaFileKind.java \
+        'if (b.length >= 3 && b[0] == '"'"'I'"'"' && b[1] == '"'"'D'"'"' && b[2] == '"'"'3'"'"') {' 'if (false) {'
+    mutate "single file: a playlist Content-Type used as a file mime" MediaFileKind.java \
+        'return !m.contains("mpegurl") && !m.contains("dash")' 'return !m.contains("dash")'
+    mutate "merge: TS and raw audio track files not read" TrackFileSource.java \
+        'sniffed.add(new TsExtractor());' 'if (local) sniffed.add(new TsExtractor());' \
+        'sniffed.add(new Mp3Extractor());' 'if (local) sniffed.add(new Mp3Extractor());'
+    mutate "single file: an ICY stream waits for the whole head" HlsDownloader.java \
+        'isIcy(r) ? 1024 : FILE_HEAD_BYTES' 'FILE_HEAD_BYTES'
+    mutate "single file: DASH root looked for in the first 512 bytes only" MediaFileKind.java \
+        'if (t.startsWith("<") && new String(head, StandardCharsets.ISO_8859_1).toLowerCase(Locale.ROOT)
+                    .contains("<mpd")) {' 'if (t.startsWith("<") && t.contains("<mpd")) {'
+    mutate "single file: box positions in an int" MediaFileKind.java \
+        'long p = 0;
+        while (p + 8 <= b.length) {' 'int p = 0;
+        while (p + 8 <= b.length) {'
+    mutate "single file: an audio MP4 saved as video" MediaFileKind.java \
+        'if ("video/mp4".equals(mime) && usableFileMime(captured)' 'if (false && usableFileMime(captured)'
+    mutate "single file: ADTS behind a long ID3 saved as MP3" MediaFileKind.java \
+        'if (weakMime) {' 'if (false) {'
+    mutate "streamed TS: a cut mid-packet not noticed" HlsRemuxer.java \
+        'droppedPartial = packetsEnd > 0;' 'droppedPartial = false;'
+    mutate "streamed TS: the end-of-stream flush run after a cut" HlsRemuxer.java \
+        '!l.tsVideoPids.isEmpty() && !l.cutShort) {' '!l.tsVideoPids.isEmpty()) {'
     mutate "SAMPLE-AES: emulation prevention removed twice" SampleAes.java \
         'decryptNal(nal);
                     out.write(nal, 0, nal.length);' 'decryptNal(nal);
