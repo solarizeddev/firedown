@@ -294,6 +294,149 @@ public class CaptureHarness {
     r5.addValue(lone);
     check("siblings: in the other order, the file is a duplicate of the master",
         r5.contains(clip(157, file, 270, 480, 141_000_000L, 1), 0));
+
+    // A master read as text (GeckoInspectTask.processMaster): its parts,
+    // a bare video, the sound and the subtitles, are the player's own requests.
+    BrowserDownloadEntity fox = textMaster(161, "https", "t=1", 265_465_000L);
+    BrowserDownloadEntity bareVideo = clip(162, part("https", "v720", "t=1"), 1280, 720, 265_465_000L, 1);
+    BrowserDownloadEntity bareAudio = clip(163, part("https", "a0", "t=1"), 0, 0, 265_465_000L, 1);
+    BrowserDownloadRepository r6 = new BrowserDownloadRepository();
+    r6.addValue(bareVideo); r6.addValue(bareAudio); r6.addValue(fox);
+    l = listed(r6);
+    check("text master: takes the place of its bare video and its sound", l.size() == 1 && l.get(0).uid == 161);
+    check("text master: a part asked for later is this capture again",
+        r6.contains(clip(164, part("https", "v288", "t=1"), 512, 288, 265_465_000L, 1), 0)
+        && r6.contains(clip(165, part("https", "s0", "t=1"), 0, 0, 0, 1), 0)
+        && r6.contains(clip(166, part("https", "a0", "t=1"), 0, 0, 0, 1), 0));
+    r6.addValue(textMaster(167, "http", "t=2", 265_465_000L));
+    check("same renditions: under another scheme and token they are one tile", listed(r6).size() == 1);
+    BrowserDownloadEntity reload = textMaster(168, "https", "t=3", 265_465_000L); reload.visitId = 9;
+    BrowserDownloadEntity longer = textMaster(169, "https", "t=4", 300_000_000L);
+    BrowserDownloadEntity unknown = textMaster(170, "https", "t=4", 0);
+    BrowserDownloadEntity framed = textMaster(171, "https", "t=5", 265_465_000L); framed.origin = "https://player.example/embed";
+    BrowserDownloadEntity otherTab2 = textMaster(172, "https", "t=5", 265_465_000L); otherTab2.tabId = 8;
+    BrowserDownloadEntity fewer = textMaster(173, "https", "t=5", 265_465_000L);
+    fewer.streams = new ArrayList<>(fewer.streams.subList(0, 1));
+    check("same renditions: a player in a frame reports its own page", CaptureRenditions.sameRenditions(fox, framed));
+    check("same renditions: not after a reload, at another length or none, on another tab, or with one missing",
+        CaptureRenditions.sameRenditions(fox, textMaster(174, "http", "t=9", 265_465_000L))
+        && !CaptureRenditions.sameRenditions(fox, reload) && !CaptureRenditions.sameRenditions(fox, longer)
+        && !CaptureRenditions.sameRenditions(fox, unknown) && !CaptureRenditions.sameRenditions(unknown, unknown)
+        && !CaptureRenditions.sameRenditions(fox, otherTab2)
+        && !CaptureRenditions.sameRenditions(fox, fewer) && !CaptureRenditions.sameRenditions(fox, bareVideo));
+    // Parts signed anew: the CDN puts another token in each answer.
+    BrowserDownloadEntity signedVideo = clip(181, part("https", "v720", "t=77"), 1280, 720, 265_432_000L, 1);
+    BrowserDownloadEntity signedAudio = clip(182, part("https", "a0", "t=77"), 0, 0, 265_400_000L, 1);
+    signedAudio.origin = "https://player.example/embed";
+    BrowserDownloadRepository r7 = new BrowserDownloadRepository();
+    r7.addValue(signedVideo); r7.addValue(textMaster(183, "https", "t=1", 265_465_000L)); r7.addValue(signedAudio);
+    r7.addValue(clip(184, part("http", "v288", "t=78"), 512, 288, 265_432_000L, 1));
+    l = listed(r7);
+    check("parts: under another token they are the master's, before it and after it", l.size() == 1 && l.get(0).uid == 183);
+    BrowserDownloadEntity onReload = clip(185, part("https", "v720", "t=77"), 1280, 720, 265_432_000L, 1); onReload.visitId = 9;
+    BrowserDownloadEntity onTab8 = clip(186, part("https", "v720", "t=77"), 1280, 720, 265_432_000L, 1); onTab8.tabId = 8;
+    BrowserDownloadEntity live = textMaster(187, "https", "t=1", 0);
+    BrowserDownloadEntity notAPlaylist = textMaster(188, "https", "t=1", 265_465_000L);
+    notAPlaylist.siblings = new ArrayList<>(List.of(CDN + "a.mp4?t=1", CDN + "b.mp4?t=1"));
+    check("parts: not on another visit or tab, at another length, another path, nor a file",
+        CaptureRenditions.isPart(fox, signedVideo)
+        && !CaptureRenditions.isPart(fox, onReload) && !CaptureRenditions.isPart(fox, onTab8)
+        && !CaptureRenditions.isPart(fox, clip(189, part("https", "v720", "t=77"), 1280, 720, 30_000_000L, 1))
+        && !CaptureRenditions.isPart(fox, clip(190, part("https", "v720", "t=77"), 1280, 720, 0, 1))
+        && !CaptureRenditions.isPart(fox, clip(191, part("https", "v999", "t=77"), 1280, 720, 265_432_000L, 1))
+        && !CaptureRenditions.isPart(notAPlaylist, clip(192, CDN + "a.mp4?t=2", 1280, 720, 265_432_000L, 1)));
+    check("parts: a live stream's have no length either",
+        CaptureRenditions.isPart(live, clip(193, part("https", "v720", "t=77"), 1280, 720, 0, 1))
+        && !CaptureRenditions.isPart(live, signedVideo));
+    check("parts: known limit, beside a master of unknown length only the path tells a playlist apart",
+        CaptureRenditions.isPart(live, clip(197, part("https", "v720", "v=another-video"), 1280, 720, 0, 1)));
+    // Subtitles a video's own playlist lists belong to it, however many videos the page has.
+    {
+      BrowserDownloadEntity va = group(201, CDN + "a/hi.m3u8", new String[] {CDN + "a/lo.m3u8", CDN + "a/hi.m3u8"}, new int[] {360, 720});
+      BrowserDownloadEntity vb = group(202, CDN + "b/hi.m3u8", new String[] {CDN + "b/lo.m3u8", CDN + "b/hi.m3u8"}, new int[] {360, 720});
+      BrowserDownloadEntity aEn = caption(203, "A [en].vtt", 201), aEs = caption(204, "A [es].vtt", 201), bDe = caption(205, "B [de].vtt", 202);
+      BrowserDownloadEntity loose = caption(206, "Loose [en].vtt", 0), orphan = caption(207, "Gone [en].vtt", 299);
+      CaptureChoice.Captions c = CaptureChoice.Captions.of(List.of(aEn, va, loose, vb, bDe, aEs, orphan));
+      check("own captions: no tile of their own; a loose or an orphaned one on a page of two videos keeps its tile",
+          c.ridesWithVideo(aEn) && c.ridesWithVideo(aEs) && c.ridesWithVideo(bDe) && !c.ridesWithVideo(loose) && !c.ridesWithVideo(orphan));
+      check("own captions: a video's page offers its own first, never another video's",
+          c.tracksOf(va).subList(0, 2).equals(List.of(aEn, aEs)) && !c.tracksOf(va).contains(bDe) && c.tracksOf(va).contains(loose)
+          && c.tracksOf(vb).get(0) == bDe && !c.tracksOf(vb).contains(aEn));
+      CaptureChoice.Setting en = new CaptureChoice.Setting(0, true, List.of("en-US", "en"));
+      CaptureChoice ofA = CaptureChoice.of(va, en, c, ORDER), ofB = CaptureChoice.of(vb, en, c, ORDER);
+      check("own captions: a tap saves the phone's language, and not a loose track of unknown owner",
+          ofA.caption == aEn && ofA.captionsApply && ofA.options && ofB.caption == null && ofB.captionMissing && ofB.captionsApply);
+      CaptureChoice.Captions one = CaptureChoice.Captions.of(List.of(va, aEs, loose));
+      check("own captions: on a page with one video the page's own tracks count too",
+          CaptureChoice.of(va, en, one, ORDER).caption == loose && one.ridesWithVideo(loose));
+      check("own captions: off is off", CaptureChoice.of(va, new CaptureChoice.Setting(0, false, List.of("en")), c, ORDER).caption == null);
+      BrowserDownloadRepository r9 = new BrowserDownloadRepository();
+      BrowserDownloadEntity first = textMaster(208, "http", "t=1", 265_465_000L), copy = textMaster(209, "https", "t=2", 265_465_000L);
+      r9.addValue(first); r9.addValue(copy);
+      check("own captions: only the capture that is listed brings its own", r9.holds(first) && !r9.holds(copy));
+      // Its address is one of the parts the video folded.
+      BrowserDownloadEntity s0 = caption(210, "LA store [en].vtt", 208); s0.url = part("http", "s0", "t=1");
+      r9.addValue(s0); r9.addValue(s0);
+      r9.addValue(textMaster(211, "https", "t=3", 265_465_000L));
+      l = listed(r9);
+      check("own captions: listed beside the video whose playlist names them, once, and they stay",
+          l.size() == 2 && l.contains(s0) && !CaptureRenditions.covers(first, s0));
+    }
+    // The page's player names its sound track; the clip has the page's title.
+    for (boolean trackFirst : new boolean[] {true, false}) {
+      BrowserDownloadEntity track = clip(194, part("https", "a0", "t=77"), 0, 0, 265_400_000L, 1);
+      track.name = "en (Main)"; track.namedByPage = true;
+      BrowserDownloadEntity titledClip = textMaster(195, "https", "t=1", 265_465_000L);
+      titledClip.name = "LA store takes stand"; titledClip.namedByPage = true; titledClip.pageTitled = true;
+      BrowserDownloadRepository r8 = new BrowserDownloadRepository();
+      if (trackFirst) { r8.addValue(track); r8.addValue(titledClip); }
+      else { r8.addValue(titledClip); r8.addValue(track); r8.adoptPageName(track); }
+      l = listed(r8);
+      check("parts: a track's name is not the clip's, " + (trackFirst ? "listed first" : "listed later"),
+          l.size() == 1 && l.get(0).name.equals("LA store takes stand"));
+      BrowserDownloadEntity namedVideo = clip(196, part("https", "v288", "t=77"), 512, 288, 265_432_000L, 1);
+      namedVideo.name = "Influencers"; namedVideo.namedByPage = true;
+      if (trackFirst) { r8 = new BrowserDownloadRepository(); r8.addValue(namedVideo); r8.addValue(titledClip); }
+      else r8.addValue(namedVideo);
+      l = listed(r8);
+      check("parts: a rendition's name is, " + (trackFirst ? "listed first" : "listed later"),
+          l.size() == 1 && l.get(0).name.equals("Influencers"));
+    }
+    // Two videos whose renditions only the query tells apart.
+    String q = "https://cdn.site.example/play.m3u8?v=";
+    BrowserDownloadEntity q1 = group(175, q + "1&q=720", new String[] {q + "1&q=360", q + "1&q=720"}, new int[] {360, 720});
+    BrowserDownloadEntity q2 = group(176, q + "2&q=720", new String[] {q + "2&q=360", q + "2&q=720"}, new int[] {360, 720});
+    q1.durationUs = q2.durationUs = 60_000_000L;
+    check("same renditions: addresses that only the query tells apart prove nothing",
+        !CaptureRenditions.sameRenditions(q1, q2));
+    // Known limit: two videos on one page, of one length, whose renditions
+    // have the same paths and differ only in the query, are taken for one.
+    String hi = "https://cdn.site.example/hi.m3u8?id=", lo = "https://cdn.site.example/lo.m3u8?id=";
+    BrowserDownloadEntity k1 = group(177, hi + "1", new String[] {lo + "1", hi + "1"}, new int[] {360, 720});
+    BrowserDownloadEntity k2 = group(178, hi + "2", new String[] {lo + "2", hi + "2"}, new int[] {360, 720});
+    k1.durationUs = 60_000_000L; k2.durationUs = 60_000_000L;
+    check("same renditions: known limit, only the query tells two equally long videos apart", CaptureRenditions.sameRenditions(k1, k2));
+    k2.durationUs = 62_000_000L;
+    check("same renditions: ...another length does", !CaptureRenditions.sameRenditions(k1, k2));
+  }
+
+  static BrowserDownloadEntity caption(int uid, String name, int of) {
+    BrowserDownloadEntity e = clip(uid, CDN + uid + "/list.m3u8", 0, 0, 0, 0);
+    e.mime = "text/vtt"; e.name = name; e.captionOf = of; e.type = 13; e.streams = null;
+    return e;
+  }
+
+  static String part(String scheme, String name, String token) {
+    return scheme + "://m.example/clip7/" + name + "/rendition.m3u8?" + token;
+  }
+
+  static BrowserDownloadEntity textMaster(int uid, String scheme, String token, long durationUs) {
+    BrowserDownloadEntity e = group(uid, part(scheme, "v720", token),
+        new String[] {part(scheme, "v720", token), part(scheme, "v288", token)}, new int[] {720, 288});
+    e.type = 3; e.durationUs = durationUs;
+    e.siblings = new ArrayList<>(List.of(part(scheme, "v720", token), part(scheme, "v288", token),
+        part(scheme, "a0", token), part(scheme, "s0", token)));
+    return e;
   }
 
   static final String IMG = "https://img.site.example/2026/10/19/WhatsApp%20Image-U201-1200x840.jpg";

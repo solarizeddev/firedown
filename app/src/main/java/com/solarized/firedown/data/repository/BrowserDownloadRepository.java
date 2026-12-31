@@ -95,6 +95,10 @@ public class BrowserDownloadRepository {
         // Same uid → exact dup, fast path
         if (oldEntity.getUid() == newEntity.getUid()) return true;
 
+        // A subtitle track of a listed video: its address is one of the parts
+        // that video folded, and it is a capture all the same.
+        if (oldEntity.getCaptionOf() != 0 || newEntity.getCaptionOf() != 0) return false;
+
         String oldUrl = oldEntity.getFileUrl();
         String newUrl = newEntity.getFileUrl();
         if (oldUrl == null || newUrl == null) return false;
@@ -110,6 +114,10 @@ public class BrowserDownloadRepository {
         // wire fetching it on play, or the scrape reporting it, is that
         // capture again.
         if (CaptureRenditions.listsUrl(oldEntity, newUrl)) return true;
+
+        // The same renditions, or one of them, under another scheme or token.
+        if (CaptureRenditions.sameRenditions(oldEntity, newEntity)) return true;
+        if (CaptureRenditions.isPart(oldEntity, newEntity)) return true;
 
         String oldMimeType = oldEntity.getMimeType();
         String newMimeType = newEntity.getMimeType();
@@ -232,6 +240,20 @@ public class BrowserDownloadRepository {
         }
     }
 
+    /** Whether this very capture is listed: not dropped as a copy of another. */
+    public boolean holds(BrowserDownloadEntity browserDownloadEntity) {
+        synchronized (mInterceptedList) {
+            for (BrowserDownloadEntity entity : mInterceptedList) {
+                if (entity.getUid() == browserDownloadEntity.getUid()
+                        && entity.getTabId() == browserDownloadEntity.getTabId()
+                        && java.util.Objects.equals(entity.getFileUrl(), browserDownloadEntity.getFileUrl())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
     /**
      * A capture of an image the page NAMES (the content script reports each
      * &lt;img&gt; with its alt, caption or card title) that a listed capture
@@ -274,7 +296,8 @@ public class BrowserDownloadRepository {
      * changed.
      */
     private boolean fillPageNameLocked(BrowserDownloadEntity listed, BrowserDownloadEntity named) {
-        if (listed.isFileNameForced() || !named.isNamedByPage()) {
+        if (listed.isFileNameForced() || !named.isNamedByPage()
+                || CaptureRenditions.isTrackOf(listed, named)) {
             return false;
         }
         boolean image = FileUriHelper.isImage(listed.getMimeType());
@@ -434,7 +457,8 @@ public class BrowserDownloadRepository {
             if (!CaptureRenditions.covers(rich, entity)) {
                 continue;
             }
-            if (named == null && entity.isNamedByPage() && !entity.isPageTitled()) {
+            if (named == null && entity.isNamedByPage() && !entity.isPageTitled()
+                    && !CaptureRenditions.isTrackOf(rich, entity)) {
                 named = entity;
             }
             it.remove();

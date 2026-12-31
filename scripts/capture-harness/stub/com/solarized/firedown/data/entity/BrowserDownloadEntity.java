@@ -5,13 +5,14 @@ import java.util.ArrayList;
  *  repository read and write. */
 public class BrowserDownloadEntity implements Comparable<BrowserDownloadEntity> {
   static long clock;
+  public int captionOf; public int getCaptionOf() { return captionOf; } public void setCaptionOf(int v) { captionOf = v; }
   public int uid, tabId, visitId, pendingLoadSeq, type; public String mime, url, origin, name = "n", description, thumbnail; public boolean audio, incognito, variants, namedByPage, pageTitled, forced; public long fileLength, durationUs, pHash;
   public long creationTime = ++clock;
   public ArrayList<FFmpegEntity> streams = new ArrayList<>(); public ArrayList<FFmpegTagEntity> tags = new ArrayList<>();
   public ArrayList<String> siblings;
   public BrowserDownloadEntity(int uid, String mime, String url, String origin) { this.uid = uid; this.mime = mime; this.url = url; this.origin = origin; }
   public BrowserDownloadEntity(BrowserDownloadEntity o) {
-    uid = o.uid; tabId = o.tabId; visitId = o.visitId; pendingLoadSeq = o.pendingLoadSeq; type = o.type; mime = o.mime; url = o.url;
+    captionOf = o.captionOf; uid = o.uid; tabId = o.tabId; visitId = o.visitId; pendingLoadSeq = o.pendingLoadSeq; type = o.type; mime = o.mime; url = o.url;
     origin = o.origin; name = o.name; description = o.description; thumbnail = o.thumbnail; namedByPage = o.namedByPage; pageTitled = o.pageTitled; forced = o.forced; audio = o.audio; incognito = o.incognito; variants = o.variants; fileLength = o.fileLength;
     durationUs = o.durationUs; pHash = o.pHash; creationTime = o.creationTime; streams = new ArrayList<>(o.streams); tags = o.tags;
     siblings = o.siblings != null ? new ArrayList<>(o.siblings) : null;

@@ -8,8 +8,11 @@ import com.solarized.firedown.ffmpegutils.FFmpegEntity;
 import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.utils.FileUriHelper;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -38,6 +41,13 @@ import java.util.regex.Pattern;
  *       heights differ, the shape is the same and the durations match. Two
  *       copies whose URLs share no such token (hash-named renditions) stay two
  *       captures — each tile states its quality and size.</li>
+ *   <li>{@link #sameRenditions} — two captures that offer the same renditions
+ *       of one length, on the same visit of a page, are one stream asked for
+ *       twice (a page naming its master over http with one token, the player,
+ *       in a frame of its own, asking over https with another);</li>
+ *   <li>{@link #isPart} — a playlist a listed master names is a part of that
+ *       capture, also under another token (a CDN that signs the addresses
+ *       anew each time it serves the master).</li>
  * </ul>
  *
  * <p>Pure: no Android, so the capture harness runs it.
@@ -133,7 +143,7 @@ public final class CaptureRenditions {
      * capture that offers renditions itself is never covered.
      */
     public static boolean covers(@NonNull BrowserDownloadEntity rich, @NonNull BrowserDownloadEntity single) {
-        if (rich == single || single.getHasVariants()) {
+        if (rich == single || single.getHasVariants() || single.getCaptionOf() != 0) {
             return false;
         }
         if (rich.getTabId() != single.getTabId()) {
@@ -144,6 +154,9 @@ public final class CaptureRenditions {
             return false;
         }
         if (listsSibling(rich, url)) {
+            return true;
+        }
+        if (isPart(rich, single)) {
             return true;
         }
         if (!rich.getHasVariants()) {
@@ -212,6 +225,109 @@ public final class CaptureRenditions {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether two captures offer the very same renditions: same visit, lengths
+     * that match, and the same rendition addresses with scheme and query left
+     * out. The addresses must tell the renditions apart by themselves: where
+     * only the query does, it may also be what tells two videos apart. The
+     * captures' pages are not compared: a player in a frame reports its own.
+     */
+    public static boolean sameRenditions(@NonNull BrowserDownloadEntity listed,
+                                         @NonNull BrowserDownloadEntity incoming) {
+        if (listed == incoming || !listed.getHasVariants() || !incoming.getHasVariants()
+                || listed.getTabId() != incoming.getTabId()
+                || listed.getVisitId() != incoming.getVisitId()
+                || !closeDurations(listed.getDurationTime(), incoming.getDurationTime())) {
+            return false;
+        }
+        Set<String> addresses = renditionAddresses(listed);
+        return addresses != null && addresses.equals(renditionAddresses(incoming));
+    }
+
+    /**
+     * Whether {@code single}, one HLS playlist captured on its own, is a
+     * playlist {@code master} folded beside its own (a rendition, its sound),
+     * by host and path. The query may differ, so the rest must agree: same
+     * visit, and lengths that match (or neither known: a live stream, or a
+     * capture not probed yet beside one, where host and path decide alone).
+     */
+    public static boolean isPart(@NonNull BrowserDownloadEntity master,
+                                 @NonNull BrowserDownloadEntity single) {
+        List<String> parts = master.getSiblingUrls();
+        if (master == single || single.getHasVariants() || parts == null || parts.size() < 2
+                || master.getTabId() != single.getTabId()
+                || master.getVisitId() != single.getVisitId()) {
+            return false;
+        }
+        long masterUs = master.getDurationTime();
+        long singleUs = single.getDurationTime();
+        if (!closeDurations(masterUs, singleUs) && !(masterUs <= 0 && singleUs <= 0)) {
+            return false;
+        }
+        return namesPlaylist(parts, single.getFileUrl());
+    }
+
+    /**
+     * Whether {@code named} is the sound or the subtitles of {@code listed}: a
+     * playlist it folded that is none of its renditions. A page's name for it
+     * ("en (Main)") is a track's, not the clip's.
+     */
+    public static boolean isTrackOf(@NonNull BrowserDownloadEntity listed,
+                                    @NonNull BrowserDownloadEntity named) {
+        if (!namesPlaylist(listed.getSiblingUrls(), named.getFileUrl())) {
+            return false;
+        }
+        List<String> renditions = new ArrayList<>();
+        List<FFmpegEntity> streams = listed.getStreams();
+        if (streams != null) {
+            for (FFmpegEntity stream : streams) {
+                if (stream != null) {
+                    renditions.add(stream.getStreamUrl());
+                }
+            }
+        }
+        return !namesPlaylist(renditions, named.getFileUrl());
+    }
+
+    /** Whether one of {@code urls} is the playlist {@code url} names, by host and path. */
+    private static boolean namesPlaylist(@Nullable List<String> urls, @Nullable String url) {
+        String[] address = playlistAddress(url);
+        if (address == null || urls == null) {
+            return false;
+        }
+        for (String other : urls) {
+            String[] named = playlistAddress(other);
+            if (named != null && named[0].equals(address[0]) && named[1].equals(address[1])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Host and path of an HLS playlist's URL; null for anything else. */
+    @Nullable
+    private static String[] playlistAddress(@Nullable String url) {
+        String[] address = hostAndPath(url);
+        return address != null && address[1].endsWith(".m3u8") ? address : null;
+    }
+
+    /** Host and path of each rendition; null unless all have one and no two share it. */
+    @Nullable
+    private static Set<String> renditionAddresses(@NonNull BrowserDownloadEntity entity) {
+        List<FFmpegEntity> streams = entity.getStreams();
+        if (streams == null || streams.size() < 2) {
+            return null;
+        }
+        Set<String> out = new HashSet<>();
+        for (FFmpegEntity stream : streams) {
+            String[] address = stream != null ? hostAndPath(stream.getStreamUrl()) : null;
+            if (address == null || !out.add(address[0] + address[1])) {
+                return null;
+            }
+        }
+        return out;
     }
 
     /**

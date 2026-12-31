@@ -567,6 +567,7 @@
     <string name="error_needs_login">You must log in to continue</string>
     <string name="error_system_timeout">Stopped by the system. Retry to resume.</string>
     <string name="error_stream_refused">Link expired. Open the page again to download.</string>
+    <string name="error_no_captions">These captions are empty.</string>
     <string name="error_youtube_unavailable">YouTube won\'t play this video here. It may be restricted or unavailable.</string>
     <string name="error_private_tabs_closed">Private tabs were closed. Retry to download.</string>
     <string name="error_drm_protected">This video uses DRM and can\'t be downloaded.</string>

@@ -317,6 +317,7 @@
     <string name="error_needs_login">Sie müssen angemeldet sein, um fortzufahren</string>
     <string name="error_system_timeout">Vom System gestoppt. Zum Fortsetzen erneut versuchen.</string>
     <string name="error_stream_refused">Link abgelaufen. Öffnen Sie die Seite erneut, um herunterzuladen.</string>
+    <string name="error_no_captions">Diese Untertitel sind leer.</string>
     <string name="error_youtube_unavailable">YouTube spielt dieses Video hier nicht ab. Es ist möglicherweise eingeschränkt oder nicht verfügbar.</string>
     <string name="error_private_tabs_closed">Private Tabs wurden geschlossen. Erneut versuchen, um herunterzuladen.</string>
     <string name="error_drm_protected">Dieses Video verwendet DRM und kann nicht heruntergeladen werden.</string>

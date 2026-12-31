@@ -274,6 +274,7 @@
     <string name="error_needs_login">Jätkamiseks peate sisse logima</string>
     <string name="error_system_timeout">Süsteem peatas allalaadimise. Jätkamiseks proovi uuesti.</string>
     <string name="error_stream_refused">Link on aegunud. Allalaadimiseks ava leht uuesti.</string>
+    <string name="error_no_captions">Need subtiitrid on tühjad.</string>
     <string name="error_youtube_unavailable">YouTube ei esita seda videot siin. See võib olla piiratud või kättesaamatu.</string>
     <string name="error_private_tabs_closed">Privaatsed vahelehed suleti. Allalaadimiseks proovi uuesti.</string>
     <string name="error_drm_protected">See video kasutab DRM-i ja seda ei saa alla laadida.</string>

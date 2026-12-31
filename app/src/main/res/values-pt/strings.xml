@@ -257,6 +257,7 @@
     <string name="error_needs_login">Você deve logar para continuar</string>
     <string name="error_system_timeout">Parado pelo sistema. Tente novamente para retomar.</string>
     <string name="error_stream_refused">O link expirou. Abra a página novamente para baixar.</string>
+    <string name="error_no_captions">Estas legendas estão vazias.</string>
     <string name="error_youtube_unavailable">O YouTube não reproduz este vídeo aqui. Ele pode estar restrito ou indisponível.</string>
     <string name="error_private_tabs_closed">As abas privadas foram fechadas. Tente novamente para baixar.</string>
     <string name="error_drm_protected">Este vídeo usa DRM e não pode ser baixado.</string>

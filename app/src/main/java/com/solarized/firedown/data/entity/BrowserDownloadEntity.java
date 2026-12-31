@@ -115,6 +115,8 @@ public class BrowserDownloadEntity implements Parcelable, Comparable<BrowserDown
      *  capture of the same media that names the clip itself renames it
      *  (see {@code BrowserDownloadRepository#adoptPageName}). */
     boolean pageTitled;
+    /** A subtitle track: the uid of the video whose playlist lists it; 0 when unknown. */
+    int captionOf;
 
     /** Files of this same clip the emit folded beside its URL (a player's
      *  progressive renditions beside the HLS master it plays). A single
@@ -214,6 +216,7 @@ public class BrowserDownloadEntity implements Parcelable, Comparable<BrowserDown
         namedByPage = in.readByte() != 0;
         pageTitled = in.readByte() != 0;
         siblingUrls = in.createStringArrayList();
+        captionOf = in.readInt();
     }
 
     public static final Creator<BrowserDownloadEntity> CREATOR = new Creator<>() {
@@ -330,6 +333,14 @@ public class BrowserDownloadEntity implements Parcelable, Comparable<BrowserDown
 
     public boolean isNamedByPage() {
         return namedByPage;
+    }
+
+    public int getCaptionOf() {
+        return captionOf;
+    }
+
+    public void setCaptionOf(int uid) {
+        this.captionOf = uid;
     }
 
     public void setPageTitled(boolean pageTitled) {
@@ -606,6 +617,7 @@ public class BrowserDownloadEntity implements Parcelable, Comparable<BrowserDown
         this.pageTitled = entity.isPageTitled();
         this.siblingUrls = entity.getSiblingUrls() != null
                 ? new ArrayList<>(entity.getSiblingUrls()) : null;
+        this.captionOf = entity.getCaptionOf();
         this.fileThumbnail = entity.getFileThumbnail();
         this.mTags = entity.getTags();
         this.isAudio = entity.isAudio();
@@ -675,6 +687,7 @@ public class BrowserDownloadEntity implements Parcelable, Comparable<BrowserDown
         dest.writeByte((byte) (namedByPage ? 1 : 0));
         dest.writeByte((byte) (pageTitled ? 1 : 0));
         dest.writeStringList(siblingUrls);
+        dest.writeInt(captionOf);
     }
 
     public static boolean isEqual(BrowserDownloadEntity oldItem, BrowserDownloadEntity newItem){

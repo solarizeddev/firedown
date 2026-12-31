@@ -396,6 +396,11 @@ public class DownloadTask implements DownloadCallback {
             return new TimedTextStrategy();
         }
 
+        // An HLS subtitle playlist: its pieces joined into one .vtt
+        if (type == UrlType.HLS_SUBTITLE) {
+            return new HlsSubtitleStrategy();
+        }
+
         // Default: direct HTTP byte copy with resume
         return new HttpDownloadStrategy();
     }

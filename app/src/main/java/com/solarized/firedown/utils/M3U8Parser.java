@@ -11,8 +11,10 @@ import org.json.JSONObject;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -71,6 +73,13 @@ public final class M3U8Parser {
     private static final Pattern AUDIO_ATTR = Pattern.compile("AUDIO=\"([^\"]+)\"");
     private static final Pattern CODECS_ATTR = Pattern.compile("CODECS=\"([^\"]+)\"");
     private static final Pattern GROUP_ID = Pattern.compile("GROUP-ID=\"([^\"]+)\"");
+    private static final Pattern IS_SUBTITLES = Pattern.compile("[,:]TYPE=SUBTITLES(?:,|$)");
+    private static final Pattern IS_FORCED = Pattern.compile("[,:]FORCED=YES(?:,|$)");
+    // [,:] keeps it from matching ASSOC-LANGUAGE; a tag only, it goes into a file name.
+    private static final Pattern LANGUAGE_ATTR = Pattern.compile("[,:]LANGUAGE=\"([A-Za-z0-9-]+)\"");
+    private static final Pattern IS_DEFAULT = Pattern.compile("[,:]DEFAULT=YES(?:,|$)");
+    private static final Pattern DESCRIBES_VIDEO =
+            Pattern.compile("CHARACTERISTICS=\"[^\"]*public\\.accessibility\\.describes-video");
     private static final Pattern URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
     // BANDWIDTH only — the leading [,:] keeps it from matching AVERAGE-BANDWIDTH
     // (which is preceded by '-').
@@ -104,6 +113,7 @@ public final class M3U8Parser {
 
         String[] lines = text.split("\\r?\\n");
         Map<String, String> audios = new LinkedHashMap<>();  // group-id -> resolved url
+        Map<String, Integer> audioRank = new LinkedHashMap<>();
         List<Stream> streams = new ArrayList<>();             // video renditions
         List<Stream> audioOnly = new ArrayList<>();           // resolution-less (audio-only) renditions
 
@@ -113,8 +123,18 @@ public final class M3U8Parser {
             if (line.startsWith("#EXT-X-MEDIA:") && line.contains("TYPE=AUDIO")) {
                 String gid = firstGroup(GROUP_ID, line);
                 String uri = firstGroup(URI_ATTR, line);
-                if (gid != null && uri != null) {
-                    audios.put(gid, resolveUrl(uri, baseUrl));
+                if (gid != null) {
+                    // A group's renditions are its languages: the one the
+                    // master names DEFAULT, else the first; an audio
+                    // description only when there is nothing else. One without
+                    // an address is in the video itself (held as null).
+                    int rank = DESCRIBES_VIDEO.matcher(line).find() ? 1
+                            : IS_DEFAULT.matcher(line).find() ? 3 : 2;
+                    Integer held = audioRank.get(gid);
+                    if (held == null || rank > held) {
+                        audioRank.put(gid, rank);
+                        audios.put(gid, uri == null ? null : resolveUrl(uri, baseUrl));
+                    }
                 }
                 continue;
             }
@@ -186,7 +206,7 @@ public final class M3U8Parser {
         // that reference them (EXT-X-MEDIA has no bitrate of its own).
         Map<String, Long> groupMaxBw = new LinkedHashMap<>();
         for (Stream s : streams) {
-            if (s.audioGroup == null || !audios.containsKey(s.audioGroup)) {
+            if (s.audioGroup == null || audios.get(s.audioGroup) == null) {
                 continue;
             }
             Long prev = groupMaxBw.get(s.audioGroup);
@@ -237,7 +257,9 @@ public final class M3U8Parser {
                     v.put("bitrate", bitrate);
                 }
                 String audioGroup = null;
-                if (audioCount > 0) {
+                boolean soundInVideo = s.audioGroup != null
+                        && audios.containsKey(s.audioGroup) && audios.get(s.audioGroup) == null;
+                if (audioCount > 0 && !soundInVideo) {
                     // Proportional tiering: map video rank -> audio rank.
                     int idx = (int) Math.floor((double) (i * audioCount) / videoCount);
                     if (idx > audioCount - 1) {
@@ -291,6 +313,77 @@ public final class M3U8Parser {
 
         log("parseMaster -> " + out.length() + " variant(s)");
         return out;
+    }
+
+    /** One language of a master's subtitles. */
+    public static final class Subtitle {
+        public final String url;
+        /** "en", "es-419"; "und" when the master names none. */
+        public final String language;
+
+        Subtitle(String url, String language) {
+            this.url = url;
+            this.language = language;
+        }
+    }
+
+    /**
+     * The subtitle playlists a master names, one per language, in its order: a
+     * full track before one of forced lines only (the foreign bits of a film),
+     * and the first of several full ones.
+     */
+    public static List<Subtitle> subtitles(String text, String baseUrl) {
+        Map<String, Subtitle> full = new LinkedHashMap<>();
+        Map<String, Subtitle> forced = new LinkedHashMap<>();
+        if (text != null) {
+            for (String raw : text.split("\\r?\\n")) {
+                String line = raw.trim();
+                if (!line.startsWith("#EXT-X-MEDIA:") || !IS_SUBTITLES.matcher(line).find()) {
+                    continue;
+                }
+                String uri = firstGroup(URI_ATTR, line);
+                if (uri == null || uri.isEmpty()) {
+                    continue;
+                }
+                String language = firstGroup(LANGUAGE_ATTR, line);
+                if (language == null) {
+                    language = "und";
+                }
+                (IS_FORCED.matcher(line).find() ? forced : full)
+                        .putIfAbsent(language, new Subtitle(resolveUrl(uri, baseUrl), language));
+            }
+        }
+        for (Map.Entry<String, Subtitle> entry : forced.entrySet()) {
+            full.putIfAbsent(entry.getKey(), entry.getValue());
+        }
+        return new ArrayList<>(full.values());
+    }
+
+    /**
+     * Every playlist a master names, resolved: its variants and the renditions
+     * of its groups (audio, subtitles). A player asks for them one by one, and
+     * each is a part of this one stream.
+     */
+    public static List<String> playlists(String text, String baseUrl) {
+        Set<String> out = new LinkedHashSet<>();
+        if (text == null || !text.contains("#EXT-X-STREAM-INF")) {
+            return new ArrayList<>();
+        }
+        for (String raw : text.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.isEmpty()) {
+                continue;
+            }
+            if (line.startsWith("#EXT-X-MEDIA:")) {
+                String uri = firstGroup(URI_ATTR, line);
+                if (uri != null && !uri.isEmpty()) {
+                    out.add(resolveUrl(uri, baseUrl));
+                }
+            } else if (!line.startsWith("#")) {
+                out.add(resolveUrl(line, baseUrl));
+            }
+        }
+        return new ArrayList<>(out);
     }
 
     private static final Pattern VIDEO_CODEC =

@@ -12,6 +12,8 @@ import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.entity.FFmpegTagEntity;
 import com.solarized.firedown.data.entity.GeckoInspectEntity;
 import com.solarized.firedown.data.repository.BrowserDownloadRepository;
+import androidx.annotation.Nullable;
+
 import com.solarized.firedown.ffmpegutils.FFmpegEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
@@ -21,6 +23,8 @@ import com.solarized.firedown.utils.CredentialHeaders;
 import com.solarized.firedown.utils.BrowserHeaders;
 import com.solarized.firedown.utils.DebugLog;
 import com.solarized.firedown.utils.FileUriHelper;
+import com.solarized.firedown.utils.HlsPlaylistFacts;
+import com.solarized.firedown.utils.HlsSubtitlePlaylist;
 import com.solarized.firedown.utils.JsonHelper;
 import com.solarized.firedown.utils.M3U8Parser;
 import com.solarized.firedown.utils.UrlStringUtils;
@@ -32,7 +36,9 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -128,6 +134,10 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     private final String mCookieHeader;
     private final long mFileLength;
     private FFmpegMetaDataReader mFFmpegMetaDataReader;
+    /** At most this many languages of one video are offered. */
+    private static final int MAX_SUBTITLES = 24;
+    /** The subtitles the capture's master lists: captures of their own, once it is listed. */
+    private List<M3U8Parser.Subtitle> mSubtitles = Collections.emptyList();
 
     /**
      * Cooperative cancellation for a *running* probe (the executor calls
@@ -235,6 +245,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             if (processed && !isCancelled()) {
                 applyDisplayName(entity);
                 mBrowserDownloadRepository.addValue(entity);
+                addSubtitles(entity);
             }
         } catch (Exception e) {
             Log.e(TAG, "Processing failed for: " + mUrl, e);
@@ -384,7 +395,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             return true;
 
         } else {
-            return processFFmpeg(entity, mUrl);
+            Boolean master = processMaster(entity);
+            return master != null ? master : processFFmpeg(entity, mUrl);
         }
     }
 
@@ -404,6 +416,59 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         }
 
         parseMetadata(entity, metadata);
+        return true;
+    }
+
+    /**
+     * A master playlist the catcher found, read as text: no FFmpeg. FFmpeg
+     * opens every rendition a master names and gives the whole master up when
+     * one of them fails: ours has no WebVTT demuxer, so a master with a
+     * subtitle rendition (Brightcove's, for one) was dropped, and what was left
+     * on the sheet were the renditions the player fetched one by one, a video
+     * without its sound among them.
+     *
+     * <p>The renditions are offered as {@link #processHlsMaster} offers a
+     * parser's, each video with its audio playlist. The first one's playlist is
+     * read as well: it must list segments (a dead link stays off the sheet), its
+     * keys must not need DRM, and it says how long the video is. A master that
+     * states no sizes gets bitrates as labels.
+     *
+     * @return whether it is offered; null for anything but a master with video
+     *         (a media playlist, a file), which is the probe's to read
+     */
+    @Nullable
+    private Boolean processMaster(BrowserDownloadEntity entity) {
+        if (isCancelled() || !mUrl.toLowerCase(Locale.US).contains(".m3u8")) {
+            return null;
+        }
+        String master = readText(mUrl, mRequestHeaders);
+        ArrayList<FFmpegEntity> variants =
+                JsonHelper.parseVariants(M3U8Parser.parseMaster(master, mUrl), null);
+        if (variants == null || variants.isEmpty()) {
+            return null;
+        }
+        if (HlsPlaylistFacts.of(master).drm || isCancelled()) {
+            return false;
+        }
+        String first = variants.get(0).getStreamUrl();
+        // The master's Authorization is for its own host.
+        Map<String, String> headers = new HashMap<>(mRequestHeaders);
+        if (!CredentialHeaders.sameHost(mUrl, first)) {
+            CredentialHeaders.dropAuthorization(headers);
+        }
+        HlsPlaylistFacts facts = HlsPlaylistFacts.of(readText(first, headers));
+        if (!facts.media || facts.drm || isCancelled()) {
+            Log.w(TAG, "master not offered: media=" + facts.media + " drm=" + facts.drm);
+            return false;
+        }
+        Log.d(TAG, "master read as text: " + variants.size() + " rendition(s)");
+        if (facts.durationUs > 0) {
+            entity.setFileDuration(facts.durationUs);
+        }
+        if (!facts.live) mSubtitles = M3U8Parser.subtitles(master, mUrl);
+        // The player's own requests for the parts are this capture again.
+        entity.setSiblingUrls(new ArrayList<>(M3U8Parser.playlists(master, mUrl)));
+        offerRenditions(entity, variants, false);
         return true;
     }
 
@@ -496,6 +561,10 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     }
 
     private void appendLanguageTag(BrowserDownloadEntity entity) {
+        appendLanguageTag(entity, mLanguage);
+    }
+
+    private void appendLanguageTag(BrowserDownloadEntity entity, String language) {
         // A long page title is cut HERE, before the tag (and also when there
         // is no tag): the engine does not shorten a subtitle's name
         // (DownloadRequest.titleFromCapture), so the "[lang]" that tells the
@@ -505,14 +574,14 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             existing = FileUriHelper.shortenTitle(existing);
             entity.setFileName(existing);
         }
-        if (TextUtils.isEmpty(mLanguage)) return;
+        if (TextUtils.isEmpty(language)) return;
         if (!TextUtils.isEmpty(existing)) {
-            entity.setFileName(existing + " [" + mLanguage + "]");
+            entity.setFileName(existing + " [" + language + "]");
         }
         // Also surface the language as a visible chip in the Capture fragment
         // (the filename suffix only shows once the row is expanded). Humanised,
         // e.g. "en" -> "English", "en-auto" -> "English (auto)".
-        String display = localizeLanguage(mLanguage);
+        String display = localizeLanguage(language);
         if (TextUtils.isEmpty(display)) return;
         ArrayList<FFmpegTagEntity> tags = entity.getTags();
         if (tags == null) tags = new ArrayList<>();
@@ -572,6 +641,59 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             return processFFmpeg(entity, mUrl);
         }
 
+        offerRenditions(entity, variants, mMeasure);
+        // A player's master the page-state bridge read. Not a parser's: Kick
+        // lists ten languages with nothing in them.
+        if (mMeasure && entity.getDurationTime() > 0) mSubtitles = M3U8Parser.subtitles(master, mUrl);
+        return true;
+    }
+
+    /**
+     * Lists the subtitles of a listed video's master, one capture per language,
+     * tied to the video ({@code captionOf}): its options page and the Captions
+     * choice offer them, no tile of their own. Nothing for a capture that turned
+     * out to be another one's copy: that one brought them.
+     */
+    private void addSubtitles(BrowserDownloadEntity video) {
+        if (mSubtitles.isEmpty() || !mBrowserDownloadRepository.holds(video)) return;
+        int asked = 0;
+        for (M3U8Parser.Subtitle subtitle : mSubtitles) {
+            if (isCancelled() || asked++ >= MAX_SUBTITLES) return;
+            // Its playlist says whether HlsSubtitleStrategy can read it (WebVTT, not TTML in MP4).
+            Map<String, String> headers = new HashMap<>(mRequestHeaders);
+            if (!CredentialHeaders.sameHost(mUrl, subtitle.url)) CredentialHeaders.dropAuthorization(headers);
+            HlsSubtitlePlaylist list = HlsSubtitlePlaylist.parse(readText(subtitle.url, headers), subtitle.url);
+            if (list.pieces.isEmpty() || list.unsupported) continue;
+            BrowserDownloadEntity track = new BrowserDownloadEntity();
+            track.setUid(subtitle.url.hashCode());
+            track.setCaptionOf(video.getUid());
+            track.setFileUrl(subtitle.url);
+            track.setType(UrlType.HLS_SUBTITLE.getValue());
+            track.setMimeType(FileUriHelper.MIMETYPE_VTT);
+            track.setFileOrigin(video.getFileOrigin());
+            track.setHeaders(headers);
+            track.setTabId(mTabId);
+            track.setVisitId(mVisitId);
+            track.setPendingLoadSeq(mPendingLoadSeq);
+            track.setUpdateTime(mArrivedAt);
+            track.setIncognito(mIncognito);
+            track.setFileName(video.getFileName());
+            track.setNamedByPage(video.isNamedByPage());
+            track.setPageTitled(video.isPageTitled());
+            appendLanguageTag(track, subtitle.language);
+            mBrowserDownloadRepository.addValue(track);
+        }
+    }
+
+    /** A playlist's text; asked for once more when nothing came (one lost request must not cost the capture). */
+    private String readText(String url, Map<String, String> headers) {
+        String text = WebUtils.getString(url, headers);
+        return TextUtils.isEmpty(text) && !isCancelled() ? WebUtils.getString(url, headers) : text;
+    }
+
+    /** Lists a master's renditions, read from its text, as the capture's qualities. */
+    private void offerRenditions(BrowserDownloadEntity entity, ArrayList<FFmpegEntity> variants,
+                                 boolean measure) {
         // Represent the capture by its first (best) rendition, matching the
         // variant-message convention (entity url = a playable rendition, not the
         // master). skipProbe = true: trust the parsed metadata, don't decrypt.
@@ -594,9 +716,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         // bridge's generic captures (`measure`): opening a rendition fetches
         // its key, and a site with single-use keys (niconico) has a parser,
         // whose host the bridge never posts.
-        if (mMeasure) processor.measureUnsized(entity, variants, this::isCancelled);
+        if (measure) processor.measureUnsized(entity, variants, this::isCancelled);
         processor.process(entity, variants);
-        return true;
     }
 
     // ========================================================================

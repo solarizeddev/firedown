@@ -160,7 +160,7 @@ public class BrowserOptionVariantsFragment extends BaseFocusFragment implements 
         BrowserDownloadViewModel browserVm =
                 new ViewModelProvider(mActivity).get(BrowserDownloadViewModel.class);
         List<BrowserDownloadEntity> captions =
-                browserVm.subtitlesForOrigin(mEntity.getFileOrigin());
+                browserVm.subtitlesFor(mEntity);
 
         if (captions.isEmpty()) {
             section.setVisibility(View.GONE);

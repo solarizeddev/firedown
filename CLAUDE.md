@@ -1543,6 +1543,70 @@ BEFORE `isOwnRequest`: the own-request marks match by prefix, and our pending
 `/channels/<slug>` mark would swallow the page's `/channels/<slug>/playback-url`.
 Pinned by `parsers-replay.mjs` (`kick home:`; the order mutant fails two).
 
+**A master of the generic catcher is read as text too, and FFmpeg
+is never asked**
+(`GeckoInspectTask.processMaster`). FFmpeg opens every rendition a master
+names and gives the whole master up when one fails; ours has no `webvtt`
+demuxer, so a master with a SUBTITLES rendition was dropped (Dec 2026, Fox News:
+Brightcove's masters; two test masters that differ only in that line: a tile
+without it, nothing with it). What stayed on the sheet were the renditions the
+player fetches one by one, so the "video" tile downloaded without its sound.
+Now the renditions are offered as video + audio playlist pairs, as for the
+parsers' masters. Before that the first one's playlist is read
+(`HlsPlaylistFacts`: it lists segments, no part of it needs a DRM key, its
+length); a segment is not opened, so a stream blocked at its segments gets a
+tile that fails at download. Every playlist the master names goes to
+`siblingUrls`, so the player's own requests for the parts fold into the tile,
+also under another token: Fox News' CDN signs the addresses anew each time it
+serves the master, so ours never equal the player's (`CaptureRenditions.isPart`:
+host and path, same visit, matching length). A name the page gives the sound or
+the subtitles ("en (Main)") is never the clip's (`isTrackOf`).
+A master that states no sizes gets bitrates as labels (measuring one takes
+FFmpeg). Media playlists and files are still probed by FFmpeg.
+**A page that names its master over http with one token while the player asks
+over https with another is one tile** (`CaptureRenditions.sameRenditions`: same
+visit and length, same rendition hosts and paths; not the same page: a player in
+a frame reports its own). Known limits: live streams have no length and stay two
+tiles, and two videos of one length whose rendition addresses differ only in the
+query are taken for one.
+**A group's audio** is its DEFAULT rendition, else its first, an audio
+description last (`M3U8Parser`; it used to be the last in the text); a DEFAULT
+without a URI is the sound inside the video, and no other language replaces it.
+Still open to the same failure: a master INSIDE a parser's or the bridge's
+variant list (`VariantProcessor` probes it with FFmpeg) and any download whose
+URL is a master. A native fix (the webvtt demuxer, or skipping a subtitle
+rendition in hls.c) would close those. Pinned by `HlsPlaylistFactsTest`,
+`M3U8ParserTest` and the capture harness's `text master:`, `same renditions:`
+and `parts:` checks.
+
+**A video's HLS subtitles are options of the video, one per language, not a tile
+per piece.** A subtitle rendition is a playlist of WebVTT pieces (Fox News: nine
+of 30 s, each its own `segmentN.vtt` tile before). `GeckoInspectTask.addSubtitles`
+lists each language of a generic, finished master once the video itself is listed:
+type `HLS_SUBTITLE`, name "title [lang]", `captionOf` = the video's uid. Such a
+track is that video's even on a page with several
+(`CaptureChoice.Captions`; tracks of unknown owner keep the page rule), has no
+tile, and is never a copy of the video although the video folded its address
+(`isPresent`, `covers`). Its playlist is read first: no pieces, encrypted, byte
+ranges, or no `.vtt` (TTML in MP4) is not offered. Not for the parsers' masters:
+Kick lists ten languages whose pieces are all empty.
+- `HlsSubtitleStrategy` joins the pieces into one .vtt (`WebVttJoiner`). The first
+  piece's `X-TIMESTAMP-MAP` is taken for the video's start (true for Fox, 0, and
+  Kick, 62 s in); the video's own first PTS is not read, so a stream whose map
+  starts elsewhere is off by that much. After a declared break a new map counts
+  from the piece's place; a clock that restarts without a word, or a missing first
+  piece, is told by a first cue outside its piece's stretch of the playlist. A cue
+  cut at a border is one cue.
+- Pieces the server does not give are left out (all of them: its answer is the
+  error); no text at all is `NO_CAPTIONS`, not an empty file.
+- The extension drops the pieces (`reject:hls-caption-piece`): a playlist with two
+  or more .vtt marks their FOLDERS (`captionDirs`; a film has hundreds). A playlist
+  of one whole .vtt is left alone. On a page whose master is never listed the
+  pieces are lost without a replacement.
+Pinned by `WebVttJoinerTest`, `HlsSubtitlePlaylistTest`, `M3U8ParserTest`, the
+capture harness's `own captions:` checks and the smoke's `hls-captions` /
+`subtitle rendition` ones.
+
 **Kick VODs are read from what the page declares, not from an API the
 parser calls** (`listenerKickVodDocument` / `listenerKickPlayback`). The
 player stopped asking `kick.com/api/v1/video/<uuid>` (the parser's old
