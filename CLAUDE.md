@@ -13523,19 +13523,53 @@ MP4):
   quick attempts. A 4xx and a wrong byte range do not wait. Past that the row is ERROR and the
   file is KEPT with its index (it plays up to there, as FFmpeg leaves it); a
   Retry starts over.
-- **Segments are fetched ahead of the writer** (`HlsDownloader.Ahead`): 3 at
-  a time, up to 8 waiting, a quarter of the heap over all downloads together
-  (`AHEAD_BYTES`, a hard cap: past it a segment is fetched in its turn),
-  written strictly in the file's order. The order is planned from the playlists alone (`plan`), so a pair's
-  two lanes stay in step whatever arrives first; an error waits for its
-  segment's turn, so all before it is in the file. Nothing is fetched ahead
-  before the first sample (the stream's shape is not known yet), from a server that
-  ignores Range, or after a 429 or 503. A segment is still read WHOLE before
-  it is written, unlike FFmpeg, which muxes as bytes arrive: a cut or
-  undecryptable one is asked for again before any of it is in the file, and
-  several can come at once; the overlap is what makes up for the wait. The
-  log's `waitMs` is how long the writer waited for the network, `tookMs` the
-  whole download.
+- **Segments are fetched ahead of the writer** (`HlsDownloader.Ahead`), as
+  many at once as `hls/FetchGovernor` grants, with room for two rounds
+  waiting (8 at least), within a quarter of the heap over all downloads
+  together (`AHEAD_BYTES`, a hard cap: past it a segment is fetched in its
+  turn), written strictly in the file's order. The order is planned from the
+  playlists alone (`plan`), so a pair's two lanes stay in step whatever
+  arrives first; an error waits for its segment's turn, so all before it is
+  in the file. Nothing is fetched ahead before the first sample (the
+  stream's shape is not known yet) or from a server that ignores Range. A
+  segment is still read WHOLE before it is written, unlike FFmpeg, which
+  muxes as bytes arrive: a cut or undecryptable one is asked for again
+  before any of it is in the file, and several can come at once; the
+  overlap is what makes up for the wait. The log's `waitMs` is how long the
+  writer waited for the network, `tookMs` the whole download, and `fetch=
+  most/mean (reason)` what the governor did.
+- **How many at once is measured, not fixed** (`FetchGovernor`; asked for by
+  the user after a 14 h Kick VOD at 160p, 5159 segments of 360 KB, took
+  760 s cold on an A42 at a fixed 3, 656 s of it waiting). From a desktop on
+  a fast line the same CDN gave 8 MB/s at 3 at once and 24 at 12; on the
+  phone's 2.4 GHz Wi-Fi, 4.4 MB/s at 3 and 3.8 at 8, and the warm run's
+  435 s was that Wi-Fi's limit. So the number climbs only while measured
+  throughput rises: small segments on a fast link are bound by the round
+  trip, large ones and slow links by bandwidth. Rules, each a harness check
+  and a mutant (`HLS_ONLY=fetch`):
+  - Start at 3. Every 2 s window (and at least two fetches per slot) a climb
+    by one is kept when throughput rose by half of what one more slot gives
+    a round-trip-bound download (1/n: +17 % from 3, +4.5 % from 11), else it
+    steps back and tries again 15 s later.
+  - No climb while the writer is the slow side (it waited for the network
+    under 15 % of the window).
+  - The most at once is 8 MB in flight over the mean segment, never under 3:
+    large segments (4K) stay at 3.
+  - At most 12 at once per host, over every download and both lanes of a
+    pair. Waiting fetches take slots in the file's order (tickets).
+  - **A 429 or 503 means slow down**: the host gets no request at all, from
+    any download (one only loading its first playlist too), fetched ahead
+    or in turn, playlists too, for its
+    Retry-After (seconds or an HTTP date, at most 30 s; 1 s without one), the
+    limit halves, and climbing waits 30 s, then goes one at a time. A failed
+    fetch only halves.
+  - `PARALLEL` > 0 fixes the number (the harness's reference runs).
+  The harness's slow server shows each: a 80 ms round trip climbs (3.2 s
+  against 5.5 s at a fixed 3, the same file), a shared 1.5 MB/s link stays
+  near 3, a server refusing above 5 at once settles under it, a Retry-After
+  of 2 s leaves the host alone for 2 s (a live recording's playlist reloads
+  included), two downloads share a cap of 6. Not yet measured on a phone.
+  Live recordings use it too, though their segments come in real time.
 - **Annex B is split by `hls/NalUnits`**, over the array with nothing
   allocated; Media3's converter (ByteBuffer, four copies a frame) was 20 s of
   a 50 s 4K download on an A42, and is only the harness's reference now.

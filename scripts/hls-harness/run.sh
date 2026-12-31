@@ -254,7 +254,7 @@ PY
     mutate "in-band sets only when they differ from the first" HlsRemuxer.java \
         'if (sets != null && (target.parameterSetsChanged || !sameInitData(before, format))) {' 'if (sets != null && !sameInitData(before, format)) {'
     mutate "EXT-X-GAP segments fetched" HlsDownloader.java \
-        'while (next < sequence.length && playlist.segments.get(next).gap) {' 'if (false) {'
+        'while (next < segments.size() && segments.get(next).gap) {' 'if (false) {'
     mutate "a segment cut mid-packet accepted" SegmentBytes.java \
         'return media.length % TS_PACKET != 0;' 'return false;'
     mutate "an fMP4 segment cut mid-box accepted" SegmentBytes.java \
@@ -376,6 +376,27 @@ PY
         's.nUmxMinus1 = umxField;' 's.nUmxMinus1 = umx - 1;'
     mutate "exotic: AC-4 presentation id not written" Ac4Dsi.java \
         'w.write(extended ? 0 : p.id, 5);' 'w.write(0, 4);'
+    mutate "fetch: a 429 pauses nothing" FetchGovernor.java \
+        'HOST_PAUSED_UNTIL.put(host, until);' ''
+    mutate "fetch: a request in turn ignores the pause" HlsDownloader.java \
+        'FetchGovernor.awaitHost(url.host(), job::halted);' ''
+    mutate "fetch: a Retry-After date not read" HlsDownloader.java \
+        'ms = ZonedDateTime.parse(v, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - nowMs;' 'return 0;'
+    mutate "fetch: never climbs" FetchGovernor.java \
+        'climbedFrom = limit;
+        setLimit(limit + 1);' 'climbedFrom = -1;'
+    mutate "fetch: no cap per host" FetchGovernor.java \
+        'onHost < Math.max(maxPerHost, fixed)' 'true'
+    mutate "fetch: a 429 does not halve" FetchGovernor.java \
+        'int halved = Math.max(1, limit / 2);' 'int halved = limit;'
+    mutate "fetch: bytes in flight ignored" FetchGovernor.java \
+        'return (int) Math.max(Math.min(START, maxPerHost), Math.min(maxPerHost, bySize));' 'return maxPerHost;'
+    mutate "fetch: waiting slots out of order" FetchGovernor.java \
+        'waiting.first() == ticket && inFlight' 'inFlight'
+    mutate "fetch: climbs while the writer is behind" FetchGovernor.java \
+        'if (waited < WRITER_IDLE) {' 'if (false) {'
+    mutate "fetch: a climb kept without a gain" FetchGovernor.java \
+        'if (rate >= rateBefore * (1 + GAIN_SHARE / climbedFrom)) {' 'if (true) {'
     mutate "exotic: Dolby Vision written by Media3's own box" SourceSampleEntry.java \
         'MimeTypes.VIDEO_DOLBY_VISION, MimeTypes.AUDIO_ALAW,' 'MimeTypes.AUDIO_ALAW,'
     mutate "exotic: PCM not passed through (24-bit and float refused)" SourceSampleEntry.java \

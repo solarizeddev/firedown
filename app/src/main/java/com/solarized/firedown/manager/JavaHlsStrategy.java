@@ -225,7 +225,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
         if (BuildConfig.DEBUG) {
             Log.d(TAG, "done: samples=" + result.samples + " durationUs=" + result.durationUs
                     + " droppedSequences=" + result.droppedSequences
-                    + " bytes=" + result.bytes + " waitMs=" + result.waitMs + " tookMs=" + result.tookMs
+                    + " bytes=" + result.bytes + " waitMs=" + result.waitMs + " tookMs=" + result.tookMs + " " + result.fetch
                     + " stopped=" + result.stopped + " -> " + file);
             if (live) {
                 Log.d(TAG, "live: end=" + result.liveEnd + " skipped=" + result.liveSkipped

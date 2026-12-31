@@ -39,6 +39,11 @@ final class Patience {
 
     /** Waits before the next attempt, or throws {@code error} when it is time to give up. */
     void failed(IOException error) throws IOException {
+        failed(error, 0);
+    }
+
+    /** As {@link #failed(IOException)}, waiting at least {@code minWaitMs} (a Retry-After). */
+    void failed(IOException error, long minWaitMs) throws IOException {
         long now = System.nanoTime();
         if (failures++ == 0) {
             firstFailureNs = now;
@@ -49,6 +54,6 @@ final class Patience {
         if (over) {
             throw error;
         }
-        HlsDownloader.backoff(failures, stopped);
+        HlsDownloader.backoff(failures, stopped, minWaitMs);
     }
 }

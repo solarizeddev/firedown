@@ -215,7 +215,7 @@ public class JavaMergeStrategy implements DownloadStrategy {
             Log.d(TAG, "done: HLS pair samples=" + result.samples + " durationUs=" + result.durationUs
                     + " droppedSequences=" + result.droppedSequences
                     + " pairJumps=" + result.pairJumps + " byTime=" + result.pairByTime
-                    + " bytes=" + result.bytes + " waitMs=" + result.waitMs + " tookMs=" + result.tookMs
+                    + " bytes=" + result.bytes + " waitMs=" + result.waitMs + " tookMs=" + result.tookMs + " " + result.fetch
                     + " stopped=" + result.stopped + " -> " + file);
             if (live) {
                 Log.d(TAG, "live: end=" + result.liveEnd + " skipped=" + result.liveSkipped
