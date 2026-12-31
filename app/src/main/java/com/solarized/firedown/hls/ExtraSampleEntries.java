@@ -21,7 +21,8 @@ import java.util.List;
  * spec) and ALAC ({@code alac} + {@code alac} with the magic cookie), laid out
  * as FFmpeg's movenc writes them; DTS core and DTS-HD ({@code mp4a} + an
  * {@code esds} with object type 0xA9, as movenc writes it) and DTS Express
- * (0xAC), and MPEG-H as {@code mhm1} + {@code mhaC} from the MHAS config packet.
+ * (0xAC), MPEG-H as {@code mhm1} + {@code mhaC} from the MHAS config packet,
+ * and AC-4 as {@code ac-4} + {@code dac4} from the frame's TOC ({@link Ac4Dsi}).
  * An fMP4 source's own entry wins over these ({@link SourceSampleEntry}).
  *
  * <p>The AC-3 and E-AC-3 boxes carry fields of the bitstream (bsid, bsmod,
@@ -39,7 +40,7 @@ public final class ExtraSampleEntries {
             MimeTypes.AUDIO_MPEG_L1, MimeTypes.AUDIO_MPEG_L2, MimeTypes.VIDEO_MPEG2,
             MimeTypes.VIDEO_MPEG, MimeTypes.AUDIO_FLAC, MimeTypes.AUDIO_ALAC,
             MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_EXPRESS,
-            MimeTypes.AUDIO_MPEGH_MHM1);
+            MimeTypes.AUDIO_MPEGH_MHM1, MimeTypes.AUDIO_AC4);
 
     private ExtraSampleEntries() {
     }
@@ -49,12 +50,13 @@ public final class ExtraSampleEntries {
         return mime != null && MIMES.contains(mime);
     }
 
-    /** Whether the entry is built from the first sample (AC-3, E-AC-3, DTS, MPEG-H). */
+    /** Whether the entry is built from the first sample (AC-3, E-AC-3, DTS, MPEG-H, AC-4). */
     public static boolean needsFirstSample(Format format) {
         String m = format.sampleMimeType;
         return MimeTypes.AUDIO_AC3.equals(m) || MimeTypes.AUDIO_E_AC3.equals(m)
                 || MimeTypes.AUDIO_E_AC3_JOC.equals(m) || MimeTypes.AUDIO_DTS.equals(m)
-                || MimeTypes.AUDIO_DTS_HD.equals(m) || MimeTypes.AUDIO_MPEGH_MHM1.equals(m);
+                || MimeTypes.AUDIO_DTS_HD.equals(m) || MimeTypes.AUDIO_MPEGH_MHM1.equals(m)
+                || MimeTypes.AUDIO_AC4.equals(m);
     }
 
     /**
@@ -90,6 +92,12 @@ public final class ExtraSampleEntries {
         }
         if (MimeTypes.AUDIO_MPEGH_MHM1.equals(m)) {
             return audioEntry("mhm1", withChannels(format, 0), mhaC(format, firstSample));
+        }
+        if (MimeTypes.AUDIO_AC4.equals(m)) {
+            if (firstSample == null) {
+                throw new IllegalArgumentException("AC-4 without a frame");
+            }
+            return audioEntry("ac-4", format, box("dac4", Ac4Dsi.fromFrame(firstSample)));
         }
         if (MimeTypes.AUDIO_FLAC.equals(m)) {
             return audioEntry("fLaC", format, flacBitsPerSample(format), dfLa(format));

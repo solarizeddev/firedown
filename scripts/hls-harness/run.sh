@@ -370,8 +370,18 @@ PY
         'if (r.group.equals(v.audioGroup) && !r.describesVideo) {' 'if (r.group.equals(v.audioGroup)) {'
     mutate "a NAL unit's trailing start code missed" NalUnits.java \
         '} else if (d[i] == 0 && d[i + 1] == 0) {' '} else if (d[i] == 0 && d[i + 1] == 0 && c == 1) {'
-    mutate "exotic: AC-4 sync header kept" SourceSampleEntry.java \
-        'return offset + 7;' 'return offset;'
+    mutate "exotic: AC-4 sync header kept" Ac4Dsi.java \
+        'return new int[]{offset + header, size};' 'return new int[]{offset, length};'
+    mutate "exotic: AC-4 upmix count written for the upmix field" Ac4Dsi.java \
+        's.nUmxMinus1 = umxField;' 's.nUmxMinus1 = umx - 1;'
+    mutate "exotic: AC-4 presentation id not written" Ac4Dsi.java \
+        'w.write(extended ? 0 : p.id, 5);' 'w.write(0, 4);'
+    mutate "exotic: Dolby Vision written by Media3's own box" SourceSampleEntry.java \
+        'MimeTypes.VIDEO_DOLBY_VISION, MimeTypes.AUDIO_ALAW,' 'MimeTypes.AUDIO_ALAW,'
+    mutate "exotic: PCM not passed through (24-bit and float refused)" SourceSampleEntry.java \
+        'MimeTypes.AUDIO_MLAW, MimeTypes.AUDIO_RAW);' 'MimeTypes.AUDIO_MLAW);'
+    mutate "exotic: decodable leading frames (RADL) dropped" HlsRemuxer.java \
+        'boolean vvc = MimeTypes.VIDEO_H266.equals(f.sampleMimeType);' 'boolean vvc = false;'
     mutate "exotic: the source's sample entry never copied" HlsRemuxer.java \
         'byte[] copied = SourceSampleEntry.handles(mime) ? sourceEntry : null;' 'byte[] copied = null;'
     mutate "exotic: a byte-range segment's position ignored" HlsRemuxer.java \

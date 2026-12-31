@@ -13352,7 +13352,9 @@ only ever names a non-HLS input. The rules, each pinned by
 - **Video starts at a keyframe, per sequence**: frames before a sequence's
   first keyframe reference pictures the file does not have and are dropped
   (`leadingFramesDropped`), and so are an open GOP's leading B-frames (shown
-  before that keyframe). Past 250 frames with no keyframe Media3 flags
+  before that keyframe), unless the frame is an H.265 or VVC RADL picture,
+  which decodes from the keyframe (`decodableLeading`: a VVC file whose
+  first keyframe is followed by 23 such frames lost them all). Past 250 frames with no keyframe Media3 flags
   (recovery-point I-frames) they are written from the first. A stream
   whose first segment has no keyframe (a live window's edge mid-GOP), or
   whose PMT names video with no SPS yet, waits up to
@@ -13653,16 +13655,24 @@ MP4):
   reading the source is the reference):
   - **fMP4: the source's own sample entry** (`SourceSampleEntry`) for the
     codecs no writer here builds in full: AC-4, DTS (core, HD, Express,
-    UHD), MPEG-H (`mha1`, `mhm1`), VVC, A-law / mu-law. The entry comes
-    from the init section (first `trak` of the type, `claim`'s rule), an
+    UHD), MPEG-H (`mha1`, `mhm1`), VVC, Dolby Vision (any profile: Media3's
+    own box is rebuilt from profile and level alone, losing the
+    compatibility id, and refuses profile 10, AV1), A-law / mu-law and PCM
+    (Media3's writer takes 16-bit integer only). The entry comes from the
+    init section (first `trak` of the type, `claim`'s rule), an
     `enca`/`encv` becomes its `frma` with `sinf` dropped (samples arrive
     clear), and a later sequence with another entry is dropped like any
-    format change. Media3 hands two of these as other bytes than the
-    source's: an AC-4 frame with a 7-byte sync header in front (stripped,
-    `sampleStart`), VVC with start codes (written back with the vvcC's own
-    length size). Checked: AC-4 (two levels), DTS-HD MA, DTS Express,
-    MPEG-H (incl. a config change), each entry equal to the source's. VVC
-    has no fragmented fixture: unchecked.
+    format change. Media3 hands some of these as other bytes than the
+    source's: an AC-4 frame with its sync header in front (stripped,
+    `Ac4Dsi.rawFrame`), H.264 / H.265 / VVC with start codes (written back
+    with the avcC / hvcC / vvcC's own length size). Checked: AC-4 (two
+    levels), DTS-HD MA, DTS Express, MPEG-H (incl. a config change), Dolby
+    Vision 8 (HEVC), 9 (AVC) and 10 (AV1), VVC, PCM (ipcm 16/24, fpcm 32,
+    twos), and APV and AV1 HDR10 through Media3's own boxes: every sample
+    byte for byte and each copied entry equal to the source's. FFmpeg 6.1
+    cannot fragment VVC, APV or Dolby Vision 10, so the harness fragments
+    those itself (`ExoticCodecs.Fragmenter`, plain MP4 to one moof per
+    track; checked against FFmpeg's fragment of the Dolby Vision 9 file).
   - **TS: boxes from the stream** (`ExtraSampleEntries`): DTS core / HD as
     `mp4a` + `esds` 0xA9 (movenc's layout; Media3 reads HD from the
     samples), DTS Express 0xAC, MPEG-H as `mhm1` + `mhaC` from the MHAS
@@ -13688,11 +13698,22 @@ MP4):
     fragmented MP4), as ExoPlayer's HLS reads it. Read at 0, every sample
     was shifted.
   - LATM AAC and MPEG-4 part 2 in TS were already written; now checked.
-  - **Still an error, with the stream-format message:** AC-4 in TS (its
-    `dac4` is a summary of the frame's TOC, which needs ETSI TS 103 190-2
-    to build honestly), DTS:X profile 2 (UHD) in TS (its `udts` carries a
-    channel mask from the metadata chunk; Media3 itself guesses 2
-    channels). Both are covered in fMP4, the shape streaming services use.
+  - **AC-4 in TS** (`Ac4Dsi`, ETSI TS 103 190-2 Annex E): Media3 hands
+    each frame behind its sync header (AC40/AC41 + size, CRC after); the
+    writer keeps only the raw frame, and `dac4` is built from the first
+    frame's TOC. Bitstream version 2 or later with presentation version 1
+    (what CMAF requires) only; unknown fields are written as unknown (bit
+    rate mode 0, no presentation bit rate info). Checked on Media3's AC-4
+    level-4 frames muxed into TS: every sample byte for byte, and the dac4
+    equal to the reference MP4's except those two unknown fields.
+  - **Still an error, with the stream-format message:** AC-4 bitstream
+    versions 0/1 and presentation versions 0/2 in TS (version 2, Dolby's
+    immersive stereo, has a DSI whose fields contradict what the TOC says,
+    so it is refused rather than guessed), DTS:X profile 2 (UHD) in TS (its
+    `udts` carries the default presentation's channel mask from the
+    metadata chunk; no reference MP4 exists to check a reader against, and
+    Media3 itself guesses 2 channels). Both are covered in fMP4, the shape
+    streaming services use.
 - **A pair whose renditions do not splice alike is paired by time, not
   handed to FFmpeg** (`HlsRemuxer.setPairByTime`, chosen in
   `downloadPair` when `checkPair` finds another number of
