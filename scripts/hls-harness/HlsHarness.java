@@ -1,8 +1,11 @@
+import androidx.media3.extractor.mp4.Mp4Extractor;
+import androidx.media3.extractor.text.SubtitleParser;
 import com.solarized.firedown.hls.FetchGovernor;
 import com.solarized.firedown.hls.HlsDownloader;
 import com.solarized.firedown.hls.HlsMasterResolver;
 import com.solarized.firedown.hls.HlsMediaPlaylist;
 import com.solarized.firedown.hls.HlsUnsupportedException;
+import com.solarized.firedown.hls.Mp4Recovery;
 import com.solarized.firedown.hls.KeyCache;
 import com.solarized.firedown.hls.SampleAes;
 import com.solarized.firedown.hls.TrackMerger;
@@ -1575,6 +1578,138 @@ public final class HlsHarness {
                 sr.stopped && frames(sf, "v") > 0 && frames(sf, "a") > 0 && decodeErrors(sf).isEmpty());
     }
 
+    /**
+     * A live recording's index is checkpointed: a copy of the file taken at
+     * any moment (what a kill leaves) holds at most one moov, and one taken
+     * after the first checkpoint plays, decodes cleanly and holds the media
+     * up to it; a checkpoint the kill left unnamed (free) is named by
+     * Mp4Recovery. The finished file has one moov and every frame.
+     */
+    static void liveCheckpoints() throws Exception {
+        Class<?> w = Class.forName("com.solarized.firedown.hls.Mp4FileWriter");
+        Field min = w.getDeclaredField("CHECKPOINT_MIN_US");
+        min.setAccessible(true);
+        long was = min.getLong(null);
+        min.setLong(null, 3_000_000L);
+        try {
+            LiveSim sim = new LiveSim("ckpt").add("lv", 20);
+            sim.rate = 2;
+            Path out = work.resolve("live_ckpt.mp4");
+            Files.deleteIfExists(out);
+            List<byte[]> snaps = Collections.synchronizedList(new ArrayList<>());
+            boolean[] done = {false};
+            Thread copier = new Thread(() -> {
+                while (!done[0]) {
+                    try {
+                        if (Files.exists(out)) {
+                            snaps.add(Files.readAllBytes(out));
+                        }
+                        Thread.sleep(150);
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+            copier.start();
+            try {
+                record(sim, "live_ckpt.mp4", downloader());
+            } finally {
+                done[0] = true;
+                copier.join();
+            }
+            byte[] fin = Files.readAllBytes(out);
+            check("checkpoint: the finished recording has one moov and every frame ("
+                    + countTop(fin, "moov") + ", " + frames(out, "v") + " / 475)",
+                    countTop(fin, "moov") == 1 && frames(out, "v") == 475);
+            int most = 0;
+            int playable = 0;
+            int bestFrames = 0;
+            byte[] withMoov = null;
+            for (byte[] b : snaps) {
+                if (b.length == fin.length && Arrays.equals(b, fin)) {
+                    continue;
+                }
+                most = Math.max(most, countTop(b, "moov"));
+                if (countTop(b, "moov") == 1) {
+                    Path f = work.resolve("live_ckpt_snap.mp4");
+                    Files.write(f, b);
+                    int n = framesQuiet(f, "v");
+                    if (n > 0 && decodesClean(f)) {
+                        playable++;
+                        if (n > bestFrames) {
+                            bestFrames = n;
+                            withMoov = b;
+                        }
+                    }
+                }
+            }
+            check("checkpoint: no copy of the running file holds two moovs (" + snaps.size() + " copies, most "
+                    + most + ")", most <= 1 && snaps.size() > 5);
+            check("checkpoint: a copy taken mid-recording plays and decodes cleanly (" + playable
+                    + " copies, the longest " + bestFrames + " frames)", playable > 0 && bestFrames >= 75);
+            if (withMoov != null) {
+                // The kill fell between durable and named: the moov is still free.
+                byte[] b = withMoov.clone();
+                int at = topOffset(b, "moov");
+                b[at + 4] = 'f';
+                b[at + 5] = 'r';
+                b[at + 6] = 'e';
+                b[at + 7] = 'e';
+                Path f = work.resolve("live_ckpt_unnamed.mp4");
+                Files.write(f, b);
+                boolean named = Mp4Recovery.inspect(f.toFile());
+                check("checkpoint: an unnamed checkpoint is named by Mp4Recovery and plays ("
+                        + named + ", " + framesQuiet(f, "v") + " frames)", named && framesQuiet(f, "v") == bestFrames);
+            }
+            // The app's player reads a mid-recording copy.
+            if (withMoov != null) {
+                Map<Integer, ExoticCodecs.Track> got = ExoticCodecs.read(
+                        new Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED), withMoov);
+                check("checkpoint: Media3 reads the mid-recording copy (" + got.size() + " tracks)", got.size() == 2);
+            }
+        } finally {
+            min.setLong(null, was);
+        }
+    }
+
+    static boolean decodesClean(Path f) throws Exception {
+        String err = exec("ffmpeg", "-v", "error", "-i", f.toString(), "-f", "null", "-").trim();
+        return err.isEmpty();
+    }
+
+    /** Top-level boxes of this type, read until one does not fit. */
+    static int countTop(byte[] d, String type) {
+        int n = 0;
+        long p = 0;
+        while (p + 8 <= d.length) {
+            long size = ((d[(int) p] & 0xFFL) << 24) | ((d[(int) p + 1] & 0xFFL) << 16)
+                    | ((d[(int) p + 2] & 0xFFL) << 8) | (d[(int) p + 3] & 0xFFL);
+            if (size == 1 && p + 16 <= d.length) {
+                size = 0;
+                for (int i = 8; i < 16; i++) size = (size << 8) | (d[(int) p + i] & 0xFFL);
+            }
+            if (size < 8 || p + size > d.length) break;
+            if (new String(d, (int) p + 4, 4, StandardCharsets.ISO_8859_1).equals(type)) n++;
+            p += size;
+        }
+        return n;
+    }
+
+    static int topOffset(byte[] d, String type) {
+        long p = 0;
+        while (p + 8 <= d.length) {
+            long size = ((d[(int) p] & 0xFFL) << 24) | ((d[(int) p + 1] & 0xFFL) << 16)
+                    | ((d[(int) p + 2] & 0xFFL) << 8) | (d[(int) p + 3] & 0xFFL);
+            if (size == 1 && p + 16 <= d.length) {
+                size = 0;
+                for (int i = 8; i < 16; i++) size = (size << 8) | (d[(int) p + i] & 0xFFL);
+            }
+            if (size < 8 || p + size > d.length) break;
+            if (new String(d, (int) p + 4, 4, StandardCharsets.ISO_8859_1).equals(type)) return (int) p;
+            p += size;
+        }
+        return -1;
+    }
+
     static void setStatic(String name, long v) throws Exception {
         Field f = HlsDownloader.class.getDeclaredField(name);
         f.setAccessible(true);
@@ -1587,6 +1722,7 @@ public final class HlsHarness {
         setStatic("liveEndMs", 1000);
         setStatic("liveSegmentOutageMs", 500);
         patience(1000);
+        liveCheckpoints();
 
         // From the edge (the last 3 of 4) to ENDLIST.
         HlsDownloader.Result r = record(new LiveSim("plain").add("lv", 20), "live_plain.mp4", downloader());

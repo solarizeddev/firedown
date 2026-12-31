@@ -13654,11 +13654,33 @@ MP4):
     (`planLivePair`); when one ends, the other is written up to where it
     ended, then cut (an unannounced stop overshoots by at most that one
     target). A restart ends a pair. No preroll wait for pairs.
-  - Residual: the moov is written at close, so a process death (or a kill
-    during the 6 h timeout's unwind) loses the whole recording; FFmpeg's
-    classic MP4 has the same exposure (a periodic index checkpoint is the
-    planned answer). LL-HLS parts (EXT-X-PART) are not read, only whole
-    segments.
+  - **A kill loses the last minute, not the recording** (index checkpoints,
+    `Mp4FileWriter.enableCheckpoints`, design agreed with Fable, 2026-12). At
+    a segment's end, once 60 s of media has passed (stretched by one minute
+    per MB of moov, at most 10 min, so a 6 h recording's dead index copies
+    stay bounded), the mdat so far is closed, a `moov` covering every sample
+    goes right after it and a new mdat opens (chunk offsets are absolute, so
+    one moov covers every earlier mdat). Order, each step synced: the moov
+    as `free`, the marker box after `ftyp` (`free` + `FDCK` + offset) pointed
+    at it, the previous checkpoint renamed `free`, then this one named
+    `moov`: the file never holds two (readers disagree on which they take).
+    A kill in the last window leaves none; `Mp4Recovery.inspect` names the
+    marked one. A pair's checkpoint cuts both tracks where the earlier ends.
+    After a kill the last mdat claims only up to its checkpoint and the
+    bytes after are unreferenced (every parser tolerates trailing bytes
+    better than a to-EOF box, Fable's call). At startup a row a killed
+    process left running whose file is an `.mp4`/`.m4a`, carries the live
+    flag (which also marks unknown-length downloads, hence the file check)
+    and has an index is FINISHED, not ERROR (`App`,
+    `DownloadDao.finishRecoveredSync`). Pinned by `liveCheckpoints` (copies
+    of the running file taken every 150 ms: at most one moov in any, the
+    longest plays and decodes clean, an unnamed one is named and plays,
+    Media3 reads it) and four mutants. FFmpeg's classic MP4 loses the whole
+    recording to a kill. Residual: a Retry of an errored live row records
+    over its file (the writer truncates), as before.
+  - LL-HLS parts (EXT-X-PART) are not read, only whole segments: for a
+    recorder they buy a few seconds at a Finish, and delta playlists
+    (`_HLS_skip`) are worse than useless here (Fable's review, 2026-12).
 - **A master is resolved in Java** (`HlsMasterResolver`, pure, harness
   `-- master`): the variant by the request's frame size (exact, then within
   16 rows on the short side, portrait or landscape), H.264 first among

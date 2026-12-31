@@ -1417,6 +1417,14 @@ public final class HlsDownloader {
         File scratch = scratchDir != null ? scratchDir : output.getAbsoluteFile().getParentFile();
         Mp4FileWriter writer = new Mp4FileWriter(output, scratch, durationUs);
         writer.setTags(tags);
+        if (live) {
+            // A kill loses the last checkpoint interval, not the recording.
+            writer.enableCheckpoints();
+            if (pair) {
+                // A checkpoint of a pair cuts both tracks where the earlier ends.
+                writer.endTracksTogether();
+            }
+        }
         HlsRemuxer remuxer = pair ? HlsRemuxer.pair(writer) : new HlsRemuxer(writer);
         if (pair && sources[0].byTime) {
             remuxer.setPairByTime();

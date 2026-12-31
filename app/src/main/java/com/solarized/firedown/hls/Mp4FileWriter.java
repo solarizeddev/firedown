@@ -42,6 +42,19 @@ import java.util.Map;
  * <p>Writes go through {@link RandomAccessFile}, never a {@code FileChannel}: an interrupt of the writing thread (Finish)
  * must not close the file under the index.
  *
+ * <p>A live recording checkpoints its index ({@link #enableCheckpoints}): at a
+ * segment's end, once {@link #checkpointIntervalUs} of media has passed, the
+ * mdat so far is closed, a {@code moov} covering every sample written goes
+ * right after it, and a new mdat opens after that (chunk offsets are
+ * absolute, so one moov covers every earlier mdat). A kill then loses the
+ * last interval, not the recording. The moov is written as {@code free},
+ * made durable, the marker box after {@code ftyp} pointed at it, the previous
+ * checkpoint renamed {@code free}, and only then is it named {@code moov}: the
+ * file never holds two, and {@link Mp4Recovery} names the marked one when the
+ * kill fell in the last window. After a kill the last mdat claims only up to
+ * its checkpoint; the bytes after are unreferenced. Durable against a process
+ * kill and, with the syncs, against a power loss at a checkpoint.
+ *
  * <p>Single-threaded.
  */
 @OptIn(markerClass = UnstableApi.class)
@@ -51,6 +64,12 @@ final class Mp4FileWriter implements Closeable {
     static final int MOVIE_TIMESCALE = 1000;
     /** The samples of a video track searched for HDR static metadata SEI. */
     static final int HDR_SEARCH_SAMPLES = 8;
+    /** Media between two index checkpoints at least (a live recording). */
+    static long CHECKPOINT_MIN_US = 60_000_000L;
+    /** ... and at most: a long recording's moov is megabytes, written each time. */
+    static final long CHECKPOINT_MAX_US = 600_000_000L;
+    /** Each MB of moov stretches the interval by {@link #CHECKPOINT_MIN_US}: bounded dead space. */
+    private static final long CHECKPOINT_MOOV_STEP = 1L << 20;
     /** Samples kept to sort presentation times into decode times: far past any GOP's reordering. */
     static final int REORDER_WINDOW = 256;
     private static final int RECORD_BYTES = 4 + 8 + 1;
@@ -70,7 +89,7 @@ final class Mp4FileWriter implements Closeable {
     private final byte[] nalLength = new byte[4];
     private int outLength;
     private long position;
-    private final long reserveStart;
+    private long reserveStart;
     private final long expectedSeconds;
     /** Sized and written at the first sample, once the tracks are known. */
     private long reserveSize;
@@ -85,6 +104,14 @@ final class Mp4FileWriter implements Closeable {
     private long samples;
     /** The moov's udta (title, author), empty for none. */
     private byte[] udta = new byte[0];
+    /** Index checkpoints (a live recording); see the class comment. */
+    private boolean checkpoints;
+    /** The newest checkpoint moov, or -1. */
+    private long checkpointAt = -1;
+    private long checkpointedUs;
+    private long checkpointIntervalUs = CHECKPOINT_MIN_US;
+    private long maxMediaUs = Long.MIN_VALUE;
+    private int checkpointCount;
 
     /**
      * @param output the file, created or replaced
@@ -107,6 +134,15 @@ final class Mp4FileWriter implements Closeable {
      * file's index). A moov that does not fit goes after mdat.
      */
     private void startMdat() throws IOException {
+        if (checkpoints) {
+            // The marker: which checkpoint is the newest (Mp4Recovery).
+            byte[] marker = new byte[Mp4Recovery.MARKER_SIZE];
+            putInt(marker, 0, marker.length);
+            putFourcc(marker, 4, "free");
+            putFourcc(marker, 8, Mp4Recovery.MARKER_TAG);
+            writeBytes(marker, 0, marker.length);
+            reserveStart = position;
+        }
         long perSecond = 0;
         boolean anyVideo = false;
         for (TrackState t : tracks) {
@@ -143,6 +179,101 @@ final class Mp4FileWriter implements Closeable {
 
     long samplesWritten() {
         return samples;
+    }
+
+    /** A live recording: the index is checkpointed as it runs. Before the first sample. */
+    void enableCheckpoints() {
+        if (mdatStart >= 0) {
+            throw new IllegalStateException("after the first sample");
+        }
+        checkpoints = true;
+    }
+
+    int checkpoints() {
+        return checkpointCount;
+    }
+
+    /**
+     * A segment's samples are all written: checkpoints the index when one is
+     * due. A checkpoint that fails is not a reason to stop the recording; the
+     * next one is tried after another interval.
+     */
+    void segmentWritten() throws IOException {
+        if (!checkpoints || closed || mdatStart < 0 || samples == 0
+                || maxMediaUs - checkpointedUs < checkpointIntervalUs) {
+            return;
+        }
+        checkpoint();
+    }
+
+    private void checkpoint() throws IOException {
+        flush();
+        long mdatEnd = position;
+        long cut = endTogether ? commonEndUs() : Long.MAX_VALUE;
+        List<TrackTables> tables = new ArrayList<>();
+        for (TrackState t : tracks) {
+            if (t.count == 0) {
+                continue;
+            }
+            long keep = cut == Long.MAX_VALUE ? t.count : t.countUpTo(cut);
+            if (keep > 0) {
+                tables.add(new TrackTables(t.view(keep)));
+            }
+        }
+        checkpointedUs = maxMediaUs;
+        if (tables.isEmpty()) {
+            return;
+        }
+        file.seek(mdatStart + 8);
+        file.writeLong(mdatEnd - mdatStart);
+        boolean co64 = mdatEnd > 0xFFFFFFFFL;
+        long moovSize = moovSize(tables, co64);
+        long moovAt = mdatEnd;
+        file.seek(moovAt);
+        writeMoov(tables, co64, moovSize);
+        checkMoovSize(moovAt, moovSize);
+        sync();
+        writeMarker(moovAt);
+        sync();
+        if (checkpointAt >= 0) {
+            rename(checkpointAt, "free");
+            sync();
+        }
+        rename(moovAt, "moov");
+        sync();
+        checkpointAt = moovAt;
+        checkpointCount++;
+        checkpointIntervalUs = Math.min(CHECKPOINT_MAX_US,
+                Math.max(CHECKPOINT_MIN_US, CHECKPOINT_MIN_US * (moovSize / CHECKPOINT_MOOV_STEP)));
+        // A new mdat after the checkpoint.
+        position = moovAt + moovSize;
+        file.seek(position);
+        mdatStart = position;
+        byte[] mdat = new byte[16];
+        putInt(mdat, 0, 1);
+        putFourcc(mdat, 4, "mdat");
+        putInt(mdat, 12, 16);
+        writeBytes(mdat, 0, 16);
+        lastTrack = -1;
+    }
+
+    private void writeMarker(long moovAt) throws IOException {
+        byte[] at = new byte[8];
+        putInt(at, 0, (int) (moovAt >>> 32));
+        putInt(at, 4, (int) moovAt);
+        file.seek(reserveStart - Mp4Recovery.MARKER_SIZE + 12);
+        file.write(at);
+    }
+
+    private void rename(long boxAt, String type) throws IOException {
+        byte[] name = new byte[4];
+        putFourcc(name, 0, type);
+        file.seek(boxAt + 4);
+        file.write(name);
+    }
+
+    private void sync() throws IOException {
+        file.getFD().sync();
     }
 
     /**
@@ -265,6 +396,7 @@ final class Mp4FileWriter implements Closeable {
         }
         t.addSample(size, presentationUs, keyframe);
         samples++;
+        maxMediaUs = Math.max(maxMediaUs, presentationUs);
     }
 
     /**
@@ -366,6 +498,14 @@ final class Mp4FileWriter implements Closeable {
                 checkMoovSize(moovAt, moovSize);
             }
             flushRaw();
+            if (checkpointAt >= 0) {
+                // The final index replaces the newest checkpoint: durable
+                // first, then the checkpoint goes (the marker still names it
+                // until this index is named), then this one is named.
+                sync();
+                rename(checkpointAt, "free");
+                sync();
+            }
             // Written as a free box, named moov last: a close that fails
             // halfway leaves no half index for a player to read.
             file.seek(moovAt + 4);
@@ -381,8 +521,8 @@ final class Mp4FileWriter implements Closeable {
         }
     }
 
-    /** Drops each track's samples presented after the earliest track's last one. */
-    private void trimToCommonEnd() throws IOException {
+    /** The earliest track's last presentation time, or {@link Long#MAX_VALUE} with fewer than two tracks. */
+    private long commonEndUs() {
         long end = Long.MAX_VALUE;
         int withSamples = 0;
         for (TrackState t : tracks) {
@@ -391,7 +531,13 @@ final class Mp4FileWriter implements Closeable {
                 withSamples++;
             }
         }
-        if (withSamples < 2) {
+        return withSamples < 2 ? Long.MAX_VALUE : end;
+    }
+
+    /** Drops each track's samples presented after the earliest track's last one. */
+    private void trimToCommonEnd() throws IOException {
+        long end = commonEndUs();
+        if (end == Long.MAX_VALUE) {
             return;
         }
         for (TrackState t : tracks) {
@@ -1125,6 +1271,38 @@ final class Mp4FileWriter implements Closeable {
         long[] chunkOffsets = new long[256];
         int[] chunkSamples = new int[256];
         int chunkCount;
+
+        /** A view of the first {@code keep} samples (a checkpoint's index), sharing the index file. */
+        TrackState view(long keep) {
+            TrackState v = new TrackState(id, format, entry(), index, false, 0);
+            long left = keep;
+            int chunks = 0;
+            v.chunkOffsets = Arrays.copyOf(chunkOffsets, Math.max(1, chunkCount));
+            v.chunkSamples = Arrays.copyOf(chunkSamples, Math.max(1, chunkCount));
+            while (chunks < chunkCount && left > 0) {
+                int inChunk = (int) Math.min(chunkSamples[chunks], left);
+                v.chunkSamples[chunks] = inChunk;
+                left -= inChunk;
+                chunks++;
+            }
+            v.chunkCount = chunks;
+            v.count = keep;
+            v.maxPtsUs = maxPtsUs;
+            return v;
+        }
+
+        /** How many samples, in decode order, are presented at or before {@code endUs}. */
+        long countUpTo(long endUs) throws IOException {
+            if (maxPtsUs <= endUs) {
+                return count;
+            }
+            IndexFile.Reader r = index.reader();
+            long keep = 0;
+            while (keep < count && r.next() && r.ptsUs <= endUs) {
+                keep++;
+            }
+            return keep;
+        }
 
         TrackState(int id, Format format, byte[] entry, IndexFile index, boolean sourceEntry,
                    int sourceNalLengthSize) {

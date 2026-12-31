@@ -423,6 +423,25 @@ PY
         'reader = new PesReader(new LazyTracks(new DtsReader(' 'reader = new PesReader((new DtsReader('
     mutate "exotic: mhaC reference channel layout left 0" ExtraSampleEntries.java \
         'body.write(referenceChannelLayout(config));' 'body.write(0);'
+    mutate "checkpoint: a live recording never checkpoints" Mp4FileWriter.java \
+        'if (!checkpoints || closed || mdatStart < 0 || samples == 0' 'if (true || !checkpoints || closed || mdatStart < 0 || samples == 0'
+    mutate "checkpoint: the previous checkpoint left a moov (two indexes)" Mp4FileWriter.java \
+        'if (checkpointAt >= 0) {
+            rename(checkpointAt, "free");
+            sync();
+        }
+        rename(moovAt, "moov");' 'rename(moovAt, "moov");'
+    mutate "checkpoint: no marker for Mp4Recovery" Mp4FileWriter.java \
+        '        writeMarker(moovAt);
+        sync();' '        sync();'
+    mutate "checkpoint: the mdat before a checkpoint not closed" Mp4FileWriter.java \
+        '        file.seek(mdatStart + 8);
+        file.writeLong(mdatEnd - mdatStart);
+        boolean co64 = mdatEnd > 0xFFFFFFFFL;
+        long moovSize = moovSize(tables, co64);
+        long moovAt = mdatEnd;' '        boolean co64 = mdatEnd > 0xFFFFFFFFL;
+        long moovSize = moovSize(tables, co64);
+        long moovAt = mdatEnd;'
     mutate "exotic: HDR SEI search stops at the first SEI unit" Mp4FileWriter.java \
         'for (int i = 0; i < nals.count(); i++) {
             HdrSei.scan(' 'for (int i = 0; i < nals.count() && t.hdrFound[0] == null && t.hdrFound[1] == null; i++) {

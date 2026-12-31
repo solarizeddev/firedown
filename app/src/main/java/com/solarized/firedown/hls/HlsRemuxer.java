@@ -925,6 +925,12 @@ public final class HlsRemuxer implements Closeable {
         }
         l.held.clear();
         l.heldBytes = 0;
+        try {
+            // A live recording's index, checkpointed when one is due.
+            muxer.segmentWritten();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /**
