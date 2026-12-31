@@ -3,12 +3,15 @@ package com.solarized.firedown.hls;
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.media3.common.C;
+import androidx.media3.common.ColorInfo;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.util.ParsableByteArray;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.extractor.VvcConfig;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -227,6 +230,41 @@ public final class SourceSampleEntry {
             }
         }
         return out.toByteArray();
+    }
+
+    /**
+     * {@code mdcv} and {@code clli} from a format's HDR static info (CTA-861.3,
+     * as Media3 keeps a Matroska track's MasteringMetadata: little-endian,
+     * primaries R, G, B in 0.00002 units, luminance in whole cd/m2), for a
+     * source with no MP4 entry to copy them from; empty for none. The minimum
+     * luminance is below 1 cd/m2 on every HDR display and Media3 rounds it to
+     * 0: written as 0.
+     */
+    public static byte[] hdrBoxes(@Nullable ColorInfo color) {
+        byte[] info = color != null ? color.hdrStaticInfo : null;
+        if (info == null || info.length < 25 || info[0] != 0) {
+            return new byte[0];
+        }
+        ByteBuffer in = ByteBuffer.wrap(info).order(ByteOrder.LITTLE_ENDIAN);
+        in.position(1);
+        int[] v = new int[12];
+        for (int i = 0; i < v.length; i++) {
+            v[i] = in.getShort() & 0xFFFF;
+        }
+        ByteBuffer out = ByteBuffer.allocate(32 + (v[10] > 0 || v[11] > 0 ? 12 : 0));
+        out.putInt(32).put("mdcv".getBytes(StandardCharsets.ISO_8859_1));
+        // ST 2086 order: G, B, R, then the white point.
+        int[] order = {2, 3, 4, 5, 0, 1, 6, 7};
+        for (int i : order) {
+            out.putShort((short) v[i]);
+        }
+        out.putInt(v[8] * 10_000);
+        out.putInt(v[9] * 10_000);
+        if (out.remaining() == 12) {
+            out.putInt(12).put("clli".getBytes(StandardCharsets.ISO_8859_1));
+            out.putShort((short) v[10]).putShort((short) v[11]);
+        }
+        return out.array();
     }
 
     /** Whether a visual entry has a child box of this type. */

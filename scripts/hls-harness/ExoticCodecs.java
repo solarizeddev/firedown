@@ -1,3 +1,4 @@
+import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.DataReader;
 import androidx.media3.common.Format;
@@ -25,6 +26,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -98,6 +100,7 @@ final class ExoticCodecs {
         refused("DTS:X (UHD profile 2) in TS", "ts/sample_dts_uhd.ts");
         opusTs();
         ambiguousStreamType();
+        merged();
     }
 
     /**
@@ -141,6 +144,106 @@ final class ExoticCodecs {
         String colr = HlsHarness.probe(out, "v", "stream=color_primaries,color_transfer").trim();
         HlsHarness.check(label + ": colour is BT.2020 / PQ (" + colr + ")",
                 colr.contains("bt2020") && colr.contains("smpte2084"));
+    }
+
+    /**
+     * Two track files merged (TrackMerger): a codec no writer here builds is
+     * written with the source's own entry, and HDR static metadata survives,
+     * from an MP4 entry (moov at the start or at the end) or from Matroska's
+     * MasteringMetadata.
+     */
+    static void merged() throws Exception {
+        String name = "exotic_merge";
+        Path d = HlsHarness.work.resolve(name);
+        Files.createDirectories(d);
+        HlsHarness.ff(name, "-f lavfi -i sine=f=440:d=4:sample_rate=48000 -c:a aac -movflags +faststart " + d.resolve("aac.m4a"));
+        HlsHarness.ff(name, "-f lavfi -i testsrc2=s=320x240:d=4:r=25 -c:v libx264 -pix_fmt yuv420p -g 25 "
+                + "-movflags +faststart " + d.resolve("h264.mp4"));
+        for (String f : new String[]{"video_dovi_3840x2160_30fps_dav1_10.mp4", "dolbyVision-hdr.MOV",
+                "video_dovi_1920x1080_60fps_dvav_09.mp4", "sample_ipcm_24le.mp4", "sample_dts_hd_ma.mp4"}) {
+            Files.copy(media.resolve("mp4/" + f), d.resolve(f), StandardCopyOption.REPLACE_EXISTING);
+        }
+        mergedEntry("merge: Dolby Vision 10 (dav1, moov at the end)", "video_dovi_3840x2160_30fps_dav1_10.mp4", "aac.m4a", C.TRACK_TYPE_VIDEO);
+        mergedEntry("merge: Dolby Vision 8 (hvc1 + dvcC)", "dolbyVision-hdr.MOV", "aac.m4a", C.TRACK_TYPE_VIDEO);
+        mergedEntry("merge: Dolby Vision 9 (moov at the start)", "video_dovi_1920x1080_60fps_dvav_09.mp4", "aac.m4a", C.TRACK_TYPE_VIDEO);
+        mergedEntry("merge: PCM 24-bit audio", "h264.mp4", "sample_ipcm_24le.mp4", C.TRACK_TYPE_AUDIO);
+        mergedEntry("merge: DTS-HD MA audio", "h264.mp4", "sample_dts_hd_ma.mp4", C.TRACK_TYPE_AUDIO);
+
+        // HDR10 HEVC with no SEI: only the container says what the mastering display was.
+        Path hdr = HlsHarness.work.resolve("exotic_hdr10_fmp4.mp4");
+        if (!Files.exists(hdr)) {
+            HlsHarness.check("merge HDR: the HDR10 download exists", false);
+            return;
+        }
+        HlsHarness.exec("ffmpeg", "-v", "error", "-y", "-i", hdr.toString(), "-c", "copy", "-bsf:v", "filter_units=remove_types=39",
+                "-movflags", "+faststart", d.resolve("nosei_start.mp4").toString());
+        HlsHarness.exec("ffmpeg", "-v", "error", "-y", "-i", d.resolve("nosei_start.mp4").toString(), "-c", "copy", d.resolve("nosei_end.mp4").toString());
+        HlsHarness.exec("ffmpeg", "-v", "error", "-y", "-i", d.resolve("nosei_start.mp4").toString(), "-c", "copy", d.resolve("nosei.mkv").toString());
+        String mdcv = "000000206d646376" + "33c286c41d4c0bb884d03e803d134042";
+        String clli = "0000000c636c6c69" + "03e80190";
+        String fixture = HexFormat.of().formatHex(SourceSampleEntry.hdrBoxes(videoEntry(d.resolve("nosei_end.mp4"))));
+        // The SEI left is x265's copy in hvcC, which the writer does not scan:
+        // the Matroska case (minimum 0, not the SEI's 1) shows nothing in-band remains.
+        HlsHarness.check("merge HDR: the fixture's mdcv and clli (" + fixture + ")",
+                fixture.equals(mdcv + "0098968000000001" + clli));
+        mergedHdr("merge HDR: HEVC from an MP4 (moov at the start)", "nosei_start.mp4", mdcv + "0098968000000001" + clli);
+        mergedHdr("merge HDR: HEVC from an MP4 (moov at the end)", "nosei_end.mp4", mdcv + "0098968000000001" + clli);
+        // Media3 keeps Matroska's luminance in whole cd/m2: the minimum is 0.
+        mergedHdr("merge HDR: HEVC from Matroska (MasteringMetadata)", "nosei.mkv", mdcv + "0098968000000000" + clli);
+    }
+
+    static void mergedEntry(String label, String video, String audio, int copiedType) throws Exception {
+        String base = "exotic_merge/";
+        Path out = HlsHarness.work.resolve("exotic_merge_" + video.replace('.', '_') + "_" + audio.replace('.', '_') + ".mp4");
+        try {
+            HlsHarness.merger().merge(HlsHarness.base + base + video, HlsHarness.base + base + audio, out.toFile(), null);
+        } catch (Exception e) {
+            HlsHarness.check(label + ": merges (" + e + ")", false);
+            return;
+        }
+        Path src = HlsHarness.work.resolve(base + (copiedType == C.TRACK_TYPE_VIDEO ? video : audio));
+        byte[] want = entryOfType(Files.readAllBytes(src), copiedType);
+        byte[] got = entryOfType(Files.readAllBytes(out), copiedType);
+        HlsHarness.check(label + ": the source's own sample entry (" + fourccOrNone(got) + ")",
+                want != null && got != null && Arrays.equals(want, got));
+        Map<Integer, Track> s = new LinkedHashMap<>();
+        s.put(C.TRACK_TYPE_VIDEO, read(new Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED),
+                Files.readAllBytes(HlsHarness.work.resolve(base + video))).get(C.TRACK_TYPE_VIDEO));
+        s.put(C.TRACK_TYPE_AUDIO, read(new Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED),
+                Files.readAllBytes(HlsHarness.work.resolve(base + audio))).get(C.TRACK_TYPE_AUDIO));
+        compare(label, s, read(new Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED), Files.readAllBytes(out)));
+    }
+
+    static void mergedHdr(String label, String video, String want) throws Exception {
+        Path out = HlsHarness.work.resolve("exotic_merge_hdr_" + video.replace('.', '_') + ".mp4");
+        try {
+            HlsHarness.merger().merge(HlsHarness.base + "exotic_merge/" + video, HlsHarness.base + "exotic_merge/aac.m4a",
+                    out.toFile(), null);
+        } catch (Exception e) {
+            HlsHarness.check(label + ": merges (" + e + ")", false);
+            return;
+        }
+        String got = HexFormat.of().formatHex(SourceSampleEntry.hdrBoxes(videoEntry(out)));
+        HlsHarness.check(label + ": mdcv and clli (" + got + ")", got.equals(want));
+    }
+
+    @Nullable
+    static byte[] videoEntry(Path f) throws IOException {
+        return entryOfType(Files.readAllBytes(f), C.TRACK_TYPE_VIDEO);
+    }
+
+    @Nullable
+    static byte[] entryOfType(byte[] file, int type) {
+        for (SourceSampleEntry.Track t : SourceSampleEntry.tracks(file)) {
+            if (t.type == type) {
+                return t.entry;
+            }
+        }
+        return null;
+    }
+
+    static String fourccOrNone(@Nullable byte[] entry) {
+        return entry == null || entry.length < 8 ? "none" : fourcc(entry);
     }
 
     /**

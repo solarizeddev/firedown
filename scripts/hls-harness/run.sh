@@ -423,6 +423,18 @@ PY
         'reader = new PesReader(new LazyTracks(new DtsReader(' 'reader = new PesReader((new DtsReader('
     mutate "exotic: mhaC reference channel layout left 0" ExtraSampleEntries.java \
         'body.write(referenceChannelLayout(config));' 'body.write(0);'
+    mutate "merge: a video file's own entry never used" TrackMerger.java \
+        'byte[] vEntry = SourceSampleEntry.handles(vf.sampleMimeType) ? v.sourceEntryReadingEnd() : null;' 'byte[] vEntry = null;'
+    mutate "merge: an audio file's own entry never used" TrackMerger.java \
+        'byte[] aEntry = SourceSampleEntry.handles(af.sampleMimeType) ? a.sourceEntryReadingEnd() : null;' 'byte[] aEntry = null;'
+    mutate "merge: a moov at the end never read" TrackFileSource.java \
+        'moovAtEndPending = true;' 'moovAtEndPending = false;'
+    mutate "merge: HDR boxes of the MP4 entry dropped" TrackMerger.java \
+        'hdr = built != null ? SourceSampleEntry.hdrBoxes(built)' 'hdr = built != null ? new byte[0]'
+    mutate "merge: Matroska mastering metadata dropped" TrackMerger.java \
+        ': SourceSampleEntry.hdrBoxes(vf.colorInfo);' ': null;'
+    mutate "merge: mdcv primaries left in R, G, B order" SourceSampleEntry.java \
+        'int[] order = {2, 3, 4, 5, 0, 1, 6, 7};' 'int[] order = {0, 1, 2, 3, 4, 5, 6, 7};'
     mutate "subtitles: the PTS wrap not unfolded" HlsRemuxer.java \
         'long k = Math.round((double) (a.firstRawUs - raw) / PTS_PERIOD_US);' 'long k = 0;'
     mutate "subtitles: cues not placed by their sequence" HlsDownloader.java \

@@ -147,16 +147,34 @@ public final class TrackMerger {
             if (af == null || a.peek() == null) {
                 throw new HlsUnsupportedException("no audio track in the audio file");
             }
-            check(vf, Mp4Muxer.SUPPORTED_VIDEO_SAMPLE_MIME_TYPES);
-            check(af, Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES);
+            // A codec no writer here builds (Dolby Vision, 24-bit PCM, DTS,
+            // AC-4...) is written with the source's own entry, as for HLS.
+            byte[] vEntry = SourceSampleEntry.handles(vf.sampleMimeType) ? v.sourceEntryReadingEnd() : null;
+            byte[] aEntry = SourceSampleEntry.handles(af.sampleMimeType) ? a.sourceEntryReadingEnd() : null;
+            if (vEntry == null) {
+                check(vf, Mp4Muxer.SUPPORTED_VIDEO_SAMPLE_MIME_TYPES);
+            }
+            if (aEntry == null) {
+                check(af, Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES);
+            }
+            // HDR static metadata the built entry would drop: the MP4 source's
+            // boxes, else a Matroska source's MasteringMetadata.
+            byte[] hdr = null;
+            if (vEntry == null) {
+                byte[] built = mayCarryHdr(vf) ? v.sourceEntryReadingEnd() : v.sourceEntry();
+                hdr = built != null ? SourceSampleEntry.hdrBoxes(built)
+                        : SourceSampleEntry.hdrBoxes(vf.colorInfo);
+            }
             File scratch = scratchDir != null ? scratchDir : output.getAbsoluteFile().getParentFile();
             writer = new Mp4FileWriter(output, scratch, 0);
             writer.setTags(tags);
             int vTrack;
             int aTrack;
             try {
-                vTrack = writer.addTrack(FiredownBoxes.withCsdFromSample(vf, v.peek().data));
-                aTrack = writer.addTrack(HlsRemuxer.fixAacMain(af));
+                vTrack = vEntry != null ? writer.addTrack(vf, vEntry)
+                        : writer.addTrack(FiredownBoxes.withCsdFromSample(vf, v.peek().data), null, hdr);
+                aTrack = aEntry != null ? writer.addTrack(af, aEntry)
+                        : writer.addTrack(HlsRemuxer.fixAacMain(af));
             } catch (IllegalArgumentException e) {
                 throw new HlsUnsupportedException("MP4 writer refused a track: " + e.getMessage());
             }
@@ -271,6 +289,12 @@ public final class TrackMerger {
             video = null;
             audio = null;
         }
+    }
+
+    /** A PQ or HLG video, whose mdcv / clli a built entry would drop. */
+    private static boolean mayCarryHdr(Format f) {
+        return f.colorInfo != null && (f.colorInfo.colorTransfer == C.COLOR_TRANSFER_ST2084
+                || f.colorInfo.colorTransfer == C.COLOR_TRANSFER_HLG);
     }
 
     private static void check(Format f, List<String> allowed) throws HlsUnsupportedException {

@@ -55,7 +55,7 @@ final class TrackFileSource implements Closeable {
 
     /** A forward seek shorter than this is read through, not a new request. */
     static final long SKIP_LIMIT = 1L << 20;
-    /** Bytes looked through for the moov of a fragmented file. */
+    /** Bytes looked through for a moov at the start of an MP4. */
     private static final int MOOV_PEEK_LIMIT = 4 << 20;
     /** A sample of this many bytes is not media this path holds in memory. */
     private static final int MAX_SAMPLE_BYTES = 32 << 20;
@@ -81,12 +81,22 @@ final class TrackFileSource implements Closeable {
     private final PositionHolder seek = new PositionHolder();
     @Nullable private Format format;
     private long editOffsetUs;
+    @Nullable private byte[] sourceEntry;
+    private final OkHttpClient client;
+    private final Map<String, String> headers;
+    private final String url;
+    /** A classic MP4 whose moov was not at the start: looked for at the end once. */
+    private boolean moovAtEndPending;
+    @Nullable private volatile HttpReader sideReader;
     private boolean ended;
     private boolean claimed;
 
     TrackFileSource(OkHttpClient client, Map<String, String> headers, String url, int wantType) {
         this.reader = new HttpReader(client, headers, url);
         this.wantType = wantType;
+        this.client = client;
+        this.headers = headers;
+        this.url = url;
     }
 
     /**
@@ -124,9 +134,18 @@ final class TrackFileSource implements Closeable {
         if (extractor == null) {
             throw HlsUnsupportedException.notHls("not MP4 or WebM");
         }
-        if (extractor instanceof FragmentedMp4Extractor) {
+        if (extractor instanceof FragmentedMp4Extractor || extractor instanceof Mp4Extractor) {
+            // A moov at the start (fragmented, or a classic file written for
+            // streaming): the wanted track's own sample entry, and for a
+            // fragmented file its edit lists. A moov at the end is not peeked.
             byte[] moov = peekMoov(input);
-            Mp4EditLists edits = moov != null ? Mp4EditLists.parse(moov) : null;
+            if (moov != null) {
+                sourceEntry = entryOf(moov);
+            } else if (extractor instanceof Mp4Extractor) {
+                moovAtEndPending = true;
+            }
+            Mp4EditLists edits = moov != null && extractor instanceof FragmentedMp4Extractor
+                    ? Mp4EditLists.parse(moov) : null;
             if (edits != null) {
                 editOffsetUs = wantType == C.TRACK_TYPE_VIDEO ? edits.videoOffsetUs : edits.audioOffsetUs;
             }
@@ -143,6 +162,108 @@ final class TrackFileSource implements Closeable {
     @Nullable
     Format format() {
         return format;
+    }
+
+    /**
+     * The wanted track's sample entry in an MP4 whose moov is at the start
+     * (encryption wrapper removed), else null.
+     */
+    @Nullable
+    byte[] sourceEntry() {
+        return sourceEntry;
+    }
+
+    /**
+     * As {@link #sourceEntry()}, also reading a classic MP4's moov after its
+     * mdat (the top-level boxes walked with ranged reads: a few small
+     * requests), for a codec that needs the entry. Null when there is none.
+     */
+    @Nullable
+    byte[] sourceEntryReadingEnd() throws IOException {
+        if (sourceEntry == null && moovAtEndPending) {
+            moovAtEndPending = false;
+            byte[] moov = moovAtEnd();
+            if (moov != null) {
+                sourceEntry = entryOf(moov);
+            }
+        }
+        return sourceEntry;
+    }
+
+    @Nullable
+    private byte[] entryOf(byte[] moov) {
+        for (SourceSampleEntry.Track t : SourceSampleEntry.tracks(moov)) {
+            if (t.type == wantType) {
+                return t.entry;
+            }
+        }
+        return null;
+    }
+
+    /** A moov this path reads from the end at most (a long film's tables). */
+    private static final int MOOV_END_LIMIT = 32 << 20;
+
+    @Nullable
+    private byte[] moovAtEnd() throws IOException {
+        long length = reader.length();
+        if (length <= 0) {
+            return null;
+        }
+        HttpReader r = new HttpReader(client, headers, url);
+        sideReader = r;
+        try {
+            byte[] h = new byte[16];
+            long p = 0;
+            for (int boxes = 0; boxes < 64 && p + 8 <= length; boxes++) {
+                r.open(p);
+                if (!readFully(r, h, 0, 8)) {
+                    return null;
+                }
+                long size = ((h[0] & 0xFFL) << 24) | ((h[1] & 0xFFL) << 16)
+                        | ((h[2] & 0xFFL) << 8) | (h[3] & 0xFFL);
+                int headerSize = 8;
+                if (size == 1) {
+                    if (!readFully(r, h, 8, 8)) {
+                        return null;
+                    }
+                    size = 0;
+                    for (int k = 8; k < 16; k++) {
+                        size = (size << 8) | (h[k] & 0xFFL);
+                    }
+                    headerSize = 16;
+                } else if (size == 0) {
+                    size = length - p;
+                }
+                if (size < headerSize || p + size > length) {
+                    return null;
+                }
+                if (new String(h, 4, 4, StandardCharsets.ISO_8859_1).equals("moov")) {
+                    if (size > MOOV_END_LIMIT) {
+                        return null;
+                    }
+                    byte[] box = new byte[(int) size];
+                    System.arraycopy(h, 0, box, 0, headerSize);
+                    return readFully(r, box, headerSize, (int) size - headerSize) ? box : null;
+                }
+                p += size;
+            }
+            return null;
+        } finally {
+            sideReader = null;
+            r.close();
+        }
+    }
+
+    private static boolean readFully(HttpReader r, byte[] b, int off, int len) throws IOException {
+        while (len > 0) {
+            int n = r.read(b, off, len);
+            if (n < 0) {
+                return false;
+            }
+            off += n;
+            len -= n;
+        }
+        return true;
     }
 
     /** The next queued sample without removing it, or null. */
@@ -211,6 +332,10 @@ final class TrackFileSource implements Closeable {
 
     void stop() {
         reader.stop();
+        HttpReader side = sideReader;
+        if (side != null) {
+            side.stop();
+        }
     }
 
     @Override
@@ -222,7 +347,7 @@ final class TrackFileSource implements Closeable {
         reader.close();
     }
 
-    /** The top-level moov of a fragmented MP4, peeked from the start, or null. */
+    /** The top-level moov of an MP4, peeked from the start, or null. */
     @Nullable
     private static byte[] peekMoov(ExtractorInput in) throws IOException {
         try {

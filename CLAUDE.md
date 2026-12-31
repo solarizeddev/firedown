@@ -13499,6 +13499,19 @@ MP4):
 - **A file cut short is an error, not its end** (an EOF inside a box, or
   before the moov peek ends; the peek is bounded). A sample description
   that changes mid-file is refused.
+- **A codec no writer here builds is merged with the source's own entry**
+  (Dolby Vision, 24-bit PCM, DTS, AC-4, MPEG-H, VVC: `SourceSampleEntry.handles`),
+  as for HLS: `TrackFileSource.sourceEntry` is the wanted track's entry from a
+  moov at the start, and `sourceEntryReadingEnd` walks a classic MP4's
+  top-level boxes with ranged reads to fetch a moov after the mdat (a few
+  small requests, only for such a codec or a PQ/HLG video). **HDR static
+  metadata survives the merge**: a built entry gets the MP4 source's
+  `mdcv`/`clli`, else boxes made from Matroska's MasteringMetadata
+  (`SourceSampleEntry.hdrBoxes(ColorInfo)`; Media3 keeps its luminance in
+  whole cd/m2, so the minimum is written 0). Pinned by `-- exotic`'s merge
+  cases (each entry byte for byte, every sample byte for byte, the HDR boxes
+  from both MP4 layouts and from Matroska) and six mutants. Residual: a
+  server that ignores Range serves the whole file for the end-of-file walk.
 - **Laced audio** (Matroska lacing gives several frames one timestamp) is
   spread by the codec's own frame (Opus 960, AAC 1024 samples) until a real
   step is known; a clamped time never becomes the step.
