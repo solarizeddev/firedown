@@ -24,14 +24,14 @@ import java.util.Locale;
 /**
  * EXPERIMENTAL: an HLS download with no FFmpeg (see {@link HlsDownloader}).
  *
- * <p>It takes a media playlist of MPEG-TS or fragmented-MP4 segments, clear
- * or AES-128, H.264/H.265/AV1/VP9 video and AAC/Opus audio; a live one is
+ * <p>Every HLS stream is downloaded here: a master (resolved in Java), a
+ * media playlist of MPEG-TS, fragmented-MP4 or packed audio segments, clear,
+ * AES-128, SAMPLE-AES or Common Encryption with the playlist's key, a live one
  * recorded from its edge ({@link HlsDownloader#record}) after a stitched
- * preroll is waited out, as on the FFmpeg path ({@link PrerollWait}).
- * Anything else (a master, SAMPLE-AES, MP3 or AC-3 audio, a
- * DASH manifest, a progressive file, a network error on the playlist) goes to
- * {@link FFmpegMuxStrategy}, exactly as before, so turning this on can only
- * change the downloads it takes.
+ * preroll is waited out ({@link PrerollWait}). Only what is not HLS at all (a
+ * DASH manifest, a progressive file) goes to {@link FFmpegMuxStrategy}; an
+ * HLS stream nothing here reads (DRM, an unknown codec) is an error, since
+ * FFmpeg could not read it either.
  *
  * <p>Off in release builds ({@link #ENABLED}).
  */
@@ -80,7 +80,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
                 choice = HlsMasterResolver.resolve(d.lastPlaylistText(), d.lastPlaylistUrl(),
                         request.getResolution(), Locale.getDefault().getLanguage());
             } catch (HlsUnsupportedException m) {
-                runFallback("master: " + m.getMessage(), request, context, callback);
+                refuse("master: ", m, request, context, callback);
                 return;
             }
             if (BuildConfig.DEBUG) {
@@ -104,23 +104,17 @@ public class JavaHlsStrategy implements DownloadStrategy {
             try {
                 playlist = d.load(mediaUrl);
             } catch (HlsUnsupportedException m) {
-                runFallback("variant playlist: " + m.getMessage(), request, context, callback);
+                refuse("variant playlist: ", m, request, context, callback);
                 return;
             } catch (IOException m) {
-                if (stopped || context.isInterrupted()) {
-                    return;
-                }
-                runFallback("variant playlist fetch: " + m.getMessage(), request, context, callback);
+                playlistFailed("variant playlist: ", m, context, callback);
                 return;
             }
         } catch (HlsUnsupportedException e) {
-            runFallback("playlist: " + e.getMessage(), request, context, callback);
+            refuse("playlist: ", e, request, context, callback);
             return;
         } catch (IOException e) {
-            if (stopped || context.isInterrupted()) {
-                return;
-            }
-            runFallback("playlist fetch: " + e.getMessage(), request, context, callback);
+            playlistFailed("playlist: ", e, context, callback);
             return;
         }
         // The media playlist recorded and reloaded (a master's resolved variant).
@@ -195,9 +189,9 @@ public class JavaHlsStrategy implements DownloadStrategy {
         try {
             result = live ? d.record(url, playlist, file, listener) : d.download(playlist, file, listener);
         } catch (HlsUnsupportedException e) {
-            // Nothing was written: FFmpeg takes it from the start.
+            // Nothing was written.
             deleteQuietly(file);
-            runFallback("segments: " + e.getMessage(), request, context, callback);
+            refuse("segments: ", e, request, context, callback);
             return;
         } catch (IOException | RuntimeException e) {
             if (BuildConfig.DEBUG) {
@@ -266,17 +260,52 @@ public class JavaHlsStrategy implements DownloadStrategy {
         return stopped || context.isStopped() || context.isDeleted();
     }
 
-    private static int errorCode(Throwable e) {
+    static int errorCode(Throwable e) {
         if (e instanceof HlsDownloader.HttpStatusException) {
             return ((HlsDownloader.HttpStatusException) e).code;
         }
         for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof HlsDownloader.DecryptException) {
+                // A single-use key already spent: the page has a fresh session.
+                return MessageHelper.STREAM_REFUSED;
+            }
             String m = t.getMessage();
             if (m != null && (m.contains("ENOSPC") || m.contains("No space left"))) {
                 return MessageHelper.EXTERNAL_STORAGE;
             }
         }
         return MessageHelper.IOEXCEPTION;
+    }
+
+    /**
+     * A stream this path does not download: FFmpeg takes what is not HLS at
+     * all (a DASH manifest, a progressive file); an HLS stream nothing here
+     * reads is an error, as it would be for FFmpeg.
+     */
+    private void refuse(String where, HlsUnsupportedException e, DownloadRequest request,
+                        DownloadContext context, DownloadCallback callback) throws IOException {
+        if (e.kind == HlsUnsupportedException.Kind.NOT_HLS) {
+            runFallback(where + e.getMessage(), request, context, callback);
+            return;
+        }
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "refused: " + where + e.getMessage());
+        }
+        if (!userStopped(context)) {
+            callback.onError(e.kind == HlsUnsupportedException.Kind.DRM
+                    ? MessageHelper.DRM_PROTECTED : MessageHelper.STREAM_UNSUPPORTED);
+        }
+    }
+
+    /** The playlist could not be fetched (past HlsDownloader's own retries). */
+    private void playlistFailed(String where, IOException e, DownloadContext context,
+                                DownloadCallback callback) {
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "playlist failed: " + where + e.getMessage());
+        }
+        if (!userStopped(context) && !context.isInterrupted()) {
+            callback.onError(errorCode(e));
+        }
     }
 
     private void runFallback(String why, DownloadRequest request, DownloadContext context,

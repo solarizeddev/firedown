@@ -24,8 +24,9 @@ import java.util.Locale;
  * EXPERIMENTAL: a separate video and audio track merged with no FFmpeg (see
  * {@link TrackMerger}): two whole-track files (MP4, fragmented MP4, WebM), or
  * two HLS media playlists ({@link HlsDownloader#downloadPair}: Vimeo, Pluto
- * TV). Anything else goes to {@link FFmpegMergeStrategy} before a byte of the
- * output is written.
+ * TV), VOD or live. Only two files in another container go to
+ * {@link FFmpegMergeStrategy}; anything else that is not read here is an
+ * error.
  *
  * <p>Off in release builds ({@link JavaHlsStrategy#ENABLED}).
  */
@@ -91,7 +92,8 @@ public class JavaMergeStrategy implements DownloadStrategy {
                 }
             });
         } catch (HlsUnsupportedException e) {
-            runFallback(e.getMessage(), request, context, callback);
+            deleteQuietly(file);
+            refuse("files: ", e, request, context, callback);
             return;
         } catch (IOException | RuntimeException e) {
             if (BuildConfig.DEBUG) {
@@ -140,9 +142,15 @@ public class JavaMergeStrategy implements DownloadStrategy {
             video = d.load(videoUrl);
             audio = d.load(audioUrl);
             live = !video.isFinished() || !audio.isFinished();
-        } catch (HlsUnsupportedException | IOException | RuntimeException e) {
+        } catch (HlsUnsupportedException e) {
+            refuse("playlist: ", e, request, context, callback);
+            return;
+        } catch (IOException | RuntimeException e) {
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "playlist failed: " + e);
+            }
             if (!userStopped(context)) {
-                runFallback("playlist: " + e.getMessage(), request, context, callback);
+                callback.onError(errorCode(e));
             }
             return;
         }
@@ -185,7 +193,8 @@ public class JavaMergeStrategy implements DownloadStrategy {
             result = live ? d.recordPair(videoUrl, video, audioUrl, audio, file, listener)
                     : d.downloadPair(video, audio, file, listener);
         } catch (HlsUnsupportedException e) {
-            runFallback("segments: " + e.getMessage(), request, context, callback);
+            deleteQuietly(file);
+            refuse("segments: ", e, request, context, callback);
             return;
         } catch (IOException | RuntimeException e) {
             if (BuildConfig.DEBUG) {
@@ -216,6 +225,26 @@ public class JavaMergeStrategy implements DownloadStrategy {
     /** By name only: a pair of whole files is not worth a request to find out. */
     private static boolean isPlaylist(String url) {
         return url.toLowerCase(Locale.ROOT).contains(".m3u8");
+    }
+
+    /**
+     * Not merged here: FFmpeg takes two files that are not MP4 or WebM (and a
+     * pair that is not HLS); anything else is an error, as it would be for
+     * FFmpeg.
+     */
+    private void refuse(String where, HlsUnsupportedException e, DownloadRequest request,
+                        DownloadContext context, DownloadCallback callback) throws IOException {
+        if (e.kind == HlsUnsupportedException.Kind.NOT_HLS) {
+            runFallback(where + e.getMessage(), request, context, callback);
+            return;
+        }
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "refused: " + where + e.getMessage());
+        }
+        if (!userStopped(context)) {
+            callback.onError(e.kind == HlsUnsupportedException.Kind.DRM
+                    ? MessageHelper.DRM_PROTECTED : MessageHelper.STREAM_UNSUPPORTED);
+        }
     }
 
     private void runFallback(String why, DownloadRequest request, DownloadContext context,
@@ -288,16 +317,7 @@ public class JavaMergeStrategy implements DownloadStrategy {
     }
 
     private static int errorCode(Throwable e) {
-        if (e instanceof HlsDownloader.HttpStatusException) {
-            return ((HlsDownloader.HttpStatusException) e).code;
-        }
-        for (Throwable t = e; t != null; t = t.getCause()) {
-            String msg = t.getMessage();
-            if (msg != null && (msg.contains("ENOSPC") || msg.contains("No space left"))) {
-                return MessageHelper.EXTERNAL_STORAGE;
-            }
-        }
-        return MessageHelper.IOEXCEPTION;
+        return JavaHlsStrategy.errorCode(e);
     }
 
     private static void deleteQuietly(File f) {

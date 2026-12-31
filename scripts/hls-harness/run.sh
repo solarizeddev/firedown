@@ -128,13 +128,45 @@ PY
             "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" \
             2>&1 | grep -v 'Picked up\|^Note:' || true
         rm -rf "$OUT/mutwork" && mkdir -p "$OUT/mutwork"
-        if HLS_LONG=0 java -cp "$OUT/rt:$OUT/mut/cls:$M3CLS:$CP" HlsHarness "$OUT/mutwork" >"$OUT/mut.log" 2>&1; then
+        # The single huge segment (small heap) only for the streaming mutants.
+        case "$name" in *streamed*) huge=1 ;; *) huge=0 ;; esac
+        if HLS_LONG=0 HLS_HUGE=$huge java -cp "$OUT/rt:$OUT/mut/cls:$M3CLS:$CP" HlsHarness "$OUT/mutwork" >"$OUT/mut.log" 2>&1; then
             echo "MUTANT SURVIVED: $name"
             status=1
         else
             echo "mutant killed: $name ($(grep -c '^FAIL' "$OUT/mut.log") checks fail)"
         fi
     }
+    mutate "single-use key: the probe's copy never tried" HlsDownloader.java \
+        'data = decrypt(job, raw, seg.key, seg.mediaSequence);
+                } catch (DecryptException e) {
+                    if (useRecordedKey(job, seg.key)) {' 'data = decrypt(job, raw, seg.key, seg.mediaSequence);
+                } catch (DecryptException e) {
+                    if (false) {'
+    mutate "DRM key system refused as an unknown format" HlsDownloader.java \
+        'throw HlsUnsupportedException.drm(' 'throw new HlsUnsupportedException('
+    mutate "a download failing before its first sample leaves its file" HlsDownloader.java \
+        'if (remuxer.samplesWritten() == 0 && !stopped) {
+                // Failed before a sample' 'if (false) {
+                // Failed before a sample'
+    mutate "streamed: AES-128 left encrypted" HlsDownloader.java \
+        'byte[] out = cipher.update(raw64, 0, n);
+                plain = out != null ? out : new byte[0];' 'plain = Arrays.copyOf(raw64, n);'
+    mutate "streamed: samples held to the end of a huge segment" HlsRemuxer.java \
+        'if (lane.streaming && lane.heldBytes >= streamFlushBytes' 'if (false && lane.heldBytes >= streamFlushBytes'
+    mutate "streamed: a segment over the cap refused" HlsDownloader.java \
+        'if (segment.byteLength > maxSegmentBytes) {
+                streamed = true;
+                return;
+            }' 'if (segment.byteLength > maxSegmentBytes) {
+                throw new TooLargeException(segment.byteLength, HttpUrl.parse(segment.uri));
+            }' \
+        '} catch (TooLargeException e) {
+                streamed = true;
+                return;
+            }' '} catch (TooLargeException e) {
+                throw e;
+            }'
     mutate "SAMPLE-AES: emulation prevention removed twice" SampleAes.java \
         'decryptNal(nal);
                     out.write(nal, 0, nal.length);' 'decryptNal(nal);

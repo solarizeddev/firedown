@@ -131,8 +131,8 @@ public final class TrackMerger {
             for (int dropped = 0; v.peek() != null
                     && (v.peek().flags & C.BUFFER_FLAG_KEY_FRAME) == 0; dropped++) {
                 if (dropped > MAX_LEADING_FRAMES) {
-                    throw new HlsUnsupportedException("no keyframe in the first "
-                            + MAX_LEADING_FRAMES + " video frames");
+                    // Keyframes not flagged (recovery-point I-frames): written as they come.
+                    break;
                 }
                 v.poll();
                 if (v.peek() == null) {
@@ -245,14 +245,12 @@ public final class TrackMerger {
                 return new Result(true, samples, 0);
             }
             if (samples == 0) {
-                // Nothing written: FFmpeg may read what this path could not
-                // (an odd container, a refused request, memory).
+                // Nothing written: no partial file to keep.
                 if (writer != null) {
                     writer.abandon();
                 }
                 ok = true;
                 deleteQuietly(output);
-                throw new HlsUnsupportedException("merge: " + e);
             }
             if (e instanceof IOException) {
                 throw (IOException) e;

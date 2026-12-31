@@ -2,6 +2,7 @@ import com.solarized.firedown.hls.HlsDownloader;
 import com.solarized.firedown.hls.HlsMasterResolver;
 import com.solarized.firedown.hls.HlsMediaPlaylist;
 import com.solarized.firedown.hls.HlsUnsupportedException;
+import com.solarized.firedown.hls.KeyCache;
 import com.solarized.firedown.hls.SampleAes;
 import com.solarized.firedown.hls.TrackMerger;
 import com.sun.net.httpserver.HttpExchange;
@@ -405,6 +406,10 @@ public final class HlsHarness {
             if (only.equals("sampleaes")) sampleAes();
             if (only.equals("packed")) packed();
             if (only.equals("cenc")) commonEncryption();
+            if (only.equals("stream")) {
+                streamed();
+                hugeSegment();
+            }
             if (only.equals("codecs")) {
                 codec("MP3 audio", "mp3/index.m3u8", "a", "mp3");
                 codec("MP2 audio", "mp2/index.m3u8", "a", "mp2");
@@ -497,8 +502,12 @@ public final class HlsHarness {
         Arrays.fill(decoy, (byte) 0x5C);
         Files.write(work.resolve("aes/decoy.bin"), decoy);
         Files.writeString(work.resolve("aes/decoy.m3u8"), Files.readString(work.resolve("aes/iv.m3u8")).replace("key.bin", "decoy.bin"));
-        unsupported("a key that decrypts nothing (single-use, spent)", "aes/decoy.m3u8");
+        failsWithError("a key that decrypts nothing (single-use, spent)", "aes/decoy.m3u8");
         check("a key that decrypts nothing: nothing left on disk", !Files.exists(work.resolve("u.mp4")));
+        // The capture's FFmpeg probe got the real key first (FFmpegOkhttp records it).
+        KeyCache.record(base + "aes/decoy.bin", Files.readAllBytes(work.resolve("aes/key.bin")));
+        sameAs("single-use key spent by the probe: its copy is used", "aes/decoy.m3u8", "aes/iv.m3u8");
+        KeyCache.clear();
 
         section("pts wrap");
         Path wrap = download("wrap/index.m3u8", "wrap.mp4");
@@ -672,19 +681,8 @@ public final class HlsHarness {
         int oddNext = hits.get("/odd/s2.ts").get();
         check("the stream's next odd segment is taken at once (" + oddNext + " fetch)", oddNext == 1);
 
-        section("size cap");
-        long capBefore = setMaxSegment(100_000);
-        File big = work.resolve("big.mp4").toFile();
-        try {
-            HlsDownloader bd = downloader();
-            bd.download(bd.load(base + "basic/index.m3u8"), big, null);
-            bad("a segment over the cap should hand over to FFmpeg");
-        } catch (HlsUnsupportedException e) {
-            ok("a segment over the cap before anything is written: unsupported (" + e.getMessage().replaceAll(": http.*", "") + ")");
-            check("size cap: nothing left on disk", !big.exists());
-        } finally {
-            setMaxSegment(capBefore);
-        }
+        section("segments too large to hold: read in pieces");
+        streamed();
 
         section("merge: separate video and audio files");
         mergeSameAsFfmpeg("DASH SegmentBase pair (fMP4 + sidx)", "mg/dash-stream0.mp4", "mg/dash-stream1.mp4");
@@ -775,12 +773,18 @@ public final class HlsHarness {
         } else {
             longVod();
         }
+        if (!"0".equals(System.getenv("HLS_LONG")) || "1".equals(System.getenv("HLS_HUGE"))) {
+            hugeSegment();
+        }
 
-        section("fallback");
-        unsupported("I-frame playlist", "basic/iframes.m3u8");
+        section("refused or handed over");
+        Path iframes = download("basic/iframes.m3u8", "iframes.mp4");
+        check("an I-frame playlist is downloaded, not handed over (" + frames(iframes, "v") + " frames)",
+                frames(iframes, "v") > 0 && decodeErrors(iframes).isEmpty());
         unsupported("master playlist", "master.m3u8");
         unsupported("live playlist", "basic/live.m3u8");
-        unsupported("DRM (a FairPlay key format)", "basic/fairplay.m3u8");
+        refusedAs("DRM (a FairPlay key format)", "basic/fairplay.m3u8", HlsUnsupportedException.Kind.DRM);
+        refusedAs("not a playlist (an HTML page)", "basic/s1.ts", HlsUnsupportedException.Kind.NOT_HLS);
 
         section("network");
         fail503Once.add("/basic/s1.ts");
@@ -974,6 +978,31 @@ public final class HlsHarness {
             bad(label + ": should hand over to FFmpeg");
         } catch (HlsUnsupportedException e) {
             ok(label + ": unsupported (" + e.getMessage() + ")");
+        }
+    }
+
+    /** Refused before anything is written, with this kind (only NOT_HLS goes to FFmpeg). */
+    static void refusedAs(String label, String playlist, HlsUnsupportedException.Kind kind) throws Exception {
+        try {
+            HlsDownloader dl = downloader();
+            dl.download(dl.load(base + playlist), work.resolve("u.mp4").toFile(), null);
+            bad(label + ": should be refused as " + kind);
+        } catch (HlsUnsupportedException e) {
+            check(label + ": refused as " + e.kind + " (" + e.getMessage() + ")", e.kind == kind);
+        }
+    }
+
+    /** Refused with an error, not handed over: an IOException, and nothing left on disk. */
+    static void failsWithError(String label, String playlist) throws Exception {
+        Path out = work.resolve("u.mp4");
+        try {
+            HlsDownloader dl = downloader();
+            dl.download(dl.load(base + playlist), out.toFile(), null);
+            bad(label + ": should fail");
+        } catch (HlsUnsupportedException e) {
+            bad(label + ": handed over to FFmpeg (" + e.getMessage() + ")");
+        } catch (IOException e) {
+            ok(label + ": fails (" + e.getMessage() + ")");
         }
     }
 
@@ -2093,6 +2122,68 @@ public final class HlsHarness {
         return r;
     }
 
+    /** Segments over the size cap: read in pieces, the same file as FFmpeg's remux. */
+    static void streamed() throws Exception {
+        long capBefore = setMaxSegment(100_000);
+        long flushBefore = setStreamFlush(50_000);
+        try {
+            sameAsFfmpeg("streamed TS", "basic/index.m3u8");
+            sameAsFfmpeg("streamed fMP4 (its mdat over the cap)", "fmp4/index.m3u8");
+            sameAsFfmpeg("streamed AES-128 (decrypted on the way)", "aes/iv.m3u8");
+            sameAsFfmpeg("streamed byte ranges", "range/index.m3u8");
+            ignoreRange = true;
+            sameAsFfmpeg("streamed byte ranges, server ignores Range", "range/index.m3u8");
+            ignoreRange = false;
+            sameAs("streamed TS behind a PNG", "obf/png-stream.txt", "basic/index.m3u8");
+            sameAs("streamed fMP4 behind a PNG", "obf/fmp4-stream.txt", "fmp4/index.m3u8");
+            dropOnce.add("/basic/s1.ts");
+            Path sdrop = download("basic/index.m3u8", "stream_drop.mp4");
+            check("streamed: a connection dropped mid-segment resumes where it stopped (" + frames(sdrop, "v") + ")",
+                    frames(sdrop, "v") == 300 && dropOnce.isEmpty() && decodeErrors(sdrop).isEmpty());
+        } finally {
+            setMaxSegment(capBefore);
+            setStreamFlush(flushBefore);
+        }
+        streamedPacked();
+    }
+
+    /** Packed audio segments over the cap: read in pieces, every frame kept, one continuous stream. */
+    static void streamedPacked() throws Exception {
+        long capBefore = setMaxSegment(20_000);
+        long flushBefore = setStreamFlush(5_000);
+        try {
+            for (String[] k : PACKED) {
+                String dir = k[0];
+                if (!Files.exists(work.resolve(dir + "/list.csv"))) {
+                    continue;
+                }
+                int total = 0;
+                long largest = 0;
+                for (String line : Files.readAllLines(work.resolve(dir + "/list.csv"))) {
+                    if (!line.isBlank()) {
+                        Path seg = work.resolve(dir + "/" + line.split(",")[0]);
+                        total += frames(seg, "a");
+                        largest = Math.max(largest, Files.size(seg));
+                    }
+                }
+                String label = "streamed packed " + k[3] + " (segments up to " + largest + " bytes, cap 20000)";
+                Path out = download(dir + "/id3.m3u8", dir + "_streamed.mp4");
+                List<Double> pts = ptsList(out, "a");
+                Collections.sort(pts);
+                double maxGap = 0;
+                for (int i = 1; i < pts.size(); i++) {
+                    maxGap = Math.max(maxGap, pts.get(i) - pts.get(i - 1));
+                }
+                check(label + ": every frame kept (" + pts.size() + " / " + total + "), largest step " + fmt(maxGap),
+                        pts.size() == total && maxGap < 0.04);
+                check(label + ": decodes cleanly", decodeErrors(out).isEmpty());
+            }
+        } finally {
+            setMaxSegment(capBefore);
+            setStreamFlush(flushBefore);
+        }
+    }
+
     static void packed() throws Exception {
         for (String[] k : PACKED) {
             String dir = k[0];
@@ -2634,7 +2725,7 @@ public final class HlsHarness {
         String log = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         int code = p.waitFor();
         long secs = (System.nanoTime() - t0) / 1_000_000_000L;
-        check("3 h VOD in a 40 MB heap completes (" + secs + " s): " + log.trim().replaceAll("\\s+", " ").substring(0, Math.min(200, log.trim().length())), code == 0);
+        check("3 h VOD in a 40 MB heap completes (" + secs + " s)" + childLog(code, log), code == 0);
         if (code != 0) return;
         double dur = duration(out);
         // Each repeat starts where the longer track of the one before ends.
@@ -2657,6 +2748,51 @@ public final class HlsHarness {
     }
 
     /**
+     * One 15-minute TS segment (~40 MB) in a 40 MB heap: over the size cap, so
+     * it is read as a stream and its samples written as they pass.
+     */
+    /** A child JVM's output for a failed check (the JVM's own notices left out). */
+    static String childLog(int code, String log) {
+        if (code == 0) {
+            return "";
+        }
+        String t = log.replaceAll("(?m)^Picked up.*$", "").trim().replaceAll("\\s+", " ");
+        return ": " + t.substring(0, Math.min(300, t.length()));
+    }
+
+    static void hugeSegment() throws Exception {
+        Path seg = work.resolve("huge/one.ts");
+        if (!Files.exists(seg)) {
+            ff("huge", "-f lavfi -i testsrc2=size=320x180:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 900 -c:v libx264 -g 50 -bf 2 -pix_fmt yuv420p -preset ultrafast -b:v 300k -c:a aac -b:a 64k -f mpegts huge/one.ts");
+        }
+        Files.writeString(work.resolve("huge/index.m3u8"), "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:900\n"
+                + "#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:900.0,\none.ts\n#EXT-X-ENDLIST\n");
+        Path out = work.resolve("huge.mp4");
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        ProcessBuilder pb = new ProcessBuilder(java, "-Xmx40m", "-cp", System.getProperty("java.class.path"),
+                "HlsHarness", work.toString(), "child", base + "huge/index.m3u8", out.toString())
+                .redirectErrorStream(true);
+        long t0 = System.nanoTime();
+        Process p = pb.start();
+        String log = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        int code = p.waitFor();
+        long secs = (System.nanoTime() - t0) / 1_000_000_000L;
+        check("one " + (Files.size(seg) >> 20) + " MB segment in a 40 MB heap completes (" + secs + " s)"
+                + childLog(code, log), code == 0);
+        if (code != 0) return;
+        for (String t : new String[]{"v", "a"}) {
+            int want = frames(seg, t);
+            int got = frames(out, t);
+            check("huge segment: every " + (t.equals("v") ? "video" : "audio") + " frame (" + got + " / " + want + ")", got == want);
+        }
+        double dur = duration(out);
+        check("huge segment: duration " + fmt(dur) + " ~ 900", Math.abs(dur - 900) < 0.5);
+        seekable("huge segment", out, 600.5);
+        List<String> errs = decodeErrors(out);
+        check("huge segment: decodes cleanly" + (errs.isEmpty() ? "" : " " + errs.subList(0, Math.min(3, errs.size()))), errs.isEmpty());
+    }
+
+    /**
      * The MP4 seeks: a read from {@code at} s starts at the keyframe before it
      * (the sync-sample table), not at the start, and decodes from there.
      */
@@ -2670,6 +2806,15 @@ public final class HlsHarness {
         String errs = exec("ffmpeg", "-v", "error", "-ss", String.valueOf(at), "-i", f.toString(),
                 "-t", "1", "-f", "null", "-").trim();
         check(label + ": decodes from the seek point cleanly" + (errs.isEmpty() ? "" : " " + errs), errs.isEmpty());
+    }
+
+    /** How often a streamed segment's held samples are written out. */
+    static long setStreamFlush(long bytes) throws Exception {
+        Field f = Class.forName("com.solarized.firedown.hls.HlsRemuxer").getDeclaredField("streamFlushBytes");
+        f.setAccessible(true);
+        long before = f.getLong(null);
+        f.setLong(null, bytes);
+        return before;
     }
 
     static long setMaxSegment(long bytes) throws Exception {

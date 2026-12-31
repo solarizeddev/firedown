@@ -13,6 +13,7 @@ import androidx.annotation.Keep;
 import com.solarized.firedown.utils.CredentialHeaders;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.di.NetworkModule;
+import com.solarized.firedown.hls.KeyCache;
 import com.solarized.firedown.utils.BrowserHeaders;
 import com.solarized.firedown.utils.FileUriHelper;
 
@@ -501,6 +502,7 @@ public class FFmpegOkhttp {
             responseBody = httpResponse.body();
             bodySource = responseBody.source();
             mimeType = parseMimeType();
+            recordKey();
 
             // ── Resolve total stream length ─────────────────────────
             if (mStreamLength == Long.MAX_VALUE) {
@@ -1103,6 +1105,22 @@ public class FFmpegOkhttp {
             }
         }
         return false;
+    }
+
+    /**
+     * A 16-byte body from the start of a resource is likely an AES-128 key:
+     * a copy goes to the Java HLS path's {@link KeyCache}, which tries it when
+     * a single-use key answered it a decoy. Peeked, not consumed.
+     */
+    private void recordKey() {
+        if (mReadPosition != 0 || responseBody == null || responseBody.contentLength() != 16) {
+            return;
+        }
+        try {
+            KeyCache.record(mUrl, bodySource.peek().readByteArray(16));
+        } catch (IOException | RuntimeException ignored) {
+            // The read itself reports what went wrong.
+        }
     }
 
     private int mapErrorCode(int statusCode) {

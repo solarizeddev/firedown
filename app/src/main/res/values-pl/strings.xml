@@ -296,6 +296,8 @@
     <string name="error_stream_refused">Link wygasł. Otwórz stronę ponownie, aby pobrać.</string>
     <string name="error_youtube_unavailable">YouTube nie odtworzy tutaj tego filmu. Może być ograniczony lub niedostępny.</string>
     <string name="error_private_tabs_closed">Karty prywatne zostały zamknięte. Spróbuj ponownie, aby pobrać.</string>
+    <string name="error_drm_protected">Ten film korzysta z DRM i nie można go pobrać.</string>
+    <string name="error_stream_unsupported">Format tego strumienia nie jest obsługiwany.</string>
     <string name="error_no_space_left">Brak miejsca w urządzeniu</string>
     <string name="error_opening_file">Błąd podczas otwierania pliku</string>
     <string name="error_protocol">Protokół %s nie jest obsługiwany</string>

@@ -1,0 +1,60 @@
+package com.solarized.firedown.hls;
+
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * The AES-128 keys other readers fetched, by their full URL: the first copy
+ * of each, the last {@link #MAX} URLs. A single-use key (niconico) answers the
+ * real key once and a decoy after; when the capture's FFmpeg probe took the
+ * real one, a segment that will not decrypt with ours is tried with this one.
+ * Only a recovery: a key is always fetched first, so a live stream that
+ * rotates the bytes behind one URL is read with the bytes it serves now.
+ */
+public final class KeyCache {
+    static final int MAX = 16;
+
+    private static final Map<String, byte[]> KEYS = new LinkedHashMap<String, byte[]>(16, 0.75f, false) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, byte[]> eldest) {
+            return size() > MAX;
+        }
+    };
+
+    private KeyCache() {
+    }
+
+    /** Records a 16-byte body read from {@code url}; a URL already recorded keeps its first copy. */
+    public static void record(String url, byte[] key) {
+        if (url == null || key == null || key.length != 16) {
+            return;
+        }
+        synchronized (KEYS) {
+            if (!KEYS.containsKey(url)) {
+                KEYS.put(url, key.clone());
+            }
+        }
+    }
+
+    /** The first key recorded for {@code url}, or null. */
+    public static byte[] get(String url) {
+        synchronized (KEYS) {
+            byte[] k = KEYS.get(url);
+            return k != null ? k.clone() : null;
+        }
+    }
+
+    /** The recorded key for {@code url} when it differs from {@code current}, else null. */
+    static byte[] other(String url, byte[] current) {
+        byte[] k = get(url);
+        return k != null && !Arrays.equals(k, current) ? k : null;
+    }
+
+    /** Tests only. */
+    public static void clear() {
+        synchronized (KEYS) {
+            KEYS.clear();
+        }
+    }
+}

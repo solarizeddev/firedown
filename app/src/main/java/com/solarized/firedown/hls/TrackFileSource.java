@@ -122,7 +122,7 @@ final class TrackFileSource implements Closeable {
             }
         }
         if (extractor == null) {
-            throw new HlsUnsupportedException("not MP4 or WebM");
+            throw HlsUnsupportedException.notHls("not MP4 or WebM");
         }
         if (extractor instanceof FragmentedMp4Extractor) {
             byte[] moov = peekMoov(input);

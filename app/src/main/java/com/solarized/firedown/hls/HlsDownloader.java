@@ -2,6 +2,8 @@ package com.solarized.firedown.hls;
 
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
+import androidx.media3.common.C;
+import androidx.media3.common.DataReader;
 import androidx.media3.common.util.UnstableApi;
 
 import com.solarized.firedown.okhttp.SafeHeaders;
@@ -16,6 +18,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -183,6 +186,8 @@ public final class HlsDownloader {
     private boolean indexWritten;
 
     private volatile boolean stopped;
+    /** The segment being read in pieces, for {@link #stop()}. */
+    @Nullable private volatile HttpReader streaming;
     /** What is being fetched now, for {@link #stop} to cancel. */
     private final Set<Job> running = ConcurrentHashMap.newKeySet();
 
@@ -239,6 +244,10 @@ public final class HlsDownloader {
         for (Job j : running) {
             j.cancelCall();
         }
+        HttpReader r = streaming;
+        if (r != null) {
+            r.stop();
+        }
     }
 
     /**
@@ -248,9 +257,15 @@ public final class HlsDownloader {
     public HlsMediaPlaylist load(String playlistUrl) throws IOException, HlsUnsupportedException {
         HttpUrl url = HttpUrl.parse(playlistUrl);
         if (url == null) {
-            throw new HlsUnsupportedException("not an http(s) URL");
+            throw HlsUnsupportedException.notHls("not an http(s) URL");
         }
-        Fetched f = fetch(new Job(null), url, -1, -1, MAX_PLAYLIST_BYTES);
+        Fetched f;
+        try {
+            f = fetch(new Job(null), url, -1, -1, MAX_PLAYLIST_BYTES);
+        } catch (TooLargeException e) {
+            // A media file, not a playlist.
+            throw HlsUnsupportedException.notHls("not a playlist: " + e.getMessage());
+        }
         String text = new String(f.bytes, StandardCharsets.UTF_8);
         lastText = text;
         lastUrl = f.url;
@@ -258,14 +273,15 @@ public final class HlsDownloader {
         try {
             playlist = HlsMediaPlaylist.parse(text, f.url);
         } catch (IllegalArgumentException e) {
-            throw new HlsUnsupportedException("not an HLS playlist: " + e.getMessage());
+            throw HlsUnsupportedException.notHls("not an HLS playlist: " + e.getMessage());
         }
         if (!playlist.master && !playlist.isFinished() && !recordLive) {
             throw new HlsUnsupportedException("live playlist");
         }
         checkShape(playlist);
-        if (playlist.segments.isEmpty()) {
-            throw new HlsUnsupportedException("no segments");
+        if (playlist.segments.isEmpty() && playlist.isFinished()) {
+            // A live one with none yet is recorded as its segments come.
+            throw new IOException("the playlist lists no segment");
         }
         return playlist;
     }
@@ -275,17 +291,11 @@ public final class HlsDownloader {
         if (playlist.master) {
             throw new MasterPlaylistException();
         }
-        if (playlist.iFramesOnly) {
-            throw new HlsUnsupportedException("I-frame playlist");
-        }
-        for (HlsMediaPlaylist.Segment seg : playlist.segments) {
-            if (seg.byteLength > maxSegmentBytes) {
-                // Known now, not three hours in.
-                throw new HlsUnsupportedException("byte range of " + seg.byteLength + " bytes");
-            }
-        }
         String method = playlist.unsupportedKeyMethod();
         if (method != null) {
+            if (method.startsWith("KEYFORMAT:")) {
+                throw HlsUnsupportedException.drm("key system " + method.substring(10));
+            }
             throw new HlsUnsupportedException("key method " + method);
         }
     }
@@ -455,6 +465,8 @@ public final class HlsDownloader {
                 return size() > MAX_KEYS;
             }
         };
+        /** Key URIs whose {@link KeyCache} copy was tried; guarded by {@link #keys}. */
+        final Set<String> recordedKeyTried = new HashSet<>();
         final Object initLock = new Object();
         @Nullable String lastInitKey;
         @Nullable byte[] lastInit;
@@ -792,6 +804,8 @@ public final class HlsDownloader {
         @Nullable byte[] data;
         /** A SAMPLE-AES segment's key and IV. */
         @Nullable SampleAes sampleAes;
+        /** Too large to hold: read as a stream by the download thread ({@link #streamSegment}). */
+        boolean streamed;
         @Nullable private Throwable error;
         /** Null: fetched by the download thread when its turn comes. */
         @Nullable Future<?> task;
@@ -824,8 +838,18 @@ public final class HlsDownloader {
             } else {
                 init = segment.init != null ? initSection(this, segment.init) : null;
             }
-            byte[] d = segment(this, segment);
             sampleAes = segment.isSampleAes() ? sampleAes(this, segment) : null;
+            if (segment.byteLength > maxSegmentBytes) {
+                streamed = true;
+                return;
+            }
+            byte[] d;
+            try {
+                d = segment(this, segment);
+            } catch (TooLargeException e) {
+                streamed = true;
+                return;
+            }
             data = d;
             source.largest = Math.max(source.largest, d.length);
         }
@@ -834,7 +858,7 @@ public final class HlsDownloader {
         public void run() {
             try {
                 fetch();
-                reserve(data.length);
+                reserve(data != null ? data.length : 0);
             } catch (IOException | RuntimeException | OutOfMemoryError e) {
                 error = e;
                 data = null;
@@ -1387,11 +1411,8 @@ public final class HlsDownloader {
                     }
                     throw e;
                 } catch (DecryptException e) {
-                    if (!stopped && remuxer.samplesWritten() == 0) {
-                        // A single-use key (niconico): the capture's probe got
-                        // the real one, this is the decoy. FFmpeg kept it.
-                        throw new HlsUnsupportedException(e.getMessage());
-                    }
+                    // A wrong key (a single-use key spent, and no copy in
+                    // KeyCache): no reader can do better.
                     if (live && endsRecording(remuxer, e)) {
                         liveError = e;
                         break;
@@ -1434,12 +1455,16 @@ public final class HlsDownloader {
                 if (item.otherAbsent) {
                     remuxer.absent(1 - item.lane, item.order);
                 }
-                bytes += data.length;
                 IOException fed = null;
                 try {
-                    if (pair) {
+                    if (item.streamed) {
+                        bytes += streamSegment(item, remuxer, pair,
+                                seg.discontinuitySequence + liveBump, listener, live ? -1 : durationUs, bytes);
+                    } else if (pair) {
+                        bytes += data.length;
                         remuxer.feed(item.lane, data, init, item.order, item.sampleAes, seg.startUs);
                     } else {
+                        bytes += data.length;
                         remuxer.feed(data, init, seg.discontinuitySequence + liveBump, item.sampleAes);
                     }
                 } catch (HlsUnsupportedException e) {
@@ -1529,6 +1554,16 @@ public final class HlsDownloader {
                 throw new IOException("cannot delete " + output, e);
             }
             throw e;
+        } catch (IOException | RuntimeException e) {
+            if (remuxer.samplesWritten() == 0 && !stopped) {
+                // Failed before a sample: no file to keep.
+                remuxer.abandon();
+                ok = true;
+                if (!output.delete() && output.exists()) {
+                    e.addSuppressed(new IOException("cannot delete " + output));
+                }
+            }
+            throw e;
         } finally {
             ahead.close();
             if (!ok) {
@@ -1594,11 +1629,21 @@ public final class HlsDownloader {
                 try {
                     data = decrypt(job, raw, seg.key, seg.mediaSequence);
                 } catch (DecryptException e) {
+                    if (useRecordedKey(job, seg.key)) {
+                        // A single-use key: the capture's probe took the real one.
+                        attempt--;
+                        continue;
+                    }
                     if (attempt >= MAX_ATTEMPTS) {
                         throw e;
                     }
                     source.forgetWhole(seg.uri);
                     backoff(attempt, job::halted);
+                    continue;
+                }
+                if (!HlsRemuxer.recognizable(data) && useRecordedKey(job, seg.key)) {
+                    // A wrong key whose padding happened to check out.
+                    attempt--;
                     continue;
                 }
             }
@@ -1615,6 +1660,143 @@ public final class HlsDownloader {
                 source.oddLengthStream = true;
             }
             return data;
+        }
+    }
+
+    /**
+     * Reads a segment too large to hold (over {@link #maxSegmentBytes}) as a
+     * stream: its first {@link SegmentBytes#MAX_PREFIX} bytes are read (and
+     * unwrapped) to know what it is, the rest flows to the extractor as it
+     * arrives, AES-128 decrypted on the way ({@link HlsRemuxer#feedStream}).
+     * A dropped connection is opened again where it stopped ({@link HttpReader}).
+     * Memory stays a few MB, whatever the size.
+     *
+     * @return the bytes read
+     */
+    private long streamSegment(Item item, HlsRemuxer remuxer, boolean pair, int discontinuity,
+                               @Nullable Listener listener, long totalUs, long bytesBefore)
+            throws IOException, HlsUnsupportedException {
+        HlsMediaPlaylist.Segment seg = item.segment;
+        HttpReader r = new HttpReader(client, headers, seg.uri);
+        streaming = r;
+        if (stopped) {
+            r.stop();
+        }
+        if (committed) {
+            r.waitOutages();
+        }
+        Cipher cipher = null;
+        if (seg.isEncrypted()) {
+            byte[] k = keyBytes(item, seg.key);
+            byte[] iv = seg.key.iv != null ? seg.key.iv : sequenceIv(seg.mediaSequence);
+            try {
+                cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+                cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(k, "AES"), new IvParameterSpec(iv));
+            } catch (GeneralSecurityException e) {
+                throw new DecryptException(e);
+            }
+        }
+        try {
+            r.open(Math.max(0, seg.byteOffset));
+            SegmentStream rest = new SegmentStream(r, cipher, seg.byteLength,
+                    listener, seg, totalUs, bytesBefore);
+            byte[] head = new byte[SegmentBytes.MAX_PREFIX];
+            int n = 0;
+            while (n < head.length) {
+                int got = rest.read(head, n, head.length - n);
+                if (got == C.RESULT_END_OF_INPUT) {
+                    break;
+                }
+                n += got;
+            }
+            head = SegmentBytes.unwrap(n < head.length ? Arrays.copyOf(head, n) : head);
+            int lane = pair ? item.lane : 0;
+            remuxer.feedStream(lane, head, rest, item.init, pair ? item.order : discontinuity,
+                    item.sampleAes, pair ? seg.startUs : C.TIME_UNSET);
+            return rest.raw;
+        } finally {
+            r.close();
+            streaming = null;
+        }
+    }
+
+    /** A streamed segment's bytes after the head: read, bounded by its byte range, decrypted. */
+    private final class SegmentStream implements DataReader {
+        private final HttpReader reader;
+        @Nullable private final Cipher cipher;
+        private final long length;
+        @Nullable private final Listener listener;
+        private final HlsMediaPlaylist.Segment seg;
+        private final long totalUs;
+        private final long bytesBefore;
+        private final byte[] raw64 = new byte[64 * 1024];
+        private byte[] plain = new byte[0];
+        private int plainPos;
+        private boolean finished;
+        private long lastProgressAt;
+        /** Raw bytes read off the network. */
+        long raw;
+
+        SegmentStream(HttpReader reader, @Nullable Cipher cipher, long length, @Nullable Listener listener,
+                      HlsMediaPlaylist.Segment seg, long totalUs, long bytesBefore) {
+            this.reader = reader;
+            this.cipher = cipher;
+            this.length = length;
+            this.listener = listener;
+            this.seg = seg;
+            this.totalUs = totalUs;
+            this.bytesBefore = bytesBefore;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int len) throws IOException {
+            if (len == 0) {
+                return 0;
+            }
+            while (plainPos >= plain.length) {
+                if (finished) {
+                    return C.RESULT_END_OF_INPUT;
+                }
+                fill();
+            }
+            int n = Math.min(len, plain.length - plainPos);
+            System.arraycopy(plain, plainPos, buffer, offset, n);
+            plainPos += n;
+            return n;
+        }
+
+        private void fill() throws IOException {
+            int want = (int) Math.min(raw64.length, length >= 0 ? length - raw : Long.MAX_VALUE);
+            int n = want > 0 ? reader.read(raw64, 0, want) : C.RESULT_END_OF_INPUT;
+            plainPos = 0;
+            if (n == C.RESULT_END_OF_INPUT) {
+                finished = true;
+                plain = new byte[0];
+                if (cipher != null) {
+                    try {
+                        byte[] last = cipher.doFinal();
+                        plain = last != null ? last : plain;
+                    } catch (GeneralSecurityException e) {
+                        throw new DecryptException(e);
+                    }
+                }
+                return;
+            }
+            raw += n;
+            if (cipher != null) {
+                byte[] out = cipher.update(raw64, 0, n);
+                plain = out != null ? out : new byte[0];
+            } else {
+                plain = Arrays.copyOf(raw64, n);
+            }
+            if (listener != null && totalUs > 0 && raw - lastProgressAt >= 1 << 20) {
+                lastProgressAt = raw;
+                long size = length >= 0 ? length : reader.length();
+                if (size > 0) {
+                    long at = seg.startUs + seg.durationUs * Math.min(raw, size) / size;
+                    listener.onProgress(at, totalUs, bytesBefore + raw);
+                }
+            }
         }
     }
 
@@ -1701,6 +1883,29 @@ public final class HlsDownloader {
             }
         }
         return k;
+    }
+
+    /**
+     * Swaps the key of {@code key}'s URI for the copy another reader fetched
+     * first ({@link KeyCache}), once per URI. Whether it did.
+     */
+    private boolean useRecordedKey(Job job, @Nullable HlsMediaPlaylist.Key key) {
+        if (key == null || key.uri == null) {
+            return false;
+        }
+        Map<String, byte[]> keys = job.source.keys;
+        synchronized (keys) {
+            if (!job.source.recordedKeyTried.add(key.uri)) {
+                return false;
+            }
+            byte[] current = keys.get(key.uri);
+            byte[] other = current != null ? KeyCache.other(key.uri, current) : null;
+            if (other == null) {
+                return false;
+            }
+            keys.put(key.uri, other);
+            return true;
+        }
     }
 
     /** RFC 8216 5.2: the IV is the media sequence number as a 128-bit big-endian integer. */
@@ -1936,7 +2141,7 @@ public final class HlsDownloader {
     }
 
     /** The AES padding did not check out: a wrong key, or bytes damaged on the way. */
-    static final class DecryptException extends IOException {
+    public static final class DecryptException extends IOException {
         DecryptException(Throwable cause) {
             super("AES-128 decrypt failed", cause);
         }

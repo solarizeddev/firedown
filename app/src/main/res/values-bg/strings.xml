@@ -284,6 +284,8 @@
     <string name="error_stream_refused">Срокът на връзката е изтекъл. Отворете страницата отново, за да изтеглите.</string>
     <string name="error_youtube_unavailable">YouTube не възпроизвежда този видеоклип тук. Може да е ограничен или недостъпен.</string>
     <string name="error_private_tabs_closed">Частните раздели бяха затворени. Опитайте отново, за да изтеглите.</string>
+    <string name="error_drm_protected">Това видео използва DRM и не може да бъде изтеглено.</string>
+    <string name="error_stream_unsupported">Форматът на този поток не се поддържа.</string>
     <string name="error_no_space_left">Няма повече свободно място на устройството</string>
     <string name="error_opening_file">Грешка при отварянето на файла</string>
     <string name="error_protocol">Протоколът %s не се поддържа</string>

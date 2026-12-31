@@ -607,6 +607,8 @@
     <string name="error_stream_refused">Tautan kedaluwarsa. Buka halaman lagi untuk mengunduh.</string>
     <string name="error_youtube_unavailable">YouTube tidak memutar video ini di sini. Video mungkin dibatasi atau tidak tersedia.</string>
     <string name="error_private_tabs_closed">Tab pribadi ditutup. Coba lagi untuk mengunduh.</string>
+    <string name="error_drm_protected">Video ini menggunakan DRM dan tidak dapat diunduh.</string>
+    <string name="error_stream_unsupported">Format streaming ini tidak didukung.</string>
     <string name="extensions_stopped">Pengambilan dan pemblokiran iklan berhenti berfungsi</string>
     <string name="extensions_stopped_restart">Mulai ulang</string>
     <string name="extract">Ekstrak</string>

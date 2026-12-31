@@ -13187,13 +13187,22 @@ A finished (VOD) HLS media playlist can be downloaded with no FFmpeg at all:
 segments over the app's OkHttp client with the capture's headers, AES-128 by
 javax.crypto, retries) → `hls/HlsRemuxer` (each segment read by Media3's own
 `TsExtractor` / `FragmentedMp4Extractor`, the way ExoPlayer reads it, every
-sample written by Media3's pure-Java `Mp4Muxer`, `media3-muxer`). Anything it
-does not take goes to `FFmpegMuxStrategy` unchanged, BEFORE a byte is
-committed (`HlsUnsupportedException`): a master that names no variant
-with certainty, a key method other than NONE/AES-128, a codec `Mp4Muxer` does not write (MP3,
-AC-3 in TS), a segment that is neither TS nor fMP4, any error loading the
-playlist. So turning it on can only change the downloads it takes. The rules,
-each pinned by `sh scripts/hls-harness/run.sh`:
+sample written by `hls/Mp4FileWriter`, below). **No HLS stream goes to
+FFmpeg** (2026-12): `HlsUnsupportedException` carries a `Kind`, and only
+`NOT_HLS` (the URL is not a playlist at all: a DASH manifest, a progressive
+file, a body over 16 MB, two merge files that are not MP4 or WebM) is handed
+to `FFmpegMuxStrategy` / `FFmpegMergeStrategy`. `DRM` (a key system's
+KEYFORMAT, an `skd:` URI) is the row's `DRM_PROTECTED` error ("This video
+uses DRM and can't be downloaded."), `UNSUPPORTED` (a codec nothing writes, a
+segment that is neither TS, fMP4 nor packed audio, a master with no variant)
+is `STREAM_UNSUPPORTED` ("This stream's format isn't supported."), both in
+the 18 maintained locales; a playlist that cannot be fetched is the error of
+its status, and a spent single-use key is `STREAM_REFUSED` ("Link expired").
+FFmpeg could not read any of these either. A download that fails before its
+first sample leaves no file. Check a site with `adb logcat -s JavaHls:*
+JavaMerge:*`: `refused:` and `playlist failed:` lines are errors, `to FFmpeg:`
+only ever names a non-HLS input. The rules, each pinned by
+`sh scripts/hls-harness/run.sh`:
 
 - **Content decides, never names.** The playlist is parsed whatever its URL
   or type says (`stream.txt` works); a segment is TS or fMP4 by its bytes,
@@ -13225,10 +13234,15 @@ each pinned by `sh scripts/hls-harness/run.sh`:
   `downloader.c` does; Media3's ADTS reader already does it for TS, so this is
   for fMP4 init sections.
 - **The AES key of a URI is fetched once per download**, so a single-use key
-  (niconico) needs no cache patch within the download. The capture's probe
-  has asked for it before, though, and this path gets the decoy: a segment
-  that does not decrypt before the first sample goes to FFmpeg, whose
-  key cache holds the real one. A wrong IV in CBC spoils only 16 bytes (a
+  (niconico) needs no cache patch within the download. When the capture's
+  FFmpeg probe asked for it first, this path gets the decoy: `FFmpegOkhttp`
+  copies every 16-byte body it opens at offset 0 into `hls/KeyCache` (by
+  URL, first copy wins, 16 URLs, a peek: nothing consumed), and a segment
+  whose padding fails, or that decrypts to bytes no reader recognizes, is
+  tried once with that copy (`useRecordedKey`, once per key URI). The cache
+  is only a recovery: a key is always fetched first, so a live stream that
+  rotates the bytes behind one URL is read with what it serves now. With no
+  copy, the download fails as `STREAM_REFUSED`. A wrong IV in CBC spoils only 16 bytes (a
   TS PAT the muxer repeats), so the IV derivation is pinned by a unit check,
   not by a download. An EXT-X-MAP is decrypted with the key in force at the
   MAP tag (RFC 8216 4.3.2.5, `InitSection.key`), never with the key of the
@@ -13261,15 +13275,22 @@ each pinned by `sh scripts/hls-harness/run.sh`:
   packets, fMP4 boxes running past the end; a 206 shorter than the range its
   Content-Range promises), and so is a segment whose AES padding fails; a
   refetch of the same length is the segment as the server has it. EXT-X-GAP
-  segments are never fetched; EXT-X-I-FRAMES-ONLY goes to FFmpeg. A server
+  segments are never fetched; an EXT-X-I-FRAMES-ONLY playlist is downloaded
+  like any other (its keyframes, no sound). A server
   that ignores Range keeps the whole resource for the next ranges of it.
-- **Memory**: a segment is held whole (about three copies at the peak),
-  capped at a tenth of the heap, 16 to 64 MB (`maxSegmentBytes`). A
-  BYTERANGE larger than that is refused when the playlist loads; any other
-  segment over it, an `OutOfMemoryError` or a codec box Media3 cannot build
-  goes to FFmpeg before the first sample and is an error after it (a
-  mid-stream oversize segment is the one case FFmpeg would finish and this
-  path does not).
+- **Memory**: a segment is held whole (about three copies at the peak) up to
+  a tenth of the heap, 16 to 64 MB (`maxSegmentBytes`). A segment over that
+  (its BYTERANGE, its Content-Length, or a chunked body growing past it) is
+  READ AS A STREAM by the download thread (`streamSegment`, never fetched
+  ahead): its first 256 KB are read and unwrapped to know what it is, then
+  the rest flows into the same extractor as it arrives
+  (`HlsRemuxer.feedStream`, `ConcatReader`), AES-128 decrypted on the way,
+  through `HttpReader` (a dropped connection opened again where it stopped; a
+  server that ignores Range skipped to the offset). Its held samples are
+  written every 4 MB (`streamFlushBytes`) instead of at its end; a seek the
+  extractor asks for may only go forward. A 15-minute 40 MB single-segment
+  TS downloads in a 40 MB heap with every frame. An `OutOfMemoryError` or a
+  codec box Media3 cannot build is an error.
 - **Finish keeps a playable file.** The engine's Finish sets the stop flag
   and interrupts the download thread; a `FileChannel` closes on an interrupt,
   which lost the index. The MP4 is written through `FileMuxerOutput`
@@ -13362,7 +13383,8 @@ MP4):
 - **One time origin for both tracks** (the earlier of their first
   samples), so their offset is kept; a live-cut file starting at 4000 s
   starts at 0. Leading frames before the first video keyframe are dropped
-  before the track is added (at most 300).
+  before the track is added (at most 300; past that, keyframes Media3 does
+  not flag, written from there).
 - **Opus reaches dOps big-endian whatever the container** (`FiredownBoxes`):
   Media3's own `dOps` box copies OpusHead little-endian, against the spec.
   Matroska hands OpusHead version 1 (little-endian, swapped here); Media3's
@@ -13385,10 +13407,10 @@ MP4):
 - **Laced audio** (Matroska lacing gives several frames one timestamp) is
   spread by the codec's own frame (Opus 960, AAC 1024 samples) until a real
   step is known; a clamped time never becomes the step.
-- **Fallback only before the first sample**: any failure up to then, an
-  OutOfMemoryError included, deletes the partial file and hands the
-  download to `FFmpegMergeStrategy`; after it, an error. A stop keeps a
-  playable file (the index is written), or deletes an empty one.
+- **FFmpeg only for two files that are not MP4 or WebM** (`NOT_HLS`): any
+  other failure is the row's error (its HTTP status, or the stream format),
+  and before the first sample it leaves no file. A stop keeps a playable
+  file (the index is written), or deletes an empty one.
 - **An HLS pair** (a video playlist and an audio playlist: Vimeo, Pluto TV)
   goes to `HlsDownloader.downloadPair` when both URLs hold `.m3u8`
   (`JavaMergeStrategy.mergeHls`, log "done: HLS pair"). ONE `HlsRemuxer` with
@@ -13411,8 +13433,7 @@ MP4):
 - **An outage is waited out once a sample is written** (`hls/Patience`, HLS
   and track files alike): up to 3 minutes without a byte, at most 8 s between
   tries, on a network error, a 5xx or a 429. Before the first sample four
-  quick attempts, FFmpeg is waiting behind them. A 4xx, a segment over the
-  cap and a wrong byte range do not wait. Past that the row is ERROR and the
+  quick attempts. A 4xx and a wrong byte range do not wait. Past that the row is ERROR and the
   file is KEPT with its index (it plays up to there, as FFmpeg leaves it); a
   Retry starts over.
 - **Segments are fetched ahead of the writer** (`HlsDownloader.Ahead`): 3 at
@@ -13421,7 +13442,7 @@ MP4):
   written strictly in the file's order. The order is planned from the playlists alone (`plan`), so a pair's
   two lanes stay in step whatever arrives first; an error waits for its
   segment's turn, so all before it is in the file. Nothing is fetched ahead
-  before the first sample (FFmpeg may still take over), from a server that
+  before the first sample (the stream's shape is not known yet), from a server that
   ignores Range, or after a 429 or 503. A segment is still read WHOLE before
   it is written, unlike FFmpeg, which muxes as bytes arrive: a cut or
   undecryptable one is asked for again before any of it is in the file, and

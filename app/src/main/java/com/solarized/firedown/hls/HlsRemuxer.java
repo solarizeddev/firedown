@@ -112,6 +112,8 @@ public final class HlsRemuxer implements Closeable {
     static final long MAX_OVERHANG_US = 500_000;
     /** Seeks one segment may ask for before it is taken as a loop. */
     static final int MAX_SEEKS_PER_SEGMENT = 16;
+    /** A streamed segment's held samples are written out past this many bytes. Mutable for the harness. */
+    static long streamFlushBytes = 4 << 20;
 
     /** The lanes of a pair, for {@link #feed(int, byte[], byte[], int, SampleAes)}. */
     static final int VIDEO_LANE = 0;
@@ -174,6 +176,10 @@ public final class HlsRemuxer implements Closeable {
         final List<SegmentTrack> segmentTracks = new ArrayList<>();
         /** Samples of the current sequence held until it is anchored. */
         final List<Held> held = new ArrayList<>();
+        /** The bytes in {@link #held}, roughly (a streamed segment writes them out past a limit). */
+        long heldBytes;
+        /** The segment is read as a stream ({@link #feedStream}): its samples are written as they pass. */
+        boolean streaming;
         boolean anchored;
         long sequenceOffsetUs;
         /** A pair: the last sequence this lane's first segment is in of, or that it has none of. */
@@ -294,6 +300,34 @@ public final class HlsRemuxer implements Closeable {
         feed(lanes[lane], data, init, discontinuitySequence, sampleAes);
     }
 
+    /**
+     * A segment read as a stream, too large to hold: {@code head} its first
+     * bytes (unwrapped, at least {@link SegmentBytes#MAX_PREFIX} unless the
+     * segment is shorter), {@code rest} the bytes after them. Its samples are
+     * written every {@link #streamFlushBytes} instead of at its end, so memory
+     * stays flat whatever its size.
+     *
+     * @param playlistStartUs the segment's start on its playlist's timeline
+     *     (a pair), or {@link C#TIME_UNSET}
+     */
+    void feedStream(int lane, byte[] head, DataReader rest, @Nullable byte[] init,
+                    int discontinuitySequence, @Nullable SampleAes sampleAes, long playlistStartUs)
+            throws IOException, HlsUnsupportedException {
+        Lane l = lanes[lane];
+        if (isPair()) {
+            l.playlistStartUs = playlistStartUs;
+        }
+        feed(l, head, rest, init, discontinuitySequence, sampleAes);
+    }
+
+    /**
+     * The container a segment's first bytes (already unwrapped) read as:
+     * {@link #CONTAINER_TS}, {@link #CONTAINER_FMP4}, a packed audio kind, or 0.
+     */
+    static int containerOf(byte[] data) {
+        return sniff(data);
+    }
+
     /** A pair: this lane has no segment in the sequence, the other must not wait for it. */
     void absent(int lane, int discontinuitySequence) {
         lanes[lane].readyDiscontinuity = discontinuitySequence;
@@ -301,6 +335,13 @@ public final class HlsRemuxer implements Closeable {
 
     private void feed(Lane l, byte[] data, @Nullable byte[] init, int discontinuitySequence,
                       @Nullable SampleAes sampleAes) throws IOException, HlsUnsupportedException {
+        feed(l, data, null, init, discontinuitySequence, sampleAes);
+    }
+
+    /** {@code rest}: the segment goes on past {@code data}, read as a stream ({@link #feedStream}). */
+    private void feed(Lane l, byte[] data, @Nullable DataReader rest, @Nullable byte[] init,
+                      int discontinuitySequence, @Nullable SampleAes sampleAes)
+            throws IOException, HlsUnsupportedException {
         if (closed) {
             throw new IllegalStateException("closed");
         }
@@ -360,7 +401,16 @@ public final class HlsRemuxer implements Closeable {
                 && video.samplesInSequence > 0;
         l.previousSampleAes = newExtractor ? null : l.sampleAes;
         l.sampleAes = sampleAes;
-        run(l, data);
+        if (rest == null) {
+            run(l, data);
+        } else {
+            l.streaming = true;
+            try {
+                runStream(l, new ConcatReader(data, rest));
+            } finally {
+                l.streaming = false;
+            }
+        }
         video.carryOver = false;
         l.readyDiscontinuity = discontinuitySequence;
         anchor(l);
@@ -499,6 +549,7 @@ public final class HlsRemuxer implements Closeable {
             l.anchored = false;
         }
         l.held.clear();
+        l.heldBytes = 0;
         for (LogicalTrack t : l.tracks) {
             t.startSequence();
         }
@@ -579,6 +630,47 @@ public final class HlsRemuxer implements Closeable {
         } catch (EOFException eof) {
             // A segment cut short: what was read stands.
         }
+    }
+
+    /**
+     * {@link #run} over a stream: the extractor's seeks may only go forward
+     * (they skip), as a stream cannot go back.
+     */
+    private void runStream(Lane l, ConcatReader reader) throws IOException, HlsUnsupportedException {
+        Extractor e = l.extractor;
+        if (e == null) {
+            throw new IllegalStateException("no extractor");
+        }
+        ExtractorInput input = new DefaultExtractorInput(reader, 0, C.LENGTH_UNSET);
+        PositionHolder seek = new PositionHolder();
+        int seeks = 0;
+        try {
+            while (true) {
+                int result = e.read(input, seek);
+                if (result == Extractor.RESULT_END_OF_INPUT) {
+                    break;
+                }
+                if (result == Extractor.RESULT_SEEK) {
+                    long to = seek.position;
+                    if (to < reader.position() || ++seeks > MAX_SEEKS_PER_SEGMENT) {
+                        throw new HlsUnsupportedException("a seek back to " + to + " in a streamed segment");
+                    }
+                    reader.skipTo(to);
+                    input = new DefaultExtractorInput(reader, to, C.LENGTH_UNSET);
+                }
+            }
+        } catch (UnsupportedRuntime u) {
+            throw u.reason;
+        } catch (UncheckedIOException w) {
+            throw w.getCause();
+        } catch (EOFException eof) {
+            // A segment cut short: what was read stands.
+        }
+    }
+
+    /** Whether {@code data} reads as a segment this remuxer takes (TS, fMP4 or packed audio). */
+    static boolean recognizable(byte[] data) {
+        return sniff(SegmentBytes.unwrap(data)) != 0;
     }
 
     static boolean isPacked(int container) {
@@ -761,6 +853,7 @@ public final class HlsRemuxer implements Closeable {
             }
         }
         l.held.clear();
+        l.heldBytes = 0;
     }
 
     /**
@@ -1058,8 +1151,17 @@ public final class HlsRemuxer implements Closeable {
                 leadingDropped++;
                 return;
             }
-            // Every sample waits for its segment's end (anchor()).
+            // Every sample waits for its segment's end (anchor()), or in a
+            // streamed segment for the next few MB.
             lane.held.add(sample);
+            lane.heldBytes += sample.data.length;
+            if (lane.streaming && lane.heldBytes >= streamFlushBytes && (!isPair() || lane.anchored)) {
+                try {
+                    anchor(lane);
+                } catch (HlsUnsupportedException e) {
+                    throw new UnsupportedRuntime(e);
+                }
+            }
         }
 
         /** A sample on the output timeline. */
@@ -1332,6 +1434,56 @@ public final class HlsRemuxer implements Closeable {
 
         @Override
         public void seekMap(SeekMap seekMap) {
+        }
+    }
+
+    /**
+     * A segment's head bytes, then the stream that follows them, as one
+     * {@link DataReader} that knows its position (read and skipped).
+     */
+    private static final class ConcatReader implements DataReader {
+        private final byte[] head;
+        private final DataReader rest;
+        private int headPos;
+        private long position;
+        private final byte[] skipBuffer = new byte[64 * 1024];
+
+        ConcatReader(byte[] head, DataReader rest) {
+            this.head = head;
+            this.rest = rest;
+        }
+
+        long position() {
+            return position;
+        }
+
+        void skipTo(long to) throws IOException {
+            while (position < to) {
+                int n = read(skipBuffer, 0, (int) Math.min(skipBuffer.length, to - position));
+                if (n == C.RESULT_END_OF_INPUT) {
+                    throw new EOFException("streamed segment ends before " + to);
+                }
+            }
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            if (length == 0) {
+                return 0;
+            }
+            int n;
+            if (headPos < head.length) {
+                n = Math.min(length, head.length - headPos);
+                System.arraycopy(head, headPos, buffer, offset, n);
+                headPos += n;
+            } else {
+                n = rest.read(buffer, offset, length);
+                if (n == C.RESULT_END_OF_INPUT) {
+                    return n;
+                }
+            }
+            position += n;
+            return n;
         }
     }
 

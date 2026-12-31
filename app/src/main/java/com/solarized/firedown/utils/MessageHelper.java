@@ -66,6 +66,12 @@ public class MessageHelper {
      */
     public static final int PRIVATE_TABS_CLOSED = 18;
 
+    /** The stream is DRM-protected (a key system's key, not a key at a URL). */
+    public static final int DRM_PROTECTED = 19;
+
+    /** A stream in a format or codec no downloader here reads. */
+    public static final int STREAM_UNSUPPORTED = 20;
+
     public static int getResourceIdFromCode(int error) {
         return switch (error) {
             case BAD_REQUEST, HttpURLConnection.HTTP_BAD_REQUEST -> R.string.error_http_400;
@@ -92,6 +98,8 @@ public class MessageHelper {
             case STREAM_REFUSED -> R.string.error_stream_refused;
             case YOUTUBE_UNAVAILABLE -> R.string.error_youtube_unavailable;
             case PRIVATE_TABS_CLOSED -> R.string.error_private_tabs_closed;
+            case DRM_PROTECTED -> R.string.error_drm_protected;
+            case STREAM_UNSUPPORTED -> R.string.error_stream_unsupported;
             default -> R.string.error_http_400;
         };
 
