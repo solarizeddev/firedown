@@ -13849,10 +13849,16 @@ MP4):
   (whose PTS then covers it); and a DVD-style private stream 1 carries a
   substream header before the AC-3 data, removed, with only the first AC-3
   substream kept (another language, DTS, LPCM and subpictures are left
-  out). MPEG-2 video, MPEG audio and AC-3 only (Media3's set: H.264 in a
+  out). Media3's MPEG-2 reader gives a picture whose packet carried no PTS
+  the previous picture's time plus a frame, wrong for a B-frame; `Mpeg2Times`
+  corrects such a guess from `temporal_reference` (the frame rate read from
+  the sequence header, as the reader computes it). The packet layout depends
+  on FFmpeg's encoder threads, so the harness makes the VOB fixtures with
+  `-threads 1`, the layout that shows it (it passed on 4 CPUs and failed on
+  1-3). MPEG-2 video, MPEG audio and AC-3 only (Media3's set: H.264 in a
   program stream is not read). An MPEG-1 system stream is refused by name.
   Pinned by the codecs section (MP2, AC-3, two AC-3 languages, against
-  FFmpeg's remux; the MPEG-1 refusal) and four mutants. The harness's VOB
+  FFmpeg's remux; the MPEG-1 refusal) and five mutants. The harness's VOB
   segments need `preload=0`: with the default 0.5 s, FFmpeg's segment muxer
   starts every file after the first 0.5 s early.
 - **Packed audio segments are read in Java** (RFC 8216 3.4, `PackedAudio`:

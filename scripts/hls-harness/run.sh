@@ -423,6 +423,8 @@ PY
         'reader = new PesReader(new LazyTracks(new DtsReader(' 'reader = new PesReader((new DtsReader('
     mutate "exotic: mhaC reference channel layout left 0" ExtraSampleEntries.java \
         'body.write(referenceChannelLayout(config));' 'body.write(0);'
+    mutate "ps: MPEG-2 guessed B-frame times left as guessed" Mpeg2Times.java \
+        'if (guessed && steps != 1) {' 'if (false) {'
     mutate "ps: a PES with no PTS left at time 0" ProgramStreams.java \
         'if (!hasPts && previous != null' 'if (false && previous != null'
     mutate "ps: the DVD substream header left in the AC-3 data" ProgramStreams.java \

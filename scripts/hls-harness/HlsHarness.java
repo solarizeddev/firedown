@@ -144,7 +144,9 @@ public final class HlsHarness {
         // MPEG program stream segments (FFmpeg's HLS reads any container it knows).
         // preload=0: with the VOB muxer's default 0.5 s preload, the segment
         // muxer starts every file after the first 0.5 s early (overlapping).
-        String ps = " -f segment -segment_format vob -segment_format_options preload=0 -segment_time 4"
+        // -threads 1: the packet layout depends on the encoder's threads; one
+        // thread gives packets that start two pictures (Mpeg2Times) on every machine.
+        String ps = " -threads 1 -f segment -segment_format vob -segment_format_options preload=0 -segment_time 4"
                 + " -segment_list_type m3u8 -segment_list ";
         ff("ps", av + " -t 8 -c:v mpeg2video -g 25 -bf 2 -b:v 2M -c:a mp2 -b:a 192k" + ps + "ps/index.m3u8 ps/s%d.mpg");
         ff("psac3", av + " -t 8 -c:v mpeg2video -g 25 -bf 2 -b:v 2M -c:a ac3 -b:a 192k" + ps + "psac3/index.m3u8 psac3/s%d.mpg");

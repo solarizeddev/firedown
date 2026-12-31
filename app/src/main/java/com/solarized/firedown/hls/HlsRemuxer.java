@@ -1473,6 +1473,8 @@ public final class HlsRemuxer implements Closeable {
 
         final Lane lane;
         final int trackType;
+        /** MPEG-2 video: guessed times corrected (Mpeg2Times). */
+        @Nullable private Mpeg2Times mpeg2;
 
         SegmentTrack(@Nullable LogicalTrack target, Lane lane, int trackType) {
             this.target = target;
@@ -1482,6 +1484,9 @@ public final class HlsRemuxer implements Closeable {
 
         @Override
         public void format(Format format) {
+            if (MimeTypes.VIDEO_MPEG2.equals(format.sampleMimeType) && mpeg2 == null) {
+                mpeg2 = new Mpeg2Times();
+            }
             if (target != null) {
                 Format before = target.format;
                 dropped = !target.setFormat(format, sourceEntry());
@@ -1563,6 +1568,9 @@ public final class HlsRemuxer implements Closeable {
                 size -= sample - start;
                 start = sample;
                 flags &= ~C.BUFFER_FLAG_ENCRYPTED;
+            }
+            if (mpeg2 != null && target != null && !dropped) {
+                timeUs = mpeg2.correct(data, start, start + size, timeUs);
             }
             if (target != null && !dropped) {
                 if (lane.sampleAes != null || lane.previousSampleAes != null) {
