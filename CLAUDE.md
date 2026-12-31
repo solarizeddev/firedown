@@ -12497,7 +12497,13 @@ re-encoding (it was an FFmpeg AAC re-encode: `FFmpegEncoder` and
   file that starts with the sound); a repeated or late audio time becomes
   the frame after the last one.
 - **Tags**: the video's title and author (`MediaTags`) as the MP4 `udta`,
-  ID3v2.3 TIT2/TPE1 (UTF-16), or a Vorbis comment (TITLE/ARTIST).
+  ID3v2.3 TIT2/TPE1 (UTF-16), or a Vorbis comment (TITLE/ARTIST). A title or
+  artist the capture lacks (a plain file with no page title) is taken from
+  the source's own tags (`withSourceTags`: an MP4's ilst, ID3, Vorbis
+  comments, as Media3 puts them on the track's format; Matroska's Tags are
+  not read), under the capture's limits: title cut at 2000 characters, an
+  artist only as one line of 80 at most, several artists joined. The
+  capture's values win.
 - **The row** (`AudioEncodeTask`): a NEW row copied from the video's,
   beside it (a Safe Folder video's audio stays in the Safe Folder, no
   gallery), named `<video base>.<ext>` on a path no file and no row holds,
@@ -12511,7 +12517,7 @@ re-encoding (it was an FFmpeg AAC re-encode: `FFmpegEncoder` and
   effort after the row is written.
 - Verify with `HLS_ONLY=extract MUTANT_ONLY="^extract" sh
   scripts/hls-harness/run.sh` (`ExtractAudio.java` + `OggWriterCheck.java`,
-  124 checks, ~4 min with its 18 mutants): each fixture's output against
+  131 checks, ~4 min with its 19 mutants): each fixture's output against
   `ffmpeg -vn -c:a copy` of the same file (packets by size and MD5,
   duration, decoded sample count equal to the source's, tags, clean
   decode, Media3 reading it back) for MP4 AAC (moov first and last, the

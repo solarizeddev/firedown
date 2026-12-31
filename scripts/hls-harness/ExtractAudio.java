@@ -77,6 +77,12 @@ final class ExtractAudio {
         // The picture 0.4 s longer than the sound: the sound's own edit length counts.
         HlsHarness.ff(d, VIDEO + " " + TONE + " -t 5.4 -map 0:v -map 1:a " + h264 + " " + AAC
                 + " -af atrim=end=5 -movflags +faststart ex/longvideo.mp4");
+        // Files with tags of their own (no capture title on the row).
+        String own = "-metadata title=Own_title -metadata artist=Own_artist";
+        HlsHarness.ff(d, VIDEO + " " + TONE + " -t 3 " + h264 + " " + AAC + " " + own + " ex/tagged.mp4");
+        HlsHarness.ff(d, TONE + " -t 3 -c:a libmp3lame -b:a 128k " + own + " ex/tagged.mp3");
+        HlsHarness.ff(d, TONE + " -t 3 -c:a libvorbis " + own + " ex/tagged.ogg");
+        HlsHarness.ff(d, TONE + " -t 3 -c:a flac " + own + " ex/tagged.flac");
         // The sound starts 2 s after the picture.
         HlsHarness.ff(d, VIDEO + " -t 6 -itsoffset 2 " + TONE + " -t 4 " + h264 + " " + AAC
                 + " -map 0:v -map 1:a ex/late.mkv");
@@ -167,6 +173,34 @@ final class ExtractAudio {
             long a = decodedSamples(late);
             long b = decodedSamples(HlsHarness.work.resolve("ex/late.mkv"));
             HlsHarness.check("extract: the late sound's own length (" + a + " vs " + b + ")", a == b && a > 44_100);
+        }
+
+        // A file's own tags are kept when the capture has none, and a
+        // capture's title wins over the file's.
+        String[][] owned = {{"tagged.mp4", "m4a"}, {"tagged.mp3", "mp3"}, {"tagged.ogg", "ogg"}, {"tagged.flac", "flac"}};
+        for (String[] t : owned) {
+            Path o = extract(t[0], t[1]);
+            if (o != null) {
+                String got = tagsOf(o);
+                HlsHarness.check("extract " + t[0] + ": the file's own title and artist kept (" + got + ")",
+                        got.contains("title=own_title") && got.contains("artist=own_artist"));
+            }
+        }
+        Path rawFlac = HlsHarness.work.resolve("ex/out_tagged.flac.flac");
+        if (rawFlac.toFile().exists()) {
+            HlsHarness.check("extract: a raw FLAC decodes to the same PCM as the source",
+                    pcmMd5(rawFlac).equals(pcmMd5(HlsHarness.work.resolve("ex/tagged.flac"))));
+        }
+        List<String> st = OggWriterCheck.sourceTags();
+        HlsHarness.check("extract: a file's own tags capped, artists joined, the last title "
+                + (st.isEmpty() ? "" : st.toString()), st.isEmpty());
+        Map<String, String> capture = new LinkedHashMap<>();
+        capture.put("title", "Capture title");
+        Path won = extract("tagged.mp4", "m4a", capture);
+        if (won != null) {
+            String got = tagsOf(won);
+            HlsHarness.check("extract: the capture's title wins, the file's artist fills in (" + got + ")",
+                    got.contains("title=capture title") && got.contains("artist=own_artist"));
         }
 
         // No audio: refused as such, without reading the whole file.
@@ -297,16 +331,27 @@ final class ExtractAudio {
     }
 
     static Path extract(String name, String ext) {
+        return extract(name, ext, null);
+    }
+
+    static Path extract(String name, String ext, Map<String, String> tags) {
         Path out = HlsHarness.work.resolve("ex/out_" + name + "." + ext);
         try (RandomAccessFile f = new RandomAccessFile(HlsHarness.work.resolve("ex/" + name).toFile(), "r");
              AudioExtractor x = new AudioExtractor(f.getChannel())) {
             x.open();
-            x.extract(out.toFile(), HlsHarness.work.resolve("ex").toFile(), null, null);
+            x.extract(out.toFile(), HlsHarness.work.resolve("ex").toFile(), tags, null);
             return out;
         } catch (Exception e) {
             HlsHarness.check("extract " + name + ": " + e, false);
             return null;
         }
+    }
+
+    /** The output's title and artist, lower case, as ffprobe reads them. */
+    static String tagsOf(Path p) throws Exception {
+        return HlsHarness.exec("ffprobe", "-v", "error", "-show_entries",
+                "format_tags=title,artist:stream_tags=title,artist", "-of", "default=nw=1", p.toString())
+                .toLowerCase().replace('\n', '|');
     }
 
     static Extractor readerFor(AudioExtractor.Kind kind) {

@@ -524,5 +524,7 @@ PY
         'if (closed) {
                     throw new CutShort(cause);' 'if (false) {
                     throw new CutShort(cause);'
+    mutate "extract: the file's own tags dropped" AudioExtractor.java \
+        'tags = withSourceTags(tags, f.metadata);' 'tags = tags;'
 fi
 exit $status

@@ -16,6 +16,7 @@ import androidx.media3.extractor.SeekMap;
 import androidx.media3.extractor.TrackOutput;
 import androidx.media3.extractor.mkv.MatroskaExtractor;
 import androidx.media3.extractor.mp4.FragmentedMp4Extractor;
+import androidx.media3.extractor.flac.FlacExtractor;
 import androidx.media3.extractor.flv.FlvExtractor;
 import androidx.media3.extractor.mp3.Mp3Extractor;
 import androidx.media3.extractor.mp4.Mp4Extractor;
@@ -155,6 +156,7 @@ final class TrackFileSource implements Closeable {
             sniffed.add(new TsExtractor());
             sniffed.add(new FlvExtractor());
             sniffed.add(new OggExtractor());
+            sniffed.add(new FlacExtractor());
             sniffed.add(new Mp3Extractor());
             sniffed.add(new AdtsExtractor());
         }

@@ -4,6 +4,7 @@ import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
+import androidx.media3.common.Metadata;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.ParserException;
 import androidx.media3.common.util.ParsableByteArray;
@@ -11,6 +12,8 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.container.OpusUtil;
 import androidx.media3.container.VorbisUtil;
 import androidx.media3.extractor.MpegAudioUtil;
+import androidx.media3.extractor.metadata.id3.TextInformationFrame;
+import androidx.media3.extractor.metadata.vorbis.VorbisComment;
 import androidx.media3.muxer.Mp4Muxer;
 
 import java.io.BufferedOutputStream;
@@ -26,6 +29,8 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -41,7 +46,8 @@ import java.util.Map;
  *       source states its delay)</li>
  *   <li>Opus → .opus and Vorbis → .ogg ({@link OggWriter}), the pre-skip and an
  *       end trim kept</li>
- *   <li>FLAC → .flac, the stream's own metadata blocks and frames</li>
+ *   <li>FLAC → .flac, the stream's own metadata blocks and frames (a raw
+ *       .flac source hands only its STREAMINFO: its picture is not kept)</li>
  * </ul>
  *
  * <p>The track is the one the container marks default, never an audio
@@ -207,6 +213,101 @@ public final class AudioExtractor implements Closeable {
         return Kind.M4A;
     }
 
+    /** The longest source title kept (MediaTags.MAX_TITLE_CHARS). */
+    static final int MAX_SOURCE_TITLE_CHARS = 2000;
+
+    /** The longest source artist kept, one line (MediaTags.AUTHOR_MAX_CHARS). */
+    static final int MAX_SOURCE_ARTIST_CHARS = 80;
+
+    /**
+     * The capture's tags, with a title or artist it lacks taken from the
+     * source file's own (an MP4's ilst, ID3, a Vorbis comment: what Media3
+     * puts on the track's format; Matroska's Tags are not read). A capture's
+     * own title wins: a file's tags are often an encoder's leftovers. The
+     * file's values get the capture's limits: a title cut at 2000
+     * characters, an artist only as one line of 80 at most; several
+     * artists (an ID3v2.4 list, repeated ARTIST comments) are joined.
+     */
+    @Nullable
+    static Map<String, String> withSourceTags(@Nullable Map<String, String> tags,
+                                              @Nullable Metadata metadata) {
+        if (metadata == null) {
+            return tags;
+        }
+        String title = null;
+        StringBuilder artist = new StringBuilder();
+        for (int i = 0; i < metadata.length(); i++) {
+            Metadata.Entry e = metadata.get(i);
+            if (e instanceof TextInformationFrame) {
+                TextInformationFrame t = (TextInformationFrame) e;
+                if ("TIT2".equals(t.id) || "TT2".equals(t.id)) {
+                    // The last one: an MP4's ilst can carry the track field
+                    // (also read as TIT2) before its name.
+                    String v = firstNonBlank(t.values);
+                    if (v != null) {
+                        title = v;
+                    }
+                } else if ("TPE1".equals(t.id) || "TP1".equals(t.id)) {
+                    for (String v : t.values) {
+                        appendArtist(artist, v);
+                    }
+                }
+            } else if (e instanceof VorbisComment) {
+                VorbisComment c = (VorbisComment) e;
+                if ("TITLE".equals(c.key) && c.value != null && !c.value.trim().isEmpty()) {
+                    if (title == null) {
+                        title = c.value.trim();
+                    }
+                } else if ("ARTIST".equals(c.key)) {
+                    appendArtist(artist, c.value);
+                }
+            }
+        }
+        if (title != null && title.length() > MAX_SOURCE_TITLE_CHARS) {
+            int end = MAX_SOURCE_TITLE_CHARS;
+            if (Character.isLowSurrogate(title.charAt(end))) {
+                end--;
+            }
+            title = title.substring(0, end).trim();
+        }
+        String a = artist.toString();
+        if (a.isEmpty() || a.length() > MAX_SOURCE_ARTIST_CHARS || a.indexOf('\n') >= 0
+                || a.indexOf('\r') >= 0) {
+            a = null;
+        }
+        if (title == null && a == null) {
+            return tags;
+        }
+        Map<String, String> out = tags != null ? new HashMap<>(tags) : new HashMap<>();
+        if (title != null && !out.containsKey("title")) {
+            out.put("title", title);
+        }
+        if (a != null && !out.containsKey("artist") && !a.equals(out.get("title"))) {
+            out.put("artist", a);
+        }
+        return out;
+    }
+
+    @Nullable
+    private static String firstNonBlank(List<String> values) {
+        for (String v : values) {
+            if (v != null && !v.trim().isEmpty()) {
+                return v.trim();
+            }
+        }
+        return null;
+    }
+
+    private static void appendArtist(StringBuilder artist, @Nullable String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return;
+        }
+        if (artist.length() > 0) {
+            artist.append(", ");
+        }
+        artist.append(value.trim());
+    }
+
     private static boolean m4aTakes(Format f) {
         String mime = f.sampleMimeType;
         return mime != null && (Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES.contains(mime)
@@ -218,7 +319,8 @@ public final class AudioExtractor implements Closeable {
      * sample, {@code output} is deleted; a source cut short after some samples
      * leaves them written and throws {@link CutShort}.
      *
-     * @param tags title and artist ({@code MediaTags}), or null
+     * @param tags title and artist ({@code MediaTags}), or null; a key
+     *             missing there is taken from the source's own tags
      */
     public void extract(File output, File scratchDir, @Nullable Map<String, String> tags,
                         @Nullable Progress progress) throws IOException, Refused {
@@ -227,6 +329,7 @@ public final class AudioExtractor implements Closeable {
         if (f == null || k == null) {
             throw new IllegalStateException("not open");
         }
+        tags = withSourceTags(tags, f.metadata);
         Sink sink;
         try {
             sink = openSink(k, f, output, scratchDir, tags);
