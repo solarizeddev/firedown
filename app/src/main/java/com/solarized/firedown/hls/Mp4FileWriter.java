@@ -49,6 +49,8 @@ final class Mp4FileWriter implements Closeable {
 
     static final int VIDEO_TIMESCALE = 90_000;
     static final int MOVIE_TIMESCALE = 1000;
+    /** The samples of a video track searched for HDR static metadata SEI. */
+    static final int HDR_SEARCH_SAMPLES = 8;
     /** Samples kept to sort presentation times into decode times: far past any GOP's reordering. */
     static final int REORDER_WINDOW = 256;
     private static final int RECORD_BYTES = 4 + 8 + 1;
@@ -175,6 +177,17 @@ final class Mp4FileWriter implements Closeable {
      * {@link #addTrack(Format)}.
      */
     int addTrack(Format format, @Nullable byte[] sourceEntry) throws IOException {
+        return addTrack(format, sourceEntry, null);
+    }
+
+    /**
+     * As {@link #addTrack(Format, byte[])}, with HDR static metadata boxes
+     * ({@code mdcv}, {@code clli}: {@link SourceSampleEntry#hdrBoxes}) added to
+     * a video entry built here. A video track with none gets them from its
+     * first samples' SEI ({@link HdrSei}).
+     */
+    int addTrack(Format format, @Nullable byte[] sourceEntry, @Nullable byte[] hdrBoxes)
+            throws IOException {
         if (closed) {
             throw new IllegalStateException("closed");
         }
@@ -197,8 +210,16 @@ final class Mp4FileWriter implements Closeable {
             entryBytes = new byte[entry.remaining()];
             entry.get(entryBytes);
         }
+        if (entryBytes != null && sourceEntry == null) {
+            entryBytes = SourceSampleEntry.withHdrBoxes(entryBytes, hdrBoxes);
+        }
         TrackState t = new TrackState(tracks.size() + 1, format, entryBytes,
                 new IndexFile(scratchDir), sourceEntry != null, nalLengthSize);
+        t.hdrSearch = t.annexB && entryBytes != null && t.nalLengthSize > 0
+                && !SourceSampleEntry.hasChild(entryBytes, "mdcv")
+                && !SourceSampleEntry.hasChild(entryBytes, "clli")
+                && (MimeTypes.VIDEO_H264.equals(format.sampleMimeType)
+                || MimeTypes.VIDEO_H265.equals(format.sampleMimeType));
         tracks.add(t);
         return tracks.size() - 1;
     }
@@ -222,6 +243,9 @@ final class Mp4FileWriter implements Closeable {
         }
         if (t.annexB) {
             nals.find(data, offset, offset + length);
+            if (t.hdrSearch) {
+                findHdr(t, data);
+            }
         }
         if (trackIndex != lastTrack) {
             t.startChunk(position);
@@ -241,6 +265,23 @@ final class Mp4FileWriter implements Closeable {
         }
         t.addSample(size, presentationUs, keyframe);
         samples++;
+    }
+
+    /**
+     * Looks for HDR static metadata SEI in the sample just split into NAL
+     * units, for the first {@link #HDR_SEARCH_SAMPLES} samples of the track
+     * (encoders put it with the first keyframe).
+     */
+    private void findHdr(TrackState t, byte[] data) {
+        boolean hevc = MimeTypes.VIDEO_H265.equals(t.format.sampleMimeType);
+        for (int i = 0; i < nals.count(); i++) {
+            HdrSei.scan(data, nals.start(i), nals.start(i) + nals.length(i), hevc, t.hdrFound);
+        }
+        boolean both = t.hdrFound[0] != null && t.hdrFound[1] != null;
+        if (both || t.count + 1 >= HDR_SEARCH_SAMPLES) {
+            t.entry = SourceSampleEntry.withHdrBoxes(t.entry, HdrSei.join(t.hdrFound));
+            t.hdrSearch = false;
+        }
     }
 
     /**
@@ -285,6 +326,12 @@ final class Mp4FileWriter implements Closeable {
             if (samples == 0) {
                 file.setLength(0);
                 return;
+            }
+            for (TrackState t : tracks) {
+                if (t.hdrSearch) {
+                    t.entry = SourceSampleEntry.withHdrBoxes(t.entry, HdrSei.join(t.hdrFound));
+                    t.hdrSearch = false;
+                }
             }
             if (endTogether) {
                 trimToCommonEnd();
@@ -1069,6 +1116,10 @@ final class Mp4FileWriter implements Closeable {
         final int nalLengthSize;
         /** AC-4: each sample loses its sync header. */
         final boolean ac4;
+        /** Still looking for HDR static metadata in the samples' SEI. */
+        boolean hdrSearch;
+        /** The mdcv and clli boxes found in SEI so far. */
+        final byte[][] hdrFound = new byte[2][];
         final IndexFile index;
         long count;
         long[] chunkOffsets = new long[256];

@@ -226,6 +226,14 @@ public interface DownloadDao {
     @Query("UPDATE download SET file_status = -1, file_error_message = :errorType WHERE file_status IN (0, 2)")
     int sealInterruptedSync(int errorType);
 
+    /**
+     * A row a killed process left running whose file is a finished recording
+     * (a live HLS recording with a checkpointed index): FINISHED, with the
+     * file's size. Only while it is still PROGRESS or QUEUED.
+     */
+    @Query("UPDATE download SET file_status = 1, file_size = :size WHERE uid = :uid AND file_status IN (0, 2)")
+    int finishRecoveredSync(int uid, long size);
+
     /** The rows {@link #sealInterruptedSync} is about to seal (a few at most). */
     @Query("SELECT * FROM download WHERE file_status IN (0, 2)")
     List<DownloadEntity> getInterruptedSync();

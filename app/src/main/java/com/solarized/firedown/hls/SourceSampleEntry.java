@@ -208,6 +208,49 @@ public final class SourceSampleEntry {
         }
     }
 
+    /**
+     * The HDR static metadata boxes of a visual entry ({@code mdcv}, the
+     * mastering display, and {@code clli}, the content light level),
+     * concatenated in that order; empty for none or for a non-visual entry.
+     * Media3's writer drops both for H.265 and AV1, and its Format keeps them
+     * rounded (luminance in whole cd/m2), so they are copied from the source.
+     */
+    public static byte[] hdrBoxes(@Nullable byte[] entry) {
+        if (entry == null || entry.length < VIDEO_ENTRY_HEADER) {
+            return new byte[0];
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (String fourcc : new String[]{"mdcv", "clli"}) {
+            int p = find(entry, VIDEO_ENTRY_HEADER, entry.length, fourcc);
+            if (p >= 0) {
+                out.write(entry, p, size(entry, p));
+            }
+        }
+        return out.toByteArray();
+    }
+
+    /** Whether a visual entry has a child box of this type. */
+    static boolean hasChild(byte[] entry, String fourcc) {
+        return entry.length >= VIDEO_ENTRY_HEADER
+                && find(entry, VIDEO_ENTRY_HEADER, entry.length, fourcc) >= 0;
+    }
+
+    /**
+     * A visual entry with boxes appended to its children (its size fixed);
+     * the entry itself when the boxes are empty or it already has an
+     * {@code mdcv} (the source's description wins).
+     */
+    public static byte[] withHdrBoxes(byte[] entry, @Nullable byte[] boxes) {
+        if (boxes == null || boxes.length == 0 || entry.length < VIDEO_ENTRY_HEADER
+                || hasChild(entry, "mdcv") || hasChild(entry, "clli")) {
+            return entry;
+        }
+        byte[] out = Arrays.copyOf(entry, entry.length + boxes.length);
+        System.arraycopy(boxes, 0, out, entry.length, boxes.length);
+        putInt(out, 0, out.length);
+        return out;
+    }
+
     // ---- boxes -----------------------------------------------------------------
 
     /** The first box of a type in [from, to), or -1. */

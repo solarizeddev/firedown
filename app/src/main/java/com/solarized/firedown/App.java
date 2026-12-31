@@ -26,16 +26,22 @@ import androidx.work.Configuration;
 import com.solarized.firedown.crash.CrashHandler;
 import com.solarized.firedown.data.DownloadDatabase;
 import com.solarized.firedown.data.LegacyShortcutsMigrator;
+import com.solarized.firedown.data.dao.DownloadDao;
 import com.solarized.firedown.data.di.Qualifiers;
+import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.WebHistoryDataRepository;
+import com.solarized.firedown.hls.Mp4Recovery;
 import com.solarized.firedown.phone.BrowserMainActivity;
 import com.solarized.firedown.sync.CloudBackupManager;
 import com.solarized.firedown.sync.SyncManager;
 import com.solarized.firedown.utils.DebugLog;
+import com.solarized.firedown.utils.GalleryPublisher;
 import com.solarized.firedown.utils.MessageHelper;
 
 
+import java.io.File;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.Executor;
 
 import javax.inject.Inject;
@@ -167,13 +173,20 @@ public class App extends Application implements Configuration.Provider{
         // Downloads and in the Captured sheet forever. Seal it as the
         // retryable error a system stop is.
         mDiskExecutor.get().execute(() -> {
-            com.solarized.firedown.data.dao.DownloadDao dao = mDownloadDatabase.get().downloadDao();
+            DownloadDao dao = mDownloadDatabase.get().downloadDao();
             // A running download no longer writes its row on every progress
             // tick (LiveProgressStore), so the row's size can be up to a
             // checkpoint behind the file: take it from the file first.
-            for (com.solarized.firedown.data.entity.DownloadEntity e : dao.getInterruptedSync()) {
+            for (DownloadEntity e : dao.getInterruptedSync()) {
                 if (e.getFilePath() == null) continue;
-                java.io.File f = new java.io.File(e.getFilePath());
+                File f = new File(e.getFilePath());
+                if (isRecoveredRecording(e, f)) {
+                    // A live recording the Java HLS path checkpointed: the file
+                    // plays up to its last index, which is the recording.
+                    dao.finishRecoveredSync(e.getId(), f.length());
+                    GalleryPublisher.publishIfEnabled(mAppContext, e.getFilePath(), e.getFileMimeType());
+                    continue;
+                }
                 if (f.isFile() && f.length() > 0 && f.length() != e.getFileSize()) {
                     dao.updateFileSizeSync(e.getId(), f.length());
                 }
@@ -515,4 +528,21 @@ public class App extends Application implements Configuration.Provider{
 
 
 
+
+    /**
+     * A live recording (the row's live flag; it also marks downloads of unknown
+     * length, hence the file check) left by a killed process whose MP4 has an
+     * index: {@link Mp4Recovery} names a checkpointed one when the kill landed
+     * between writing it and naming it.
+     */
+    private static boolean isRecoveredRecording(DownloadEntity e, File f) {
+        if (!e.getFileIsLive() || !f.isFile() || f.length() == 0) {
+            return false;
+        }
+        String name = f.getName().toLowerCase(Locale.ROOT);
+        if (!name.endsWith(".mp4") && !name.endsWith(".m4a")) {
+            return false;
+        }
+        return Mp4Recovery.inspect(f);
+    }
 }

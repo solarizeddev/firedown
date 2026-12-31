@@ -953,6 +953,7 @@ public final class HlsDownloader {
             this.sources = sources;
             cut = new boolean[sources.length];
             if (sources[0].live()) {
+                slots.setLive(Math.max(1_000, sources[0].targetUs / 1_000));
                 lives = new LiveReload[sources.length];
                 for (int i = 0; i < sources.length; i++) {
                     lives[i] = new LiveReload(sources[i]);

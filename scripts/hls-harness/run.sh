@@ -383,20 +383,25 @@ PY
     mutate "fetch: a Retry-After date not read" HlsDownloader.java \
         'ms = ZonedDateTime.parse(v, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - nowMs;' 'return 0;'
     mutate "fetch: never climbs" FetchGovernor.java \
-        'climbedFrom = limit;
-        setLimit(limit + 1);' 'climbedFrom = -1;'
+        'boolean up = nextUp && !writerBound && limit < ceiling;' 'boolean up = false;'
     mutate "fetch: no cap per host" FetchGovernor.java \
         'onHost < Math.max(maxPerHost, fixed)' 'true'
     mutate "fetch: a 429 does not halve" FetchGovernor.java \
-        'int halved = Math.max(1, limit / 2);' 'int halved = limit;'
+        'int halved = Math.max(Math.min(floor, limit), limit / 2);' 'int halved = limit;'
     mutate "fetch: bytes in flight ignored" FetchGovernor.java \
         'return (int) Math.max(Math.min(START, maxPerHost), Math.min(maxPerHost, bySize));' 'return maxPerHost;'
     mutate "fetch: waiting slots out of order" FetchGovernor.java \
         'waiting.first() == ticket && inFlight' 'inFlight'
     mutate "fetch: climbs while the writer is behind" FetchGovernor.java \
-        'if (waited < WRITER_IDLE) {' 'if (false) {'
+        'boolean writerBound = (double) phaseWaitNs / Math.max(1, phaseNs) < WRITER_IDLE;' 'boolean writerBound = false;'
     mutate "fetch: a climb kept without a gain" FetchGovernor.java \
-        'if (rate >= rateBefore * (1 + GAIN_SHARE / climbedFrom)) {' 'if (true) {'
+        'if (mean >= baseline * (1 + need)) {' 'if (true) {'
+    mutate "fetch: no trial down (a lucky climb is never taken back)" FetchGovernor.java \
+        '} else if (limit > START) {
+            // Down:' '} else if (false) {
+            // Down:'
+    mutate "fetch: a transport failure drops below START" FetchGovernor.java \
+        'trouble(why, null, 0, START);' 'trouble(why, null, 0, 1);'
     mutate "exotic: Dolby Vision written by Media3's own box" SourceSampleEntry.java \
         'MimeTypes.VIDEO_DOLBY_VISION, MimeTypes.AUDIO_ALAW,' 'MimeTypes.AUDIO_ALAW,'
     mutate "exotic: PCM not passed through (24-bit and float refused)" SourceSampleEntry.java \
@@ -418,5 +423,13 @@ PY
         'reader = new PesReader(new LazyTracks(new DtsReader(' 'reader = new PesReader((new DtsReader('
     mutate "exotic: mhaC reference channel layout left 0" ExtraSampleEntries.java \
         'body.write(referenceChannelLayout(config));' 'body.write(0);'
+    mutate "exotic: HDR SEI search stops at the first SEI unit" Mp4FileWriter.java \
+        'for (int i = 0; i < nals.count(); i++) {
+            HdrSei.scan(' 'for (int i = 0; i < nals.count() && t.hdrFound[0] == null && t.hdrFound[1] == null; i++) {
+            HdrSei.scan('
+    mutate "exotic: HDR static metadata never added" SourceSampleEntry.java \
+        'if (boxes == null || boxes.length == 0 || entry.length < VIDEO_ENTRY_HEADER' 'if (boxes != null || entry.length < VIDEO_ENTRY_HEADER'
+    mutate "exotic: SEI emulation prevention kept" HdrSei.java \
+        'if (zeros >= 2 && b == 3) {' 'if (false) {'
 fi
 exit $status

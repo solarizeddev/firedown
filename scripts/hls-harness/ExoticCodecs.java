@@ -50,6 +50,8 @@ final class ExoticCodecs {
     static Path media;
 
     static void run() throws Exception {
+        hdr10("ts");
+        hdr10("fmp4");
         String dir = System.getenv("MEDIA3_MEDIA");
         if (dir == null || !Files.isDirectory(Path.of(dir))) {
             HlsHarness.check("exotic codecs: Media3 test media present (MEDIA3_MEDIA)", false);
@@ -96,6 +98,49 @@ final class ExoticCodecs {
         refused("DTS:X (UHD profile 2) in TS", "ts/sample_dts_uhd.ts");
         opusTs();
         ambiguousStreamType();
+    }
+
+    /**
+     * HDR10 HEVC from x265 (mastering display and content light level in SEI),
+     * as TS or fMP4 HLS: the output's hvc1 entry carries both as mdcv and clli
+     * with the encoder's values, and colr says BT.2020 / PQ.
+     */
+    static void hdr10(String kind) throws Exception {
+        String name = "exotic_hdr10_" + kind;
+        Path d = HlsHarness.work.resolve(name);
+        if (!Files.exists(d.resolve("index.m3u8"))) {
+            HlsHarness.ff(name, "-f lavfi -i testsrc2=s=640x360:d=4:r=25 -pix_fmt yuv420p10le -c:v libx265"
+                    + " -tag:v hvc1 -x265-params log-level=error:keyint=25:hdr10=1:repeat-headers=1:colorprim=bt2020"
+                    + ":transfer=smpte2084:colormatrix=bt2020nc"
+                    + ":master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)"
+                    + ":max-cll=1000,400 -f hls -hls_time 2 -hls_playlist_type vod"
+                    + (kind.equals("fmp4") ? " -hls_segment_type fmp4" : "")
+                    + " " + d.resolve("index.m3u8"));
+        }
+        String label = "HDR10 HEVC in " + (kind.equals("fmp4") ? "fMP4" : "TS");
+        Path out;
+        try {
+            out = HlsHarness.download(name + "/index.m3u8", name + ".mp4");
+        } catch (Exception e) {
+            HlsHarness.check(label + ": downloads (" + e + ")", false);
+            return;
+        }
+        byte[] entry = null;
+        for (SourceSampleEntry.Track t : SourceSampleEntry.tracks(Files.readAllBytes(out))) {
+            if (t.type == C.TRACK_TYPE_VIDEO) {
+                entry = t.entry;
+            }
+        }
+        byte[] hdr = entry == null ? new byte[0] : SourceSampleEntry.hdrBoxes(entry);
+        String want = "000000206d646376" // mdcv
+                // G, B, R primaries, white point, max and min luminance (0.0001 cd/m2).
+                + "33c286c41d4c0bb884d03e803d134042" + "0098968000000001"
+                + "0000000c636c6c69" + "03e80190";
+        HlsHarness.check(label + ": mdcv and clli carry the encoder's values ("
+                + HexFormat.of().formatHex(hdr) + ")", HexFormat.of().formatHex(hdr).equals(want));
+        String colr = HlsHarness.probe(out, "v", "stream=color_primaries,color_transfer").trim();
+        HlsHarness.check(label + ": colour is BT.2020 / PQ (" + colr + ")",
+                colr.contains("bt2020") && colr.contains("smpte2084"));
     }
 
     /**
@@ -206,6 +251,17 @@ final class ExoticCodecs {
         List<SourceSampleEntry.Track> o = SourceSampleEntry.tracks(Files.readAllBytes(out));
         Map<Integer, Track> srcTracks = read(new FragmentedMp4Extractor(SubtitleParser.Factory.UNSUPPORTED), src);
         for (SourceSampleEntry.Track t : s) {
+            byte[] hdr = SourceSampleEntry.hdrBoxes(t.entry);
+            if (t.type == C.TRACK_TYPE_VIDEO && hdr.length > 0) {
+                byte[] got = null;
+                for (SourceSampleEntry.Track u : o) {
+                    if (u.type == t.type) {
+                        got = u.entry;
+                    }
+                }
+                HlsHarness.check(label + ": HDR static metadata (mdcv/clli) as in the source",
+                        got != null && Arrays.equals(SourceSampleEntry.hdrBoxes(got), hdr));
+            }
             Track st = srcTracks.get(t.type);
             if (st == null || !SourceSampleEntry.handles(st.mime)) {
                 continue;

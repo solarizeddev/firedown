@@ -1,11 +1,14 @@
 // Niconico (nicovideo.jp) parser — split verbatim out of the former parser-background.js.
-import { log, isOwnRequest, enumerateMasterNative, readFilteredJson, resolveTabId, cookieQueryForTab, MetaCache } from './common.js';
+import { log, isOwnRequest, enumerateMasterNative, readFilteredJson, readFilteredBody, decodeHtmlEntities, resolveTabId, cookieQueryForTab, MetaCache } from './common.js';
 
 // Niconico (nicovideo.jp)
 // ----------------------------------------------------------------------------
 // Two passive response filters, no request replay / signing on our side:
 //   1. www.nicovideo.jp/api/watch/v3_guest/<id> (or /v3/) — the watch metadata.
-//      Cache title / duration / thumbnail keyed by video id.
+//      Cache title / duration / thumbnail keyed by video id. A watch page
+//      opened directly asks no such API: its document carries the same
+//      metadata in <meta name="server-response">, read by a document filter.
+//      With neither, the emit takes the tab's title.
 //   2. nvapi.nicovideo.jp/v1/watch/<id>/access-rights/hls (POST, 201) — the
 //      player mints the playable stream here; the response carries
 //      data.contentUrl: a CloudFront-signed AES-128 HLS master on
@@ -49,19 +52,82 @@ function nicoIdFromAccess(url) {
     return m ? m[1] : null;
 }
 
+function nicoIdFromWatchPage(url) {
+    const m = url.match(/\/watch\/([A-Za-z]{0,2}[0-9]+)(?:[/?#]|$)/);
+    return m ? m[1] : null;
+}
+
+// The video object of a watch response, found by shape (an object whose id is
+// the video's and that has a string title), not by wrapper path: the same walk
+// reads the API's data.video and the document's data.response.video.
+function nicoFindVideo(node, id, depth = 0) {
+    if (!node || typeof node !== "object" || depth > 8) return null;
+    if (!Array.isArray(node) && node.id === id && typeof node.title === "string") return node;
+    for (const k of Object.keys(node)) {
+        const hit = nicoFindVideo(node[k], id, depth + 1);
+        if (hit) return hit;
+    }
+    return null;
+}
+
+function nicoMetaOf(v) {
+    const thumb = v.thumbnail || {};
+    return {
+        title: v.title || null,
+        durationMs: typeof v.duration === "number" ? v.duration * 1000 : 0,
+        img: thumb.largeUrl || thumb.url || thumb.middleUrl || undefined
+    };
+}
+
+/** The watch metadata a watch page's document carries, or null. */
+function nicoParseWatchDocument(html, id) {
+    const m = html.match(/<meta[^>]+name="server-response"[^>]+content="([^"]*)"/i)
+        || html.match(/<meta[^>]+content="([^"]*)"[^>]+name="server-response"/i);
+    if (!m) return null;
+    let parsed;
+    try {
+        parsed = JSON.parse(decodeHtmlEntities(m[1]));
+    } catch (e) {
+        return null;
+    }
+    const v = nicoFindVideo(parsed, id);
+    return v ? nicoMetaOf(v) : null;
+}
+
+function listenerNicoWatchDocument(details) {
+    if (details.type !== "main_frame") return {};
+    const id = nicoIdFromWatchPage(details.url);
+    if (!id) return {};
+    readFilteredBody(details, "NICO", "watch document", (html) => {
+        const meta = nicoParseWatchDocument(html, id);
+        if (!meta) { log("NICO", "watch document: no server-response video", { id }); return; }
+        if (!nicoGetMeta(id)) nicoCacheMeta(id, meta);
+        log("NICO", "cached metadata from the document", { id, title: meta.title });
+    });
+    return {};
+}
+
+// The tab's title without the site's suffix, for a watch page whose metadata
+// was never read.
+async function nicoTabTitle(tabId) {
+    if (typeof tabId !== "number" || tabId < 0) return null;
+    try {
+        const tab = await browser.tabs.get(tabId);
+        const t = (tab?.title || "").replace(/\s*[-|–]\s*(ニコニコ動画|niconico).*$/i, "").trim();
+        return t && !/^https?:/i.test(t) ? t : null;
+    } catch (e) {
+        return null;
+    }
+}
+
 function listenerNicoWatchApi(details) {
     if (isOwnRequest(details.url)) return {};
     const id = nicoIdFromWatchApi(details.url);
     log("NICO", "watch-api hit", { url: details.url.slice(0, 120), id, type: details.type });
     if (!id) return {};
     nicoFilterJson(details, "watch-api", (parsed) => {
-        const v = parsed?.data?.video || {};
-        const thumb = v.thumbnail || {};
-        nicoCacheMeta(id, {
-            title: v.title || null,
-            durationMs: typeof v.duration === "number" ? v.duration * 1000 : 0,
-            img: thumb.largeUrl || thumb.url || thumb.middleUrl || undefined
-        });
+        const v = nicoFindVideo(parsed, id) || parsed?.data?.video || {};
+        nicoCacheMeta(id, nicoMetaOf(v));
         log("NICO", "cached metadata", { id, title: v.title });
     });
     return {};
@@ -78,21 +144,23 @@ async function emitNicoMaster(details, id, contentUrl) {
         { name: "Origin", value: pageOrigin },
         { name: "Referer", value: pageOrigin + "/" }
     ];
+    let tabId = -1;
     try {
         // The capturing tab's jar (a private tab's domand cookie, not the
         // regular session's).
-        const tabId = await resolveTabId(details);
+        tabId = await resolveTabId(details);
         const cookies = await browser.cookies.getAll(await cookieQueryForTab(tabId, { url: contentUrl }));
         if (cookies && cookies.length) {
             requestHeaders.push({ name: "Cookie", value: cookies.map(c => `${c.name}=${c.value}`).join("; ") });
         }
     } catch (e) { log("NICO", "cookie read failed", { error: e.message }); }
     const meta = nicoGetMeta(id) || {};
+    const title = meta.title || await nicoTabTitle(tabId);
     enumerateMasterNative(details, {
         url: contentUrl,
         origin,
-        name: meta.title,
-        description: meta.title,
+        name: title || undefined,
+        description: title || undefined,
         img: meta.img,
         duration: meta.durationMs,
         requestHeaders
@@ -134,9 +202,17 @@ browser.webRequest.onBeforeRequest.addListener(
 );
 
 browser.webRequest.onBeforeRequest.addListener(
+    listenerNicoWatchDocument,
+    { urls: ["*://www.nicovideo.jp/watch/*", "*://sp.nicovideo.jp/watch/*"], types: ["main_frame"] },
+    ["blocking"]
+);
+
+browser.webRequest.onBeforeRequest.addListener(
     listenerNicoAccessHls,
     { urls: ["*://nvapi.nicovideo.jp/v1/watch/*/access-rights/hls*"], types: ["xmlhttprequest"] },
     ["blocking"]
 );
 
 // ============================================================================
+
+export { nicoParseWatchDocument, nicoIdFromWatchPage };

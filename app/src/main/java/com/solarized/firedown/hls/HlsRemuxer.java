@@ -1212,7 +1212,11 @@ public final class HlsRemuxer implements Closeable {
                 chosen = chosen.buildUpon().setDrmInitData(null).build();
             }
             try {
-                muxerId = muxer.addTrack(chosen, copied);
+                // A box built here from the Format loses the source's HDR
+                // static metadata; it is copied over (H.265, AV1 in fMP4).
+                byte[] hdr = copied == null && type == C.TRACK_TYPE_VIDEO
+                        ? SourceSampleEntry.hdrBoxes(sourceEntry) : null;
+                muxerId = muxer.addTrack(chosen, copied, hdr);
             } catch (IllegalArgumentException e) {
                 throw new UnsupportedRuntime(new HlsUnsupportedException(
                         "MP4 writer refused the " + mime + " track: " + e.getMessage()));

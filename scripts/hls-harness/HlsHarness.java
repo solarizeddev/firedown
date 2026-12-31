@@ -39,6 +39,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.IntToDoubleFunction;
 import java.util.function.IntUnaryOperator;
 
 import javax.crypto.Cipher;
@@ -3631,7 +3632,8 @@ public final class HlsHarness {
             // Round-trip bound: throughput grows with the number at once.
             FetchGovernor g = new FetchGovernor(() -> now[0], 0);
             crank(g, now, 40, 100_000, true, l -> l * 4);
-            check("governor: round-trip bound climbs to 12 (" + g.summary() + ")", g.limit() == 12);
+            check("governor: round-trip bound climbs to the host cap of 12, checks 11 now and then ("
+                    + g.summary() + ")", g.limit() >= 11 && g.summary().startsWith("fetch=12/"));
             // Bandwidth bound: the same throughput whatever the number.
             g = new FetchGovernor(() -> now[0], 0);
             int most = 3;
@@ -3641,6 +3643,18 @@ public final class HlsHarness {
             }
             check("governor: bandwidth bound stays at 3, tries 4 now and then (" + g.summary() + ")",
                     g.limit() <= 4 && most == 4);
+            // A noisy link (each window +-30 %) that bandwidth binds: lucky
+            // windows must not ratchet the limit up.
+            Random jitter = new Random(7);
+            g = new FetchGovernor(() -> now[0], 0);
+            crankRate(g, now, 600, l -> 3_600_000 * (0.7 + 0.6 * jitter.nextDouble()));
+            double mean = Double.parseDouble(g.summary().replaceAll(".*fetch=\\d+/([0-9.]+).*", "$1"));
+            check("governor: a noisy bandwidth-bound link stays near 3 (" + g.summary() + ")",
+                    mean <= 4.0 && g.limit() <= 5);
+            // The same noise on a round-trip-bound link: it still climbs.
+            g = new FetchGovernor(() -> now[0], 0);
+            crankRate(g, now, 600, l -> 300_000.0 * l * (0.7 + 0.6 * jitter.nextDouble()));
+            check("governor: a noisy round-trip-bound link still climbs (" + g.summary() + ")", g.limit() >= 8);
             // Large segments: bytes in flight keep it at 3.
             g = new FetchGovernor(() -> now[0], 0);
             crank(g, now, 40, 4_000_000, true, l -> l * 4);
@@ -3652,13 +3666,31 @@ public final class HlsHarness {
             // A 429 halves, and nothing climbs before the hold is over.
             g = new FetchGovernor(() -> now[0], 0);
             crank(g, now, 40, 100_000, true, l -> l * 4);
+            int before = g.limit();
             g.trouble("HTTP 429");
             int halved = g.limit();
             crank(g, now, 6, 100_000, true, l -> l * 4);
             int held = g.limit();
             crank(g, now, 20, 100_000, true, l -> l * 4);
             check("governor: a 429 halves (" + halved + "), holds (" + held + "), then climbs again (" + g.limit() + ")",
-                    halved == 6 && held == 6 && g.limit() > 6);
+                    halved == before / 2 && held == halved && g.limit() > halved);
+            // Transport failures: halve, never below 3; a 429 goes lower and
+            // comes back to 3 after the hold with no climb needed.
+            g = new FetchGovernor(() -> now[0], 0);
+            g.trouble("failed fetch");
+            g.trouble("failed fetch");
+            int floor = g.limit();
+            g.slowDown("HTTP 429", "unit-floor", 1);
+            g.slowDown("HTTP 429", "unit-floor", 1);
+            int low = g.limit();
+            crankRate(g, now, 12, l -> 300_000.0);
+            check("governor: transport failures stay at 3 (" + floor + "), a 429 goes to "
+                    + low + " and returns to 3 (" + g.limit() + ")", floor == 3 && low == 1 && g.limit() >= 3);
+            // Live: no climb.
+            g = new FetchGovernor(() -> now[0], 0);
+            g.setLive(2_000);
+            crank(g, now, 40, 100_000, true, l -> l * 4);
+            check("governor: a live recording does not climb (" + g.summary() + ")", g.limit() == 3);
             // Fixed: never moves.
             g = new FetchGovernor(() -> now[0], 2);
             crank(g, now, 20, 100_000, true, l -> l * 4);
@@ -3765,6 +3797,28 @@ public final class HlsHarness {
                 long t = g.ticket();
                 g.acquire(t, "unit", () -> false);
                 g.release("unit", size);
+            }
+        }
+    }
+
+    /**
+     * {@code windows} windows of 300 ms with the writer waiting throughout:
+     * in each, two fetches per slot carrying {@code bytes.applyAsDouble(limit)}
+     * between them.
+     */
+    static void crankRate(FetchGovernor g, long[] now, int windows, IntToDoubleFunction bytes)
+            throws IOException {
+        for (int w = 0; w < windows; w++) {
+            int n = 2 * g.limit();
+            long each = Math.max(1, (long) (bytes.applyAsDouble(g.limit()) / n));
+            g.writerWaited(300_000_000L);
+            for (int i = 0; i < n; i++) {
+                if (i == n - 1) {
+                    now[0] += 300_000_000L;
+                }
+                long t = g.ticket();
+                g.acquire(t, "unit", () -> false);
+                g.release("unit", each);
             }
         }
     }

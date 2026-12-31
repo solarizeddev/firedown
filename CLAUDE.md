@@ -13559,6 +13559,13 @@ MP4):
     by one is kept when throughput rose by half of what one more slot gives
     a round-trip-bound download (1/n: +17 % from 3, +4.5 % from 11), else it
     steps back and tries again 15 s later.
+  - **A lucky climb is taken back**: after a climb that bought nothing, at the
+    top, and while the writer is the slow side, the next trial goes DOWN by
+    one, kept when the lower limit costs less than that slot should give. On
+    the A42's 2.4 GHz Wi-Fi a one-way climb reached 7 and 9 on Kick by noise
+    in single windows (Tulkas, 2026-12). Judging over three windows or
+    against the measured noise was tried and made no difference once the
+    trial down existed (planted bugs survived), so neither is there.
   - No climb while the writer is the slow side (it waited for the network
     under 15 % of the window).
   - The most at once is 8 MB in flight over the mean segment, never under 3:
@@ -13569,15 +13576,22 @@ MP4):
     any download (one only loading its first playlist too), fetched ahead
     or in turn, playlists too, for its
     Retry-After (seconds or an HTTP date, at most 30 s; 1 s without one), the
-    limit halves, and climbing waits 30 s, then goes one at a time. A failed
-    fetch only halves.
+    limit halves, below 3 if need be, and after 30 s returns to 3 with no
+    proof, then climbs. A failed fetch halves but never below 3: from 1 a
+    climb back needs +50 % a step (Tulkas's review).
+  - **A live recording does not climb** (its writer waits for the playlist,
+    not the network) and a host pause lasts one target duration at most.
   - `PARALLEL` > 0 fixes the number (the harness's reference runs).
-  The harness's slow server shows each: a 80 ms round trip climbs (3.2 s
-  against 5.5 s at a fixed 3, the same file), a shared 1.5 MB/s link stays
+  - Debug builds trace every window and decision: `adb logcat -s JavaHlsFetch:*`.
+  The harness's slow server shows each: a 80 ms round trip climbs (3.3 s
+  against 5.1 s at a fixed 3, the same file), a shared 1.5 MB/s link stays
   near 3, a server refusing above 5 at once settles under it, a Retry-After
   of 2 s leaves the host alone for 2 s (a live recording's playlist reloads
-  included), two downloads share a cap of 6. Not yet measured on a phone.
-  Live recordings use it too, though their segments come in real time.
+  included), two downloads share a cap of 6; in the unit checks a ±30 %
+  jittery bandwidth-bound link averages 3.6. On the A42 (f3f49d3, before the
+  trial down): Vimeo 2160p stayed at 3 ("size"), 87 s against 94 s fixed;
+  Kick 160p peaked at 7 and 9 and was not faster. The policy is Tulkas's to
+  iterate on from here (fixed 3, fixed 6, the size rule, the climb).
 - **Annex B is split by `hls/NalUnits`**, over the array with nothing
   allocated; Media3's converter (ByteBuffer, four copies a frame) was 20 s of
   a 50 s 4K download on an A42, and is only the harness's reference now.
@@ -13687,6 +13701,14 @@ MP4):
   our output, read back by Media3's MP4 extractor, has the source's samples
   byte for byte, at its times, under its MIME type (Media3's extractor
   reading the source is the reference):
+  - **HDR10 static metadata is kept** (`SourceSampleEntry.hdrBoxes`, `HdrSei`):
+    Media3's writer drops `mdcv` / `clli` for H.265 and AV1 (it writes only
+    `colr`), and its Format keeps them rounded to whole cd/m², so for fMP4 they
+    are copied from the source's entry, and for TS built from the first
+    samples' SEI (mastering display 137, content light 144, H.264 and H.265,
+    which x265 sends in separate SEI units). Pinned by `hdr10` (TS and fMP4,
+    x265's exact values) with three mutants. AV1's HDR OBU metadata is left in
+    the bitstream (FFmpeg's `-c copy` does not lift it either).
   - **fMP4: the source's own sample entry** (`SourceSampleEntry`) for the
     codecs no writer here builds in full: AC-4, DTS (core, HD, Express,
     UHD), MPEG-H (`mha1`, `mhm1`), VVC, Dolby Vision (any profile: Media3's

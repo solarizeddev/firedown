@@ -61,7 +61,7 @@ globalThis.browser = {
         get: async (id) => {
             const t = TAB_STATE[id];
             if (t?.closed) throw new Error(`Invalid tab ID: ${id}`);
-            return { id, incognito: !!t?.incognito, url: t?.url || "https://example.com/" };
+            return { id, incognito: !!t?.incognito, url: t?.url || "https://example.com/", title: t?.title };
         },
         sendMessage: async () => {},
     },
@@ -1444,6 +1444,34 @@ const { __setVimeoMasterGraceMs } = await import(pathToFileURL(join(parserDir, "
             contentUrl: "?accepted=true&data=SCRUBBED",
         } }));
     check("nico: accept envelope ignored (no emit)", envelope.emits.length === 0, envelope.emits.length);
+
+    // A watch page opened directly: no watch API call; the document's
+    // <meta name="server-response"> names the video.
+    const serverResponse = JSON.stringify({ meta: { status: 200 }, data: { metadata: {}, response: {
+        video: { id: "sm24680", title: "Document & title", duration: 95,
+            thumbnail: { url: "https://nicovideo.cdn.example/doc.jpg" } },
+        owner: { id: 7, nickname: "someone" } } } })
+        .replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+    const doc = await drive("https://www.nicovideo.jp/watch/sm24680", "main_frame", 67, "nicoDoc",
+        `<html><head><meta name="server-response" content="${serverResponse}"></head><body></body></html>`);
+    check("nico: the watch document is read, no emit of its own", doc.matched >= 1 && doc.emits.length === 0,
+        JSON.stringify([doc.matched, doc.emits.length]));
+    const docAccess = await drive("https://nvapi.nicovideo.jp/v1/watch/sm24680/access-rights/hls?actionTrackId=y",
+        "xmlhttprequest", 67, "nicoDocAccess", JSON.stringify({ meta: { status: 201 }, data: {
+            contentUrl: "https://delivery.domand.nicovideo.jp/hlsbid/doc/playlists/variants/master.m3u8?Policy=S",
+        } }));
+    const dm = docAccess.emits[0]?.msg || {};
+    check("nico: a directly opened watch page is titled from its document",
+        dm.name === "Document & title" && dm.duration === 95000, JSON.stringify([dm.name, dm.duration]));
+
+    // Neither the API nor a readable document: the tab's title, site suffix dropped.
+    TAB_STATE[68] = { url: "https://www.nicovideo.jp/watch/sm13579", title: "Tab named video - ニコニコ動画" };
+    const tabAccess = await drive("https://nvapi.nicovideo.jp/v1/watch/sm13579/access-rights/hls?actionTrackId=z",
+        "xmlhttprequest", 68, "nicoTabAccess", JSON.stringify({ meta: { status: 201 }, data: {
+            contentUrl: "https://delivery.domand.nicovideo.jp/hlsbid/tab/playlists/variants/master.m3u8?Policy=S",
+        } }));
+    const tm = tabAccess.emits[0]?.msg || {};
+    check("nico: with no metadata the tab's title names it", tm.name === "Tab named video", JSON.stringify(tm.name));
 }
 
 // ---------------------------------------------------------------------------

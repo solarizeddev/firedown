@@ -8,6 +8,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeSet;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * How many segments one download fetches ahead at once: a hill climb on
@@ -19,20 +20,33 @@ import java.util.function.BooleanSupplier;
  * <ul>
  * <li>Starts at {@link #START}; the download fetches nothing ahead before its
  * first sample (the caller's rule).</li>
- * <li>Every window ({@link #windowMs}, and at least two fetches per slot)
- * the throughput is compared with the one before: a climb by one is kept
- * when it raised throughput by about half what one more slot gives a
- * round-trip-bound download ({@link #GAIN_SHARE}), else the limit steps back and
- * holds for {@link #holdMs}, then tries again.</li>
+ * <li>Throughput is measured over windows ({@link #windowMs}, and at least
+ * two fetches per slot). A climb by one is kept when the window after it
+ * beat the window before by about half what one more slot gives a
+ * round-trip-bound download ({@link #GAIN_SHARE}); else the limit steps back
+ * and holds for {@link #holdMs}.</li>
+ * <li>A climb kept by luck is taken back: after a climb that bought
+ * nothing, the next trial goes DOWN by one, and the lower limit is kept when
+ * it costs less than what that slot should have given. So the limit walks to
+ * the smallest number that gives the throughput, not the highest that once
+ * looked faster. (Judging over several windows, or against the noise they
+ * showed, changed nothing in the harness once the trial down existed, and
+ * slowed the climb a short download needs.)</li>
  * <li>No climb while the writer is the slow side (it waited for the network
- * less than {@link #WRITER_IDLE} of the window).</li>
+ * less than {@link #WRITER_IDLE} of the phase); a trial down is still made.</li>
  * <li>The most at once is the bytes-in-flight target over the mean segment
  * size ({@link #BYTES_IN_FLIGHT}), never under {@link #START} and never over
  * {@link #maxPerHost}.</li>
  * <li>A 429 or a 503 tells the engine to slow down: the host gets no request
  * at all, from any download, for its Retry-After ({@link #DEFAULT_PAUSE_MS}
- * without one), and the limit halves; a transport failure only halves it.
- * Climbing starts again after {@link #crowdedHoldMs}, one at a time.</li>
+ * without one), and the limit halves, below {@link #START} if need be. A
+ * transport failure halves it too, never below {@link #START}: a dropped
+ * connection says nothing about how many at once the server takes, and from
+ * 1 a climb back needs +50 % a step. After {@link #crowdedHoldMs} the limit
+ * returns to {@link #START} at least, then climbs.</li>
+ * <li>A live recording does not climb (its writer waits for the playlist,
+ * not the network), and a host pause lasts one target duration at most: a
+ * longer one would cost segments the server drops meanwhile.</li>
  * <li>The cap per host counts every download's fetches: a pair's two lanes,
  * two downloads from one CDN.</li>
  * </ul>
@@ -59,8 +73,13 @@ public final class FetchGovernor {
      * from 3, +17 %; from 11, +4.5 %.
      */
     static final double GAIN_SHARE = 0.5;
-    /** Below this share of a window spent waiting for the network, the writer is the slow side. */
+    /** Below this share of a phase spent waiting for the network, the writer is the slow side. */
     static final double WRITER_IDLE = 0.15;
+    /** Windows a phase (the measure before a trial, the trial) is judged over. */
+    static final int PHASE_WINDOWS = 1;
+    /** A line per decision (limit, throughput before and after, reason), or null. */
+    @Nullable
+    public static volatile Consumer<String> trace;
     /** Fetches at once from one host, over every download. Mutable for the harness. */
     static int maxPerHost = 12;
     /** A measurement window. Mutable for the harness. */
@@ -98,9 +117,20 @@ public final class FetchGovernor {
     private long windowBytes;
     private int windowFetches;
     private long windowWaitNs;
-    /** The limit before the climb being measured, or -1. */
-    private int climbedFrom = -1;
-    private double rateBefore;
+    /** The limit before the trial being measured, or -1 when measuring at the limit. */
+    private int trialFrom = -1;
+    /** The phase's window rates so far. */
+    private final double[] phaseRates = new double[PHASE_WINDOWS];
+    private int phaseCount;
+    private long phaseNs;
+    private long phaseWaitNs;
+    /** The mean of the phase measured at the current limit; 0 when unknown. */
+    private double baseline;
+    /** A live recording: no climb, pauses of {@link #livePauseMs} at most. */
+    private boolean live;
+    private long livePauseMs;
+    /** The next trial goes up (true) or down. */
+    private boolean nextUp = true;
     private long holdUntil;
     private boolean troubleInWindow;
     private String reason = "start";
@@ -220,9 +250,21 @@ public final class FetchGovernor {
         }
     }
 
-    /** A fetch failed: halve. */
+    /** A fetch failed: halve, not below {@link #START}. */
     public void trouble(String why) {
-        trouble(why, null, 0);
+        trouble(why, null, 0, START);
+    }
+
+    /**
+     * A live recording: the limit stays where it is and a host pause lasts
+     * at most {@code maxPauseMs} (one target duration; 0 for no cap).
+     */
+    public void setLive(long maxPauseMs) {
+        synchronized (LOCK) {
+            live = true;
+            livePauseMs = maxPauseMs;
+            reason = "live";
+        }
     }
 
     /**
@@ -232,13 +274,14 @@ public final class FetchGovernor {
      * this download halves.
      */
     public void slowDown(String why, String host, long pauseMs) {
-        trouble(why, host, pauseMs > 0 ? pauseMs : DEFAULT_PAUSE_MS);
+        trouble(why, host, pauseMs > 0 ? pauseMs : DEFAULT_PAUSE_MS, 1);
     }
 
-    private void trouble(String why, @Nullable String host, long pauseMs) {
+    private void trouble(String why, @Nullable String host, long pauseMs, int floor) {
         synchronized (LOCK) {
             if (host != null && pauseMs > 0) {
-                long until = pauseClock.nanos() + Math.min(MAX_PAUSE_MS, pauseMs) * 1_000_000;
+                long cap = live && livePauseMs > 0 ? Math.min(MAX_PAUSE_MS, livePauseMs) : MAX_PAUSE_MS;
+                long until = pauseClock.nanos() + Math.min(cap, pauseMs) * 1_000_000;
                 Long was = HOST_PAUSED_UNTIL.get(host);
                 if (was == null || until - was > 0) {
                     HOST_PAUSED_UNTIL.put(host, until);
@@ -250,14 +293,16 @@ public final class FetchGovernor {
                 return;
             }
             troubleInWindow = true;
-            int halved = Math.max(1, limit / 2);
+            int halved = Math.max(Math.min(floor, limit), limit / 2);
             if (halved < limit) {
                 setLimit(halved);
             }
-            climbedFrom = -1;
-            rateBefore = 0;
+            resetPhase();
+            baseline = 0;
+            nextUp = true;
             holdUntil = clock.nanos() + crowdedHoldMs * 1_000_000;
             reason = why;
+            say(why, limit, limit, 0, 0);
             LOCK.notifyAll();
         }
     }
@@ -285,52 +330,126 @@ public final class FetchGovernor {
             return;
         }
         double rate = windowBytes * 1e9 / elapsed;
-        double waited = (double) windowWaitNs / elapsed;
         boolean trouble = troubleInWindow;
+        long waitNs = windowWaitNs;
         windowStart = now;
         windowBytes = 0;
         windowFetches = 0;
         windowWaitNs = 0;
         troubleInWindow = false;
-        if (trouble) {
+        window(rate, elapsed, waitNs, trouble);
+        if (trouble || live) {
+            return;
+        }
+        if (limit < START && now >= holdUntil) {
+            // Back from a 429's halving: START needs no proof.
+            say("back to start", limit, START, 0, rate);
+            setLimit(START);
+            resetPhase();
+            baseline = 0;
             return;
         }
         int ceiling = ceiling();
         if (limit > ceiling) {
+            say("size", limit, ceiling, baseline, rate);
             setLimit(ceiling);
-            climbedFrom = -1;
+            resetPhase();
+            baseline = 0;
             reason = "size";
             return;
         }
-        if (climbedFrom >= 0) {
-            if (rate >= rateBefore * (1 + GAIN_SHARE / climbedFrom)) {
-                // The climb paid: keep it, and try one more.
-                climbedFrom = -1;
-                rateBefore = rate;
+        phaseRates[phaseCount++] = rate;
+        phaseNs += elapsed;
+        phaseWaitNs += waitNs;
+        if (phaseCount < PHASE_WINDOWS) {
+            return;
+        }
+        double mean = 0;
+        for (double r : phaseRates) {
+            mean += r;
+        }
+        mean /= PHASE_WINDOWS;
+        boolean writerBound = (double) phaseWaitNs / Math.max(1, phaseNs) < WRITER_IDLE;
+        int from = trialFrom;
+        resetPhase();
+        if (from >= 0 && limit > from) {
+            double need = GAIN_SHARE / from;
+            if (mean >= baseline * (1 + need)) {
+                say("gain", from, limit, baseline, mean);
                 reason = "gain";
+                nextUp = true;
             } else {
-                setLimit(climbedFrom);
-                climbedFrom = -1;
+                say("no gain", limit, from, baseline, mean);
+                setLimit(from);
+                reason = "no gain at " + (from + 1);
                 holdUntil = now + holdMs * 1_000_000;
-                reason = "no gain at " + (limit + 1);
+                nextUp = false;
+                // The measure at the lower limit starts again.
+                baseline = 0;
                 return;
             }
-        } else {
-            rateBefore = rate;
+        } else if (from >= 0) {
+            // A trial down: kept when the slot it took gave less than its share.
+            if (mean >= baseline * (1 - GAIN_SHARE / limit)) {
+                say("down", from, limit, baseline, mean);
+                reason = "down";
+                nextUp = false;
+            } else {
+                say("down cost", limit, from, baseline, mean);
+                setLimit(from);
+                reason = "needs " + from;
+                holdUntil = now + holdMs * 1_000_000;
+                nextUp = true;
+                baseline = 0;
+                return;
+            }
         }
-        if (waited < WRITER_IDLE) {
-            reason = "writer";
-            return;
-        }
-        if (limit >= ceiling) {
-            reason = ceiling >= maxPerHost ? "host cap" : "size";
-            return;
-        }
+        baseline = mean;
         if (now < holdUntil) {
             return;
         }
-        climbedFrom = limit;
-        setLimit(limit + 1);
+        boolean up = nextUp && !writerBound && limit < ceiling;
+        if (!up && writerBound) {
+            reason = "writer";
+        } else if (!up && limit >= ceiling) {
+            reason = ceiling >= maxPerHost ? "host cap" : "size";
+        }
+        if (up) {
+            trialFrom = limit;
+            setLimit(limit + 1);
+        } else if (limit > START) {
+            // Down: a climb that bought nothing, a writer that is the slow
+            // side, or the top reached: is the last slot still worth it?
+            trialFrom = limit;
+            setLimit(limit - 1);
+        } else {
+            nextUp = true;
+        }
+    }
+
+    private void resetPhase() {
+        phaseCount = 0;
+        phaseNs = 0;
+        phaseWaitNs = 0;
+        trialFrom = -1;
+    }
+
+    /** One line per window: limit, throughput, the writer's wait share. */
+    private void window(double rate, long elapsedNs, long waitNs, boolean trouble) {
+        Consumer<String> t = trace;
+        if (t != null) {
+            t.accept(String.format(Locale.ROOT, "fetch window: limit %d, %.0f KB/s, writer waited %.0f%%%s (%s)",
+                    limit, rate / 1024, 100.0 * waitNs / Math.max(1, elapsedNs),
+                    trouble ? ", trouble" : "", reason));
+        }
+    }
+
+    private static void say(String what, int from, int to, double before, double after) {
+        Consumer<String> t = trace;
+        if (t != null) {
+            t.accept(String.format(Locale.ROOT, "fetch %s: %d -> %d, %.0f -> %.0f KB/s",
+                    what, from, to, before / 1024, after / 1024));
+        }
     }
 
     private void setLimit(int next) {

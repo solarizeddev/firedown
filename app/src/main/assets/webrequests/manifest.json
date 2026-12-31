@@ -7,7 +7,7 @@
     }
   },
   "name": "webRequest-downloads",
-  "version": "3.72",
+  "version": "3.73",
   "permissions": [
     "nativeMessaging",
     "nativeMessagingFromContent",
