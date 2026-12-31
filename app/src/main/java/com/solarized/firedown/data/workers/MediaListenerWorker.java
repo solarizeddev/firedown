@@ -12,6 +12,7 @@ import androidx.hilt.work.HiltWorker;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
+import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.Preferences;
 import com.solarized.firedown.StoragePaths;
 import com.solarized.firedown.data.Download;
@@ -105,6 +106,9 @@ public class MediaListenerWorker extends Worker {
         boolean engineBusy = RunnableManager.isRunning();
 
         try {
+            // Before the read: the loop below writes whole rows back, which
+            // would put back a mark this cleared.
+            resetThumbnailMarksOnce();
             // Get all records from the database
             List<DownloadEntity> entityList = mDownloadDataRepository.getAllRawList();
 
@@ -210,6 +214,25 @@ public class MediaListenerWorker extends Worker {
 
     /** Room the move must leave on the private volume beside the file itself. */
     private static final long MOVE_SPACE_MARGIN_BYTES = 64L * 1024 * 1024;
+
+    /**
+     * Once per install: video and audio rows marked "no thumbnail" by a build that
+     * marked on the first failure get another try. A file that crashed the
+     * phone's media service failed every thumbnail decoding beside it, and
+     * those good files kept the glyph. The real culprit fails its isolated
+     * check again and is marked again (GlideHelper's strikes).
+     */
+    private void resetThumbnailMarksOnce() {
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(getApplicationContext());
+        if (prefs.getBoolean(Preferences.THUMBNAIL_MARKS_RESET, false)) {
+            return;
+        }
+        int changed = mDownloadDataRepository.clearMediaThumbnailMarksSync();
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "thumbnail marks reset: " + changed);
+        }
+        prefs.edit().putBoolean(Preferences.THUMBNAIL_MARKS_RESET, true).apply();
+    }
 
     /**
      * The gallery switch turned on after downloads were made: every finished

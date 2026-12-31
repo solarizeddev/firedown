@@ -6,6 +6,8 @@ import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Log;
@@ -15,6 +17,8 @@ import android.widget.ImageView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.widget.AppCompatImageView;
+import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MutableLiveData;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.RequestBuilder;
@@ -43,6 +47,7 @@ import com.solarized.firedown.data.FaviconStore;
 import com.solarized.firedown.glide.DomainThumbnail;
 import com.solarized.firedown.glide.FaviconModel;
 import com.solarized.firedown.glide.MimeTypeThumbnail;
+import com.solarized.firedown.glide.ThumbnailStrikes;
 import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.utils.BrowserHeaders;
 import com.solarized.firedown.utils.CredentialHeaders;
@@ -55,7 +60,11 @@ import dagger.hilt.android.EntryPointAccessors;
 import dagger.hilt.components.SingletonComponent;
 
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 public class GlideHelper {
 
@@ -436,10 +445,14 @@ public class GlideHelper {
                 // file becomes readable (the short-circuit at the top of
                 // load() never retries). Same "trust is per path" stance as
                 // MediaListenerWorker.
+                // A failure only STRIKES the row: one file can crash the
+                // phone's media service and fail every decode running at that
+                // moment, so the mark waits for a check of this file alone
+                // (ThumbnailStrikes, checkStruck).
                 if (entity.getFileStatus() == Download.FINISHED
                         && !entity.isFileThumbnailUnavailable()
                         && !isAccessFailure(e)) {
-                    markThumbnailUnavailableAsync(image.getContext(), entity);
+                    strikeAndCheck(entity);
                 }
                 return true; // handled
             }
@@ -451,6 +464,123 @@ public class GlideHelper {
                 return false; // let Glide handle it
             }
         };
+    }
+
+    // ── Two strikes before a thumbnail is marked unavailable ────────────
+
+    /** Longer than the media service takes to restart after a crash: a
+     *  check starts this long after the last strike or failed check, so it
+     *  never decodes into the same crash. */
+    private static final long STRIKE_CHECK_PAUSE_MS = 3000;
+
+    /** Checks of one row whose result was spoiled by another failure. */
+    private static final int STRIKE_CHECK_RETRIES = 2;
+
+    private static final ExecutorService STRIKE_CHECKS = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "thumb-strike-check");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    /** Uptime of the last strike or failed check (written on both threads). */
+    private static volatile long sLastFailureAt;
+
+    private static final MutableLiveData<Long> THUMBNAIL_RECOVERED = new MutableLiveData<>();
+    private static long sRecoveredGeneration;
+
+    /** Moves when a struck download's check decoded a thumbnail: the list
+     *  rebinds the rows it showed struck that no longer are (a struck row
+     *  shows the glyph and is not decoded in a bind). A counter, not an id:
+     *  several can recover while the list is stopped. Main thread. */
+    public static LiveData<Long> thumbnailRecovered() {
+        return THUMBNAIL_RECOVERED;
+    }
+
+    /** Whether this row's thumbnail failed once this session and waits for
+     *  its check (the list remembers the rows it bound that way). */
+    public static boolean isThumbnailStruck(int id) {
+        return ThumbnailStrikes.SHARED.isStruck(id);
+    }
+
+    private static void strikeAndCheck(@NonNull DownloadEntity entity) {
+        sLastFailureAt = SystemClock.uptimeMillis();
+        if (!ThumbnailStrikes.SHARED.strike(entity.getId())) {
+            return;
+        }
+        DownloadEntity copy = new DownloadEntity(entity);
+        STRIKE_CHECKS.execute(() -> checkStruck(copy, 0));
+    }
+
+    /**
+     * The second opinion, alone: the list's own request (its keys, so a
+     * decoded thumbnail is in the cache for the rebind), after the pause,
+     * with no other check running. Decoded: the strike goes and the list
+     * rebinds. Failed while no other row was struck: marked, and the strike
+     * stays until the marked row reaches the list. Failed while another row
+     * failed beside it: checked again later, twice at most, then left
+     * undecided. Access failure
+     * (the file became unreadable or went): the strike goes, binds retry as
+     * before. Timeout or interrupt: undecided, the strike stays, so the row is
+     * not decoded again this session.
+     */
+    private static void checkStruck(@NonNull DownloadEntity entity, int attempt) {
+        int id = entity.getId();
+        try {
+            long wait = sLastFailureAt + STRIKE_CHECK_PAUSE_MS - SystemClock.uptimeMillis();
+            if (wait > 0) {
+                Thread.sleep(wait);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        if (!ThumbnailStrikes.SHARED.isStruck(id)) {
+            return;   // Regenerate cleared it
+        }
+        long strikesBefore = ThumbnailStrikes.SHARED.strikeCount();
+        Context context = App.getAppContext();
+        RequestManager glide = Glide.with(context);
+        FutureTarget<?> future = null;
+        boolean decoded = false;
+        boolean failed = false;
+        boolean access = false;
+        try {
+            future = videoAudioRequest(glide, entity, new RequestOptions().optionalCenterCrop()).submit();
+            future.get(SYNC_THUMB_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            decoded = true;
+        } catch (ExecutionException e) {
+            failed = true;
+            access = e.getCause() instanceof GlideException g && isAccessFailure(g);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (TimeoutException | RuntimeException e) {
+            // undecided
+        } finally {
+            if (future != null) {
+                glide.clear(future);
+            }
+        }
+        boolean spoiled = ThumbnailStrikes.SHARED.strikeCount() != strikesBefore;
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "strike check id=" + id + " decoded=" + decoded + " failed=" + failed
+                    + " access=" + access + " spoiled=" + spoiled + " attempt=" + attempt);
+        }
+        if (decoded) {
+            ThumbnailStrikes.SHARED.clear(id);
+            MAIN.post(() -> THUMBNAIL_RECOVERED.setValue(++sRecoveredGeneration));
+        } else if (access) {
+            ThumbnailStrikes.SHARED.clear(id);
+        } else if (failed) {
+            sLastFailureAt = SystemClock.uptimeMillis();
+            if (!spoiled) {
+                markThumbnailUnavailableAsync(context, entity);
+            } else if (attempt < STRIKE_CHECK_RETRIES) {
+                STRIKE_CHECKS.execute(() -> checkStruck(entity, attempt + 1));
+            }
+            // Spoiled every time: undecided, never a mark on that evidence.
+        }
     }
 
     /**
@@ -745,6 +875,13 @@ public class GlideHelper {
                 image.setImageDrawable(generateThumbnail(mimeType, image));
                 return;
             }
+            // Failed once this session: the glyph until its check decides
+            // (decoding again could crash the media service again).
+            if (ThumbnailStrikes.SHARED.isStruck(entity.getId())) {
+                clearSafe(image);
+                image.setImageDrawable(generateThumbnail(mimeType, image));
+                return;
+            }
             int urlHash = urlSignatureHash(entity);
             image.setTag(R.id.glide_thumb_frame, new ThumbFrame(entity.getId(), urlHash, interval));
             RequestBuilder<Drawable> request = Glide.with(image).load(entity)
@@ -829,7 +966,8 @@ public class GlideHelper {
                     && !FileUriHelper.canHaveEmbeddedArt(mimeType)) {
                 return true;
             }
-            return entity.isFileThumbnailUnavailable();
+            return entity.isFileThumbnailUnavailable()
+                    || ThumbnailStrikes.SHARED.isStruck(entity.getId());
         }
         if (FileUriHelper.isApk(mimeType)) {
             return false;
@@ -880,12 +1018,11 @@ public class GlideHelper {
             }
             // Same negative-cache gate as load() — no point preloading
             // a chain we know will fail.
-            if (entity.isFileThumbnailUnavailable()) {
+            if (entity.isFileThumbnailUnavailable()
+                    || ThumbnailStrikes.SHARED.isStruck(entity.getId())) {
                 return null;
             }
-            return glide.load(entity)
-                    .signature(new ObjectKey(interval + urlSignatureHash(entity)))
-                    .apply(options);
+            return videoAudioRequest(glide, entity, requestOptions);
         }
 
         if (FileUriHelper.isApk(mimeType)) {
@@ -897,6 +1034,18 @@ public class GlideHelper {
         return null;
     }
 
+
+    /** The audio/video thumbnail request with the list's keys, for the
+     *  preloader and the strike check. */
+    private static RequestBuilder<?> videoAudioRequest(@NonNull RequestManager glide,
+                                                       @NonNull DownloadEntity entity,
+                                                       @NonNull RequestOptions requestOptions) {
+        long interval = effectiveThumbnailFrame(entity);
+        return glide.load(entity)
+                .signature(new ObjectKey(interval + urlSignatureHash(entity)))
+                .apply(frameOptions(requestOptions, interval, entity.getFileMimeType(),
+                        entity.getFilePath()));
+    }
 
     /** Bound on {@link #downloadThumbSync}'s blocking wait — a wedged
      *  MediaMetadataRetriever decode must not pin the caller's executor

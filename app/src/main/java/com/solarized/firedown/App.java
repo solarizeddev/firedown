@@ -30,6 +30,7 @@ import com.solarized.firedown.data.dao.DownloadDao;
 import com.solarized.firedown.data.di.Qualifiers;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.WebHistoryDataRepository;
+import com.solarized.firedown.ffmpegutils.FFmpegUtils;
 import com.solarized.firedown.hls.Mp4Recovery;
 import com.solarized.firedown.manager.RecordingFiles;
 import com.solarized.firedown.phone.BrowserMainActivity;
@@ -37,6 +38,7 @@ import com.solarized.firedown.sync.CloudBackupManager;
 import com.solarized.firedown.sync.SyncManager;
 import com.solarized.firedown.utils.DebugLog;
 import com.solarized.firedown.utils.GalleryPublisher;
+import com.solarized.firedown.utils.MediaDuration;
 import com.solarized.firedown.utils.MessageHelper;
 
 
@@ -184,8 +186,16 @@ public class App extends Application implements Configuration.Provider{
                 if (isRecoveredRecording(e, f)) {
                     // A live recording the Java HLS path checkpointed: the file
                     // plays up to its last index, which is the recording.
-                    dao.finishRecoveredSync(e.getId(), f.length());
-                    GalleryPublisher.publishIfEnabled(mAppContext, e.getFilePath(), e.getFileMimeType());
+                    if (dao.finishRecoveredSync(e.getId(), f.length()) > 0) {
+                        long us = MediaDuration.ofFileUs(e.getFilePath());
+                        if (us > 0) {
+                            dao.updateDurationSync(e.getId(), us, FFmpegUtils.getFileDuration(us));
+                        }
+                        // Never a Safe Folder file.
+                        if (!e.isFileSafe()) {
+                            GalleryPublisher.publishIfEnabled(mAppContext, e.getFilePath(), e.getFileMimeType());
+                        }
+                    }
                     continue;
                 }
                 if (f.isFile() && f.length() > 0 && f.length() != e.getFileSize()) {

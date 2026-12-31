@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 /**
  * Recording repository. The real one snapshots the entity and writes on a
@@ -65,6 +66,11 @@ public class DownloadDataRepository {
         snap.setFileSize(size);
         add(snap);
         return true;
+    }
+    /** Recorded, not run: the real one probes the file's length off the engine thread. */
+    public final List<Integer> durationRefreshes = new CopyOnWriteArrayList<>();
+    public void refreshRecordedDuration(int id, String path) {
+        durationRefreshes.add(id);
     }
     public boolean isDeleted(int id) {
         synchronized (deleted) { for (DownloadEntity d : deleted) if (d.getId() == id) return true; }

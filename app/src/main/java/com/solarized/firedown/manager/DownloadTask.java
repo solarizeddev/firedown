@@ -4,6 +4,7 @@ import android.text.TextUtils;
 import android.util.Log;
 
 
+import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
@@ -200,6 +201,10 @@ public class DownloadTask implements DownloadCallback {
         // has since become a VOD must not carry the old run's flag (its next
         // Retry would seal a partial FINISHED).
         entity.setFileRecording(false);
+        // The last run's error is not this run's: a recording recovered
+        // FINISHED after a later kill kept it, and the sheet read the row as
+        // failed.
+        entity.setFileErrorType(0);
         barProgress = entity.getFileIsLive() ? DownloadProgressGroup.UNKNOWN
                 : clampPercent(entity.getFileProgress());
 
@@ -553,6 +558,20 @@ public class DownloadTask implements DownloadCallback {
         File newFile = new File(path);
         synchronized (engine.mQueuedFileTasks) {
             engine.mQueuedFileTasks.remove(entity.getFilePath());
+            // A strategy that starts over (it does not resume) asking for the
+            // row's OWN path over the row's own earlier file: that file is
+            // what this run replaces. Kept, it was left on disk with no row
+            // when the run took the next free name (a Restart of a recording
+            // killed before its first index). Only when nobody else holds it.
+            if (path.equals(entity.getFilePath()) && newFile.exists()
+                    && !engine.mQueuedFileTasks.contains(path)) {
+                DownloadEntity owner = repository.findByFilePath(path);
+                if (owner == null || owner.getId() == selfId) {
+                    if (!newFile.delete() && BuildConfig.DEBUG) {
+                        Log.w(TAG, "onFilePathResolved: could not delete the earlier file");
+                    }
+                }
+            }
             int retries = 0;
             while (engine.filePathInTasks(path, selfId) || !Utils.isFileWriteable(newFile)) {
                 if (++retries > MAX_FILENAME_RETRIES) {

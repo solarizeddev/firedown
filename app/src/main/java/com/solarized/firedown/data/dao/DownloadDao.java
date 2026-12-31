@@ -193,9 +193,14 @@ public interface DownloadDao {
      *  FINISHED as it is (its file is what was recorded), with the file's size;
      *  the Retry records into a new row. Only while it is still ERROR (-1), so
      *  a stale or second Retry changes nothing. */
-    @Query("UPDATE download SET file_status = 1, file_error_message = 0, file_size = :size "
-            + "WHERE uid = :id AND file_status = -1")
+    @Query("UPDATE download SET file_status = 1, file_error_message = 0, file_progress = 100, "
+            + "file_size = :size WHERE uid = :id AND file_status = -1")
     int finishRecordingSync(int id, long size);
+
+    /** A sealed recording's length, read from its file after the seal. */
+    @Query("UPDATE download SET file_duration = :durationUs, file_duration_formatted = :formatted "
+            + "WHERE uid = :id AND file_status = 1")
+    void updateDurationSync(int id, long durationUs, String formatted);
 
     /** Links a subtitle to the video it was added from (see findPlayerCompanions). */
     @Query("UPDATE download SET file_parent_id = :videoId WHERE uid = :id")
@@ -225,6 +230,13 @@ public interface DownloadDao {
     @Query("UPDATE download SET file_thumbnail_unavailable = :unavailable WHERE uid = :id")
     void setThumbnailUnavailableSync(int id, boolean unavailable);
 
+    /** Unmarks every video and audio row: a mark from before marks needed a
+     *  second, isolated failure may be a good file that failed beside one
+     *  that crashed the media service. Returns the rows changed. */
+    @Query("UPDATE download SET file_thumbnail_unavailable = 0 WHERE file_thumbnail_unavailable = 1 "
+            + "AND (file_mime_type LIKE 'video/%' OR file_mime_type LIKE 'audio/%')")
+    int clearMediaThumbnailMarksSync();
+
     /**
      * Seals every row still PROGRESS (0) or QUEUED (2) as ERROR (-1) with
      * {@code errorType}. Called once at process start, when no download can
@@ -239,7 +251,8 @@ public interface DownloadDao {
      * (a live HLS recording with a checkpointed index): FINISHED, with the
      * file's size. Only while it is still PROGRESS or QUEUED.
      */
-    @Query("UPDATE download SET file_status = 1, file_size = :size WHERE uid = :uid AND file_status IN (0, 2)")
+    @Query("UPDATE download SET file_status = 1, file_error_message = 0, file_progress = 100, "
+            + "file_size = :size WHERE uid = :uid AND file_status IN (0, 2)")
     int finishRecoveredSync(int uid, long size);
 
     /** The rows {@link #sealInterruptedSync} is about to seal (a few at most). */

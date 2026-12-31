@@ -789,6 +789,8 @@ public class DownloadEngine {
 			if (!stored.isFileSafe()) {
 				GalleryPublisher.publishIfEnabled(getContext(), filePath, stored.getFileMimeType());
 			}
+			// Its task never ended, so nothing probed its length.
+			mDownloadRepository.refreshRecordedDuration(stored.getId(), filePath);
 			id = DownloadTask.generateId();
 			downloadEntity.setId(id);
 			downloadEntity.setFileProgress(0);

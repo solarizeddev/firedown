@@ -16,7 +16,9 @@ import com.solarized.firedown.data.entity.MimeUsageEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
 import com.solarized.firedown.ffmpegutils.FFmpegUtils;
+import com.solarized.firedown.glide.ThumbnailStrikes;
 import com.solarized.firedown.utils.GalleryPublisher;
+import com.solarized.firedown.utils.MediaDuration;
 import com.solarized.firedown.utils.Utils;
 
 import java.io.File;
@@ -402,6 +404,34 @@ public class DownloadDataRepository {
         });
     }
 
+    /** {@link com.solarized.firedown.data.dao.DownloadDao#clearMediaThumbnailMarksSync},
+     *  on the caller's thread (a worker). */
+    public int clearMediaThumbnailMarksSync() {
+        int changed = mDatabase.downloadDao().clearMediaThumbnailMarksSync();
+        if (changed > 0) {
+            invalidateActivePagingSources();
+        }
+        return changed;
+    }
+
+    /**
+     * A recording sealed outside its task (a Retry kept it, a restart after a
+     * kill recovered it) has no duration: its task probes one only when it
+     * ends. Read from the file on the heavy lane, written on the disk lane.
+     */
+    public void refreshRecordedDuration(int id, String path) {
+        mHeavyExecutor.execute(() -> {
+            long us = MediaDuration.ofFileUs(path);
+            if (us <= 0) {
+                return;
+            }
+            mDiskExecutor.execute(() -> {
+                mDatabase.downloadDao().updateDurationSync(id, us, FFmpegUtils.getFileDuration(us));
+                invalidateActivePagingSources();
+            });
+        });
+    }
+
     /**
      * Mark a download's Glide thumbnail pipeline as known-unproductive
      * (no embedded cover art, no decodable video frame, corrupt media,
@@ -493,6 +523,9 @@ public class DownloadDataRepository {
             // row and visibly did nothing. Clearing it lets the Glide chain run
             // again; a genuine re-failure just re-sets the flag.
             newEntity.setFileThumbnailUnavailable(false);
+            // And the session's strike (GlideHelper): a struck row is not
+            // decoded in a bind, and Regenerate asks for a decode.
+            ThumbnailStrikes.SHARED.clear(newEntity.getId());
 
             mDiskExecutor.execute(() -> {
                 // Row gone (deleted while the probe ran) — drop the result

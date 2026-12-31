@@ -704,6 +704,28 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         }
     }
 
+    /** The rows bound with the glyph because their thumbnail failed once
+     *  and waits for its check (GlideHelper's strikes). Main thread. */
+    private final HashSet<Integer> mShownStruck = new HashSet<>();
+
+    /** Binds again the loaded rows shown struck whose check has since
+     *  decoded a thumbnail. */
+    public void onThumbnailRecovered() {
+        if (mShownStruck.isEmpty()) {
+            return;
+        }
+        int n = getItemCount();
+        for (int i = 0; i < n; i++) {
+            if (peek(i) instanceof DownloadEntity e && mShownStruck.contains(e.getId())
+                    && !GlideHelper.isThumbnailStruck(e.getId())) {
+                mShownStruck.remove(e.getId());
+                notifyItemChanged(i);
+            }
+        }
+        // Ids no longer struck and not loaded: bound again when loaded.
+        mShownStruck.removeIf(id -> !GlideHelper.isThumbnailStruck(id));
+    }
+
     /** What the "Downloading" header was last bound with. Main thread. */
     private long mShownRunningBytes;
 
@@ -1529,6 +1551,9 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
         Tracing.begin("Glide.load(finished)");
         try { GlideHelper.load(entity, mRequestOptions, holder.image); }
         finally { Tracing.end(); }
+        if (GlideHelper.isThumbnailStruck(entity.getId())) {
+            mShownStruck.add(entity.getId());
+        }
     }
 
     /**
