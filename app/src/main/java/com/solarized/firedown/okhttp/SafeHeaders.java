@@ -67,6 +67,25 @@ public final class SafeHeaders {
         return builder.build();
     }
 
+    /** What asks for a part of a file, or for it only if it changed. */
+    private static final String[] PARTIAL = {"Range", "If-Range", "If-None-Match",
+            "If-Modified-Since", "If-Match", "If-Unmodified-Since"};
+
+    /**
+     * {@link #of} for a request that wants the whole file: without the headers
+     * the page's player sent to get a piece of it. Any case: a header a script
+     * sets keeps its spelling ({@code fetch(url, {headers: {range: …}})}), and
+     * removing "Range" from a map left that one in. The server sent the piece,
+     * and it was reported as the finished file (120 KB of 129 MB).
+     */
+    public static Headers ofWhole(@NonNull Map<String, String> headers) {
+        Headers.Builder builder = of(headers).newBuilder();
+        for (String name : PARTIAL) {
+            builder.removeAll(name);
+        }
+        return builder.build();
+    }
+
     /**
      * RFC 7230 token: 1+ chars from
      * {@code !#$%&'*+-.^_`|~0-9A-Za-z}. okhttp accepts the same set;

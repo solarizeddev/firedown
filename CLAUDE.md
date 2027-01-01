@@ -11798,6 +11798,17 @@ time.
 `GalleryPublisherTest` pins `mediaTypeFor` and, with the switch on, lands a
 PNG in MediaStore (skipped where the download folder is not shared storage).
 
+- **A piece must never end as a finished file** (2027-01). A header a page's
+  script sets keeps its spelling (`fetch(url, {headers: {range: …}})`), and
+  `map.remove("Range")` left that one in: webtorrent.io's demo film was saved as
+  the 120 KB slice its player had asked for, FINISHED. Two guards:
+  `SafeHeaders.ofWhole` drops Range and the conditional headers in any case
+  (downloads), as `GeckoInspectTask.safeHeaders` does at capture; and a fresh 206
+  takes the file's length from its Content-Range, so the resume loop fetches the
+  rest (`wholeLength`; a piece that starts past 0 is an error). Of the 64 resume
+  attempts only passes under 256 KB and restarts from 0 count: a server that
+  answers with a megabyte at a time is asked to the end (488 MB in 466 pieces,
+  same sha256, on an A53 with this change on the experimental branch).
 - **Progressive HTTP — `HttpDownloadStrategy`.** Default request sends **no
   Range** (some servers require a range, others reject one). It **reacts to
   partial content**: if the body ends short of `Content-Length` — thrown

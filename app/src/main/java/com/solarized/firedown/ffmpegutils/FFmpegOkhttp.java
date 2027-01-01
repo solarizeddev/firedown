@@ -258,6 +258,8 @@ public class FFmpegOkhttp {
                 case "content-type":
                 case "content-length":
                 case "transfer-encoding":
+                // Inherited from the page's player; okhttpOpen sets its own.
+                case "range":
                     it.remove();
                     break;
 

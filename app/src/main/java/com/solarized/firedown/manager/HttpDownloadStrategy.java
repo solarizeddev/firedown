@@ -23,9 +23,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.Locale;
-import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.solarized.firedown.okhttp.SafeHeaders;
 import okhttp3.Headers;
@@ -34,6 +34,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
+import androidx.annotation.Nullable;
 
 /**
  * Direct HTTP byte-copy download with resume support.
@@ -140,6 +141,19 @@ public class HttpDownloadStrategy implements DownloadStrategy {
 
             body = httpResponse.body();
             long totalLength = body.contentLength() + downloadedLength;
+            // A first answer that is a piece (206) is not the whole file: its
+            // Content-Range says how long that is, and the loop below fetches
+            // the rest. One that starts further in can't be completed.
+            if (!isResume && status == HttpURLConnection.HTTP_PARTIAL) {
+                long whole = wholeLength(httpResponse.header("Content-Range"), totalLength);
+                if (whole == NOT_FROM_THE_START) {
+                    Log.w(TAG, "execute: a fresh answer starts past 0: "
+                            + httpResponse.header("Content-Range"));
+                    callback.onError(MessageHelper.IOEXCEPTION);
+                    return;
+                }
+                totalLength = whole;
+            }
 
             // Backstop: if the body is actually an HLS/DASH manifest, this URL is
             // not a progressive file — saving the playlist text as the "video"
@@ -217,6 +231,10 @@ public class HttpDownloadStrategy implements DownloadStrategy {
             final boolean knownLength = totalLength > 0;
             int resumeAttempts = 0;
             final int MAX_RESUME_ATTEMPTS = 64;
+            // Only a pass that brought little counts, and a start over: a server
+            // may answer every request with a piece of a megabyte, and is then
+            // asked on.
+            final long SMALL_PASS_BYTES = 256 * 1024;
 
             while (true) {
                 final long passStart = downloadedLength;
@@ -257,7 +275,8 @@ public class HttpDownloadStrategy implements DownloadStrategy {
                 if (downloadedLength <= passStart) {
                     throw new IOException("download stalled at " + downloadedLength + "/" + totalLength);
                 }
-                if (++resumeAttempts > MAX_RESUME_ATTEMPTS) {
+                if (downloadedLength - passStart < SMALL_PASS_BYTES
+                        && ++resumeAttempts > MAX_RESUME_ATTEMPTS) {
                     throw new IOException("exceeded resume attempts at "
                             + downloadedLength + "/" + totalLength);
                 }
@@ -286,6 +305,11 @@ public class HttpDownloadStrategy implements DownloadStrategy {
                     // Server ignored the Range and is resending from byte 0.
                     // Truncate and restart so we don't append onto our bytes.
                     Log.w(TAG, "execute: resume got 200 (Range ignored) — restarting from 0");
+                    // Counted however much came: it may break off at the same
+                    // place every time.
+                    if (++resumeAttempts > MAX_RESUME_ATTEMPTS) {
+                        throw new IOException("exceeded restarts at " + downloadedLength + "/" + totalLength);
+                    }
                     output.flush();
                     output.close();
                     output = new BufferedOutputStream(new FileOutputStream(file, false));
@@ -334,6 +358,29 @@ public class HttpDownloadStrategy implements DownloadStrategy {
                 NetworkModule.evictIdleConnections();
             }
         }
+    }
+
+    /** Not a length, and not -1, which is an unknown one. */
+    static final long NOT_FROM_THE_START = Long.MIN_VALUE;
+
+    private static final Pattern CONTENT_RANGE =
+            Pattern.compile("\\s*bytes\\s+(\\d{1,18})-\\d+/(\\d{1,18}|\\*)\\s*", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * The file's length, from the {@code Content-Range} of a fresh 206 whose
+     * body has {@code bodyLength} bytes (-1: not said, a chunked answer);
+     * {@link #NOT_FROM_THE_START} when the piece starts further in, and
+     * {@code bodyLength} when the header names no total.
+     */
+    static long wholeLength(@Nullable String contentRange, long bodyLength) {
+        Matcher m = contentRange == null ? null : CONTENT_RANGE.matcher(contentRange);
+        if (m == null || !m.matches()) {
+            return bodyLength;
+        }
+        if (Long.parseLong(m.group(1)) != 0) {
+            return NOT_FROM_THE_START;
+        }
+        return "*".equals(m.group(2)) ? bodyLength : Math.max(bodyLength, Long.parseLong(m.group(2)));
     }
 
     @Override
@@ -410,33 +457,29 @@ public class HttpDownloadStrategy implements DownloadStrategy {
     private Response makeRequest(DownloadContext context, String url, boolean isResume, boolean forceRange) throws IOException {
         OkHttpClient client = context.getOkHttpClient();
 
-        Map<String, String> perCallHeaders = new HashMap<>(context.getHeaders());
-        // Strip any inherited Range header. context.getHeaders() carries the
-        // headers from the original request that GeckoView intercepted, which
-        // for a video element is typically a partial-range request from the
-        // player (e.g. bytes=4068494-4358829). Without this we'd download the
-        // tiny slice the player was streaming and report success at EOF —
-        // exactly the "first bytes only" truncation we were chasing.
-        perCallHeaders.remove(BrowserHeaders.RANGES);
+        // Without any inherited Range: context.getHeaders() carries the headers
+        // of the original request that GeckoView intercepted, which for a video
+        // element is typically a partial-range request from the player (e.g.
+        // bytes=4068494-4358829). With it we'd download the tiny slice the
+        // player was streaming and report success at EOF.
+        Request.Builder builder = new Request.Builder()
+                .url(url)
+                .headers(SafeHeaders.ofWhole(context.getHeaders()));
         // Send a Range only when resuming — i.e. we already have bytes on disk,
         // or a previous pass in execute() came up short of Content-Length. A
         // FRESH download goes out with NO Range header: some servers require a
         // range, others reject or mis-handle one, so the safe, universal default
         // is a plain request, and execute() reacts to a short/aborted body by
-        // re-requesting the remainder with a Range. (The inherited player Range
-        // was already stripped above, so we never grab just the <video> slice.)
+        // re-requesting the remainder with a Range.
         if (downloadedLength > 0) {
-            perCallHeaders.put(BrowserHeaders.RANGES, "bytes=" + downloadedLength + "-");
+            builder.header(BrowserHeaders.RANGES, "bytes=" + downloadedLength + "-");
         } else if (forceRange) {
             // A fresh request the caller wants ranged: a server that rejected the
             // plain GET only serves ranged requests (see execute()'s range-retry).
-            perCallHeaders.put(BrowserHeaders.RANGES, "bytes=0-");
+            builder.header(BrowserHeaders.RANGES, "bytes=0-");
         }
 
-        Request request = new Request.Builder()
-                .url(url)
-                .headers(SafeHeaders.of(perCallHeaders))
-                .build();
+        Request request = builder.build();
         Response response = client.newCall(request).execute();
         if (TRACE) {
             traceExchange(response, isResume, forceRange);
