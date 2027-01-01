@@ -1,11 +1,15 @@
 package com.solarized.firedown.geckoview;
 
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.util.Log;
 
 import com.caverock.androidsvg.SVG;
+import com.solarized.firedown.App;
 import com.solarized.firedown.data.di.NetworkModule;
 import com.solarized.firedown.data.entity.AudioTrackEntity;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
@@ -16,8 +20,11 @@ import androidx.annotation.Nullable;
 
 import com.solarized.firedown.ffmpegutils.FFmpegEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
+import com.solarized.firedown.ffmpegutils.JavaMetadataReader;
 import com.solarized.firedown.ffmpegutils.MetadataReader;
 import com.solarized.firedown.ffmpegutils.MetadataReaders;
+import com.solarized.firedown.glide.ClipFrame;
+import com.solarized.firedown.hls.Keyframe;
 import com.solarized.firedown.manager.MegaCrypto;
 import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.utils.CredentialHeaders;
@@ -92,6 +99,18 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     private final String mDescription;
     private final String mName;
     private final String mImg;
+    /**
+     * A capture the page gave no poster: the stream a frame is read from for
+     * its tile (a media playlist, a generic master's smallest rendition, a
+     * file), and the headers for it. Set only where that costs no key and
+     * starts no session: the probe's path and the generic master's, never a
+     * parser's master (Twitch's usher starts a session with an ad per GET).
+     */
+    @Nullable private String mFrameUrl;
+    @Nullable private Map<String, String> mFrameHeaders;
+    /** The capture's own Java probe already read the keyframe (or found none): no second read. */
+    @Nullable private Keyframe mProbeKeyframe;
+    private boolean mFrameRead;
     private final String mRequestId;
     private final int mTabId;
     private final int mVisitId;
@@ -247,6 +266,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                 applyDisplayName(entity);
                 mBrowserDownloadRepository.addValue(entity);
                 addSubtitles(entity);
+                captureFrame(entity);
             }
         } catch (Exception e) {
             Log.e(TAG, "Processing failed for: " + mUrl, e);
@@ -409,6 +429,10 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         Log.d(TAG, "processFFmpeg: " + url);
         mFFmpegMetaDataReader = MetadataReaders.create("capture");
         setActiveReader(mFFmpegMetaDataReader);
+        if (TextUtils.isEmpty(mImg)) {
+            // No poster: the Java probe brings a keyframe from the bytes it reads anyway.
+            mFFmpegMetaDataReader.wantKeyframe(frameBytes());
+        }
         FFmpegMetaData metadata = mFFmpegMetaDataReader.getStreamInfo(url, mRequestHeaders, false);
 
         if (metadata == null || !metadata.isValidMedia()) {
@@ -417,7 +441,108 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         }
 
         parseMetadata(entity, metadata);
+        if (!metadata.isImage()) {
+            if (mFFmpegMetaDataReader.readKeyframe()) {
+                // Read already (or none there): no second probe.
+                mProbeKeyframe = mFFmpegMetaDataReader.keyframe();
+                mFrameRead = true;
+            }
+            mFrameUrl = url;
+            mFrameHeaders = mRequestHeaders;
+        }
         return true;
+    }
+
+    /** A Captured tile's keyframe costs at most this much of a segment (half on a metered network). */
+    private static final int FRAME_BYTES = 1 << 20;
+    /** A Captured tile's picture is this wide at most. */
+    private static final int FRAME_WIDTH = 320;
+    /** Frames read for one page of a tab at most (a feed of bare clips costs no more than this). */
+    private static final int FRAMES_PER_PAGE = 8;
+    /** Per tab: the page (visit id) the count is for, and how many frames it took. */
+    private static final Map<Integer, int[]> sFramesTaken = new HashMap<>();
+
+    private static boolean metered() {
+        Context context = App.getAppContext();
+        ConnectivityManager cm = context != null ? context.getSystemService(ConnectivityManager.class) : null;
+        return cm == null || cm.isActiveNetworkMetered();
+    }
+
+    private static int frameBytes() {
+        return metered() ? FRAME_BYTES / 2 : FRAME_BYTES;
+    }
+
+    /** One more frame for this tab's page, if its share is not spent. */
+    private static boolean claimFrame(int tabId, int visitId) {
+        synchronized (sFramesTaken) {
+            int[] taken = sFramesTaken.get(tabId);
+            if (taken == null || taken[0] != visitId) {
+                if (sFramesTaken.size() > 64) {
+                    sFramesTaken.clear();
+                }
+                taken = new int[]{visitId, 0};
+                sFramesTaken.put(tabId, taken);
+            }
+            if (taken[1] >= FRAMES_PER_PAGE) {
+                return false;
+            }
+            taken[1]++;
+            return true;
+        }
+    }
+
+    /**
+     * A video capture the page gave no poster gets one frame of its stream,
+     * read once here rather than at every bind of its tile: a keyframe from
+     * the segment the probe reads (no key fetched, nothing for SAMPLE-AES or
+     * DRM), decoded as a one-frame MP4, kept in memory (CaptureFrameStore).
+     * The tile shows its glyph until it lands, and keeps it when nothing does.
+     * When the capture's own Java probe read it, nothing is fetched again; a
+     * page takes at most {@link #FRAMES_PER_PAGE}; on a metered network only
+     * a playlist's segment head is read for it, never a file's.
+     */
+    private void captureFrame(BrowserDownloadEntity entity) {
+        String url = mFrameUrl;
+        if (url == null || !TextUtils.isEmpty(mImg) || isCancelled()
+                || !FileUriHelper.isVideo(entity.getMimeType())) {
+            return;
+        }
+        Context context = App.getAppContext();
+        if (context == null) {
+            return;
+        }
+        boolean playlist = url.toLowerCase(Locale.US).contains(".m3u8");
+        if (!mFrameRead && metered() && !playlist) {
+            return;
+        }
+        if (mFrameRead && mProbeKeyframe == null) {
+            return;
+        }
+        if (!claimFrame(mTabId, mVisitId)) {
+            return;
+        }
+        Keyframe k = mProbeKeyframe;
+        if (k == null) {
+            JavaMetadataReader reader = new JavaMetadataReader(NetworkModule.requireClient());
+            setActiveReader(reader);
+            try {
+                k = reader.keyframe(url, mFrameHeaders != null ? mFrameHeaders : mRequestHeaders, frameBytes());
+            } finally {
+                setActiveReader(null);
+                reader.release();
+            }
+        }
+        if (k == null || isCancelled()) {
+            return;
+        }
+        Bitmap frame = ClipFrame.decode(k, context.getCacheDir(), FRAME_WIDTH);
+        if (frame == null || isCancelled()) {
+            return;
+        }
+        byte[] jpeg = ClipFrame.jpeg(frame);
+        frame.recycle();
+        mBrowserDownloadRepository.setCaptureFrame(entity, jpeg);
+        Log.d(TAG, "capture frame: " + k + " -> " + jpeg.length + " bytes");
     }
 
     /**
@@ -470,7 +595,32 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         // The player's own requests for the parts are this capture again.
         entity.setSiblingUrls(new ArrayList<>(M3U8Parser.playlists(master, mUrl)));
         offerRenditions(entity, variants, false);
+        FFmpegEntity smallest = smallestVideo(variants);
+        if (smallest != null) {
+            mFrameUrl = smallest.getStreamUrl();
+            Map<String, String> frameHeaders = new HashMap<>(mRequestHeaders);
+            if (!CredentialHeaders.sameHost(mUrl, mFrameUrl)) {
+                CredentialHeaders.dropAuthorization(frameHeaders);
+            }
+            mFrameHeaders = frameHeaders;
+        }
         return true;
+    }
+
+    /** The rendition with a picture that costs the least to read a frame of. */
+    @Nullable
+    private static FFmpegEntity smallestVideo(List<FFmpegEntity> variants) {
+        FFmpegEntity best = null;
+        for (FFmpegEntity v : variants) {
+            if (v.getHeight() <= 0 || TextUtils.isEmpty(v.getStreamUrl())) {
+                continue;
+            }
+            if (best == null || v.getHeight() < best.getHeight()
+                    || (v.getHeight() == best.getHeight() && v.getBitrate() < best.getBitrate())) {
+                best = v;
+            }
+        }
+        return best;
     }
 
     /**

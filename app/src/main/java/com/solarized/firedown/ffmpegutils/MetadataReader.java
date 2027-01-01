@@ -1,5 +1,9 @@
 package com.solarized.firedown.ffmpegutils;
 
+import androidx.annotation.Nullable;
+
+import com.solarized.firedown.hls.Keyframe;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -30,6 +34,25 @@ public interface MetadataReader {
 
     /** The probed file's mime type ({@code contentType}: what the server said). */
     String getMimeType(String contentType);
+
+    /**
+     * Before the probe: also hand over one video keyframe (a Captured tile's
+     * picture) from the bytes the probe reads anyway, at most {@code maxBytes}
+     * of a segment. Only the Java reader can; FFmpeg's ignores it.
+     */
+    default void wantKeyframe(int maxBytes) {
+    }
+
+    /** Whether this reader read the file itself with a keyframe wanted: its answer is final. */
+    default boolean readKeyframe() {
+        return false;
+    }
+
+    /** The keyframe the probe read, or null. */
+    @Nullable
+    default Keyframe keyframe() {
+        return null;
+    }
 
     void stop();
 

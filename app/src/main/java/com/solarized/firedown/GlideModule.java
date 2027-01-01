@@ -103,7 +103,7 @@ public class GlideModule extends AppGlideModule {
         // FrameSearch) and an audio download's embedded cover art. A frame
         // the phone cannot decode leaves the type's glyph: there is no
         // second decoder.
-        registry.append(MediaFile.class, Bitmap.class, new VideoFrameDecoder(glide.getBitmapPool()));
+        registry.append(MediaFile.class, Bitmap.class, new VideoFrameDecoder(glide.getBitmapPool(), context.getCacheDir()));
         registry.append(MediaFile.class, Bitmap.class, new AudioArtDecoder(glide.getBitmapPool()));
         registry.append(ParcelFileDescriptor.class, Bitmap.class, new PdfDecoder(glide.getBitmapPool()));
         registry.prepend(Registry.BUCKET_BITMAP, InputStream.class, Bitmap.class, new ApkIconDecoder(context, glide.getBitmapPool()));

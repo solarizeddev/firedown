@@ -123,6 +123,7 @@ final class ProbeHarness {
         }
         playlists(client);
         network(client);
+        Keyframes.run(client, root);
         System.out.println();
         System.out.println("probe: " + files + " files compared");
         for (Map.Entry<String, Integer> e : diffKinds.entrySet()) {

@@ -50,6 +50,8 @@ public final class ProbeResult {
     /** An unfinished HLS playlist. */
     public boolean live;
     @Nullable public String majorBrand;
+    /** One video keyframe, when the probe was asked for one ({@link MediaProbe#setWantKeyframe}). */
+    @Nullable public Keyframe keyframe;
     /** {@link DHash} of a picture; 0 none. */
     public long pHash;
     /** The file's length in bytes when known, else -1. */

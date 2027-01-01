@@ -6,6 +6,7 @@ import androidx.annotation.Nullable;
 
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.di.NetworkModule;
+import com.solarized.firedown.hls.Keyframe;
 import com.solarized.firedown.hls.MediaProbe;
 import com.solarized.firedown.hls.ProbeResult;
 
@@ -158,6 +159,29 @@ public final class JavaMetadataReader implements MetadataReader {
         meta = null;
     }
 
+    /**
+     * One video keyframe of {@code url} for a Captured tile's picture: a
+     * media playlist's segment head (the segment 10 s in, the live edge) or a
+     * file's keyframe near 3 s, reading at most {@code maxBytes} of a segment.
+     * No key is fetched (a single-use key's second fetch is a decoy): an
+     * AES-128 stream gets one only when its key is already in KeyCache.
+     * Null when there is none, or anything failed.
+     */
+    @Nullable
+    public Keyframe keyframe(String url, Map<String, String> headers, int maxBytes) {
+        MediaProbe p = newProbe(headers);
+        p.setPixelDecoder(null);
+        p.setWantKeyframe(maxBytes);
+        p.setFetchKeys(false);
+        try {
+            ProbeResult r = p.probeUrl(url);
+            return r != null ? r.keyframe : null;
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            log("keyframe failed " + e.getClass().getSimpleName() + " " + url);
+            return null;
+        }
+    }
+
     /** What the probe read (null when it was not media, or it failed). */
     @Nullable
     public ProbeResult result() {
@@ -175,9 +199,34 @@ public final class JavaMetadataReader implements MetadataReader {
         return delegate != null;
     }
 
+    /** Bytes a keyframe may cost when the capture wants one ({@link #wantKeyframe}); 0: none. */
+    private int keyframeBytes;
+
+    @Override
+    public void wantKeyframe(int maxBytes) {
+        keyframeBytes = maxBytes;
+    }
+
+    @Override
+    public boolean readKeyframe() {
+        return keyframeBytes > 0 && delegate == null && result != null;
+    }
+
+    @Nullable
+    @Override
+    public Keyframe keyframe() {
+        ProbeResult r = result;
+        return delegate == null && r != null ? r.keyframe : null;
+    }
+
     private MediaProbe newProbe(Map<String, String> headers) {
         MediaProbe p = new MediaProbe(client, headers != null ? headers : new HashMap<>());
         p.setPixelDecoder(new BitmapPixels());
+        if (keyframeBytes > 0) {
+            // The capture's own probe: its facts may fetch a key (as FFmpeg
+            // would), and the keyframe comes from the same bytes.
+            p.setWantKeyframe(keyframeBytes);
+        }
         probe = p;
         if (stopped) {
             p.stop();

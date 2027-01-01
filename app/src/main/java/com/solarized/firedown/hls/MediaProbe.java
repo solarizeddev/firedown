@@ -146,6 +146,12 @@ public final class MediaProbe {
     static int fragmentOpens = 6;
     /** The live segment probed is this many from the playlist's end (FFmpeg's live start). */
     static final int LIVE_EDGE_SEGMENTS = 3;
+    /** A progressive file's keyframe is looked for this far in (past a fade-in), or a tenth of it. */
+    static final long FILE_FRAME_US = 3_000_000L;
+    /** A VOD playlist's keyframe comes from the segment holding this time, or a tenth of it. */
+    static final long PLAYLIST_FRAME_US = 10_000_000L;
+    /** A keyframe larger than this is not kept (no picture of a tile needs it). */
+    static final int KEYFRAME_MAX_BYTES = 4 << 20;
     /** The dHash's picture is decoded at about this multiple of its 9x8 grid. */
     static final int HASH_DECODE_MIN_W = 72;
     static final int HASH_DECODE_MIN_H = 64;
@@ -159,6 +165,12 @@ public final class MediaProbe {
     private long deadline;
     /** A pair shares one deadline: the second file's probe keeps the first's. */
     private boolean keepDeadline;
+    /** Bytes a keyframe may cost (a segment head; four of it for a file); 0: none wanted. */
+    private int keyframeBytes;
+    /** Whether an AES-128 key may be fetched; else only {@link KeyCache}'s. */
+    private boolean fetchKeys = true;
+    /** Where a file's keyframe is wanted (a Regenerate's position); 0: the default. */
+    private long keyframeAtUs;
     /** Why the last probe stopped reading: complete, budget, eof, deadline. */
     private String stopReason = "";
 
@@ -170,6 +182,31 @@ public final class MediaProbe {
 
     public void setPixelDecoder(@Nullable PixelDecoder decoder) {
         pixels = decoder;
+    }
+
+    /**
+     * Also hand over one video keyframe ({@link ProbeResult#keyframe}) for a
+     * thumbnail: from a playlist's segment (10 s in, or a tenth, the live
+     * edge when live), else from the file (3 s in, or a tenth), reading at
+     * most {@code maxBytes} of a segment and four times that of a file. A
+     * SAMPLE-AES or DRM stream gives none.
+     */
+    public void setWantKeyframe(int maxBytes) {
+        keyframeBytes = Math.max(0, maxBytes);
+    }
+
+    /**
+     * Whether an AES-128 key may be fetched. A thumbnail never fetches one:
+     * a single-use key's second fetch is a decoy, and the download needs the
+     * first. Only a key already in {@link KeyCache} is used.
+     */
+    public void setFetchKeys(boolean fetch) {
+        fetchKeys = fetch;
+    }
+
+    /** A file's keyframe at or after {@code timeUs} instead of the default (a Regenerate). */
+    public void setKeyframeAt(long timeUs) {
+        keyframeAtUs = Math.max(0, timeUs);
     }
 
     /** Why the last probe stopped reading (for the shadow log). */
@@ -513,14 +550,79 @@ public final class MediaProbe {
                 res.durationUs = (res.length - output.firstDataPosition) * 8L * 1_000_000L / bitrate;
             }
         }
+        if (keyframeBytes > 0 && res.hasVideo() && !rangeIgnored(reader)) {
+            res.keyframe = fileKeyframe(extractor, reader, res);
+        }
         return res;
+    }
+
+    /**
+     * A file's keyframe near {@link #FILE_FRAME_US}: a fresh extractor with
+     * its sample tables (an MP4's metadata mode reads none) seeks there when
+     * it can, else reads forward to it; a budget that runs out keeps the
+     * latest keyframe before it.
+     */
+    @Nullable
+    private Keyframe fileKeyframe(Extractor used, TrackBytes reader, ProbeResult res) throws IOException {
+        Extractor e = freshLike(used);
+        if (e == null) {
+            return null;
+        }
+        long at = keyframeAtUs > 0 ? keyframeAtUs
+                : res.durationUs > 0 ? Math.min(FILE_FRAME_US, res.durationUs / 10) : FILE_FRAME_US;
+        Output o = new Output();
+        o.keyframeAfterUs = at;
+        // An MP4's seek points are its sync samples; elsewhere (a TS or PS
+        // binary search) a seek lands mid-GOP, so the file is read forward.
+        long seekTo = e instanceof Mp4Extractor || e instanceof FragmentedMp4Extractor ? at : 0;
+        String reason = stopReason;
+        try {
+            reader.open(0);
+            drive(e, reader, new DefaultExtractorInput(reader, 0, res.length), res.length, o, seekTo,
+                    consumed(reader) + 4L * keyframeBytes);
+        } catch (IOException ex) {
+            if (stopped) {
+                throw new InterruptedIOException("stopped");
+            }
+            // No picture; the facts stand.
+        }
+        stopReason = reason;
+        return o.keyframe();
+    }
+
+    /** A new extractor of the same kind, with an MP4's sample tables. */
+    @Nullable
+    private Extractor freshLike(Extractor e) {
+        if (e instanceof Mp4Extractor) {
+            return mp4(false);
+        }
+        if (e instanceof FragmentedMp4Extractor) {
+            return fragmentedMp4();
+        }
+        for (Extractor c : extractors()) {
+            if (c.getClass() == e.getClass()) {
+                return c;
+            }
+        }
+        return null;
     }
 
     /** Runs {@code extractor} until it has said what the file holds, or a bound is reached. */
     private Output drive(Extractor extractor, TrackBytes reader, DefaultExtractorInput first,
                          long length) throws IOException {
-        Output output = new Output();
-        if (rawAudio(extractor) && length != C.LENGTH_UNSET) {
+        return drive(extractor, reader, first, length, null, 0, -1);
+    }
+
+    /**
+     * @param given     the output to fill (a keyframe wanted), or null for the facts' own
+     * @param seekToUs  once the extractor can seek, go there first (a keyframe near it); 0: no seek
+     * @param budgetEnd the bytes consumed at which reading stops; -1: the facts' budgets
+     */
+    private Output drive(Extractor extractor, TrackBytes reader, DefaultExtractorInput first,
+                         long length, @Nullable Output given, long seekToUs, long budgetEnd)
+            throws IOException {
+        Output output = given != null ? given : new Output();
+        if (given == null && rawAudio(extractor) && length != C.LENGTH_UNSET) {
             // A raw audio file with no header saying how long: FFmpeg's
             // estimate is the bitrate of the frames it read over the length.
             output.wantSamples = RAW_AUDIO_FRAMES;
@@ -535,6 +637,7 @@ public final class MediaProbe {
         boolean mp4 = extractor instanceof Mp4Extractor;
         boolean ts = extractor instanceof TsExtractor;
         int opens = 0;
+        boolean seeked = seekToUs <= 0;
         while (true) {
             if (stopped) {
                 throw new InterruptedIOException("stopped");
@@ -547,7 +650,8 @@ public final class MediaProbe {
                 stopReason = "complete";
                 break;
             }
-            long budget = mp4 ? mp4Budget : ts && output.videoWithoutFormat() ? tsVideoBudget : avBudget;
+            long budget = budgetEnd >= 0 ? budgetEnd
+                    : mp4 ? mp4Budget : ts && output.videoWithoutFormat() ? tsVideoBudget : avBudget;
             if (consumed(reader) > budget) {
                 stopReason = "budget";
                 break;
@@ -596,6 +700,28 @@ public final class MediaProbe {
                         break;
                     }
                     input = new DefaultExtractorInput(reader, to, length);
+                }
+            }
+            if (!seeked && output.seekMap != null && output.tracksEnded) {
+                // A keyframe near a time: once the file can seek, go there.
+                seeked = true;
+                if (output.seekMap.isSeekable()) {
+                    SeekMap.SeekPoints points = output.seekMap.getSeekPoints(seekToUs);
+                    long to = points.first.position;
+                    if (++opens > maxOpens) {
+                        stopReason = "opens";
+                        break;
+                    }
+                    extractor.seek(to, points.first.timeUs);
+                    capSkip(reader, budget);
+                    try {
+                        reader.open(to);
+                    } catch (HttpReader.RangeIgnoredException e) {
+                        stopReason = "range ignored";
+                        break;
+                    }
+                    input = new DefaultExtractorInput(reader, to, length);
+                    output.acceptNextKeyframe();
                 }
             }
         }
@@ -779,7 +905,10 @@ public final class MediaProbe {
         HlsMediaPlaylist.Segment first = null;
         // A live playlist is read where a download starts (its edge): the
         // window's oldest segment may be gone by the time it is asked for.
-        int from = res.live ? Math.max(0, playlist.segments.size() - LIVE_EDGE_SEGMENTS) : 0;
+        // A thumbnail of a VOD comes from 10 s in (or a tenth): past a fade
+        // from black, a bumper.
+        int from = res.live ? Math.max(0, playlist.segments.size() - LIVE_EDGE_SEGMENTS)
+                : keyframeBytes > 0 ? segmentAt(playlist, Math.min(PLAYLIST_FRAME_US, res.durationUs / 10)) : 0;
         for (int i = from; i < playlist.segments.size(); i++) {
             HlsMediaPlaylist.Segment s = playlist.segments.get(i);
             if (!s.gap) {
@@ -791,26 +920,55 @@ public final class MediaProbe {
             stopReason = "no segment";
             return res;
         }
+        // SAMPLE-AES leaves the headers clear but not the pictures.
+        boolean frame = keyframeBytes > 0 && !first.isSampleAes();
+        int want = frame ? Math.min(segmentHeadBytes, keyframeBytes) : segmentHeadBytes;
         byte[] data;
+        // A head shorter than asked for is the whole segment: its last frame is whole.
+        boolean whole = false;
         if (first.init != null) {
             data = fetchBytes(first.init.uri, first.init.offset, first.init.length,
                     first.init.key, first.init.sequence, segmentHeadBytes, res, asked);
+            if (frame && data != null && data.length > 0) {
+                // An init section holds no picture: the segment's head after it.
+                byte[] head = fetchBytes(first.uri, first.byteOffset, first.byteLength,
+                        first.key, first.mediaSequence, want, res, asked);
+                if (head != null && head.length > 0) {
+                    whole = head.length + 16 < want;
+                    byte[] both = Arrays.copyOf(data, data.length + head.length);
+                    System.arraycopy(head, 0, both, data.length, head.length);
+                    data = both;
+                }
+            }
         } else {
             data = fetchBytes(first.uri, first.byteOffset, first.byteLength,
-                    first.key, first.mediaSequence, segmentHeadBytes, res, asked);
+                    first.key, first.mediaSequence, want, res, asked);
+            whole = data != null && data.length + 16 < want;
         }
         if (data == null || data.length == 0) {
             stopReason = "segment unreadable";
             return res;
         }
         data = SegmentBytes.unwrap(data);
-        segmentStreams(res, data);
+        segmentStreams(res, data, frame, whole);
         stopReason = "complete";
         return res;
     }
 
-    /** The tracks of a segment's (or an init section's) head. */
-    private void segmentStreams(ProbeResult res, byte[] data) throws IOException {
+    /** The index of the segment holding {@code timeUs} (the last one past the end). */
+    static int segmentAt(HlsMediaPlaylist playlist, long timeUs) {
+        long t = 0;
+        for (int i = 0; i < playlist.segments.size(); i++) {
+            t += playlist.segments.get(i).durationUs;
+            if (t > timeUs) {
+                return i;
+            }
+        }
+        return Math.max(0, playlist.segments.size() - 1);
+    }
+
+    /** The tracks of a segment's (or an init section's) head; its first keyframe when wanted. */
+    private void segmentStreams(ProbeResult res, byte[] data, boolean frame, boolean whole) throws IOException {
         ByteReader bytes = new ByteReader(data);
         DefaultExtractorInput input = new DefaultExtractorInput(bytes, 0, C.LENGTH_UNSET);
         Extractor extractor = null;
@@ -838,6 +996,9 @@ public final class MediaProbe {
             return;
         }
         Output output = new Output();
+        if (frame) {
+            output.keyframeAfterUs = 0;
+        }
         extractor.init(output);
         PositionHolder seek = new PositionHolder();
         while (!output.complete()) {
@@ -862,6 +1023,12 @@ public final class MediaProbe {
         long durationUs = res.durationUs;
         fill(res, output, extractor);
         res.durationUs = durationUs;
+        if (frame) {
+            if (whole) {
+                output.inputWasWhole();
+            }
+            res.keyframe = output.keyframe();
+        }
         // A playlist's streams carry no bitrate (FFmpeg's do not either).
         for (ProbeResult.Stream s : res.streams) {
             s.bitRate = 0;
@@ -881,6 +1048,11 @@ public final class MediaProbe {
         boolean aes = key != null && HlsMediaPlaylist.METHOD_AES_128.equals(key.method) && key.uri != null;
         if (aes) {
             want -= want % 16;
+            if (!fetchKeys && KeyCache.get(key.uri) == null) {
+                // A thumbnail spends no key (a single-use key's second fetch
+                // is a decoy): not even the segment is asked for.
+                return null;
+            }
         }
         HttpReader r = new HttpReader(client, headersFor(uri, playlistUrl), uri);
         r.setMaxSkip(maxRangeSkip);
@@ -1251,12 +1423,109 @@ public final class MediaProbe {
                 }
                 throw new EOFException();
             }
+            keep(scratch, 0, n);
             return n;
         }
 
         @Override
         public void sampleData(ParsableByteArray src, int len, int part) {
+            if (capturing) {
+                keep(src.getData(), src.getPosition(), len);
+            }
             src.skipBytes(len);
+        }
+
+        // A keyframe for a thumbnail (a video track, when wanted): the bytes
+        // since the last sample's end, cut at each sample's metadata.
+        boolean capturing;
+        /** The keyframe is taken at or after this time from the first sample (0: the first). */
+        long keyframeAfterUs;
+        @Nullable Keyframe keyframe;
+        /** The latest keyframe before {@link #keyframeAfterUs}: what a budget that ran out leaves. */
+        @Nullable Keyframe earlier;
+        /**
+         * The last keyframe cut, not yet known whole: a TS reader hands over
+         * a frame cut at the end of the input as if it were whole. The next
+         * sample of the track proves it ended.
+         */
+        @Nullable private Keyframe unconfirmed;
+        private boolean unconfirmedInTime;
+        private byte[] pending = new byte[0];
+        private int pendingLength;
+        private long firstSampleUs = C.TIME_UNSET;
+
+        private void keep(byte[] b, int off, int n) {
+            if (!capturing || n <= 0) {
+                return;
+            }
+            if (pendingLength + n > KEYFRAME_MAX_BYTES + (1 << 20)) {
+                // Past any keyframe a tile needs: nothing kept of this sample.
+                pendingLength = 0;
+                return;
+            }
+            if (pendingLength + n > pending.length) {
+                pending = Arrays.copyOf(pending, Math.max(pendingLength + n, pending.length * 2 + 4096));
+            }
+            System.arraycopy(b, off, pending, pendingLength, n);
+            pendingLength += n;
+        }
+
+        /** After a seek: the next keyframe is the one. */
+        void acceptNext() {
+            keyframeAfterUs = 0;
+            firstSampleUs = C.TIME_UNSET;
+            pendingLength = 0;
+        }
+
+        /** The frame before this sample ended where this one starts: it is whole. */
+        private void confirm() {
+            Keyframe k = unconfirmed;
+            if (k == null) {
+                return;
+            }
+            unconfirmed = null;
+            if (unconfirmedInTime) {
+                keyframe = k;
+                capturing = false;
+                pending = new byte[0];
+                pendingLength = 0;
+            } else {
+                earlier = k;
+            }
+        }
+
+        /** At the end of an input that was not cut (a whole segment): the last frame is whole too. */
+        void inputWasWhole() {
+            confirm();
+        }
+
+        private void cut(long timeUs, int flags, int size, int offset) {
+            confirm();
+            if (!capturing) {
+                return;
+            }
+            int end = pendingLength - offset;
+            int start = end - size;
+            if ((flags & C.BUFFER_FLAG_KEY_FRAME) != 0 && start >= 0 && size > 0
+                    && size <= KEYFRAME_MAX_BYTES && format != null) {
+                if (firstSampleUs == C.TIME_UNSET) {
+                    firstSampleUs = timeUs;
+                }
+                unconfirmed = new Keyframe(format, Arrays.copyOfRange(pending, start, end), timeUs);
+                unconfirmedInTime = timeUs - firstSampleUs >= keyframeAfterUs;
+            } else if (firstSampleUs == C.TIME_UNSET && start >= 0) {
+                firstSampleUs = timeUs;
+            }
+            // The bytes after the sample belong to the next one.
+            if (end < 0 || offset < 0) {
+                // Part of it was dropped (past the size kept): start over.
+                pendingLength = 0;
+                return;
+            }
+            if (offset > 0) {
+                System.arraycopy(pending, end, pending, 0, offset);
+            }
+            pendingLength = offset;
         }
 
         /** Samples seen: a raw audio file's bitrate is measured on them. */
@@ -1267,6 +1536,16 @@ public final class MediaProbe {
 
         @Override
         public void sampleMetadata(long timeUs, int flags, int size, int offset, @Nullable CryptoData cryptoData) {
+            if (capturing) {
+                if (cryptoData != null) {
+                    // Encrypted samples: no picture from them.
+                    capturing = false;
+                    pending = new byte[0];
+                    pendingLength = 0;
+                } else {
+                    cut(timeUs, flags, size, offset);
+                }
+            }
             samples++;
             sampleBytes += size;
             if (firstTimeUs == C.TIME_UNSET) {
@@ -1299,12 +1578,58 @@ public final class MediaProbe {
         int wantSamples;
         /** MP3: a duration Media3 took from the first frame's bitrate is measured instead. */
         boolean measureGuess;
+        /** A video keyframe is wanted this far in (-1: none wanted). */
+        long keyframeAfterUs = -1;
+        @Nullable SeekMap seekMap;
 
         @Override
         public TrackOutput track(int id, int type) {
             Track t = new Track(type);
+            if (keyframeAfterUs >= 0 && type == C.TRACK_TYPE_VIDEO && !hasVideoTrack()) {
+                t.capturing = true;
+                t.keyframeAfterUs = keyframeAfterUs;
+            }
             tracks.add(t);
             return t;
+        }
+
+        private boolean hasVideoTrack() {
+            for (Track t : tracks) {
+                if (t.type == C.TRACK_TYPE_VIDEO) return true;
+            }
+            return false;
+        }
+
+        /** The keyframe wanted, else the latest one before its time, else null. */
+        @Nullable
+        Keyframe keyframe() {
+            for (Track t : tracks) {
+                if (t.type == C.TRACK_TYPE_VIDEO) {
+                    return t.keyframe != null ? t.keyframe : t.earlier;
+                }
+            }
+            return null;
+        }
+
+        /** Still reading for a keyframe (or for the sample that proves one whole). */
+        boolean wantsKeyframe() {
+            for (Track t : tracks) {
+                if (t.capturing) return true;
+            }
+            return false;
+        }
+
+        /** The input ended where the source does (a segment read whole). */
+        void inputWasWhole() {
+            for (Track t : tracks) {
+                t.inputWasWhole();
+            }
+        }
+
+        void acceptNextKeyframe() {
+            for (Track t : tracks) {
+                if (t.capturing) t.acceptNext();
+            }
         }
 
         @Override
@@ -1314,6 +1639,7 @@ public final class MediaProbe {
 
         @Override
         public void seekMap(SeekMap seekMap) {
+            this.seekMap = seekMap;
             seekMapSeen = true;
             durationGuessed = seekMap instanceof ConstantBitrateSeekMap;
             firstDataPosition = Math.max(0, seekMap.getSeekPoints(0).first.position);
@@ -1353,6 +1679,9 @@ public final class MediaProbe {
                 if (t.format == null && CodecNames.mediaType(t.type) != 0) {
                     return false;
                 }
+            }
+            if (keyframeAfterUs >= 0 && wantsKeyframe()) {
+                return false;
             }
             if (wantSamples > 0 && ((measureGuess && durationGuessed) || durationUs == C.TIME_UNSET)) {
                 for (Track t : tracks) {

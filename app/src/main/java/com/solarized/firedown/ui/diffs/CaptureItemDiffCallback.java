@@ -48,6 +48,8 @@ public class CaptureItemDiffCallback extends DiffUtil.ItemCallback<CaptureItem> 
         return Objects.equals(a.getFileName(), b.getFileName())
                 && Objects.equals(a.getFileUrl(), b.getFileUrl())
                 && Objects.equals(a.getFileOrigin(), b.getFileOrigin())
+                // A frame decoded after the tile appeared (CaptureFrameStore).
+                && Objects.equals(a.getFileThumbnail(), b.getFileThumbnail())
                 && Objects.equals(a.getFileDuration(), b.getFileDuration())
                 && a.getDurationTime() == b.getDurationTime()
                 && Objects.equals(a.getMimeType(), b.getMimeType())

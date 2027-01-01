@@ -23,6 +23,7 @@ import androidx.hilt.work.HiltWorkerFactory;
 import androidx.preference.PreferenceManager;
 import androidx.work.Configuration;
 
+import com.solarized.firedown.glide.ClipFrame;
 import com.solarized.firedown.crash.CrashHandler;
 import com.solarized.firedown.data.DownloadDatabase;
 import com.solarized.firedown.data.LegacyShortcutsMigrator;
@@ -170,6 +171,8 @@ public class App extends Application implements Configuration.Provider{
         // do unconditionally here because RunnableManager is a Service that
         // died with the previous process — no SABR download is in flight.
         mDiskExecutor.get().execute(() -> StoragePaths.cleanupSabrLeftovers(mAppContext));
+        // A thumbnail clip a killed process left (ClipFrame writes it only while it is made).
+        mDiskExecutor.get().execute(() -> ClipFrame.sweep(mAppContext.getCacheDir()));
         // For the same reason, a row still "downloading" or "queued" was left
         // by the process that died: nothing resumes it (the service's sticky
         // restart has no intent and stops), so it would read "downloading" in

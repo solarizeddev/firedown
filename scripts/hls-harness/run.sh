@@ -105,7 +105,7 @@ mkdir -p "$OUT/rt" "$OUT/cls"
 javac -nowarn -d "$OUT/rt" $(find "$HERE/stub/runtime" -name '*.java') -cp "$CP" \
     2>&1 | grep -v 'Picked up' || true
 javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/cls" \
-    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" \
+    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" \
     2>&1 | grep -v 'Picked up\|^Note:' || true
 [ -f "$OUT/cls/HlsHarness.class" ] || { echo "harness compile failed" >&2; exit 1; }
 
@@ -150,7 +150,7 @@ for p, s in files.items():
     open(p, "w").write(s)
 PY
         javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/mut/cls" \
-            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" \
+            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" \
             2>&1 | grep -v 'Picked up\|^Note:' || true
         rm -rf "$OUT/mutwork" && mkdir -p "$OUT/mutwork"
         # The single huge segment (small heap) only for the streaming mutants.
@@ -642,5 +642,25 @@ PY
         'long last = flvLastTimestampUs(reader, res.length);' 'long last = 0;'
     mutate "probe: an animated WebP named as a still one" ImageHeaders.java \
         'new Info("webp_anim", "webp_anim", w, h, true, null)' 'new Info("webp_pipe", "webp", w, h, true, null)'
+    mutate "probe: thumb: any sample taken, not a keyframe" MediaProbe.java \
+        'if ((flags & C.BUFFER_FLAG_KEY_FRAME) != 0 && start >= 0 && size > 0' 'if (start >= 0 && size > 0'
+    mutate "probe: thumb: a frame cut at the end of the input taken" MediaProbe.java \
+        'return t.keyframe != null ? t.keyframe : t.earlier;' 'return t.keyframe != null ? t.keyframe : t.earlier != null ? t.earlier : t.unconfirmed;'
+    mutate "probe: thumb: the thumbnail fetches a key" MediaProbe.java \
+        'if (!fetchKeys && KeyCache.get(key.uri) == null) {' 'if (false) {'
+    mutate "probe: thumb: the segment byte bound ignored" MediaProbe.java \
+        'int want = frame ? Math.min(segmentHeadBytes, keyframeBytes) : segmentHeadBytes;' 'int want = segmentHeadBytes;'
+    mutate "probe: thumb: a VOD's keyframe from its first segment" MediaProbe.java \
+        'segmentAt(playlist, Math.min(PLAYLIST_FRAME_US, res.durationUs / 10))' '0'
+    mutate "probe: thumb: an MP4 not seeked to its keyframe 3 s in" MediaProbe.java \
+        'long seekTo = e instanceof Mp4Extractor || e instanceof FragmentedMp4Extractor ? at : 0;' 'long seekTo = 0;'
+    mutate "probe: thumb: a TS seeked mid-GOP" MediaProbe.java \
+        'long seekTo = e instanceof Mp4Extractor || e instanceof FragmentedMp4Extractor ? at : 0;' 'long seekTo = at;'
+    mutate "probe: thumb: SAMPLE-AES pictures taken" MediaProbe.java \
+        'boolean frame = keyframeBytes > 0 && !first.isSampleAes();' 'boolean frame = keyframeBytes > 0;'
+    mutate "probe: thumb: VP9 and AV1 without their codec record" KeyframeClip.java \
+        'Format f = FiredownBoxes.withCsdFromSample(k.format, k.data);' 'Format f = k.format;'
+    mutate "probe: thumb: MPEG-4 Part 2 without its headers" KeyframeClip.java \
+        'byte[] config = mpeg4Config(k.data);' 'byte[] config = null;'
 fi
 exit $status

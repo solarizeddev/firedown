@@ -77,7 +77,9 @@ public final class MediaFileModelLoader implements ModelLoader<DownloadEntity, M
                 return;
             }
             callback.onDataReady(new MediaFile(mDescriptor,
-                    FileUriHelper.isVideo(mEntity.getFileMimeType())));
+                    FileUriHelper.isVideo(mEntity.getFileMimeType()),
+                    !mEntity.isFileSafe(),
+                    ThumbnailStrikes.SHARED.isStruck(mEntity.getId())));
         }
 
         @Override

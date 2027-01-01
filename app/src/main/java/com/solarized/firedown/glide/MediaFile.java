@@ -18,10 +18,29 @@ public final class MediaFile {
 
     private final ParcelFileDescriptor mDescriptor;
     private final boolean mVideo;
+    /** May be read in Java for a keyframe clip (not a Safe Folder file: the clip is a temporary file). */
+    private final boolean mClipAllowed;
+    /** Struck once (ThumbnailStrikes): try the clip before the platform reader opens the file. */
+    private final boolean mClipFirst;
 
     MediaFile(@NonNull ParcelFileDescriptor descriptor, boolean video) {
+        this(descriptor, video, false, false);
+    }
+
+    MediaFile(@NonNull ParcelFileDescriptor descriptor, boolean video, boolean clipAllowed,
+              boolean clipFirst) {
         mDescriptor = descriptor;
         mVideo = video;
+        mClipAllowed = clipAllowed;
+        mClipFirst = clipFirst;
+    }
+
+    public boolean clipAllowed() {
+        return mClipAllowed;
+    }
+
+    public boolean clipFirst() {
+        return mClipAllowed && mClipFirst;
     }
 
     @NonNull

@@ -22,7 +22,10 @@ import com.bumptech.glide.load.resource.bitmap.VideoDecoder;
 import com.bumptech.glide.request.target.Target;
 import com.solarized.firedown.GlideRequestOptions;
 
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 
 /**
  * The frame of a finished video download, read on ONE MediaMetadataRetriever:
@@ -45,9 +48,11 @@ public final class VideoFrameDecoder implements ResourceDecoder<MediaFile, Bitma
     private static final int DEFAULT_FRAME_OPTION = MediaMetadataRetriever.OPTION_CLOSEST_SYNC;
 
     private final BitmapPool mPool;
+    private final File mCacheDir;
 
-    public VideoFrameDecoder(BitmapPool pool) {
+    public VideoFrameDecoder(BitmapPool pool, File cacheDir) {
         mPool = pool;
+        mCacheDir = cacheDir;
     }
 
     @Override
@@ -59,6 +64,47 @@ public final class VideoFrameDecoder implements ResourceDecoder<MediaFile, Bitma
     @Override
     public Resource<Bitmap> decode(@NonNull MediaFile source, int width, int height,
                                    @NonNull Options options) throws IOException {
+        Long position = options.get(GlideRequestOptions.FRAME);
+        long positionUs = position != null && position > 0 ? position : 0;
+        if (source.clipFirst()) {
+            // Struck once: the file may be one that crashes the media
+            // service, so its keyframe is read in Java first and the
+            // platform's reader only opens our clip.
+            Bitmap frame = clipFrame(source, width, positionUs);
+            if (frame != null) {
+                return BitmapResource.obtain(frame, mPool);
+            }
+        }
+        try {
+            return decodeWithRetriever(source, width, height, options);
+        } catch (IOException e) {
+            // A container the platform's reader cannot open (FLV, AVI, a TS it
+            // refuses), or a file it reads no frame of: the Java probe finds a
+            // keyframe and the retriever reads it from a one-frame MP4 of ours.
+            Bitmap frame = source.clipAllowed() && !source.clipFirst()
+                    ? clipFrame(source, width, positionUs) : null;
+            if (frame != null) {
+                return BitmapResource.obtain(frame, mPool);
+            }
+            throw e;
+        }
+    }
+
+    @Nullable
+    private Bitmap clipFrame(MediaFile source, int width, long positionUs) {
+        try {
+            Os.lseek(source.descriptor().getFileDescriptor(), 0, OsConstants.SEEK_SET);
+        } catch (ErrnoException e) {
+            return null;
+        }
+        // Not closed: the descriptor is the MediaFile's.
+        FileChannel channel = new FileInputStream(source.descriptor().getFileDescriptor()).getChannel();
+        int maxWidth = width > 0 && width != Target.SIZE_ORIGINAL ? width : 0;
+        return ClipFrame.fromFile(channel, mCacheDir, maxWidth, positionUs);
+    }
+
+    private Resource<Bitmap> decodeWithRetriever(@NonNull MediaFile source, int width, int height,
+                                                 @NonNull Options options) throws IOException {
         Long target = options.get(VideoDecoder.TARGET_FRAME);
         long frameUs = target != null ? target : VideoDecoder.DEFAULT_FRAME;
         Integer frameOption = options.get(VideoDecoder.FRAME_OPTION);

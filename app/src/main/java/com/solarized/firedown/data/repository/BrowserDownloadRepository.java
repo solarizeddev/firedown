@@ -8,6 +8,7 @@ import android.util.Log;
 
 import androidx.lifecycle.MutableLiveData;
 import com.solarized.firedown.data.capture.CaptureRenditions;
+import com.solarized.firedown.data.CaptureFrameStore;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.entity.FFmpegTagEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegEntity;
@@ -572,6 +573,7 @@ public class BrowserDownloadRepository {
         synchronized (mInterceptedList) {
             mInterceptedList.clear();
         }
+        CaptureFrameStore.clear();
         mMediatorData.postValue(null);
     }
 
@@ -579,6 +581,41 @@ public class BrowserDownloadRepository {
         synchronized (mInterceptedList) {
             mInterceptedList.removeIf(entity -> entity.getTabId() == tabId);
             mResolvedLoads.remove(tabId);
+        }
+        CaptureFrameStore.removeTab(tabId);
+    }
+
+    /**
+     * A frame decoded for a listed capture the page gave no poster (see
+     * {@link CaptureFrameStore}): a copy naming it takes the listed one's
+     * place (the listed entity may be on screen). The picture is
+     * kept only then, under the list's lock: a capture already gone (its tab
+     * closed), folded away or given a picture by a later copy leaves nothing
+     * in memory.
+     */
+    public void setCaptureFrame(BrowserDownloadEntity captured, byte[] jpeg) {
+        boolean changed = false;
+        synchronized (mInterceptedList) {
+            BrowserDownloadEntity match = null;
+            for (BrowserDownloadEntity listed : mInterceptedList) {
+                if (listed.getUid() == captured.getUid() && listed.getTabId() == captured.getTabId()) {
+                    match = listed;
+                    break;
+                }
+            }
+            String thumbnail = match != null ? match.getFileThumbnail() : null;
+            if (match != null && (thumbnail == null || thumbnail.isEmpty())) {
+                BrowserDownloadEntity copy = new BrowserDownloadEntity(match);
+                copy.setFileThumbnail(CaptureFrameStore.put(match.getTabId(), match.getUid(), jpeg));
+                // The queue has no slots: as every copy here, it goes to the
+                // newest end (it only delays its own eviction).
+                mInterceptedList.remove(match);
+                mInterceptedList.add(copy);
+                changed = true;
+            }
+        }
+        if (changed) {
+            scheduleEmit();
         }
     }
 

@@ -40,6 +40,7 @@ import com.bumptech.glide.request.target.Target;
 import com.bumptech.glide.signature.ObjectKey;
 import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.RestoredFileAccess;
+import com.solarized.firedown.data.CaptureFrameStore;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
@@ -1247,6 +1248,26 @@ public class GlideHelper {
                 reportFallback(callback);
                 return;
             }
+            if (hasThumbnail && CaptureFrameStore.isKey(thumbnail)) {
+                // A frame of the stream, decoded at capture time (the page
+                // gave no poster): in memory only, never in Glide's disk cache.
+                byte[] jpeg = CaptureFrameStore.get(thumbnail);
+                if (jpeg == null) {
+                    logThumbnailGlyph("capture frame gone", entity);
+                    clearSafe(image);
+                    image.setImageDrawable(generateThumbnail(mimeType, image));
+                    reportFallback(callback);
+                    return;
+                }
+                Glide.with(image).load(jpeg)
+                        .override(THUMB_WIDTH, THUMB_HEIGHT)
+                        .signature(new ObjectKey(thumbnail))
+                        .diskCacheStrategy(DiskCacheStrategy.NONE)
+                        .listener(fallbackListener(mimeType, image, callback))
+                        .apply(requestOptions).centerCrop()
+                        .into(image);
+                return;
+            }
             String source = hasThumbnail ? thumbnail : entity.getFileUrl();
             // Model selection:
             // - data: URI (Mega's stored thumbnail JPEG) must load via the
@@ -1349,6 +1370,10 @@ public class GlideHelper {
             // Mega capture with no stored thumbnail renders a static mime tile in
             // load() — nothing to preload (mirror the load() short-circuit).
             if (!hasThumbnail && entity.getType() == UrlType.MEGA.getValue()) {
+                return null;
+            }
+            if (hasThumbnail && CaptureFrameStore.isKey(thumbnail)) {
+                // In memory already: nothing to fetch ahead.
                 return null;
             }
             String source = hasThumbnail ? thumbnail : entity.getFileUrl();
