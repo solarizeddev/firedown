@@ -2816,7 +2816,21 @@ listeners with a stubbed `filterResponseData`).
   fMP4 stream it is a few hundred bytes of moov served as `video/mp4` under a
   name no URL rule can know (Vimeo's `segment.mp4?sid=0`), and the native
   probe turned each one into a blank VIDEO or AUDIO tile (four on one Vimeo
-  embed). Pinned by the smoke's `hls-init:` and `decide:` checks.
+  embed). Pinned by the smoke's `hls-init:` and `decide:` checks. **A DASH
+  manifest is read the same way** (`armDashManifestReader`, an `.mpd` or
+  `dash+xml` response, write-through, 1 MB cap; `parseDashPieces`, a tag-stack
+  scan with BaseURL nesting and SegmentTemplate inheritance, no DOMParser):
+  each Representation's init section, a whole-file track (SegmentBase or a
+  bare BaseURL) and SegmentList files go into the tab's
+  `TabState.dashPieces` as exact files, its media template as an anchored
+  pattern (`$Number$`/`$Time$` as digits); `decideCapture` drops a media
+  capture they name (`reject:dash-piece-of-manifest`; a listed file with
+  parameters added, CMCD, is that file). A template whose folder is the site
+  root and whose file name is only the number claims no segments (too
+  generic), its init section still is. Without it dash.js's init segments
+  were five tiles beside the manifest's one. Pinned by the smoke's
+  `dash-pieces:` and `decide:` checks (a reader that claims nothing fails
+  three, no generic guard fails one).
 - **A REDIRECT hop (301/302/303/307/308) is never emitted.** `webRequest`
   fires the response events again, same requestId, for the target; the hop
   has no body. It shipped as a phantom subtitle: JW's thumbnail-strip track
@@ -14231,8 +14245,15 @@ player's aspect check. Design agreed with Fable (2026-12). The rules:
   SAMPLE-AES stream types 0xDB/0xCF/0xC1/0xC2 read as their clear codecs,
   whose parameter sets and headers SAMPLE-AES leaves clear; a segment or key
   on another host than the playlist asked for gets no `Authorization`); a
-  DASH manifest (`DashException`: FFmpeg's reader, whose download it is;
-  found behind a long comment too); WebVTT or SRT; a picture
+  DASH manifest (found behind a long comment too), read in Java
+  (`MediaProbe.dash`): format `dash`, its length (0 and live for a live one),
+  ONE video stream per frame size, the Representation `DashResolver.qualities`
+  says a download of that size takes (`pickVideo`: H.264 first, then
+  bandwidth), with its bandwidth as bit rate, plus the audio it would take; so
+  two Representations of one size are one row (they downloaded the same
+  file), and each row has a size estimate. An xlink Period, an unreadable
+  manifest, and one with nothing clear to play (empty, protected only) are
+  FFmpeg's (`DashException`), as their download is; WebVTT or SRT; a picture
   (`ImageHeaders`: PNG, APNG as FFmpeg's `apng` (added to `isImage`), JPEG
   SOF, GIF, WebP canvas (an animated one as FFmpeg 9's `webp_anim`), BMP,
   ICO, TIFF, AVIF/HEIF's primary item, JPEG XL's size header, bare or in
@@ -16982,7 +17003,8 @@ either). Consequences, accepted:
     any sample (the glyph on a device). A frame cut before a seek never
     counts as whole.
   - **A page posting many clips from its state at once** (the page-state
-    bridge's progressive groups, skipProbe, no poster of their own) gets its
+    bridge's progressive groups with no poster of their own, probed or
+    skipProbe: the variant probe reads no keyframe) gets its
     frames LATER and in the sheet's order (`GeckoInspectTask.DeferredFrames`):
     the smallest video file of each clip is queued per tab, and 1 s after the
     tab's last such capture the newest are read first, one at a time on a

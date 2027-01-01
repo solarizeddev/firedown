@@ -7,6 +7,7 @@ import androidx.annotation.OptIn;
 import androidx.media3.common.C;
 import androidx.media3.common.DataReader;
 import androidx.media3.common.Format;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.util.ParsableByteArray;
 import androidx.media3.common.util.TimestampAdjuster;
 import androidx.media3.common.util.UnstableApi;
@@ -370,7 +371,9 @@ public final class MediaProbe {
         }
         if (text.startsWith("<") && MediaFileKind.of(Arrays.copyOf(head, n)).route == MediaFileKind.Route.DASH) {
             // The root element can come after a long comment.
-            throw new DashException();
+            byte[] all = readAll(input, playlistMaxBytes);
+            String url = reader instanceof HttpReader ? ((HttpReader) reader).finalUrl() : null;
+            return dash(res, all, url);
         }
         if (text.startsWith("WEBVTT")) {
             res.formatName = "webvtt";
@@ -1027,6 +1030,86 @@ public final class MediaProbe {
      * its streams from its first segment (an fMP4's init section alone).
      */
     @Nullable
+    /**
+     * A DASH manifest's facts, read from the manifest alone: its length (0 and
+     * live for a live one), one video stream per quality a download can take
+     * ({@link DashResolver#qualities}: one per frame size, with its bandwidth)
+     * and the audio it would take. An xlink Period, a manifest this cannot
+     * read, or one of protected Representations only is FFmpeg's
+     * ({@link DashException}), as its download is. No keyframe.
+     */
+    private ProbeResult dash(ProbeResult res, @Nullable byte[] xml, @Nullable String url) throws IOException {
+        HttpUrl base = url != null ? HttpUrl.parse(url) : null;
+        if (xml == null || base == null) {
+            throw new DashException();
+        }
+        DashManifest m;
+        try {
+            m = DashManifest.parse(xml, base);
+        } catch (IOException | RuntimeException e) {
+            throw new DashException();
+        }
+        if (m.remotePeriods) {
+            throw new DashException();
+        }
+        DashResolver.Qualities q = DashResolver.qualities(m, Locale.getDefault().getLanguage());
+        if (q == null) {
+            throw new DashException();
+        }
+        res.formatName = "dash";
+        res.finalUrl = url;
+        res.live = m.live();
+        long duration = m.durationUs;
+        if (duration <= 0) {
+            duration = 0;
+            for (DashManifest.Period p : m.periods) {
+                if (p.durationUs <= 0) {
+                    duration = 0;
+                    break;
+                }
+                duration = Math.max(duration, p.startUs + p.durationUs);
+            }
+        }
+        res.durationUs = res.live ? 0 : duration;
+        for (DashManifest.Representation r : q.video) {
+            ProbeResult.Stream st = new ProbeResult.Stream(ProbeResult.VIDEO, dashCodecName(r, true));
+            st.width = Math.max(0, r.width);
+            st.height = Math.max(0, r.height);
+            st.bitRate = (int) Math.min(Integer.MAX_VALUE, Math.max(0, r.bandwidth));
+            res.streams.add(st);
+        }
+        if (q.audio != null) {
+            ProbeResult.Stream st = new ProbeResult.Stream(ProbeResult.AUDIO, dashCodecName(q.audio, false));
+            st.bitRate = (int) Math.min(Integer.MAX_VALUE, Math.max(0, q.audio.bandwidth));
+            st.language = q.audio.set().lang;
+            res.streams.add(st);
+        }
+        stopReason = "complete";
+        if (keyframeBytes > 0) {
+            res.keyframeMiss = "DASH";
+        }
+        return res;
+    }
+
+    /** FFmpeg's name for a Representation's codec ("none" when its codecs name none this knows). */
+    private static String dashCodecName(DashManifest.Representation r, boolean video) {
+        String codecs = r.codecs;
+        if (codecs != null) {
+            for (String c : codecs.split(",")) {
+                String mime = MimeTypes.getMediaMimeType(c.trim());
+                if (mime == null || MimeTypes.isVideo(mime) != video) {
+                    continue;
+                }
+                String name = MimeTypes.VIDEO_DOLBY_VISION.equals(mime)
+                        ? CodecNames.dolbyVisionBase(c.trim()) : CodecNames.of(mime, Format.NO_VALUE);
+                if (name != null) {
+                    return name;
+                }
+            }
+        }
+        return "none";
+    }
+
     private ProbeResult playlist(ProbeResult res, String text, @Nullable String url,
                                  @Nullable String asked) throws IOException {
         HttpUrl base = url != null ? HttpUrl.parse(url) : null;

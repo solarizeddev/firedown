@@ -216,6 +216,93 @@ public final class DashResolver {
         return top;
     }
 
+    /** What a DASH capture offers: one video per frame size, and the audio. */
+    public static final class Qualities {
+        /** The Representation {@link #resolve} downloads for each frame size, largest first. */
+        public final List<DashManifest.Representation> video;
+        @Nullable public final DashManifest.Representation audio;
+
+        Qualities(List<DashManifest.Representation> video, @Nullable DashManifest.Representation audio) {
+            this.video = video;
+            this.audio = audio;
+        }
+    }
+
+    /**
+     * The qualities a capture lists, from the first Period that has video (else
+     * audio): for each distinct frame size the Representation {@link #resolve}
+     * would download when asked for that size, so two rows never download the
+     * same file; Representations of no stated size are one row (the highest
+     * bandwidth). Null when nothing would play (none, or protected only).
+     */
+    @Nullable
+    public static Qualities qualities(DashManifest m, @Nullable String language) {
+        boolean sawProtected = false;
+        List<DashManifest.Representation> firstVideo = null;
+        List<DashManifest.AdaptationSet> firstAudio = null;
+        for (DashManifest.Period p : m.periods) {
+            List<DashManifest.Representation> vCands = new ArrayList<>();
+            List<DashManifest.AdaptationSet> aSets = new ArrayList<>();
+            for (DashManifest.AdaptationSet s : p.sets) {
+                if (s.trickOrImages || s.unknownEssential) {
+                    continue;
+                }
+                boolean setHasAudio = false;
+                for (DashManifest.Representation r : s.representations) {
+                    if (r.protectedContent) {
+                        sawProtected = true;
+                        continue;
+                    }
+                    if (r.type() == DashManifest.VIDEO) {
+                        vCands.add(r);
+                    } else if (r.type() == DashManifest.AUDIO) {
+                        setHasAudio = true;
+                    }
+                }
+                if (setHasAudio) {
+                    aSets.add(s);
+                }
+            }
+            if (firstVideo == null && !vCands.isEmpty()) {
+                firstVideo = vCands;
+                if (firstAudio == null && !aSets.isEmpty()) {
+                    firstAudio = aSets;
+                }
+                break;
+            }
+            if (firstAudio == null && !aSets.isEmpty()) {
+                firstAudio = aSets;
+            }
+        }
+        List<DashManifest.Representation> video = new ArrayList<>();
+        if (firstVideo != null) {
+            boolean unsized = false;
+            for (DashManifest.Representation r : firstVideo) {
+                if (r.width <= 0 || r.height <= 0) {
+                    unsized = true;
+                    continue;
+                }
+                DashManifest.Representation pick = pickVideo(firstVideo, new int[]{r.width, r.height});
+                if (pick != null && !video.contains(pick)) {
+                    video.add(pick);
+                }
+            }
+            if (unsized && video.isEmpty()) {
+                video.add(pickVideo(firstVideo, null));
+            }
+            video.sort((a, b) -> Integer.compare(shortSide(b), shortSide(a)));
+        }
+        DashManifest.Representation audio = null;
+        boolean muxed = !video.isEmpty() && video.get(0).muxed();
+        if (firstAudio != null && !muxed) {
+            audio = pickAudio(firstAudio, language, null);
+        }
+        if (video.isEmpty() && audio == null) {
+            return null;
+        }
+        return new Qualities(video, audio);
+    }
+
     @Nullable
     private static DashManifest.Representation best(List<DashManifest.Representation> cands, int[] wanted, int slack) {
         int want = Math.min(wanted[0], wanted[1]);

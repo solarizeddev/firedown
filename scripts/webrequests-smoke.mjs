@@ -998,6 +998,41 @@ expect(!matchInParserBlocklist("https://e-cdns-images.dzcdn.net/images/cover/x/5
     `hls-init: both EXT-X-MAP URIs read, the first resolved against the playlist (got ${inits.join(" ")})`);
   expect(parseHlsInitSegments(master, "https://h/m.m3u8").length === 0 && parseHlsInitSegments(media, "https://h/x.m3u8").length === 0,
     "hls-init: a playlist with no EXT-X-MAP names none");
+  // A DASH manifest names the files its player fetches: every init section,
+  // every whole-file track, and each media template as a pattern.
+  const { parseDashPieces } = await import(pathToFileURL(join(ext, "js/requests.js")));
+  const mpd = `<?xml version="1.0"?>
+<!-- <BaseURL>https://wrong.example/</BaseURL> -->
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT10M34S">
+  <Period>
+    <AdaptationSet mimeType="video/mp4">
+      <SegmentTemplate timescale="30" initialization="$RepresentationID$/$RepresentationID$_0.m4v" media="$RepresentationID$/$RepresentationID$_$Number%05d$.m4v" startNumber="1" duration="120"/>
+      <Representation id="bbb_30fps_1280x720_4000k" bandwidth="4000000" width="1280" height="720"/>
+      <Representation id="bbb_30fps_640x360_800k" bandwidth="800000" width="640" height="360">
+        <SegmentTemplate initialization="v/$Bandwidth$/init.mp4" media="v/$Bandwidth$/$Time$.m4s?x=1&amp;y=2"/>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet mimeType="audio/mp4">
+      <BaseURL>audio/</BaseURL>
+      <Representation id="a64" bandwidth="64000"><BaseURL>bbb_a64k.m4a</BaseURL><SegmentBase indexRange="0-900"/></Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>`;
+  const dp = parseDashPieces(mpd, "https://dash.example/media/bbb/bbb_30fps.mpd");
+  const B = "https://dash.example/media/bbb/";
+  expect(dp.urls.includes(B + "bbb_30fps_1280x720_4000k/bbb_30fps_1280x720_4000k_0.m4v")
+    && dp.urls.includes(B + "v/800000/init.mp4") && dp.urls.includes(B + "audio/bbb_a64k.m4a"),
+    `dash-pieces: init sections (set-level template, own template) and a whole-file track (got ${dp.urls.join(" ")})`);
+  expect(!dp.urls.some((u) => u.includes("wrong.example")), "dash-pieces: a commented-out BaseURL is not read");
+  const matches = (u) => dp.patterns.some((p) => new RegExp(p).test(u));
+  expect(matches(B + "bbb_30fps_1280x720_4000k/bbb_30fps_1280x720_4000k_00017.m4v"), `dash-pieces: a numbered segment matches its template (got ${dp.patterns.join(" ")})`);
+  expect(matches(B + "v/800000/123456.m4s?x=1&y=2"), "dash-pieces: a $Time$ segment with the template's query matches");
+  expect(!matches(B + "bbb_30fps_1280x720_4000k/other.mp4") && !matches("https://other.example/media/bbb/v/800000/1.m4s?x=1&y=2"),
+    "dash-pieces: another file, or the same path on another host, does not");
+  expect(parseDashPieces("#EXTM3U\n", "https://h/x.mpd").urls.length === 0, "dash-pieces: not a manifest names nothing");
+  const gen = parseDashPieces(`<MPD><Period><AdaptationSet><SegmentTemplate initialization="/init.mp4" media="/$Number$.m4s"/><Representation id="v"/></AdaptationSet></Period></MPD>`, "https://h.example/a/b.mpd");
+  expect(gen.patterns.length === 0 && gen.urls.includes("https://h.example/init.mp4"),
+    `dash-pieces: a root-folder "$Number$.m4s" template is too generic to claim; its init section still is (got ${gen.patterns.join(" ")})`);
 
   // A subtitle rendition cut like the video: the folder of its pieces.
   const pieces = "#EXTM3U\n#EXTINF:30,\nseg0.vtt?t=1\n#EXTINF:30,\n/other/seg1.webvtt\n#EXTINF:9,\nhttps://c.example:443/x/2.vtt\n#EXT-X-ENDLIST\n";
@@ -2097,6 +2132,19 @@ expect(!matchInParserBlocklist("https://e-cdns-images.dzcdn.net/images/cover/x/5
     expect(r.action === "reject" && r.reason === "hls-child-of-master", `decide: an init segment named by a playlist the tab read is rejected (got ${JSON.stringify(r)})`);
     r = decide(wire("d-init2", INIT, { tabId: 82, type: "xmlhttprequest", responseHeaders: ct("video/mp4", 858) }));
     expect(r.action === "emit", "decide: the same file in a tab that never read the playlist still emits");
+    // DASH: the init sections and segments dash.js fetches are the manifest's.
+    const MPD = "https://dash.example/bbb/bbb_30fps.mpd";
+    for (const fn of headersReceived) fn(wire("d-mpd", MPD, { tabId: 81, type: "xmlhttprequest", responseHeaders: ct("application/dash+xml", 900) }));
+    for (const f of filters.get("d-mpd") ?? []) { if (f.ondata) f.ondata({ data: new TextEncoder().encode(`<MPD><Period><AdaptationSet><SegmentTemplate initialization="$RepresentationID$_0.m4v" media="$RepresentationID$_$Number$.m4v"/><Representation id="v720" bandwidth="4000000"/></AdaptationSet><AdaptationSet><SegmentTemplate initialization="a_0.m4a" media="a_$Number$.m4a"/><Representation id="a" bandwidth="64000"/></AdaptationSet></Period></MPD>`).buffer }); if (f.onstop) f.onstop(); }
+    await new Promise((res) => setTimeout(res, 120));
+    r = decide(wire("d-dinit", "https://dash.example/bbb/v720_0.m4v", { tabId: 81, type: "xmlhttprequest", responseHeaders: ct("video/mp4", 900) }));
+    expect(r.action === "reject" && r.reason === "dash-piece-of-manifest", `decide: a DASH init section named by a manifest the tab read is rejected (got ${JSON.stringify(r)})`);
+    r = decide(wire("d-daud", "https://dash.example/bbb/a_0.m4a", { tabId: 81, type: "xmlhttprequest", responseHeaders: ct("audio/mp4", 633) }));
+    expect(r.action === "reject", "decide: ...its audio init section too");
+    r = decide(wire("d-dseg", "https://dash.example/bbb/v720_12.m4v?CMCD=ot%3Dv", { tabId: 81, type: "xmlhttprequest", responseHeaders: ct("video/mp4", 90000) }));
+    expect(r.action === "reject", "decide: ...and a segment its template names, with CMCD added");
+    r = decide(wire("d-dother", "https://dash.example/bbb/v720_0.m4v", { tabId: 82, type: "xmlhttprequest", responseHeaders: ct("video/mp4", 900) }));
+    expect(r.action === "emit", "decide: the same init section in a tab that never read the manifest still emits");
     // The pieces of a subtitle rendition go with the video; the same file in a
     // tab that never read its playlist, and one in another folder, stay.
     const SUBS = "https://vod.example/clip/aa895d28/rendition.m3u8?t=1";

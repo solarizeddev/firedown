@@ -421,14 +421,60 @@ final class ProbeHarness {
                 && r.masterText.contains("EXT-X-STREAM-INF"));
         r = probe.probeUrl(HlsHarness.base + "probe/hls/live.m3u8");
         HlsHarness.check("live playlist: live, no duration: " + r, r != null && r.live && r.durationUs == 0 && r.hasVideo());
+        // DASH: the manifest's facts, read by Java. One row per frame size
+        // (two 640x360 Representations are one: the download takes the same
+        // file for both), each with its bandwidth.
+        Path dashDir = root.resolve("dash");
+        Files.writeString(dashDir.resolve("ladder.mpd"), "<?xml version=\"1.0\"?>\n"
+                + "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" mediaPresentationDuration=\"PT10M34S\">"
+                + "<Period><AdaptationSet mimeType=\"video/mp4\" codecs=\"avc1.64001e\">"
+                + "<SegmentTemplate media=\"$RepresentationID$_$Number$.m4v\" initialization=\"$RepresentationID$_0.m4v\" duration=\"2\"/>"
+                + "<Representation id=\"a\" bandwidth=\"4000000\" width=\"1280\" height=\"720\"/>"
+                + "<Representation id=\"b\" bandwidth=\"800000\" width=\"640\" height=\"360\"/>"
+                + "<Representation id=\"c\" bandwidth=\"1000000\" width=\"640\" height=\"360\"/>"
+                + "<Representation id=\"d\" bandwidth=\"300000\" width=\"320\" height=\"180\" codecs=\"hvc1.1.6.L63.90\"/>"
+                + "</AdaptationSet><AdaptationSet mimeType=\"audio/mp4\" lang=\"en\">"
+                + "<SegmentTemplate media=\"a_$Number$.m4a\" initialization=\"a_0.m4a\" duration=\"2\"/>"
+                + "<Representation id=\"aud\" bandwidth=\"64000\" codecs=\"mp4a.40.5\"/></AdaptationSet></Period></MPD>\n");
+        r = probe.probeUrl(HlsHarness.base + "probe/dash/ladder.mpd");
+        HlsHarness.check("DASH manifest read in Java: format, length, one row per size: " + r,
+                r != null && "dash".equals(r.formatName) && !r.live && Math.abs(r.durationUs - 634_000_000L) < 1000
+                        && r.streams.size() == 4 && r.hasAudio() && r.keyframeMiss == null
+                        && videoSize(r).equals("1280x720"));
+        int bw360 = 0;
+        String hevc = "";
+        if (r != null) {
+            for (ProbeResult.Stream st : r.streams) {
+                if (st.type == ProbeResult.VIDEO && st.height == 360) bw360 = st.bitRate;
+                if (st.type == ProbeResult.VIDEO && st.height == 180) hevc = st.codecName;
+            }
+        }
+        HlsHarness.check("DASH: the 360p row is the 1000k Representation the download takes (" + bw360 + "), HEVC named (" + hevc + ")",
+                bw360 == 1_000_000 && "hevc".equals(hevc));
+        Files.writeString(dashDir.resolve("live.mpd"), "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"dynamic\" "
+                + "minimumUpdatePeriod=\"PT2S\" availabilityStartTime=\"2026-01-01T00:00:00Z\"><Period start=\"PT0S\">"
+                + "<AdaptationSet mimeType=\"video/mp4\" codecs=\"avc1.4d401f\"><SegmentTemplate media=\"v_$Number$.m4s\" duration=\"2\"/>"
+                + "<Representation id=\"v\" bandwidth=\"500000\" width=\"854\" height=\"480\"/></AdaptationSet></Period></MPD>\n");
+        r = probe.probeUrl(HlsHarness.base + "probe/dash/live.mpd");
+        HlsHarness.check("DASH live manifest: live, no length: " + r, r != null && r.live && r.durationUs == 0 && r.hasVideo());
+        Files.writeString(dashDir.resolve("drm.mpd"), "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" mediaPresentationDuration=\"PT10S\">"
+                + "<Period><AdaptationSet mimeType=\"video/mp4\"><ContentProtection schemeIdUri=\"urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed\"/>"
+                + "<Representation id=\"v\" bandwidth=\"1\" width=\"640\" height=\"360\"/></AdaptationSet></Period></MPD>\n");
         boolean dash;
+        try {
+            probe.probeUrl(HlsHarness.base + "probe/dash/drm.mpd");
+            dash = false;
+        } catch (MediaProbe.DashException e) {
+            dash = true;
+        }
+        HlsHarness.check("DASH with protected Representations only is left to FFmpeg", dash);
         try {
             probe.probeUrl(HlsHarness.base + "probe/dash/manifest.mpd");
             dash = false;
         } catch (MediaProbe.DashException e) {
             dash = true;
         }
-        HlsHarness.check("DASH manifest left to FFmpeg", dash);
+        HlsHarness.check("an empty DASH manifest is left to FFmpeg", dash);
         try {
             probe.probeUrl(HlsHarness.base + "probe/dash/commented.mpd");
             dash = false;

@@ -424,10 +424,11 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             new VariantProcessor(mRequestHeaders, mSkipProbe, mManifest)
                     .setProbeRegistry(this)
                     .process(entity, mVariants);
-            if (mSkipProbe && !mManifest && TextUtils.isEmpty(mImg)) {
+            if (!mManifest && TextUtils.isEmpty(mImg)) {
                 // A progressive clip the page described but gave no picture
                 // (a page of many): its smallest video file is read for a
                 // frame, later and in the sheet's order (DeferredFrames).
+                // Probed or not: the variant probe reads no keyframe.
                 FFmpegEntity smallest = null;
                 for (FFmpegEntity v : mVariants) {
                     String u = v.getStreamUrl();
