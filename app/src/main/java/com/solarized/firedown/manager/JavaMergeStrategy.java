@@ -27,9 +27,8 @@ import java.util.Map;
  * EXPERIMENTAL: a separate video and audio track merged with no FFmpeg (see
  * {@link TrackMerger}): two whole-track files (MP4, fragmented MP4, WebM), or
  * two HLS media playlists ({@link HlsDownloader#downloadPair}: Vimeo, Pluto
- * TV), VOD or live. Only two files in another container go to
- * {@link FFmpegMergeStrategy}; anything else that is not read here is an
- * error.
+ * TV), VOD or live; a pair named as HLS and served as files is merged as
+ * files. Anything not read here is an error.
  *
  * <p>Off in release builds ({@link JavaHlsStrategy#ENABLED}).
  */
@@ -41,7 +40,6 @@ public class JavaMergeStrategy implements DownloadStrategy {
     private volatile boolean stopped;
     private volatile TrackMerger merger;
     private volatile HlsDownloader hls;
-    private volatile DownloadStrategy fallback;
     private long lastProgress;
 
     @Override
@@ -57,6 +55,12 @@ public class JavaMergeStrategy implements DownloadStrategy {
             mergeHls(request, videoUrl, audioUrl, Collections.emptyMap(), context, callback);
             return;
         }
+        mergeFiles(request, videoUrl, audioUrl, context, callback);
+    }
+
+    /** Two whole-track files. */
+    private void mergeFiles(DownloadRequest request, String videoUrl, String audioUrl, DownloadContext context,
+                            DownloadCallback callback) throws IOException {
         TrackMerger m = new TrackMerger(context.getOkHttpClient(), context.getHeaders());
         if (context.getContext() != null) {
             m.setScratchDir(context.getContext().getCacheDir());
@@ -96,8 +100,8 @@ public class JavaMergeStrategy implements DownloadStrategy {
             });
         } catch (HlsUnsupportedException e) {
             deleteQuietly(file);
-            // Two files neither the merge nor FFmpeg's would make one of
-            // (TrackFileSource reads every container a page serves).
+            // Two files the merge would not make one of (TrackFileSource
+            // reads every container a page serves).
             if (e.kind == HlsUnsupportedException.Kind.NOT_HLS) {
                 if (BuildConfig.DEBUG) {
                     Log.d(TAG, "refused: files: " + e.getMessage());
@@ -160,6 +164,17 @@ public class JavaMergeStrategy implements DownloadStrategy {
             audio = d.load(audioUrl);
             live = !video.isFinished() || !audio.isFinished();
         } catch (HlsUnsupportedException e) {
+            if (e.kind == HlsUnsupportedException.Kind.NOT_HLS) {
+                // Named (or listed by a master) as HLS, served as files: the
+                // renditions are whole tracks.
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG, "playlist pair served as files: " + e.getMessage());
+                }
+                if (!userStopped(context)) {
+                    mergeFiles(request, videoUrl, audioUrl, context, callback);
+                }
+                return;
+            }
             refuse("playlist: ", e, request, context, callback);
             return;
         } catch (IOException | RuntimeException e) {
@@ -279,17 +294,9 @@ public class JavaMergeStrategy implements DownloadStrategy {
         return url.toLowerCase(Locale.ROOT).contains(".m3u8");
     }
 
-    /**
-     * Not merged here: FFmpeg takes a pair named as HLS that is not (a
-     * master's rendition served as a file); anything else is an error, as it
-     * would be for FFmpeg.
-     */
+    /** Not merged here: an error, with the stream-format message or DRM's. */
     private void refuse(String where, HlsUnsupportedException e, DownloadRequest request,
                         DownloadContext context, DownloadCallback callback) throws IOException {
-        if (e.kind == HlsUnsupportedException.Kind.NOT_HLS) {
-            runFallback(where + e.getMessage(), request, context, callback);
-            return;
-        }
         if (BuildConfig.DEBUG) {
             Log.d(TAG, "refused: " + where + e.getMessage());
         }
@@ -297,19 +304,6 @@ public class JavaMergeStrategy implements DownloadStrategy {
             callback.onError(e.kind == HlsUnsupportedException.Kind.DRM
                     ? MessageHelper.DRM_PROTECTED : MessageHelper.STREAM_UNSUPPORTED);
         }
-    }
-
-    private void runFallback(String why, DownloadRequest request, DownloadContext context,
-                             DownloadCallback callback) throws IOException {
-        if (BuildConfig.DEBUG) {
-            Log.d(TAG, "to FFmpeg: " + why);
-        }
-        FFmpegMergeStrategy f = new FFmpegMergeStrategy();
-        fallback = f;
-        if (userStopped(context)) {
-            return;
-        }
-        f.execute(request, context, callback);
     }
 
     /**
@@ -357,10 +351,6 @@ public class JavaMergeStrategy implements DownloadStrategy {
         HlsDownloader d = hls;
         if (d != null) {
             d.stop();
-        }
-        DownloadStrategy f = fallback;
-        if (f != null) {
-            f.stop();
         }
     }
 

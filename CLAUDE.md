@@ -17408,9 +17408,14 @@ either). Consequences, accepted:
     never strikes a download's thumbnail or marks it unavailable. After a
     decode that did not answer, decodes are refused for 5 s (30 s after two
     in a row; any success resets it).
-  - Natural size (`decode(uri, 0)`): a desired length makes Gecko return a
-    SQUARE frame (`GetFrameAtSize(n, n)`), so it is scaled here. An
-    animated picture gives its first frame.
+  - **The length asked is the picture scaled to cover the tile**
+    (`decodeLength`). Firedown's GeckoView decodes a still picture straight
+    to it, aspect kept (firedown-geckoview patch 0015, `FIREDOWN-IMAGE-
+    DECODE-SIZE`): stock GeckoView ignored the length for raster pictures
+    and answered at full size (a square only for SVG). On an engine without
+    the patch the length is ignored, and `scaleToCover` reduces the
+    full-size answer as before. An animated picture gives its first frame
+    at full size (Gecko never downscales those during decode).
   - Verified here: the sniff on real AVIF (4:2:0, 4:4:4, animated, 1x1),
     JPEG XL and HEIC files, and a compile against stubs. On-device
     unverified at write time (the image-format page,

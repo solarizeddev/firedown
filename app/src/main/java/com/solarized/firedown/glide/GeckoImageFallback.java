@@ -227,8 +227,7 @@ public final class GeckoImageFallback {
         GeckoResult<Bitmap> result;
         try {
             String uri = "data:" + kind.mime + ";base64," + Base64.encodeToString(data, 0, length, Base64.NO_WRAP);
-            // Natural size: Gecko scales to a square for a desired length.
-            result = ImageDecoder.instance().decode(uri, 0);
+            result = ImageDecoder.instance().decode(uri, decodeLength(kind, reqWidth, reqHeight));
         } catch (Throwable e) {
             slot.release();
             return null;
@@ -275,6 +274,25 @@ public final class GeckoImageFallback {
         } catch (RuntimeException | OutOfMemoryError e) {
             return null;
         }
+    }
+
+    /**
+     * The longest side to ask Gecko for: the picture scaled to COVER the size
+     * Glide asked (a centre-cropped tile), 0 for its natural size. Firedown's
+     * GeckoView (patch 0015) decodes a still picture straight to it, aspect
+     * kept; a stock GeckoView ignores it for raster pictures and answers at
+     * full size, which scaleToCover then reduces.
+     */
+    static int decodeLength(Kind kind, int reqWidth, int reqHeight) {
+        if (reqWidth == Target.SIZE_ORIGINAL || reqHeight == Target.SIZE_ORIGINAL
+                || reqWidth <= 0 || reqHeight <= 0) {
+            return 0;
+        }
+        double factor = Math.max((double) reqWidth / kind.width, (double) reqHeight / kind.height);
+        if (factor >= 1.0) {
+            return 0;
+        }
+        return (int) Math.ceil(Math.max(kind.width, kind.height) * factor);
     }
 
     /** A cold start: Gecko's profile is read a moment after the app starts. */
