@@ -650,6 +650,18 @@ function isMetaSibling(url) {
     }
 }
 
+// The id of the video whose player on the page holds this file, by its asset
+// (the player can hold another rendition than the one that plays).
+function playerVideoId(players, url) {
+    const asset = fbcdnInfo(url)?.assetId;
+    if (!asset || !Array.isArray(players)) return undefined;
+    for (let i = 0; i < players.length && i < 50; i++) {
+        const p = players[i];
+        if (typeof p?.id === "string" && /^\d{6,24}$/.test(p.id) && fbcdnInfo(p.url)?.assetId === asset) return p.id;
+    }
+    return undefined;
+}
+
 async function facebookFrameMeta(details, tabId) {
     if (typeof tabId !== "number" || tabId < 0) return null;
     const frameId = typeof details.frameId === "number" ? details.frameId : 0;
@@ -669,6 +681,7 @@ async function facebookFrameMeta(details, tabId) {
         description: picked.description || undefined,
         img: picked.img || undefined,
         url: typeof page.url === "string" ? page.url : undefined,
+        videoId: playerVideoId(page.videoPlayers, details.url),
     };
 }
 
@@ -697,7 +710,12 @@ async function captureFacebookWire(details, tabId, info) {
     }
     const frame = await facebookFrameMeta(details, tabId);
     const parsedPage = parseFacebookVideoUrl(pageUrl);
-    const origin = parsedPage?.type === "reel"
+    // Its own page when its player names it: the next reel is loaded ahead,
+    // and under this page's address it passed for the one on screen.
+    const origin = frame?.videoId
+        ? (parsedPage?.type === "reel" ? `https://www.facebook.com/reel/${frame.videoId}/`
+            : `https://www.facebook.com/watch/?v=${frame.videoId}`)
+        : parsedPage?.type === "reel"
         ? `https://www.facebook.com/reel/${parsedPage.videoId}/`
         : (pageUrl || frame?.url || details.url);
     const size = sizeFromTag(info.tag, 0);

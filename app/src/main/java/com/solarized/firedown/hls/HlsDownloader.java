@@ -126,6 +126,8 @@ public final class HlsDownloader {
         @Nullable public String pairByTime;
         /** Times a server said to slow down (429, 503). */
         public int slowed;
+        /** The media the last segment read as a stream brought ({@link Pace}). */
+        long streamedUs;
         /** Subtitle cues muxed in ({@link #setSubtitle}); -1 when they could not be. */
         public int subtitleCues;
         /** Why the subtitles were left out, or null. */
@@ -2017,6 +2019,7 @@ public final class HlsDownloader {
                     waitNs / 1_000_000, (System.nanoTime() - startNs) / 1_000_000);
             result.pairByTime = pair && sources[0].byTime ? sources[0].byTimeReason : null;
             result.slowed = slowed.get();
+            result.streamedUs = remuxer.streamedUs();
             result.subtitleCues = subtitleCues;
             result.subtitleError = subtitleError;
             result.periodTrimmedSamples = remuxer.periodTrimmedSamples();
@@ -2356,6 +2359,7 @@ public final class HlsDownloader {
      */
     private static final class Pace {
         private final HlsRemuxer remuxer;
+        private final long windowMs = paceWindowMs;
         private final long openedNs = System.nanoTime();
         private long fromNs;
         private long fromUs;
@@ -2367,13 +2371,13 @@ public final class HlsDownloader {
         boolean live() {
             long now = System.nanoTime();
             if (fromNs == 0) {
-                if ((now - openedNs) / 1_000_000 >= paceWindowMs / 6) {
+                if ((now - openedNs) / 1_000_000 >= windowMs / 6) {
                     start(now);
                 }
                 return false;
             }
             long tookUs = (now - fromNs) / 1_000;
-            if (tookUs < paceWindowMs * 1_000) {
+            if (tookUs < windowMs * 1_000) {
                 return false;
             }
             long mediaUs = remuxer.streamedUs() - fromUs;

@@ -75,7 +75,7 @@ const PARSER_BLOCKLIST = {
   facebook: [
     '^https?:\\/\\/video[.-][^/]*\\.fbcdn\\.net\\/',
     // The same clips from the picture hosts (pictures have other paths).
-    '^https?:\\/\\/scontent[.-][^/]*\\.fbcdn\\.net\\/o1\\/v\\/[^?#]*\\.mp4',
+    '^https?:\\/\\/scontent[.-][^/]*\\.fbcdn\\.net\\/o1\\/v\\/[^?#]*\\.mp4(?:[?#]|$)',
     // The pieces of a live stream whose manifest is captured.
     '\\.fbcdn\\.net\\/hvideo[^?#]*\\/live-dash\\/[^?#]*\\.m4[avt](?:[?#]|$)',
     // The site's own interface sounds.

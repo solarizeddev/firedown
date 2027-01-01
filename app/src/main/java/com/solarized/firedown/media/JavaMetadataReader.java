@@ -144,22 +144,27 @@ public final class JavaMetadataReader implements MetadataReader {
      * One video keyframe of {@code url} for a Captured tile's picture: a
      * media playlist's segment head (the segment 10 s in, the live edge) or a
      * file's keyframe near 3 s, reading at most {@code maxBytes} of a segment.
-     * No key is fetched (a single-use key's second fetch is a decoy): an
-     * AES-128 stream gets one only when its key is already in KeyCache.
-     * Null when there is none, or anything failed.
+     * An encrypted stream's key is the one someone read already (KeyCache) or
+     * the page gave its player ({@code pageKeys}); {@code fetchKey}: else it is
+     * fetched, and kept for the download. Null when there is none, or anything
+     * failed; {@link #keyframeNeedsKey} when only the key was missing.
      */
     @Nullable
-    public Keyframe keyframe(String url, Map<String, String> headers, int maxBytes) {
+    public Keyframe keyframe(String url, Map<String, String> headers, int maxBytes, Map<String, String> pageKeys,
+                             boolean fetchKey) {
+        keyframeNeedsKey = false;
         MediaProbe p = newProbe(headers);
+        p.setPageKeys(pageKeys);
         p.setPixelDecoder(null);
         p.setWantKeyframe(maxBytes);
-        p.setFetchKeys(false);
+        p.setFetchKeys(fetchKey);
         try {
             ProbeResult r = p.probeUrl(url);
             if (r == null) {
                 log("keyframe: none, not media (" + p.stopReason() + ") " + url);
                 return null;
             }
+            keyframeNeedsKey = r.keyframe == null && r.keyframeNeedsKey;
             log("keyframe: " + (r.keyframe != null ? r.keyframe : "none: " + r.keyframeMiss)
                     + " read=" + r.bytesRead + " requests=" + r.requests + " " + url);
             return r.keyframe;
@@ -179,6 +184,13 @@ public final class JavaMetadataReader implements MetadataReader {
     @Nullable
     public Throwable failure() {
         return failure;
+    }
+
+    private boolean keyframeNeedsKey;
+
+    /** The last {@link #keyframe} gave none for want of a key (or the one it fetched opened nothing). */
+    public boolean keyframeNeedsKey() {
+        return keyframeNeedsKey;
     }
 
     /** Bytes a keyframe may cost when the capture wants one ({@link #wantKeyframe}); 0: none. */

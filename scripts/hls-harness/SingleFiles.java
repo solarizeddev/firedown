@@ -168,9 +168,63 @@ final class SingleFiles {
         }
     }
 
+    /** One track that pauses while the other goes on keeps its time; one that is over does not hold the file's clock. */
+    static void paused() throws Exception {
+        String src = AV + " -t 60 ";
+        // No picture from 3 s to 45 s; a still picture every 35 s; no sound from 3 s to 45 s.
+        HlsHarness.ff("files", src + "-vf select=lt(t\\,3)+gt(t\\,45) -fps_mode passthrough " + H264 + " " + AAC + " -f mpegts files/pause_v.ts");
+        HlsHarness.ff("files", "-f lavfi -i testsrc2=size=320x240:rate=1/35 -f lavfi -i sine=frequency=440:sample_rate=44100 -t 176 "
+                + "-c:v libx264 -g 1 -bf 0 -pix_fmt yuv420p -preset ultrafast -fps_mode passthrough " + AAC + " -f mpegts files/stills.ts");
+        for (String name : new String[] {"pause_v", "stills"}) {
+            for (int piece : new int[] {0, 60_000, 20_000}) {
+                Path in = HlsHarness.work.resolve("files/" + name + ".ts");
+                Path out = streamed(name, piece);
+                double worst = 0;
+                int n = 0;
+                double zero = Math.min(HlsHarness.sorted(in, "v").get(0), HlsHarness.sorted(in, "a").get(0));
+                for (String t : new String[] {"v", "a"}) {
+                    List<Double> want = HlsHarness.sorted(in, t);
+                    List<Double> got = HlsHarness.sorted(out, t);
+                    n += Math.abs(want.size() - got.size());
+                    for (int i = 0; i < Math.min(want.size(), got.size()); i++) {
+                        worst = Math.max(worst, Math.abs(want.get(i) - zero - got.get(i)));
+                    }
+                }
+                HlsHarness.check(name + ", in pieces of " + piece + ": every frame at its own time (" + n
+                        + " missing, off by " + worst + " s at most)", n == 0 && worst < 0.15);
+            }
+        }
+        // The second recording has no sound, on a clock far ahead.
+        HlsHarness.ff("files", AV + " -t 8 " + H264 + " " + AAC + " -output_ts_offset 100 -f mpegts files/part_av.ts");
+        HlsHarness.ff("files", "-i files/part_av.ts -an -c copy -output_ts_offset 5000 -f mpegts files/part_v.ts");
+        Path w = HlsHarness.work.resolve("files");
+        Files.write(w.resolve("mute_end.ts"), concat(Files.readAllBytes(w.resolve("part_av.ts")), Files.readAllBytes(w.resolve("part_v.ts"))));
+        for (int piece : new int[] {0, 30_000}) {
+            Path out = streamed("mute_end", piece);
+            int f = HlsHarness.frames(out, "v");
+            HlsHarness.check("a second part with no sound, in pieces of " + piece + ": every frame (" + f + " / 400)", f == 400);
+            HlsHarness.continuous("a second part with no sound, in pieces of " + piece, out, 16, 0.2);
+        }
+    }
+
+    private static Path streamed(String name, int piece) throws Exception {
+        java.lang.reflect.Field flush = Class.forName("com.solarized.firedown.hls.HlsRemuxer").getDeclaredField("streamFlushBytes");
+        flush.setAccessible(true);
+        long was = flush.getLong(null);
+        if (piece > 0) flush.setLong(null, piece);
+        Path out = HlsHarness.work.resolve("streamed_" + name + "_" + piece + ".mp4");
+        try {
+            HlsHarness.downloader().downloadFile(HlsHarness.base + "files/" + name + ".ts", 0, false, out.toFile(), null);
+        } finally {
+            flush.setLong(null, was);
+        }
+        return out;
+    }
+
     static void routes() throws Exception {
         hostile();
         joined();
+        paused();
         route("MPEG-TS file", "files/plain.ts", MediaFileKind.Route.REMUX, null);
         route("MPEG-TS behind a PNG", "files/png.ts", MediaFileKind.Route.REMUX, null);
         route("MPEG-TS behind junk", "files/junk.ts", MediaFileKind.Route.REMUX, null);

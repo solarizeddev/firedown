@@ -1,3 +1,4 @@
+import com.solarized.firedown.hls.KeyCache;
 import com.solarized.firedown.hls.Keyframe;
 import com.solarized.firedown.hls.KeyframeClip;
 import com.solarized.firedown.hls.MediaProbe;
@@ -236,7 +237,32 @@ final class Keyframes {
             checkClip("AES-128 playlist", r.keyframe, root.resolve("kf/aes/index.m3u8"));
         }
         r = probeUrl(client, "hls/sa/index.m3u8", 1 << 20, false);
-        HlsHarness.check("SAMPLE-AES: streams named, no picture", r != null && r.hasVideo() && r.keyframe == null);
+        HlsHarness.check("SAMPLE-AES, key not read: streams named, no picture, and it says it wants the key",
+                r != null && r.hasVideo() && r.keyframe == null && r.keyframeNeedsKey);
+        r = probeUrl(client, "hls/sa/index.m3u8", 1 << 20, true);
+        HlsHarness.check("SAMPLE-AES, key allowed: a keyframe", r != null && r.keyframe != null);
+        if (r != null && r.keyframe != null) {
+            checkClip("SAMPLE-AES playlist", r.keyframe, root.resolve("hls/sa/index.m3u8"));
+        }
+        // A tile left bare may fetch the key; what it fetched is there for the download.
+        KeyCache.clear();
+        r = probeUrl(client, "kf/aes/index.m3u8", 1 << 20, true);
+        HlsHarness.check("AES-128, key allowed: a keyframe, the key kept for the download",
+                r != null && r.keyframe != null && KeyCache.get(HlsHarness.base + "probe/kf/aes/key.bin") != null);
+        // The page spent the key: what answers now opens nothing, and is not kept.
+        KeyCache.clear();
+        byte[] right = Files.readAllBytes(root.resolve("kf/aes/key.bin"));
+        Files.write(root.resolve("kf/aes/key.bin"), "0123456789abcdef".getBytes());
+        r = probeUrl(client, "kf/aes/index.m3u8", 1 << 20, true);
+        HlsHarness.check("AES-128, a decoy: no keyframe, not kept, another rendition is worth a try",
+                r != null && r.keyframe == null && r.keyframeNeedsKey
+                        && KeyCache.get(HlsHarness.base + "probe/kf/aes/key.bin") == null);
+        // The copy the page's player fetched opens it all the same.
+        KeyCache.record(HlsHarness.base + "probe/kf/aes/key.bin", right);
+        r = probeUrl(client, "kf/aes/index.m3u8", 1 << 20, false);
+        HlsHarness.check("AES-128, the page's own copy of a spent key: a keyframe", r != null && r.keyframe != null);
+        Files.write(root.resolve("kf/aes/key.bin"), right);
+        KeyCache.clear();
         r = probeUrl(client, "hls/audio/index.m3u8", 1 << 20, false);
         HlsHarness.check("a packed-audio playlist: no keyframe", r != null && r.keyframe == null);
         // No reads of its own for the frame (the page's share spent): a TS
@@ -273,7 +299,7 @@ final class Keyframes {
                 r != null && r.keyframe != null && r.keyframeExtra);
         r = probeUrl(client, "hls/sa/index.m3u8", 1 << 20, false);
         HlsHarness.check("a missing keyframe says why (" + (r != null ? r.keyframeMiss : null) + ")",
-                r != null && "SAMPLE-AES".equals(r.keyframeMiss));
+                r != null && "SAMPLE-AES key not read yet".equals(r.keyframeMiss));
         // Byte-range segments of one frame each: a range read whole is a whole segment.
         r = probeUrl(client, "kf/br/index.m3u8", 1 << 20, false);
         HlsHarness.check("byte-range segments of one frame: a keyframe (" + (r != null ? r.keyframe : null) + ")",

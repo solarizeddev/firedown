@@ -4,7 +4,10 @@ import com.solarized.firedown.hls.DashManifest;
 import com.solarized.firedown.hls.DashResolver;
 import com.solarized.firedown.hls.HlsDownloader;
 import com.solarized.firedown.hls.HlsUnsupportedException;
+import com.solarized.firedown.hls.KeyframeClip;
+import com.solarized.firedown.hls.MediaProbe;
 import com.solarized.firedown.hls.PageClearKeys;
+import com.solarized.firedown.hls.ProbeResult;
 import com.solarized.firedown.hls.SampleAes;
 import com.solarized.firedown.hls.TrackMerger;
 import com.sun.net.httpserver.HttpExchange;
@@ -469,6 +472,31 @@ final class ClearKeyHarness {
         check("no page keys, HLS fMP4 with no key line: encrypted (" + r + ")", r.equals("encrypted"));
         check("page keys: no license request in any of them",
                 hitsOf("/ck/ok") + hitsOf("/ck/other") + hitsOf("/ck/drm") == allHits);
+        // A frame for the tile, from the same streams.
+        Files.write(w.resolve("cn_cbcs/pk.m3u8"), Files.readAllLines(w.resolve("cn_cbcs/index.m3u8")).stream()
+                .filter(l -> !l.startsWith("#EXT-X-KEY")).toList());
+        for (String u : new String[] {"cn_cenc/pk.m3u8", "cn_cbcs/pk.m3u8", "cn_cenc/pk.mpd", "cn_cbcs/pk.mpd",
+                "cn_cenc/pk_wv.mpd"}) {
+            for (boolean has : new boolean[] {true, false}) {
+                MediaProbe p = new MediaProbe(new okhttp3.OkHttpClient(), Map.of());
+                p.setWantKeyframe(1 << 20);
+                p.setFetchKeys(false);
+                p.setPageKeys(has ? Map.of(kidHex, keyHex) : Map.of());
+                ProbeResult pr;
+                try {
+                    pr = p.probeUrl(base + u);
+                } catch (MediaProbe.DashException e) {
+                    pr = null; // nothing in it is clear
+                }
+                boolean decodes = false;
+                if (pr != null && pr.keyframe != null) {
+                    Path clip = w.resolve("pk_frame.mp4");
+                    KeyframeClip.write(pr.keyframe, clip.toFile(), w.toFile());
+                    decodes = HlsHarness.frames(clip, "v") == 1 && HlsHarness.decodeErrors(clip).isEmpty();
+                }
+                check("page keys, a frame of " + u + (has ? ": it decodes" : ": none without them"), decodes == has);
+            }
+        }
         // The store: by tab, a copy at queue time, a sub-frame never over the top frame.
         PageClearKeys.put(901, true, Map.of(kidHex, keyHex));
         PageClearKeys.put(902, true, Map.of(kidHex, "ffffffffffffffffffffffffffffffff"));

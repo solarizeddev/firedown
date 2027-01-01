@@ -30,7 +30,8 @@ final class LiveFile {
         String[] p = path.split("/");
         double speed = Double.parseDouble(p[2]);
         double seconds = Double.parseDouble(p[3]);
-        byte[] ts = Files.readAllBytes(HlsHarness.work.resolve(p[4].equals("reset") ? "livefile/reset.ts" : "livefile/a.ts"));
+        byte[] ts = Files.readAllBytes(HlsHarness.work.resolve(p[4].equals("reset") ? "livefile/reset.ts"
+                : p[4].equals("frag") ? "livefile/frag.mp4" : "livefile/a.ts"));
         int from = 0;
         String range = ex.getRequestHeaders().getFirst("Range");
         if (range != null && p[4].equals("resume")) {
@@ -146,6 +147,10 @@ final class LiveFile {
         byte[] reset = java.util.Arrays.copyOf(high, high.length + all.length);
         System.arraycopy(all, 0, reset, high.length, all.length);
         Files.write(HlsHarness.work.resolve("livefile/reset.ts"), reset);
+        // Fragments of 6 s: each brings its picture, then the same stretch of sound.
+        HlsHarness.ff("livefile", "-i livefile/a.ts -c copy -bsf:a aac_adtstoasc -movflags empty_moov+delay_moov+default_base_moof"
+                + " -frag_duration 6000000 -f mp4 livefile/frag.mp4");
+        Run frag = new Run("livefile/100/20/frag", "livefile_frag.mp4", 0);
         HlsHarness.setStatic("paceWindowMs", 3000);
         setLong("HlsRemuxer", "streamFlushUs", 1_000_000);
         long interval = setLong("Mp4FileWriter", "CHECKPOINT_MIN_US", 1_000_000);
@@ -154,7 +159,7 @@ final class LiveFile {
         Run stop = new Run("livefile/1/20/stop", "livefile_stop.mp4", 7000);
         Run fast = new Run("livefile/3/15/resume", "livefile_fast.mp4", 0);
         Run over = new Run("livefile/1/9/reset", "livefile_reset.mp4", 0);
-        for (Run r : new Run[] {over, drop, clean, stop, fast}) {
+        for (Run r : new Run[] {over, frag, drop, clean, stop, fast}) {
             r.join(60_000);
             if (r.error != null || r.result.get() == null) {
                 HlsHarness.bad("live file: " + r.url + " " + r.error);
@@ -176,6 +181,11 @@ final class LiveFile {
         HlsHarness.check("live file: its clock starting over does not hide that it is live (live " + over.lives + ", "
                         + r.liveEnd + ", " + f + " frames, " + r.durationUs / 1000 + " ms)",
                 over.lives.get() == 1 && r.durationUs < 11_000_000 && HlsHarness.decodeErrors(over.out).isEmpty());
+        Field streamed = HlsDownloader.Result.class.getDeclaredField("streamedUs");
+        streamed.setAccessible(true);
+        long fragUs = streamed.getLong(frag.result.get());
+        HlsHarness.check("the pace counts an MP4 in fragments of 6 s once, not its picture and its sound (" + fragUs / 1000
+                + " ms of 20 s)", Math.abs(fragUs - 20_000_000) < 500_000);
         r = clean.result.get();
         f = HlsHarness.frames(clean.out, "v");
         HlsHarness.check("live file: its clean end is its end, not asked for again (asked " + clean.asked() + ", "

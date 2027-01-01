@@ -24,7 +24,8 @@ public class BrowserDownloadEntity implements Comparable<BrowserDownloadEntity> 
   public long getFileLength() { return fileLength; }
   public String getFileHeaders() { return null; } public boolean getHasVariants() { return variants; }
   public int getTabId() { return tabId; } public int getType() { return type; } public long getPHash() { return pHash; }
-  public int getVisitId() { return visitId; } public void setVisitId(int v) { visitId = v; } public int getPendingLoadSeq() { return pendingLoadSeq; }
+  public int getVisitId() { return visitId; } public void setVisitId(int v) { visitId = v; } public int getPendingLoadSeq() { return pendingLoadSeq; } public void setPendingLoadSeq(int v) { pendingLoadSeq = v; }
+  public void setFileOrigin(String o) { origin = o; }
   public long getCreationTime() { return creationTime; }
   public void setFileName(String n) { name = n; } public String getFileDescription() { return description; }
   public void setFileDescription(String d) { description = d; } public boolean isNamedByPage() { return namedByPage; }

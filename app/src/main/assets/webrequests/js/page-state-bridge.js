@@ -197,9 +197,13 @@
         return s === host || s === "www." + host || (label.length >= 2 && s === label);
     }
 
-    // The title's first part, without the count of unread notices before it.
+    // The title's first part, without the count of unread notices some sites
+    // put before it, unless the page declares its title with it.
     function documentTitle() {
-        return (document.title || "").replace(/^\s*\(\d+\+?\)\s+/, "").split(/\s[-|]\s/)[0].trim();
+        let t = document.title || "";
+        const count = /^\s*(\(\d+\+?\))\s+/.exec(t);
+        if (count && !(ogMeta("og:title") || "").trim().startsWith(count[1])) t = t.slice(count[0].length);
+        return t.split(/\s[-|]\s/)[0].trim();
     }
 
     function pageTitle() {

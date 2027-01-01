@@ -32,6 +32,7 @@ import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.p2pshare.P2pShareController;
 import com.solarized.firedown.utils.DebugLog;
 import com.solarized.firedown.utils.JsonHelper;
+import com.solarized.firedown.hls.KeyCache;
 import com.solarized.firedown.hls.PageClearKeys;
 
 import org.json.JSONArray;
@@ -742,6 +743,7 @@ public class GeckoRuntimeHelper {
                 }
                 case "blockedStats" -> handleBlockedStats(json);
                 case "pageClearKeys" -> handlePageClearKeys(json);
+                case "hlsKey" -> KeyCache.record(json.optString("url"), json.optString("key"));
             }
         }
 

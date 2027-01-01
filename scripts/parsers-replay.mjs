@@ -806,6 +806,20 @@ async function drive(url, type, tabId, requestId, body, requestHeaders, extra) {
         lone.emits.length === 1 && lone.emits[0].msg.name === "Facebook video" && lone.emits[0].msg.pageTitled === true
             && lone.emits[0].msg.origin === "https://www.facebook.com/reel/7777/" && lone.emits[0].msg.duration === 12000,
         JSON.stringify(lone.emits.map(e => [e.msg.name, e.msg.origin, e.msg.duration])));
+    // The next reel is loaded ahead: its player on the page names its id,
+    // beside another rendition of the same asset.
+    browser.tabs.sendMessage = async (_, m) => (m?.kind === "get-page-metadata" ? { title: "Reels", videoPlayers: [
+        { id: "777700001", url: fbcdn("AQhere", 4441, "xpv_progressive.FACEBOOK..C3.360.sve_sd", 12) },
+        { id: "888800001", url: fbcdn("AQnextsd", 4442, "xpv_progressive.FACEBOOK..C3.360.sve_sd", 12) }] } : undefined);
+    const ahead = await fbWire(fbcdn("AQnexthd", 4442, "xpv_progressive.FACEBOOK..C3.720.progressive_h264-basic-gen2_720p", 12), 68, "fbW13",
+        { documentUrl: "https://www.facebook.com/reel/7777/" });
+    const inWatch = await fbWire(fbcdn("AQnexthd", 4442, "xpv_progressive.FACEBOOK..C3.720.progressive_h264-basic-gen2_720p", 12), 69, "fbW14",
+        { documentUrl: "https://www.facebook.com/watch/" });
+    check("fb wire: a reel loaded ahead lands under its own page, not the one on screen",
+        ahead.emits[0]?.msg.origin === "https://www.facebook.com/reel/888800001/"
+            && inWatch.emits[0]?.msg.origin === "https://www.facebook.com/watch/?v=888800001",
+        JSON.stringify([ahead, inWatch].map(x => x.emits.map(e => e.msg.origin))));
+    browser.tabs.sendMessage = async () => undefined;
     // The picture hosts serve clips too.
     const moved = (u) => u.replace(/^https:\/\/[^/]*\/[^?]*\/([^/?]*\.mp4)/, "https://scontent.fxyz1-1.fna.fbcdn.net/o1/v/t2/f2/m412/$1");
     const onPictures = await fbWire(moved(fbcdn("AQmoved", 888, "xpv_progressive.FACEBOOK..C3.360.sve_sd", 14)), 66, "fbW11");
@@ -1473,6 +1487,22 @@ const { __setVimeoMasterGraceMs } = await import(pathToFileURL(join(parserDir, "
     const dm = docAccess.emits[0]?.msg || {};
     check("nico: a directly opened watch page is titled from its document",
         dm.name === "Document & title" && dm.duration === 95000, JSON.stringify([dm.name, dm.duration]));
+
+    // The mobile site's document: a VideoObject instead, or only og: tags.
+    const mobile = async (id, tab, head) => {
+        await drive(`https://sp.nicovideo.jp/watch/${id}?redirected=1`, "main_frame", tab, "nicoSp" + id, `<html><head>${head}</head></html>`);
+        return (await drive(`https://nvapi.nicovideo.jp/v1/watch/${id}/access-rights/hls?actionTrackId=m`, "xmlhttprequest", tab, "nicoSpAccess" + id,
+            JSON.stringify({ meta: { status: 201 }, data: { contentUrl: `https://delivery.domand.nicovideo.jp/hlsbid/${id}/playlists/variants/master.m3u8?Policy=S` } }))).emits[0]?.msg || {};
+    };
+    const sp = await mobile("sm1122", 70, `<script type="application/ld+json">{"@type":"BreadcrumbList"}</script>
+        <script type="application/ld+json">{"@type":"VideoObject","name":"Mobile &amp; named","duration":"PT2M53S",
+        "thumbnail":[{"@type":"ImageObject","contentUrl":"https://nicovideo.cdn.example/m.L"}]}</script>`);
+    check("nico: the mobile page gives title, length and picture",
+        sp.name === "Mobile & named" && sp.duration === 173000 && sp.img === "https://nicovideo.cdn.example/m.L",
+        JSON.stringify([sp.name, sp.duration, sp.img]));
+    const ogOnly = await mobile("sm1133", 71, `<meta property="og:title" content="Only og - ニコニコ動画"><meta property="og:image" content="https://nicovideo.cdn.example/og.L">`);
+    check("nico: a mobile page with only og: tags gives title and picture",
+        ogOnly.name === "Only og" && ogOnly.img === "https://nicovideo.cdn.example/og.L", JSON.stringify([ogOnly.name, ogOnly.img]));
 
     // Neither the API nor a readable document: the tab's title, site suffix dropped.
     TAB_STATE[68] = { url: "https://www.nicovideo.jp/watch/sm13579", title: "Tab named video - ニコニコ動画" };

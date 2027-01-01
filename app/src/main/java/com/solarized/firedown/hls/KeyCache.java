@@ -6,14 +6,15 @@ import java.util.Map;
 
 /**
  * The AES-128 keys other readers fetched, by their full URL: the first copy
- * of each, the last {@link #MAX} URLs. A single-use key (niconico) answers the
- * real key once and a decoy after; when the capture's FFmpeg probe took the
- * real one, a segment that will not decrypt with ours is tried with this one.
+ * of each, the last {@link #MAX} URLs. The page's own player's above all (the
+ * extension copies them as they pass), and a thumbnail's. A single-use key
+ * (niconico) answers the real key once and a decoy after: a segment that will
+ * not decrypt with the key a download fetched is tried with this one.
  * Only a recovery: a key is always fetched first, so a live stream that
  * rotates the bytes behind one URL is read with the bytes it serves now.
  */
 public final class KeyCache {
-    static final int MAX = 16;
+    static final int MAX = 128;
 
     private static final Map<String, byte[]> KEYS = new LinkedHashMap<String, byte[]>(16, 0.75f, false) {
         @Override
@@ -34,6 +35,13 @@ public final class KeyCache {
             if (!KEYS.containsKey(url)) {
                 KEYS.put(url, key.clone());
             }
+        }
+    }
+
+    /** As {@link #record(String, byte[])}, the key as 32 hex digits; anything else is no key. */
+    public static void record(String url, String hex) {
+        if (url != null && !url.isEmpty() && hex != null && hex.matches("[0-9a-f]{32}")) {
+            record(url, ClearKeys.fromHex(hex));
         }
     }
 

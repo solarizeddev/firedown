@@ -223,7 +223,11 @@ const SITE = {
       ["t1", "Alerta por inundacion en Gandia", "/img/t1.jpg", "/assets/clips/t1.mp4"]])),
 
   // 6. The same shapes on single-clip pages: the page's own fields stay.
-  [`a.test/unread.html`]: html("(20+) Evening clips", "", `<video src="/u1.mp4" controls></video>`),
+  [`a.test/unread.html`]: html("(20+) Evening clips", "", `<video src="/u1.mp4" controls></video>`
+    + `<div data-video-id="778899001" data-video-url="/u1.mp4"></div><div data-video-id="x y" data-video-url="/u2.mp4"></div>`
+    + `<div data-video-id="778899002"></div>`),
+  [`a.test/film.html`]: html("(500) Days of Summer", `<meta name="twitter:title" content="(500) Days of Summer">`,
+    `<video src="/u3.mp4" controls></video>`),
   [`a.test/single.html`]: html("Article",
     `<meta property="og:title" content="Article headline"><meta property="og:image" content="/lead.jpg">`,
     `<figure>${vjsRoot("only", "/img/only.jpg")}</figure>`
@@ -1440,6 +1444,11 @@ try {
     const u = await open(`${a}/unread.html`);
     const ur = await u.ask(u.frame("/unread.html"), "u1.mp4");
     expect(ur.pick?.name === "Evening clips", "a title's count of unread notices is left out", ur.pick?.name);
+    expect(JSON.stringify(ur.meta?.videoPlayers?.map((p) => [p.id, new URL(p.url).pathname])) === '[["778899001","/u1.mp4"]]',
+      "the players that hold a video id beside their file are reported", JSON.stringify(ur.meta?.videoPlayers));
+    const fm = await open(`${a}/film.html`);
+    const fr = await fm.ask(fm.frame("/film.html"), "u3.mp4");
+    expect(fr.meta?.title === "(500) Days of Summer", "a title that begins with a number in brackets keeps it", fr.meta?.title);
     let o = await open(`${a}/single.html`);
     let r = await o.ask(o.frame("/single.html"), "only/master.m3u8");
     expect(r.pick?.name === "Article headline", "a single player's page keeps og:title", r.pick?.name);

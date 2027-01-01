@@ -1050,6 +1050,25 @@ function sweepShadowRoots(root, onRoot) {
     }
     return null;
   };
+  // [{id, url}] of the elements that hold both a video's id and its file's address.
+  const MAX_VIDEO_PLAYERS = 50;
+  const videoPlayers = () => {
+    const out = [];
+    const els = document.querySelectorAll('[data-video-id]');
+    for (let i = 0; i < els.length && out.length < MAX_VIDEO_PLAYERS; i++) {
+      const id = els[i].getAttribute('data-video-id').trim();
+      const a = /^[A-Za-z0-9_-]{6,64}$/.test(id) ? playerUrlAttr(els[i]) : null;
+      if (a) out.push({ id, url: a.url });
+    }
+    return out;
+  };
+  // The page's title without the count of unread notices some sites put
+  // before it, unless the page declares its title with it ("(500) Days").
+  const pageTitleOf = (...declared) => {
+    const t = document.title || '';
+    const count = /^\s*(\(\d+\+?\))\s+/.exec(t);
+    return !count || declared.some((d) => (d || '').trim().startsWith(count[1])) ? t : t.slice(count[0].length);
+  };
   // The one element naming mediaUrl's file in such an attribute, or null.
   const fileSearches = new Map();
   const playerNamingFile = (mediaUrl) => {
@@ -3464,8 +3483,9 @@ function sweepShadowRoots(root, onRoot) {
       : null;
     return {
       url: location.href,
-      // Without the count of unread notices some sites put before it.
-      title: (document.title || '').replace(/^\s*\(\d+\+?\)\s+/, ''),
+      title: pageTitleOf(ogp('og:title'), ogp('twitter:title')),
+      // The page's players that carry a video id beside their file's address.
+      videoPlayers: videoPlayers(),
       audioRole: audioRole,
       audioLdName: audio.name || '',
       audioLdDescription: audio.description || '',

@@ -56,6 +56,8 @@ public final class ProbeResult {
     public boolean keyframeExtra;
     /** Why no keyframe came when one was wanted. */
     @Nullable public String keyframeMiss;
+    /** It took a key no one has read yet, and this probe may not fetch it ({@link MediaProbe#setFetchKeys}). */
+    public boolean keyframeNeedsKey;
     /** {@link DHash} of a picture; 0 none. */
     public long pHash;
     /** The file's length in bytes when known, else -1. */

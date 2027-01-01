@@ -1592,6 +1592,11 @@ browser.webRequest.onHeadersReceived.addListener(
       armHlsMasterReader(data);
       return; // a real playlist never needs the obfuscated-manifest sniff
     }
+    const keyUrl = isHlsKeyResponse(data);
+    if (keyUrl) {
+      armHlsKeyReader(data, keyUrl);
+      return;
+    }
     if (isDashManifestResponse(data)) {
       armDashManifestReader(data);
       return;
@@ -2460,6 +2465,67 @@ export function __setMetaLateMs(ms) {
   metaLateMs = ms;
 }
 
+// The keys a playlist names that stand open at a URL (AES-128, SAMPLE-AES
+// with no key system): [absolute url].
+function parseHlsKeyUris(text, playlistUrl) {
+  if (!text || !text.includes('-KEY:')) return [];
+  const out = new Set();
+  for (const m of text.matchAll(/^#EXT-X-(?:SESSION-)?KEY:(.*)$/gm)) {
+    const format = /\bKEYFORMAT="([^"]*)"/.exec(m[1]);
+    const uri = /\bURI="([^"]+)"/.exec(m[1]);
+    if (!uri || (format && format[1] !== 'identity')) continue;
+    try {
+      const u = new URL(uri[1].trim(), playlistUrl);
+      if (u.protocol === 'https:' || u.protocol === 'http:') out.add(urlKey(u.href));
+    } catch (e) {
+      // unresolvable URI — skip
+    }
+    if (out.size >= 64) break;
+  }
+  return [...out];
+}
+
+// The page's player fetches a key a playlist named: its 16 bytes are copied as
+// they pass (a key can answer once and a decoy after), for a frame of the
+// video and for its download. Kept natively in memory (KeyCache).
+function isHlsKeyResponse(data) {
+  const rec = requestRecords.get(data.requestId);
+  const tab = typeof data.tabId === 'number' ? data.tabId : -1;
+  const url = tabState(tab).hlsKeys.has(urlKey(data.url)) ? data.url : rec?.keyUrl;
+  if (!url) return null;
+  if (isRedirectStatus(data.statusCode)) {
+    recordFor(data.requestId, data).keyUrl = url;
+    return null;
+  }
+  return data.statusCode >= 200 && data.statusCode < 300 ? url : null;
+}
+
+function armHlsKeyReader(data, url) {
+  let filter;
+  try {
+    filter = browser.webRequest.filterResponseData(data.requestId);
+  } catch (e) {
+    return; // cached / not interceptable
+  }
+  const bytes = [];
+  filter.ondata = (event) => {
+    filter.write(event.data);
+    for (const b of new Uint8Array(event.data)) {
+      if (bytes.length > 16) break;
+      bytes.push(b);
+    }
+  };
+  filter.onstop = () => {
+    try { filter.close(); } catch (e) { /* nothing more to flush */ }
+    if (bytes.length !== 16) return;
+    if (DEBUG) dlog('hls-key', url, `tab=${data.tabId}`);
+    browser.runtime.sendNativeMessage('browser', {
+      listener: 'hlsKey', url, key: bytes.map((b) => b.toString(16).padStart(2, '0')).join(''),
+    }).catch(() => {});
+  };
+  filter.onerror = () => { try { filter.close(); } catch (e) {} };
+}
+
 function armHlsMasterReader(data) {
   let filter;
   try {
@@ -2493,6 +2559,9 @@ function armHlsMasterReader(data) {
       if (children.length) {
         rememberHlsChildren(children, typeof data.tabId === 'number' ? data.tabId : -1, data.url);
         if (DEBUG) dlog('hls-master', data.url, `children=${children.length} tab=${data.tabId}`);
+      }
+      for (const key of parseHlsKeyUris(text, data.url)) {
+        tabState(typeof data.tabId === 'number' ? data.tabId : -1).hlsKeys.set(key, data.url);
       }
       for (const dir of parseHlsCaptionDirs(text, data.url)) {
         tabState(typeof data.tabId === 'number' ? data.tabId : -1).captionDirs.set(dir, data.url);
@@ -2655,7 +2724,7 @@ browser.webRequest.onBeforeRequest.addListener(
   ['blocking']
 );
 
-export { parseDashPieces, parseHlsMasterChildren, parseHlsInitSegments, parseHlsCaptionDirs, parseHlsLongPieces, decideVtt, isRedirectStatus };
+export { parseDashPieces, parseHlsMasterChildren, parseHlsInitSegments, parseHlsKeyUris, parseHlsCaptionDirs, parseHlsLongPieces, decideVtt, isRedirectStatus };
 
 // ---------------------------------------------------------------------------
 // Native port

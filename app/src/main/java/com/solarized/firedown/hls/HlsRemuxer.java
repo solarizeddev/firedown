@@ -128,9 +128,8 @@ public final class HlsRemuxer implements Closeable {
     static long streamFlushUs = 20_000_000;
     /** A step between two samples of a stream longer than this, either way, is a clock starting over. */
     private static final long STREAM_JUMP_US = 5_000_000;
-    /** A track of a stream this far back (more than B-frames reorder), or ahead, is on another clock. */
+    /** A track of a stream this far back (more than B-frames reorder) is on another clock; ahead: {@link #JUMP_FORWARD_US}. */
     private static final long STREAM_BACK_US = 1_000_000;
-    private static final long STREAM_AHEAD_US = 10_000_000;
     /** How many flushes the other track is waited for after one jumped. */
     private static final int MAX_JUMP_WAITS = 2;
 
@@ -276,8 +275,6 @@ public final class HlsRemuxer implements Closeable {
         final List<Held> held = new ArrayList<>();
         /** The bytes in {@link #held}, roughly (a streamed segment writes them out past a limit). */
         long heldBytes;
-        /** The latest sample time of the segment being read as a stream, on its clock of the moment. */
-        long streamLatestUs = C.TIME_UNSET;
         /** The media it brought, a clock that starts over included; and how much of it is written. */
         long streamedUs;
         long streamFlushedUs;
@@ -616,12 +613,14 @@ public final class HlsRemuxer implements Closeable {
             run(l, data, base);
         } else {
             l.streaming = true;
-            l.streamLatestUs = C.TIME_UNSET;
             l.streamedUs = 0;
             l.streamFlushedUs = 0;
             l.jumpWaits = 0;
-            video.streamClockUs = C.TIME_UNSET;
-            audio.streamClockUs = C.TIME_UNSET;
+            for (LogicalTrack t : l.tracks) {
+                t.streamClockUs = C.TIME_UNSET;
+                t.streamLatestUs = C.TIME_UNSET;
+                t.streamedUs = 0;
+            }
             ConcatReader reader = new ConcatReader(data, rest, container == CONTAINER_TS);
             boolean completed = false;
             try {
@@ -1105,28 +1104,37 @@ public final class HlsRemuxer implements Closeable {
      * that started over): each track's clock jumps at a sample of its own, the
      * sound a little after the picture or before it. What came before the jump
      * is written on the old clock; what came after waits until every track has
-     * jumped, then goes where the media ends. One track alone ahead (video
-     * back after a pause) keeps its time.
+     * jumped, then goes where the media ends. One track alone ahead while
+     * another goes on (video back after a pause, a still picture now and then)
+     * keeps its time.
      */
     private void anchorStream(Lane l, boolean ended) throws HlsUnsupportedException {
+        // What is held has its place already: one track jumped, another went on.
+        boolean placed = false;
         while (true) {
             List<Held> before = new ArrayList<>();
             List<Held> after = new ArrayList<>();
-            boolean steady = false;
+            boolean mayGoOn = false; // a track with no jump, which may be over or not
             boolean back = false;
+            int firstJump = Integer.MAX_VALUE;
+            int lastSteady = -1;
             for (LogicalTrack t : l.tracks) {
                 long clock = t.streamClockUs;
-                boolean jumped = false;
-                for (Held h : l.held) {
+                int last = -1;
+                t.streamJumped = false;
+                for (int i = 0; i < l.held.size(); i++) {
+                    Held h = l.held.get(i);
                     if (h.track != t) {
                         continue;
                     }
-                    if (!jumped && clock != C.TIME_UNSET
-                            && (h.timeUs < clock - STREAM_BACK_US || h.timeUs > clock + STREAM_AHEAD_US)) {
-                        jumped = true;
+                    last = i;
+                    if (!t.streamJumped && clock != C.TIME_UNSET
+                            && (h.timeUs < clock - STREAM_BACK_US || h.timeUs > clock + JUMP_FORWARD_US)) {
+                        t.streamJumped = true;
                         back |= h.timeUs < clock;
+                        firstJump = Math.min(firstJump, i);
                     }
-                    if (jumped) {
+                    if (t.streamJumped) {
                         after.add(h);
                     } else {
                         before.add(h);
@@ -1134,12 +1142,21 @@ public final class HlsRemuxer implements Closeable {
                     }
                 }
                 t.nextStreamClockUs = clock;
-                steady |= !jumped && clock != C.TIME_UNSET;
+                if (!t.streamJumped && clock != C.TIME_UNSET) {
+                    mayGoOn = true;
+                    lastSteady = Math.max(lastSteady, last);
+                }
             }
+            // Another track brought samples on its old clock past the jump.
+            boolean goesOn = placed || lastSteady > firstJump;
             l.held.clear();
             l.held.addAll(before);
             if (after.isEmpty() || !before.isEmpty()) {
-                anchor(l);
+                if (placed) {
+                    writeHeld(l);
+                } else {
+                    anchor(l);
+                }
                 if (!l.held.isEmpty()) {
                     // Still waiting for the file's first keyframe.
                     l.held.addAll(after);
@@ -1154,17 +1171,27 @@ public final class HlsRemuxer implements Closeable {
                 return;
             }
             l.held.addAll(after);
-            if (steady && !ended && ++l.jumpWaits <= MAX_JUMP_WAITS) {
+            if (!placed && mayGoOn && !ended && ++l.jumpWaits <= MAX_JUMP_WAITS) {
                 l.heldBytes = 0;
                 return;
             }
             l.jumpWaits = 0;
-            for (LogicalTrack t : l.tracks) {
-                t.streamClockUs = C.TIME_UNSET;
-            }
-            if (l.anchored && (back || !steady)) {
-                l.sequenceOffsetUs = writtenEndUs() - l.earliestHeld();
-                implicitSplices++;
+            if (!l.anchored || back || !goesOn) {
+                for (LogicalTrack t : l.tracks) {
+                    t.streamClockUs = C.TIME_UNSET;
+                }
+                if (l.anchored) {
+                    l.sequenceOffsetUs = writtenEndUs() - l.earliestHeld();
+                    implicitSplices++;
+                }
+                placed = false;
+            } else {
+                for (LogicalTrack t : l.tracks) {
+                    if (t.streamJumped) {
+                        t.streamClockUs = C.TIME_UNSET;
+                    }
+                }
+                placed = true;
             }
         }
     }
@@ -1701,6 +1728,11 @@ public final class HlsRemuxer implements Closeable {
         @Nullable byte[] sourceEntry;
         /** The latest time written out of a stream, on the stream's own clock. */
         long streamClockUs = C.TIME_UNSET;
+        /** Whether what is held of this track holds a jump of its clock. */
+        boolean streamJumped;
+        /** The latest sample that arrived, and the media this track brought so far. */
+        long streamLatestUs = C.TIME_UNSET;
+        long streamedUs;
         long nextStreamClockUs = C.TIME_UNSET;
         long samples;
         /** Sequences whose samples were dropped for a format the track cannot carry. */
@@ -1890,12 +1922,15 @@ public final class HlsRemuxer implements Closeable {
             lane.heldBytes += sample.data.length;
             boolean longEnough = false;
             if (lane.streaming) {
-                long step = lane.streamLatestUs == C.TIME_UNSET ? 0 : timeUs - lane.streamLatestUs;
-                if (lane.streamLatestUs == C.TIME_UNSET || Math.abs(step) > STREAM_JUMP_US) {
-                    lane.streamLatestUs = timeUs; // the start, or another clock
+                // Each track by its own steps: a fragmented MP4 brings a whole
+                // fragment of picture, then the same stretch of sound.
+                long step = streamLatestUs == C.TIME_UNSET ? 0 : timeUs - streamLatestUs;
+                if (streamLatestUs == C.TIME_UNSET || Math.abs(step) > STREAM_JUMP_US) {
+                    streamLatestUs = timeUs; // the start, or another clock
                 } else if (step > 0) {
-                    lane.streamLatestUs = timeUs;
-                    lane.streamedUs += step;
+                    streamLatestUs = timeUs;
+                    streamedUs += step;
+                    lane.streamedUs = Math.max(lane.streamedUs, streamedUs);
                 }
                 longEnough = openEnded && lane.streamedUs - lane.streamFlushedUs >= streamFlushUs;
             }

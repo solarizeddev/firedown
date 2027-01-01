@@ -1139,6 +1139,30 @@ expect(!matchInParserBlocklist("https://e-cdns-images.dzcdn.net/images/cover/x/5
   expect(!("size" in mediaEmits().at(-1).msg),
     "e2e: a manifest's emit carries no size (its Content-Length is the playlist's)");
 
+  // A key a playlist names is copied as the page's player fetches it.
+  const keys = () => nativeSent.filter((s) => s.msg?.listener === "hlsKey").map((s) => [s.msg.url, s.msg.key]);
+  const get = (id, url, statusCode, over) => { for (const fn of headersReceived) fn({ ...base, requestId: id, url, type: "xmlhttprequest", statusCode, responseHeaders: ct("application/octet-stream"), ...over }); };
+  get("kp", "https://cdn.example/v/a.m3u8", 200, { responseHeaders: ct("application/vnd.apple.mpegurl") });
+  feed("kp", '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="k/1.key?s=x"\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI="https://lic.example/drm",KEYFORMAT="com.apple.streamingkeydelivery"\n'
+    + '#EXT-X-KEY:METHOD=AES-128,URI="https://cdn.example/v/k/2.key",KEYFORMAT="identity"\n#EXTINF:4,\na.ts\n');
+  await settle();
+  const SIXTEEN = "0123456789abcdef";
+  get("k1", "https://cdn.example/v/k/1.key?s=x", 200);
+  feed("k1", SIXTEEN);
+  get("k2", "https://cdn.example/v/k/2.key", 302);
+  get("k2", "https://edge.example/moved", 200);
+  feed("k2", SIXTEEN);
+  get("k3", "https://cdn.example/v/k/1.key?s=x", 200);
+  feed("k3", "<html>not a key at all</html>");
+  get("k4", "https://lic.example/drm", 200);
+  feed("k4", SIXTEEN);
+  get("k5", "https://cdn.example/v/k/1.key?s=x", 200, { tabId: 9 });
+  feed("k5", SIXTEEN);
+  await settle();
+  const hex = Buffer.from(SIXTEEN).toString("hex");
+  expect(JSON.stringify(keys()) === JSON.stringify([["https://cdn.example/v/k/1.key?s=x", hex], ["https://cdn.example/v/k/2.key", hex]]),
+    `hls-key: the page's keys are copied, a redirected one under its own URL; not a page, a key system's license or another tab's (got ${JSON.stringify(keys())})`);
+
   // Child: listed by that master, same tab → dropped.
   before = mediaEmits().length;
   for (const fn of headersReceived) fn({ ...base, requestId: "c1", url: CHILD, type: "xmlhttprequest", statusCode: 200,

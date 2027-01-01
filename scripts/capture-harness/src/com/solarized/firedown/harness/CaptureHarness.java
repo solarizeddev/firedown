@@ -450,6 +450,36 @@ public class CaptureHarness {
     return p;
   }
 
+  static BrowserDownloadEntity live(int visit, String page, String url) {
+    BrowserDownloadEntity m = e(url.hashCode(), "application/dash+xml", url, page);
+    m.tabId = 7; m.visitId = visit;
+    return m;
+  }
+
+  /** A stream that plays on moves to the page where it is asked for now. */
+  static void seenAgain() {
+    String mpd = "https://cdn.example/live/77.mpd?x=1", list = "https://site.example/live/", own = "https://site.example/show/videos/77/";
+    BrowserDownloadRepository r = new BrowserDownloadRepository();
+    BrowserDownloadEntity first = live(1, list, mpd);
+    r.addValue(first);
+    r.seenAgain(live(1, list, mpd));
+    r.seenAgain(live(2, own, mpd));
+    check("seen again: one request after the page changed moves nothing", listed(r).get(0).visitId == 1);
+    r.seenAgain(live(2, own, mpd));
+    BrowserDownloadEntity m = listed(r).get(0);
+    check("seen again: the second moves the stream to the page it plays on", listed(r).size() == 1 && m.visitId == 2
+        && own.equals(m.origin) && m.uid == first.uid);
+    check("seen again: the capture on screen is left alone", first.visitId == 1 && list.equals(first.origin));
+    r.seenAgain(live(3, list, mpd));
+    r.seenAgain(live(4, own, mpd));
+    check("seen again: one request on each of two pages moves nothing", listed(r).get(0).visitId == 2);
+    String mp4 = "https://cdn.example/clip.mp4";
+    BrowserDownloadRepository r2 = new BrowserDownloadRepository();
+    r2.addValue(live(1, list, mp4));
+    for (int i = 0; i < 3; i++) r2.seenAgain(live(2, own, mp4));
+    check("seen again: a file asked for in ranges stays where it was", listed(r2).get(0).visitId == 1);
+  }
+
   /** The name a page gives an image (the content script's report) reaches
    *  the capture whichever copy of the image was listed first. */
   static void pageNames() {
@@ -922,6 +952,7 @@ public class CaptureHarness {
 
     renditions(byHeight);
     pageNames();
+    seenAgain();
 
     System.out.println(pass + " passed, " + fail + " failed");
     if (fail > 0) System.exit(1);

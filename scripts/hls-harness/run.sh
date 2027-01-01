@@ -471,7 +471,17 @@ PY
     mutate "joined file: an ASF size that wraps round" OldContainers.java \
         'if (size > n - p) {' 'if (false) {'
     mutate "live file: its restarted clock not counted" HlsRemuxer.java \
-        'lane.streamLatestUs == C.TIME_UNSET || Math.abs(step) > STREAM_JUMP_US' 'lane.streamLatestUs == C.TIME_UNSET'
+        'if (streamLatestUs == C.TIME_UNSET || Math.abs(step) > STREAM_JUMP_US) {' 'if (streamLatestUs == C.TIME_UNSET) {'
+    mutate "live file: both tracks' media added up" HlsRemuxer.java \
+        'lane.streamedUs = Math.max(lane.streamedUs, streamedUs);' 'lane.streamedUs += step;'
+    mutate "paused track: taken for a splice" HlsRemuxer.java \
+        'if (!l.anchored || back || !goesOn) {' 'if (true) {'
+    mutate "paused track: judged again on its own" HlsRemuxer.java \
+        'if (placed) {
+                    writeHeld(l);' 'if (false) {
+                    writeHeld(l);'
+    mutate "joined file: a track that is over holds the clock" HlsRemuxer.java \
+        'boolean goesOn = placed || lastSteady > firstJump;' 'boolean goesOn = placed || mayGoOn;'
     mutate "merge: a dripping track file waited for" TrackMerger.java \
         '() -> HlsDownloader.stallMs' '() -> 600_000'
     mutate "live file: never told" HlsDownloader.java \
@@ -865,7 +875,7 @@ PY
     mutate "probe: an ID3 tag counted as audio" MediaProbe.java \
         'res.durationUs = (res.length - output.firstDataPosition) * 8L' 'res.durationUs = (res.length) * 8L'
     mutate "probe: a second probe fetches the AES key again" MediaProbe.java \
-        'byte[] k = KeyCache.get(key.uri);' 'byte[] k = null;'
+        'boolean fetched = k == null;' 'boolean fetched = true;'
     mutate "probe: a TIFF's directory past the head not read" MediaProbe.java \
         '(isJpeg(head) || isTiff(head))' '(isJpeg(head))'
     mutate "probe: a master playlist read as media" MediaProbe.java \
@@ -921,7 +931,13 @@ PY
     mutate "probe: thumb: a frame cut at the end of the input taken" MediaProbe.java \
         'return t.keyframe != null ? t.keyframe : t.earlier;' 'return t.keyframe != null ? t.keyframe : t.earlier != null ? t.earlier : t.unconfirmed;'
     mutate "probe: thumb: the thumbnail fetches a key" MediaProbe.java \
-        'if (!fetchKeys && KeyCache.get(key.uri) == null) {' 'if (false) {'
+        'if (!fetchKeys && knownKey(key) == null) {' 'if (false) {'
+    mutate "probe: thumb: a decoy kept as the key" MediaProbe.java \
+        'if (segmentReader(SegmentBytes.unwrap(clear), new ProbeTsReaders()) != null) {' 'if (true) {'
+    mutate "frame: a Common Encryption sample left encrypted" MediaProbe.java \
+        'return Arrays.copyOfRange(sample, from, sample.length);' 'return sample;'
+    mutate "frame: a DASH track only the page's keys open not read" MediaProbe.java \
+        '.withPageKeys(pageKeys.keySet())' ''
     mutate "probe: thumb: the segment byte bound ignored" MediaProbe.java \
         'int want = frame ? Math.min(segmentHeadBytes, keyframeBytes) : segmentHeadBytes;' 'int want = segmentHeadBytes;'
     mutate "probe: thumb: a VOD's keyframe from its first segment" MediaProbe.java \
@@ -946,8 +962,8 @@ PY
                 stopReason = "eof";' '                stopReason = "eof";'
     mutate "probe: thumb: a TS seeked mid-GOP" MediaProbe.java \
         'long seekTo = e instanceof Mp4Extractor || e instanceof FragmentedMp4Extractor ? at : 0;' 'long seekTo = at;'
-    mutate "probe: thumb: SAMPLE-AES pictures taken" MediaProbe.java \
-        'boolean frame = keyframeBytes > 0 && !first.isSampleAes();' 'boolean frame = keyframeBytes > 0;'
+    mutate "probe: thumb: a SAMPLE-AES picture left encrypted" MediaProbe.java \
+        '? keys.decryptH264(sample, 0, sample.length) : sample;' '? sample : sample;'
     mutate "probe: thumb: VP9 and AV1 without their codec record" KeyframeClip.java \
         'Format f = FiredownBoxes.withCsdFromSample(k.format, k.data);' 'Format f = k.format;'
     mutate "probe: thumb: MPEG-4 Part 2 without its headers" KeyframeClip.java \

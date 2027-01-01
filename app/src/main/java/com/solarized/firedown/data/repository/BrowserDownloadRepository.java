@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Queue;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -67,6 +68,11 @@ public class BrowserDownloadRepository {
      * re-stamping is usually still in flight). Guarded by mInterceptedList.
      */
     private final Map<Integer, int[]> mResolvedLoads = new HashMap<>();
+
+    private static final Pattern MANIFEST_URL = Pattern.compile("\\.(?:mpd|m3u8)(?:[?#]|$)", Pattern.CASE_INSENSITIVE);
+    private static final int SEEN_ON_VISIT_MAX = 64;
+    /** uid of a listed manifest to the visit it was last asked for on ({@link #seenAgain}). Guarded by mInterceptedList. */
+    private final Map<Integer, Integer> mSeenOnVisit = new HashMap<>();
 
     private final Object mEmitLock = new Object();
     private final Handler mEmitHandler = new Handler(Looper.getMainLooper());
@@ -282,6 +288,51 @@ public class BrowserDownloadRepository {
         if (changed) {
             scheduleEmit();
         }
+    }
+
+    /**
+     * A manifest asked for again on another page of the tab: a live stream
+     * opened from a list that was already playing it, on a site that changes
+     * page without a load. From the second time on, the listed capture belongs
+     * to the page where it plays now (the first can be the last request of the
+     * page just left).
+     */
+    public void seenAgain(BrowserDownloadEntity again) {
+        if (again.getVisitId() <= 0 || again.getPendingLoadSeq() > 0 || !isManifest(again.getFileUrl())) {
+            return;
+        }
+        boolean changed = false;
+        synchronized (mInterceptedList) {
+            for (BrowserDownloadEntity listed : mInterceptedList) {
+                if (!isPresent(listed, again) || CaptureRenditions.isTrackOf(listed, again)) {
+                    continue;
+                }
+                if (listed.getVisitId() == again.getVisitId()) {
+                    mSeenOnVisit.remove(listed.getUid());
+                } else if (!Objects.equals(mSeenOnVisit.put(listed.getUid(), again.getVisitId()), again.getVisitId())) {
+                    if (mSeenOnVisit.size() > SEEN_ON_VISIT_MAX) {
+                        mSeenOnVisit.clear();
+                    }
+                } else {
+                    mSeenOnVisit.remove(listed.getUid());
+                    BrowserDownloadEntity copy = new BrowserDownloadEntity(listed);
+                    copy.setVisitId(again.getVisitId());
+                    copy.setPendingLoadSeq(0);
+                    copy.setFileOrigin(again.getFileOrigin());
+                    mInterceptedList.remove(listed);
+                    mInterceptedList.add(copy);
+                    changed = true;
+                }
+                break;
+            }
+        }
+        if (changed) {
+            scheduleEmit();
+        }
+    }
+
+    private static boolean isManifest(String url) {
+        return url != null && MANIFEST_URL.matcher(url).find();
     }
 
     /**

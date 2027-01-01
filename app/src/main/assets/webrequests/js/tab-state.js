@@ -30,6 +30,7 @@ class TabState {
     this.urls = new MetaCache(64, 30_000);                   // url and origin+path → last seen (tab-URL cache)
     this.headers = new MetaCache(512, 10 * 60 * 1000);       // url → { headers, fromExtensionContext }
     this.hlsChildren = new MetaCache(512, 30 * 60 * 1000);   // child playlist url → master url
+    this.hlsKeys = new MetaCache(256, 30 * 60 * 1000);       // key url a playlist names → the playlist
     this.captionDirs = new MetaCache(64, 30 * 60 * 1000);    // folder of a subtitle playlist's pieces → the playlist
     this.longPieces = new MetaCache(256, 30 * 60 * 1000);    // piece of a playlist that could pass as a whole video → the playlist
     this.dashPieces = new MetaCache(512, 30 * 60 * 1000);    // 'url:'+file or 're:'+segment pattern a DASH manifest names → the manifest

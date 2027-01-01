@@ -1835,6 +1835,11 @@ line (cut at 120 chars), the author as description, like X. Block rule:
 Also there: the clips on the picture hosts, a live stream's `live-dash/`
 pieces (`.m4a/.m4v/.m4t`; its manifest stays capturable) and the site's own
 sounds (`rsrc.php/….mp3`).
+**A clip with no node gets its own page from its player**: the mobile site's
+`div` carries `data-video-id` beside `data-video-url`; the content script reports
+those pairs (`videoPlayers`) and the backbone takes the id whose file has the
+same asset (the player can hold another rendition). The next reel, loaded
+ahead, passed for the one on screen under the page's address.
 Pinned by `parsers-replay.mjs` (`fb doc:` / `fb pagination:` / `fb wire:`;
 mutants: no regex-literal skip, no keyword-before-regex rule, no grace
 wait, no og:video pairing, DASH captured, no Instagram guard, author as
@@ -4114,6 +4119,11 @@ params can't split them, parsed once per distinct origin per snapshot,
 and decided ONCE into an identity set the sections, counts and fold all
 read. Generic-catcher captures carry the page URL they were taken on,
 which re-anchoring already covers, so for them it changes nothing.
+**A stream that plays on moves to the page where it is asked for now**
+(`BrowserDownloadRepository.seenAgain`): on a site that changes page without a
+load, a live stream opened from a list that already played it kept the list's
+visit. A listed manifest (`.mpd`/`.m3u8`) requested twice on another visit takes
+that visit and origin; once can be the last request of the page just left.
 **An item has one id under several addresses** (`itemId`, 2027-01). A swipe
 viewer spells the item another way than the parser's origin: Instagram's
 `/reels/<code>/` against `/p/<code>`, a Short's `/shorts/<id>` against
@@ -13567,8 +13577,12 @@ playlist:` names a single file's route. The rules, each pinned by `sh scripts/hl
     into one TS, an encoder restart) is a splice placed by each track's own jump
     (`anchorStream`): the samples before it go on the old clock, those after
     wait until the other track has jumped too, then go where the media ends. As
-    one batch, 9 s of media became a 72 s file. One track alone ahead (video
-    back after a pause) keeps its time. Pinned by the `joined file` checks.
+    one batch, 9 s of media became a 72 s file. One track alone ahead while
+    another goes on past the jump (video back after a pause, a still picture now
+    and then) keeps its time, written at the lane's offset and never judged again
+    by itself; a track that is over does not hold the clock. The media that came
+    (`streamedUs`) counts per track: an fMP4 brings a fragment of picture, then
+    the same stretch of sound. Pinned by the `joined file`, pause and stills checks.
 
 - **Content decides, never names.** The playlist is parsed whatever its URL
   or type says (`stream.txt` works); a segment is TS or fMP4 by its bytes,
@@ -13603,7 +13617,7 @@ playlist:` names a single file's route. The rules, each pinned by `sh scripts/hl
   (niconico) needs no cache patch within the download. When the capture's
   FFmpeg probe asked for it first, this path gets the decoy: `FFmpegOkhttp`
   copies every 16-byte body it opens at offset 0 into `hls/KeyCache` (by
-  URL, first copy wins, 16 URLs, a peek: nothing consumed), and a segment
+  URL, first copy wins, 128 URLs, a peek: nothing consumed), and a segment
   whose padding fails, or that decrypts to bytes no reader recognizes, is
   tried once with that copy (`useRecordedKey`, once per key URI). The cache
   is only a recovery: a key is always fetched first, so a live stream that
@@ -17443,9 +17457,21 @@ either). Consequences, accepted:
     is free there, each is a separate read at capture time (a TS playlist:
     the playlist again and a segment), bounded by the 8 and
     by the tiles that ask.
-  - No key is ever fetched for a thumbnail (`setFetchKeys(false)`: an
-    AES-128 playlist gets a frame only when `KeyCache` already holds its
-    key). SAMPLE-AES and DRM get none. A
+  - **Encrypted streams get a frame too** (the user's rule: no thumbnail, always
+    decode one; reviewed by Fable). Only DRM, and a DASH ClearKey track whose key
+    is at a license server, stay bare. Where the key comes from, in order:
+    1. `KeyCache` (128 keys, memory only): the extension copies every key the
+       page's own player fetches (`requests.js` `parseHlsKeyUris` notes the
+       `#EXT-X-KEY` addresses of each playlist per tab, `armHlsKeyReader` keeps
+       the 16 bytes as they pass, `hlsKey` to Java). No request, and no
+       single-use key spent. It opens the download of that rendition too.
+    2. The keys a page gave its player (`PageClearKeys`), for Common Encryption.
+    3. For a tile on screen only (`DeferredFrames.withKey`): another rendition
+       whose key is known, else a key of our own, from the largest rendition up to
+       1080p down, two at most: a single-use key is then the one the page needs
+       least, and the download finds it in `KeyCache`. Kept only when what it
+       opens is a segment: a decoy never takes the real key's place.
+    SAMPLE-AES and CENC frames are decrypted by `SampleAes`, as the download's. A
     parser's master (`processHlsMaster`: X, Kick) is read only when its tile
     ends on the glyph, never at capture (`mFrameForTile`).
   - Decoding: the keyframe is wrapped in a one-frame MP4 (`KeyframeClip`,

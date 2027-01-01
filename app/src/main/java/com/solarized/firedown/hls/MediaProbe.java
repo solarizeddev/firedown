@@ -51,6 +51,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -174,6 +175,7 @@ public final class MediaProbe {
     private int keyframeBytes;
     /** Whether an AES-128 key may be fetched; else only {@link KeyCache}'s. */
     private boolean fetchKeys = true;
+    private Map<String, byte[]> pageKeys = Collections.emptyMap();
     /** Whether bytes may be read for the keyframe alone (else only from what the facts read). */
     private boolean keyframeExtraReads = true;
     /** A read for the keyframe alone was made (kept when the probe then fails). */
@@ -221,12 +223,17 @@ public final class MediaProbe {
     }
 
     /**
-     * Whether an AES-128 key may be fetched. A thumbnail never fetches one:
-     * a single-use key's second fetch is a decoy, and the download needs the
-     * first. Only a key already in {@link KeyCache} is used.
+     * Whether a key no one has read yet may be fetched. A single-use key's
+     * second fetch is a decoy, so a thumbnail first goes without (keys already
+     * in {@link KeyCache} are used), and fetches only for a tile left bare.
      */
     public void setFetchKeys(boolean fetch) {
         fetchKeys = fetch;
+    }
+
+    /** ClearKey keys the page gave its player ({@link PageClearKeys#forTab}), for the frame. */
+    public void setPageKeys(Map<String, String> keys) {
+        pageKeys = PageClearKeys.bytes(keys);
     }
 
     /** A file's keyframe at or after {@code timeUs} instead of the default (a Regenerate). */
@@ -1089,7 +1096,7 @@ public final class MediaProbe {
         }
         DashManifest m;
         try {
-            m = DashManifest.parse(xml, base, remotePeriodLoader(base, res));
+            m = DashManifest.parse(xml, base, remotePeriodLoader(base, res)).withPageKeys(pageKeys.keySet());
         } catch (InterruptedIOException e) {
             throw e;
         } catch (IOException | RuntimeException e) {
@@ -1274,7 +1281,7 @@ public final class MediaProbe {
     /** The first keyframe of a DASH init + segment head, onto {@code res} (its streams untouched). */
     private void dashFrameFrom(ProbeResult res, byte[] data, boolean whole) throws IOException {
         ProbeResult tmp = new ProbeResult();
-        segmentStreams(tmp, data, true, whole);
+        segmentStreams(tmp, data, true, whole, pageKeys.isEmpty() ? null : new SampleAes(pageKeys, null));
         res.keyframe = tmp.keyframe;
         if (tmp.keyframe == null) {
             res.keyframeMiss = tmp.keyframeMiss != null ? tmp.keyframeMiss : "none in the DASH segment";
@@ -1343,10 +1350,14 @@ public final class MediaProbe {
             }
             return res;
         }
+        boolean frame = keyframeBytes > 0;
         // SAMPLE-AES leaves the headers clear but not the pictures.
-        boolean frame = keyframeBytes > 0 && !first.isSampleAes();
-        if (keyframeBytes > 0 && first.isSampleAes()) {
-            res.keyframeMiss = "SAMPLE-AES";
+        SampleAes sampleKeys = null;
+        if (frame && first.isSampleAes()) {
+            sampleKeys = sampleKeys(first, res, asked);
+            frame = sampleKeys != null;
+        } else if (frame && !pageKeys.isEmpty() && first.init != null) {
+            sampleKeys = new SampleAes(pageKeys, null);
         }
         int want = frame ? Math.min(segmentHeadBytes, keyframeBytes) : segmentHeadBytes;
         byte[] data;
@@ -1383,7 +1394,7 @@ public final class MediaProbe {
             return res;
         }
         data = SegmentBytes.unwrap(data);
-        segmentStreams(res, data, frame, whole);
+        segmentStreams(res, data, frame, whole, sampleKeys);
         stopReason = "complete";
         return res;
     }
@@ -1401,36 +1412,23 @@ public final class MediaProbe {
     }
 
     /** The tracks of a segment's (or an init section's) head; its first keyframe when wanted. */
-    private void segmentStreams(ProbeResult res, byte[] data, boolean frame, boolean whole) throws IOException {
+    private void segmentStreams(ProbeResult res, byte[] data, boolean frame, boolean whole,
+                                @Nullable SampleAes sampleKeys) throws IOException {
         ByteReader bytes = new ByteReader(data);
         DefaultExtractorInput input = new DefaultExtractorInput(bytes, 0, C.LENGTH_UNSET);
-        Extractor extractor = null;
-        List<Extractor> candidates = new ArrayList<>(Arrays.asList(
-                fragmentedMp4(),
-                ts(),
-                new Ac3Extractor(),
-                new Mp3Extractor(),
-                new AdtsExtractor()));
-        for (Extractor e : candidates) {
-            boolean match;
-            try {
-                match = e.sniff(input);
-            } catch (EOFException eof) {
-                match = false;
-            } finally {
-                input.resetPeekPosition();
-            }
-            if (match) {
-                extractor = e;
-                break;
-            }
-        }
+        ProbeTsReaders tsReaders = new ProbeTsReaders();
+        Extractor extractor = segmentReader(data, tsReaders);
         if (extractor == null) {
             return;
         }
         Output output = new Output();
         if (frame) {
             output.keyframeAfterUs = 0;
+        }
+        if (sampleKeys != null) {
+            output.sampleKeys = sampleKeys;
+            output.cbc1 = ClearKeys.inspect(data).schemes.contains(C.CENC_TYPE_cbc1);
+            output.tsReaders = tsReaders;
         }
         extractor.init(output);
         PositionHolder seek = new PositionHolder();
@@ -1499,10 +1497,10 @@ public final class MediaProbe {
         boolean aes = key != null && HlsMediaPlaylist.METHOD_AES_128.equals(key.method) && key.uri != null;
         if (aes) {
             want -= want % 16;
-            if (!fetchKeys && KeyCache.get(key.uri) == null) {
-                // A thumbnail spends no key (a single-use key's second fetch
-                // is a decoy): not even the segment is asked for.
+            if (!fetchKeys && knownKey(key) == null) {
+                // No one has read the key: not even the segment is asked for.
                 res.keyframeMiss = "AES-128 key not read yet";
+                res.keyframeNeedsKey = true;
                 return null;
             }
         }
@@ -1521,31 +1519,114 @@ public final class MediaProbe {
         if (!aes) {
             return data;
         }
-        byte[] k = KeyCache.get(key.uri);
-        if (k == null) {
-            HttpReader kr = new HttpReader(client, headersFor(key.uri, playlistUrl), key.uri);
-            watch(kr);
-            try {
-                kr.open(0);
-                k = readUpTo(kr, 16);
-                res.requests += kr.requests();
-            } finally {
-                kr.close();
-            }
-            if (k.length != 16) {
+        byte[] k = knownKey(key);
+        boolean fetched = k == null;
+        if (fetched) {
+            k = fetchKey(key, res, playlistUrl);
+            if (k == null) {
                 return null;
             }
-            KeyCache.record(key.uri, k);
         }
         byte[] iv = key.iv != null ? key.iv : HlsDownloader.sequenceIv(sequence);
         int aligned = data.length - data.length % 16;
         try {
             Cipher cipher = Cipher.getInstance("AES/CBC/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(k, "AES"), new IvParameterSpec(iv));
-            return cipher.doFinal(data, 0, aligned);
+            byte[] clear = cipher.doFinal(data, 0, aligned);
+            if (fetched) {
+                if (segmentReader(SegmentBytes.unwrap(clear), new ProbeTsReaders()) != null) {
+                    // Kept for the download: a single-use key answers only once.
+                    KeyCache.record(key.uri, k);
+                } else {
+                    // A decoy (someone spent the key) must not take the real one's place.
+                    res.keyframeMiss = "the key does not open the segment";
+                    res.keyframeNeedsKey = true;
+                }
+            }
+            return clear;
         } catch (GeneralSecurityException e) {
             return null;
         }
+    }
+
+    /** The playlist's key when it stands in the playlist itself or someone read it, else null. */
+    @Nullable
+    private static byte[] knownKey(HlsMediaPlaylist.Key key) {
+        byte[] inline = ClearKeys.dataUri(key.uri);
+        return inline != null ? oneKey(key, inline) : KeyCache.get(key.uri);
+    }
+
+    @Nullable
+    private byte[] fetchKey(HlsMediaPlaylist.Key key, ProbeResult res, String playlistUrl) throws IOException {
+        HttpReader r = new HttpReader(client, headersFor(key.uri, playlistUrl), key.uri);
+        watch(r);
+        try {
+            r.open(0);
+            // One byte more than a key: a longer answer (a page) is none, but for ClearKey's key sets.
+            byte[] k = readUpTo(r, key.clearKey ? ClearKeys.MAX_ANSWER_BYTES : 17);
+            res.requests += r.requests();
+            return oneKey(key, k);
+        } finally {
+            r.close();
+        }
+    }
+
+    /** The one key an answer holds: its 16 bytes, or a ClearKey set of one. */
+    @Nullable
+    private static byte[] oneKey(HlsMediaPlaylist.Key key, byte[] answer) {
+        if (answer.length == 16) {
+            return answer;
+        }
+        Map<String, byte[]> set = key.clearKey ? ClearKeys.keysFrom(answer, key.kids) : Collections.emptyMap();
+        return set.size() == 1 ? set.values().iterator().next() : null;
+    }
+
+    /** The reader that knows a segment's (or an init section's) first bytes, or null: noise, a wrong key's. */
+    @Nullable
+    private static Extractor segmentReader(byte[] data, ProbeTsReaders tsReaders) throws IOException {
+        DefaultExtractorInput input = new DefaultExtractorInput(new ByteReader(data), 0, C.LENGTH_UNSET);
+        for (Extractor e : new Extractor[] {fragmentedMp4(), ts(tsReaders), new Ac3Extractor(), new Mp3Extractor(),
+                new AdtsExtractor()}) {
+            try {
+                if (e.sniff(input)) {
+                    return e;
+                }
+            } catch (EOFException eof) {
+                // Too short for this one.
+            } finally {
+                input.resetPeekPosition();
+            }
+        }
+        return null;
+    }
+
+    /** What decrypts a SAMPLE-AES or ClearKey segment's samples, or null with the reason in {@code res}. */
+    @Nullable
+    private SampleAes sampleKeys(HlsMediaPlaylist.Segment segment, ProbeResult res, String playlistUrl)
+            throws IOException {
+        HlsMediaPlaylist.Key key = segment.key;
+        if (!pageKeys.isEmpty() && (key.clearKey || key.uri == null)) {
+            return new SampleAes(pageKeys, null);
+        }
+        if (key.uri == null || HlsMediaPlaylist.METHOD_CLEARKEY.equals(key.method)) {
+            res.keyframeMiss = "a ClearKey license is asked for a download only";
+            return null;
+        }
+        byte[] k = knownKey(key);
+        if (k == null && !fetchKeys) {
+            res.keyframeMiss = key.method + " key not read yet";
+            res.keyframeNeedsKey = true;
+            return null;
+        }
+        if (k == null) {
+            k = fetchKey(key, res, playlistUrl);
+            if (k == null) {
+                res.keyframeMiss = key.method + " key unreadable";
+                return null;
+            }
+            KeyCache.record(key.uri, k);
+        }
+        return new SampleAes(k, key.iv != null ? key.iv : HlsDownloader.sequenceIv(segment.mediaSequence));
     }
 
     private byte[] readUpTo(TrackBytes r, int max) throws IOException {
@@ -1704,11 +1785,13 @@ public final class MediaProbe {
 
     /** The TS reader: SAMPLE-AES stream types read as their clear codecs, Opus by its descriptor. */
     static TsExtractor ts() {
+        return ts(new ProbeTsReaders());
+    }
+
+    private static TsExtractor ts(ProbeTsReaders readers) {
         return new TsExtractor(TsExtractor.MODE_SINGLE_PMT, TsExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA,
                 SubtitleParser.Factory.UNSUPPORTED,
-                new TimestampAdjuster(0), new ProbeTsReaders(new DefaultTsPayloadReaderFactory(
-                        DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS)),
-                TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES);
+                new TimestampAdjuster(0), readers, TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES);
     }
 
     /**
@@ -1718,11 +1801,10 @@ public final class MediaProbe {
      * Media3's factory does not map.
      */
     private static final class ProbeTsReaders implements TsPayloadReader.Factory {
-        private final DefaultTsPayloadReaderFactory delegate;
-
-        ProbeTsReaders(DefaultTsPayloadReaderFactory delegate) {
-            this.delegate = delegate;
-        }
+        private final DefaultTsPayloadReaderFactory delegate = new DefaultTsPayloadReaderFactory(
+                DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS);
+        /** The H.264 stream's pictures are encrypted (SAMPLE-AES). */
+        boolean h264Encrypted;
 
         @Override
         public SparseArray<TsPayloadReader> createInitialPayloadReaders() {
@@ -1733,6 +1815,7 @@ public final class MediaProbe {
         @Override
         public TsPayloadReader createPayloadReader(int streamType, TsPayloadReader.EsInfo esInfo) {
             if (SampleAes.isEncryptedStreamType(streamType)) {
+                h264Encrypted |= streamType == SampleAes.STREAM_TYPE_H264;
                 streamType = SampleAes.clearStreamType(streamType);
             }
             if (streamType == STREAM_TYPE_PRIVATE_PES || streamType == -1) {
@@ -1924,8 +2007,14 @@ public final class MediaProbe {
         long durationUs = C.TIME_UNSET;
         private final byte[] scratch = new byte[64 << 10];
 
-        Track(int type) {
+        /** What decrypts this track's samples, or null. */
+        @Nullable private final SampleAes keys;
+        private final Output output;
+
+        Track(int type, Output output) {
             this.type = type;
+            this.output = output;
+            this.keys = output.sampleKeys;
         }
 
         @Override
@@ -2029,7 +2118,23 @@ public final class MediaProbe {
             confirm();
         }
 
-        private void cut(long timeUs, int flags, int size, int offset) {
+        private boolean decrypts(CryptoData crypto) {
+            return keys != null && keys.keyFor(crypto.encryptionKey) != null;
+        }
+
+        /** A sample in the clear, as {@link HlsRemuxer} decrypts it. */
+        private byte[] decrypted(byte[] sample, @Nullable CryptoData crypto) {
+            if (keys != null && crypto != null) {
+                int from = keys.decryptCommon(sample, 0, sample.length, crypto.cryptoMode == C.CRYPTO_MODE_AES_CTR,
+                        crypto.encryptedBlocks, crypto.clearBlocks,
+                        crypto.cryptoMode == C.CRYPTO_MODE_AES_CBC && !output.cbc1, crypto.encryptionKey);
+                return Arrays.copyOfRange(sample, from, sample.length);
+            }
+            return keys != null && output.tsReaders != null && output.tsReaders.h264Encrypted
+                    ? keys.decryptH264(sample, 0, sample.length) : sample;
+        }
+
+        private void cut(long timeUs, int flags, int size, int offset, @Nullable CryptoData crypto) {
             confirm();
             if (!capturing) {
                 return;
@@ -2041,13 +2146,14 @@ public final class MediaProbe {
                 if (firstSampleUs == C.TIME_UNSET) {
                     firstSampleUs = timeUs;
                 }
-                byte[] frame = Arrays.copyOfRange(pending, start, end);
-                Format keyFormat = format;
+                byte[] frame = decrypted(Arrays.copyOfRange(pending, start, end), crypto);
+                Format keyFormat = format.drmInitData != null
+                        ? format.buildUpon().setDrmInitData(null).build() : format;
                 if (InbandParameterSets.needed(format)) {
                     // avc3 / hev1 with an empty config: the keyframe's own sets.
                     InbandParameterSets.Collector sets = new InbandParameterSets.Collector(format);
                     sets.add(frame, 0, frame.length);
-                    Format built = sets.format(format);
+                    Format built = sets.format(keyFormat);
                     if (built != null) {
                         keyFormat = built;
                     }
@@ -2078,13 +2184,13 @@ public final class MediaProbe {
         @Override
         public void sampleMetadata(long timeUs, int flags, int size, int offset, @Nullable CryptoData cryptoData) {
             if (capturing) {
-                if (cryptoData != null) {
-                    // Encrypted samples: no picture from them.
+                if (cryptoData != null && !decrypts(cryptoData)) {
+                    // Encrypted samples with no key: no picture from them.
                     capturing = false;
                     pending = new byte[0];
                     pendingLength = 0;
                 } else {
-                    cut(timeUs, flags, size, offset);
+                    cut(timeUs, flags, size, offset, cryptoData);
                 }
             }
             samples++;
@@ -2124,10 +2230,14 @@ public final class MediaProbe {
         /** The keyframe's time is at most a tenth of the file (the default, not a Regenerate's). */
         boolean keyframeAtTenth;
         @Nullable SeekMap seekMap;
+        /** What decrypts the samples (SAMPLE-AES, ClearKey), how cbc1 chains, and what the TS says. */
+        @Nullable SampleAes sampleKeys;
+        boolean cbc1;
+        @Nullable ProbeTsReaders tsReaders;
 
         @Override
         public TrackOutput track(int id, int type) {
-            Track t = new Track(type);
+            Track t = new Track(type, this);
             if (keyframeAfterUs >= 0 && type == C.TRACK_TYPE_VIDEO && !hasVideoTrack()) {
                 t.capturing = true;
                 t.keyframeAfterUs = keyframeAfterUs;

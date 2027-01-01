@@ -79,11 +79,34 @@ function nicoMetaOf(v) {
     };
 }
 
+// The mobile site's document: a VideoObject in JSON-LD, else its og: tags.
+function nicoParseMobileDocument(html) {
+    for (const m of html.matchAll(/<script[^>]+type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi)) {
+        let node;
+        try { node = JSON.parse(m[1]); } catch (e) { continue; }
+        const list = Array.isArray(node) ? node : Array.isArray(node?.["@graph"]) ? node["@graph"] : [node];
+        const v = list.find((n) => n?.["@type"] === "VideoObject");
+        if (!v || typeof v.name !== "string") continue;
+        const first = (x) => (Array.isArray(x) ? x[0] : x);
+        const t = first(v.thumbnail);
+        const d = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(v.duration || "");
+        const img = first(v.thumbnailUrl) || t?.contentUrl || t?.url;
+        return {
+            title: decodeHtmlEntities(v.name),
+            durationMs: d ? ((+d[1] || 0) * 3600 + (+d[2] || 0) * 60 + (+d[3] || 0)) * 1000 : 0,
+            img: typeof img === "string" ? img : undefined,
+        };
+    }
+    const og = (p) => decodeHtmlEntities((html.match(new RegExp(`<meta[^>]+property="og:${p}"[^>]+content="([^"]*)"`, "i")) || [])[1] || "");
+    const title = og("title").replace(/\s*[-|–]\s*(ニコニコ動画|niconico).*$/i, "").trim();
+    return title ? { title, durationMs: 0, img: og("image") || undefined } : null;
+}
+
 /** The watch metadata a watch page's document carries, or null. */
 function nicoParseWatchDocument(html, id) {
     const m = html.match(/<meta[^>]+name="server-response"[^>]+content="([^"]*)"/i)
         || html.match(/<meta[^>]+content="([^"]*)"[^>]+name="server-response"/i);
-    if (!m) return null;
+    if (!m) return nicoParseMobileDocument(html);
     let parsed;
     try {
         parsed = JSON.parse(decodeHtmlEntities(m[1]));

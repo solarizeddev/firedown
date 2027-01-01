@@ -25,6 +25,7 @@ import com.solarized.firedown.media.MetadataReader;
 import com.solarized.firedown.media.MetadataReaders;
 import com.solarized.firedown.glide.ClipFrame;
 import com.solarized.firedown.hls.Keyframe;
+import com.solarized.firedown.hls.PageClearKeys;
 import com.solarized.firedown.manager.MegaCrypto;
 import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.utils.CredentialHeaders;
@@ -46,6 +47,7 @@ import java.security.SecureRandom;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -118,6 +120,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     private boolean mDeferredFrame;
     /** The frame is never read at capture, only when the tile asks (a parser's master). */
     private boolean mFrameForTile;
+    /** The master's video renditions, the smallest first ({@link DeferredFrames#withKey}). */
+    private List<StreamEntity> mFrameRenditions = Collections.emptyList();
     @Nullable private Map<String, String> mFrameHeaders;
     /** The capture's own Java probe already read the keyframe (or found none): no second read. */
     @Nullable private Keyframe mProbeKeyframe;
@@ -268,6 +272,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             if (!TextUtils.isEmpty(entity.getSabrUrl())) {
                 mBrowserDownloadRepository.refreshSabr(entity);
             }
+            mBrowserDownloadRepository.seenAgain(entity);
             Log.w(TAG, "URL already intercepted, skipping: " + mUrl);
             return;
         }
@@ -578,6 +583,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         DeferredFrames.Job job = new DeferredFrames.Job(entity, url,
                 mFrameHeaders != null ? mFrameHeaders : mRequestHeaders, mTabId, mVisitId,
                 mBrowserDownloadRepository);
+        job.renditions = mFrameRenditions;
         if (!TextUtils.isEmpty(mImg) || mFrameForTile) {
             // The page's poster; the frame is for when it does not load.
             DeferredFrames.park(job);
@@ -596,6 +602,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             // The capture's own probe read it (its share, if it cost one, is counted).
             if (k == null) {
                 logFrame("none: " + mFrameMiss + " " + url);
+                DeferredFrames.park(job);
                 return;
             }
         } else {
@@ -606,13 +613,14 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             JavaMetadataReader reader = new JavaMetadataReader(NetworkModule.requireClient());
             setActiveReader(reader);
             try {
-                k = reader.keyframe(url, mFrameHeaders != null ? mFrameHeaders : mRequestHeaders, FRAME_BYTES);
+                k = reader.keyframe(url, job.headers, FRAME_BYTES, PageClearKeys.forTab(mTabId), false);
             } finally {
                 setActiveReader(null);
                 reader.release();
             }
             if (k == null) {
                 logFrame("none: " + reader.keyframeMiss() + " " + url);
+                DeferredFrames.park(job);
                 return;
             }
         }
@@ -622,6 +630,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         Bitmap frame = ClipFrame.decode(k, context.getCacheDir(), FRAME_WIDTH);
         if (frame == null) {
             logFrame("none: the clip did not decode (" + k + ") " + url);
+            DeferredFrames.park(job);
             return;
         }
         if (isCancelled()) {
@@ -678,6 +687,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             final int tabId;
             final int visitId;
             final BrowserDownloadRepository repository;
+            /** A master's video renditions, the smallest first, for a frame that wants a key. */
+            List<StreamEntity> renditions = Collections.emptyList();
             /** The picture its tile failed to show (null: it had none). */
             @Nullable String failed;
             int reads;
@@ -793,7 +804,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                     next = SHOWN.pollLast();
                 }
                 if (next != null && next.repository.needsCaptureFrame(next.entity, next.failed)) {
-                    read(next);
+                    read(next, true);
                 }
             });
         }
@@ -813,14 +824,68 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                     continue;
                 }
                 if (claimFrame(job.tabId, job.visitId)) {
-                    read(job);
+                    read(job, false);
                 } else {
                     park(job);
                 }
             }
         }
 
-        private static void read(Job job) {
+        /** Renditions whose playlist is read to find one whose key is known. */
+        private static final int MAX_KEY_LOOKS = 5;
+        /** Renditions a key is fetched for, one after the other. */
+        private static final int MAX_KEY_FETCHES = 2;
+        /** A larger rendition's keyframe may not fit the bytes read. */
+        private static final int KEY_FETCH_MAX_SIDE = 1088;
+
+        /**
+         * The frame of an encrypted stream whose key no one has read for its
+         * smallest rendition: another rendition's, whose key the page's player
+         * fetched, else with a key of our own, from the largest down: a key that
+         * answers once is then the one the page's player needs least, and the
+         * download finds it in KeyCache.
+         */
+        @Nullable
+        private static Keyframe withKey(JavaMetadataReader reader, Job job, Map<String, String> pageKeys) {
+            int looks = 0;
+            for (StreamEntity v : job.renditions) {
+                if (v.getStreamUrl().equals(job.url)) {
+                    continue;
+                }
+                if (++looks > MAX_KEY_LOOKS) {
+                    break;
+                }
+                Keyframe k = reader.keyframe(v.getStreamUrl(), headersFor(job, v), FRAME_BYTES, pageKeys, false);
+                if (k != null) {
+                    return k;
+                }
+            }
+            int fetches = 0;
+            for (int i = job.renditions.size() - 1; i >= 0 && fetches < MAX_KEY_FETCHES; i--) {
+                StreamEntity v = job.renditions.get(i);
+                if (Math.min(v.getWidth() > 0 ? v.getWidth() : v.getHeight(), v.getHeight()) > KEY_FETCH_MAX_SIDE) {
+                    continue;
+                }
+                fetches++;
+                Keyframe k = reader.keyframe(v.getStreamUrl(), headersFor(job, v), FRAME_BYTES, pageKeys, true);
+                if (k != null) {
+                    return k;
+                }
+            }
+            return fetches > 0 ? null : reader.keyframe(job.url, job.headers, FRAME_BYTES, pageKeys, true);
+        }
+
+        private static Map<String, String> headersFor(Job job, StreamEntity v) {
+            if (CredentialHeaders.sameHost(job.url, v.getStreamUrl())) {
+                return job.headers;
+            }
+            Map<String, String> h = new HashMap<>(job.headers);
+            CredentialHeaders.dropAuthorization(h);
+            return h;
+        }
+
+        /** {@code shown}: its tile is on screen with no picture. */
+        private static void read(Job job, boolean shown) {
             Context context = App.getAppContext();
             if (context == null || job.reads++ >= MAX_READS) {
                 return;
@@ -831,7 +896,11 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             JavaMetadataReader reader = new JavaMetadataReader(NetworkModule.requireClient());
             Keyframe k;
             try {
-                k = reader.keyframe(job.url, job.headers, FRAME_BYTES);
+                Map<String, String> pageKeys = PageClearKeys.forTab(job.tabId);
+                k = reader.keyframe(job.url, job.headers, FRAME_BYTES, pageKeys, false);
+                if (k == null && shown && reader.keyframeNeedsKey()) {
+                    k = withKey(reader, job, pageKeys);
+                }
             } catch (RuntimeException e) {
                 k = null;
             } finally {
@@ -920,6 +989,13 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             return;
         }
         mFrameUrl = smallest.getStreamUrl();
+        mFrameRenditions = new ArrayList<>();
+        for (StreamEntity v : variants) {
+            if (v.getHeight() > 0 && !TextUtils.isEmpty(v.getStreamUrl())) {
+                mFrameRenditions.add(v);
+            }
+        }
+        mFrameRenditions.sort(Comparator.comparingInt(StreamEntity::getHeight));
         mFrameHeaders = new HashMap<>(mRequestHeaders);
         if (!CredentialHeaders.sameHost(mUrl, mFrameUrl)) {
             CredentialHeaders.dropAuthorization(mFrameHeaders);
@@ -1089,8 +1165,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
      * Fetch the HLS master playlist (same fetch-and-parse-in-the-task shape as
      * {@link #processSvg}) and enumerate its qualities with {@link M3U8Parser} —
      * text only, never opening a segment, so a single-use AES key is never burned
-     * at capture. A tile left without a picture reads one segment's head later,
-     * never a key ({@link #frameFromSmallest}). The parsed variants run through {@link VariantProcessor} with
+     * at capture. A tile left without a picture reads one segment's head later
+     * ({@link #frameFromSmallest}), with a key only as {@link DeferredFrames#withKey} says. The parsed variants run through {@link VariantProcessor} with
      * {@code skipProbe} (no ffmpeg). On any failure (fetch error / not a master)
      * we fall back to the ffmpeg probe of the master URL.
      */
