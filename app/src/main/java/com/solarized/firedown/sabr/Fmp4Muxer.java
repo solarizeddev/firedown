@@ -400,23 +400,18 @@ public final class Fmp4Muxer implements SabrDownloader.SegmentSink, Closeable {
     // ---- sidx (seek index) ----
 
     private void writeSidx() throws IOException {
-        int n = videoFragOffsets.size();
-        if (n == 0 || videoMediaTimescale <= 0 || sidxRegionStart < 0) {
+        int fragments = videoFragOffsets.size();
+        if (fragments == 0 || videoMediaTimescale <= 0 || sidxRegionStart < 0) {
             fail("sidx: no video fragments / timescale", null);
             return;
         }
-        if (n > 0xFFFF) {
-            // reference_count is 16-bit; a truncated count would describe a
-            // different box than the one written. The caller's FFmpeg remux
-            // indexes such a file instead.
-            fail("sidx: more fragments than a 16-bit reference_count holds", null);
-            return;
-        }
-        int sidxSize = 32 + n * 12; // fullbox(12) + 16 fixed + refs(n*12)
-        if (sidxSize > sidxReserve - 8) { // leave room for the trailing free box
-            fail("sidx too large (more fragments than the slot was sized for)", null);
-            return;
-        }
+        // reference_count is 16-bit, and the slot has its size: past either, one
+        // reference covers several fragments (a subsegment may hold many), so
+        // seeking gets coarser and nothing is lost. The trailing free box needs 8.
+        int room = Math.min(0xFFFF, (sidxReserve - SIDX_FIXED_BYTES - 8) / SIDX_REF_BYTES);
+        int group = (fragments + room - 1) / room;
+        int n = (fragments + group - 1) / group;
+        int sidxSize = SIDX_FIXED_BYTES + n * SIDX_REF_BYTES;
 
         long fileEnd = raf.length();
         long first = videoFragOffsets.get(0);
@@ -434,11 +429,16 @@ public final class Fmp4Muxer implements SabrDownloader.SegmentSink, Closeable {
         // b[28..29] reserved = 0
         putU16(b, 30, n);                         // reference_count
         int o = 32;
-        for (int i = 0; i < n; i++) {
+        for (int i = 0; i < fragments; i += group) {
+            int next = Math.min(i + group, fragments);
             long start = videoFragOffsets.get(i);
-            long end = (i < n - 1) ? videoFragOffsets.get(i + 1) : fileEnd;
+            long end = next < fragments ? videoFragOffsets.get(next) : fileEnd;
             long refSize = end - start;
-            long durTicks = Math.round(videoFragDurMs.get(i) * (double) videoMediaTimescale / 1000.0);
+            long durMs = 0;
+            for (int j = i; j < next; j++) {
+                durMs += videoFragDurMs.get(j);
+            }
+            long durTicks = Math.round(durMs * (double) videoMediaTimescale / 1000.0);
             // reference_type (bit 31) = 0 (media) | referenced_size (31 bits)
             putU32(b, o, (int) (refSize & 0x7FFFFFFFL));
             putU32(b, o + 4, (int) durTicks);
@@ -478,7 +478,9 @@ public final class Fmp4Muxer implements SabrDownloader.SegmentSink, Closeable {
         if (width == 8) {
             raf.writeLong(ticks);
         } else {
-            raf.writeInt((int) ticks);
+            // Past 32 bits (13 h at 90 kHz): all ones says "not stated here",
+            // and readers take the length from the sidx.
+            raf.writeInt((int) Math.min(ticks, 0xFFFFFFFFL));
         }
     }
 

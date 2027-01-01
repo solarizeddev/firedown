@@ -30,7 +30,7 @@ final class LiveFile {
         String[] p = path.split("/");
         double speed = Double.parseDouble(p[2]);
         double seconds = Double.parseDouble(p[3]);
-        byte[] ts = Files.readAllBytes(HlsHarness.work.resolve("livefile/a.ts"));
+        byte[] ts = Files.readAllBytes(HlsHarness.work.resolve(p[4].equals("reset") ? "livefile/reset.ts" : "livefile/a.ts"));
         int from = 0;
         String range = ex.getRequestHeaders().getFirst("Range");
         if (range != null && p[4].equals("resume")) {
@@ -139,6 +139,13 @@ final class LiveFile {
         HlsHarness.ff("livefile", "-f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440:sample_rate=44100"
                 + " -t 20 -c:v libx264 -g 25 -bf 2 -b:v 400k -minrate 400k -maxrate 400k -bufsize 200k -nal-hrd cbr"
                 + " -pix_fmt yuv420p -preset ultrafast -c:a aac -b:a 96k -f mpegts -muxrate 800k livefile/a.ts");
+        // The encoder started over after 2 s: the clock goes back 20 s and more.
+        byte[] all = Files.readAllBytes(HlsHarness.work.resolve("livefile/a.ts"));
+        HlsHarness.ff("livefile", "-ss 0 -t 2 -i livefile/a.ts -c copy -output_ts_offset 60 -f mpegts livefile/high.ts");
+        byte[] high = Files.readAllBytes(HlsHarness.work.resolve("livefile/high.ts"));
+        byte[] reset = java.util.Arrays.copyOf(high, high.length + all.length);
+        System.arraycopy(all, 0, reset, high.length, all.length);
+        Files.write(HlsHarness.work.resolve("livefile/reset.ts"), reset);
         HlsHarness.setStatic("paceWindowMs", 3000);
         setLong("HlsRemuxer", "streamFlushUs", 1_000_000);
         long interval = setLong("Mp4FileWriter", "CHECKPOINT_MIN_US", 1_000_000);
@@ -146,7 +153,8 @@ final class LiveFile {
         Run clean = new Run("livefile/1/8/clean", "livefile_clean.mp4", 0);
         Run stop = new Run("livefile/1/20/stop", "livefile_stop.mp4", 7000);
         Run fast = new Run("livefile/3/15/resume", "livefile_fast.mp4", 0);
-        for (Run r : new Run[] {drop, clean, stop, fast}) {
+        Run over = new Run("livefile/1/9/reset", "livefile_reset.mp4", 0);
+        for (Run r : new Run[] {over, drop, clean, stop, fast}) {
             r.join(60_000);
             if (r.error != null || r.result.get() == null) {
                 HlsHarness.bad("live file: " + r.url + " " + r.error);
@@ -163,6 +171,11 @@ final class LiveFile {
                         + drop.lives + ", asked " + drop.asked() + ", " + r.liveEnd + ", " + f + " / ~200 frames)",
                 drop.lives.get() == 1 && drop.asked() == 1 && r.liveError != null && f >= 185 && f <= 202
                         && HlsHarness.decodeErrors(drop.out).isEmpty());
+        r = over.result.get();
+        f = HlsHarness.frames(over.out, "v");
+        HlsHarness.check("live file: its clock starting over does not hide that it is live (live " + over.lives + ", "
+                        + r.liveEnd + ", " + f + " frames, " + r.durationUs / 1000 + " ms)",
+                over.lives.get() == 1 && r.durationUs < 11_000_000 && HlsHarness.decodeErrors(over.out).isEmpty());
         r = clean.result.get();
         f = HlsHarness.frames(clean.out, "v");
         HlsHarness.check("live file: its clean end is its end, not asked for again (asked " + clean.asked() + ", "

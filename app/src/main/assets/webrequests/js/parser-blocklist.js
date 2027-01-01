@@ -74,6 +74,12 @@ const PARSER_BLOCKLIST = {
   // reader saw is still captured, by the parser's wire backbone.
   facebook: [
     '^https?:\\/\\/video[.-][^/]*\\.fbcdn\\.net\\/',
+    // The same clips from the picture hosts (pictures have other paths).
+    '^https?:\\/\\/scontent[.-][^/]*\\.fbcdn\\.net\\/o1\\/v\\/[^?#]*\\.mp4',
+    // The pieces of a live stream whose manifest is captured.
+    '\\.fbcdn\\.net\\/hvideo[^?#]*\\/live-dash\\/[^?#]*\\.m4[avt](?:[?#]|$)',
+    // The site's own interface sounds.
+    '\\.fbcdn\\.net\\/rsrc\\.php\\/[^?#]*\\.(?:mp3|ogg|m4a|wav)',
   ],
 
   // Bilibili.tv — the DASH video+audio .m4s baseUrls the page-state bridge emits

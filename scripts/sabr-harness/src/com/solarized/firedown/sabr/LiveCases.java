@@ -370,6 +370,18 @@ final class LiveCases {
                     (ex != null ? ex.toString() : r.videoSegments + "v") + " in " + dt + "ms");
         });
 
+        // ── L18. the disk runs low: the recording ends with what it has ─
+        sec("L18", () -> {
+            SabrDownloader d = liveDownloader(null);
+            Live s = new Live();
+            s.stopsAtCall = 9;
+            s.install();
+            int[] asked = {0};
+            d.setLiveRoomLow(() -> ++asked[0] > 2);
+            SabrDownloader.Result r = d.download();
+            check("L18 storage low ends the recording, every segment so far kept",
+                    asked[0] == 3 && r.videoSegments >= 2 && r.videoSegments < 9, asked[0] + " looks, " + r.videoSegments + "v");
+        });
         // ── L9. end to end through the live muxer ───────────────────────
         sec("L9", () -> {
             File out = new File(Files.createTempDirectory("live").toFile(), "live.mp4");

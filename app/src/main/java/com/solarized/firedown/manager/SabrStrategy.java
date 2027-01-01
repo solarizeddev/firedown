@@ -259,6 +259,12 @@ public class SabrStrategy implements DownloadStrategy {
         tags = MediaTags.of(request.getTitle(), request.getDescription(), file.getAbsolutePath());
         muxer.setTags(tags);
         sabrDownloader.setMuxSink(muxer);
+        File folder = file.getParentFile();
+        if (live && folder != null) {
+            // Ends while there is room: a full disk would cost the recording.
+            long floor = Math.min(LIVE_SPACE_FLOOR_BYTES, folder.getUsableSpace() / 2);
+            sabrDownloader.setLiveRoomLow(() -> floor > 0 && folder.getUsableSpace() < floor);
+        }
 
         Log.d(TAG, "Starting SABR download: video=" + request.getSabrVideoItag()
                 + " audio=" + request.getSabrAudioItag()

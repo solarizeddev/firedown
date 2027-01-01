@@ -623,6 +623,15 @@ expect(matchInParserBlocklist("https://video.fvlc5-1.fna.fbcdn.net/o1/v/t2/f2/m3
 expect(!matchInParserBlocklist("https://scontent.fvlc5-1.fna.fbcdn.net/v/t15.5256-10/839_n.jpg")
     && !matchInParserBlocklist("https://example.com/video.fbcdn.net/x.mp4"),
   "facebook: images and a lookalike path are NOT block-listed");
+expect(matchInParserBlocklist("https://scontent.fvlc5-1.fna.fbcdn.net/o1/v/t2/f2/m412/AQO7.mp4?_nc_cat=1&efg=x"),
+  "facebook: a clip on the picture hosts is block-listed");
+expect(matchInParserBlocklist("https://scontent.fvlc5-1.fna.fbcdn.net/hvideo-prn-dv3/_nc_ohc-X/live-dash/ID/dash-lp-pst-v/12_0-3.m4v")
+    && matchInParserBlocklist("https://scontent.fvlc5-1.fna.fbcdn.net/hvideo-prn-dv3/_nc_ohc-X/live-dash/ID/dash-lp-md-a/12_0-3.m4a?_nc=1")
+    && !matchInParserBlocklist("https://scontent.fvlc5-1.fna.fbcdn.net/hvideo-prn-dv3/_nc_ohc-X/live-dash/ID.mpd"),
+  "facebook: a live stream's pieces are block-listed, its manifest is not");
+expect(matchInParserBlocklist("https://static.xx.fbcdn.net/rsrc.php/yL/r/abc.mp3?_nc_eui2=1")
+    && !matchInParserBlocklist("https://static.xx.fbcdn.net/rsrc.php/v4/yL/r/abc.png"),
+  "facebook: the site's own sounds are block-listed, its pictures are not");
 
 // Embed-widget metadata extraction (the iframe carries the <video> but NO og:
 // tags, so title/author/thumb come from the tgme widget markup). Mirrors the

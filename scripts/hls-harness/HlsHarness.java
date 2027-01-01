@@ -3655,6 +3655,19 @@ public final class HlsHarness {
     }
 
     static void mergeFiles() throws Exception {
+        setStatic("stallMs", 300);
+        drip.add("/mg/a.m4a");
+        long dripped = System.nanoTime();
+        String gaveUp = null;
+        try {
+            merge("mg/v_end.mp4", "mg/a.m4a", "mg_drip.mp4");
+        } catch (Exception e) {
+            gaveUp = e.toString();
+        }
+        drip.remove("/mg/a.m4a");
+        setStatic("stallMs", 120_000);
+        dripped = (System.nanoTime() - dripped) / 1_000_000;
+        check("a track file that drips is given up (" + dripped + " ms, " + gaveUp + ")", gaveUp != null && dripped < 20_000);
         mergeSameAsFfmpeg("DASH SegmentBase pair (fMP4 + sidx)", "mg/dash-stream0.mp4", "mg/dash-stream1.mp4");
         mergeSameAsFfmpeg("classic MP4 video with its moov at the end", "mg/v_end.mp4", "mg/a.m4a");
         mergeSameAsFfmpeg("WebM VP9 + Opus", "mg/v.webm", "mg/a.webm");
@@ -4014,6 +4027,9 @@ public final class HlsHarness {
         check("pair on two clocks: each starts at zero (video " + fmt(v.get(0)) + ", audio " + fmt(a.get(0)) + ")",
                 v.size() == 150 && Math.abs(v.get(0)) < 0.03 && Math.abs(a.get(0)) < 0.03);
 
+        if (!Files.exists(work.resolve("audio/long.m3u8"))) { // this section run alone
+            ff("audio", "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 40 -c:a aac -b:a 96k -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename audio/l%d.ts audio/long.m3u8");
+        }
         Path lengths = pair("basic/index.m3u8", "audio/long.m3u8", "pair-lengths.mp4");
         v = sorted(lengths, "v");
         a = sorted(lengths, "a");

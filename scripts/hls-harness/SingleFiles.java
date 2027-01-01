@@ -90,7 +90,87 @@ final class SingleFiles {
         Files.writeString(w.resolve("basic/bom.m3u8"), "\uFEFF\n\n" + pl);
     }
 
+    /** Sizes no file has must not send the reader round in circles, or past the head. */
+    static void hostile() throws Exception {
+        byte[] asf = new byte[4096];
+        byte[] id = java.util.HexFormat.of().parseHex("3026b2758e66cf11a6d900aa0062ce6c");
+        System.arraycopy(id, 0, asf, 0, 16);
+        // The first object's size wraps the position round to 6, where a size of 2^32 is read for ever.
+        java.nio.ByteBuffer.wrap(asf).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(46, Long.MAX_VALUE - 23);
+        asf[26] = 1;
+        byte[] caf = new byte[4096];
+        System.arraycopy("caff".getBytes(StandardCharsets.US_ASCII), 0, caf, 0, 4);
+        caf[5] = 1;
+        java.nio.ByteBuffer.wrap(caf).putLong(12, Long.MAX_VALUE - 5);
+        for (byte[] b : new byte[][] {asf, caf}) {
+            MediaFileKind[] kind = new MediaFileKind[1];
+            Thread t = new Thread(() -> kind[0] = MediaFileKind.of(b));
+            t.setUncaughtExceptionHandler((x, e) -> { });
+            t.setDaemon(true);
+            t.start();
+            t.join(2000);
+            HlsHarness.check("hostile " + (b == asf ? "ASF" : "CAF") + ": a size that wraps round is the end of the head",
+                    !t.isAlive() && kind[0] != null && kind[0].route == MediaFileKind.Route.RAW);
+        }
+    }
+
+    /** Two recordings joined into one TS: the second part's own clock, behind the first's or far ahead. */
+    /** Two TS files joined with the first one's last sound after the second one's first pictures. */
+    private static byte[] soundBehind(byte[] first, byte[] second) {
+        int cut = first.length;
+        for (int pes = 0; pes < 3; ) {
+            cut -= 188;
+            if (pid(first, cut) == 0x101 && (first[cut + 1] & 0x40) != 0) pes++;
+        }
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        out.write(first, 0, cut);
+        java.io.ByteArrayOutputStream sound = new java.io.ByteArrayOutputStream();
+        for (int i = cut; i < first.length; i += 188) (pid(first, i) == 0x101 ? sound : out).write(first, i, 188);
+        int head = Math.min(second.length, 150 * 188);
+        for (int i = 0; i < head; i += 188) (pid(second, i) == 0x101 ? sound : out).write(second, i, 188);
+        out.write(sound.toByteArray(), 0, sound.size());
+        out.write(second, head, second.length - head);
+        return out.toByteArray();
+    }
+
+    private static int pid(byte[] ts, int at) {
+        return (ts[at + 1] & 0x1F) << 8 | ts[at + 2] & 0xFF;
+    }
+
+    static void joined() throws Exception {
+        String src = AV + " -t 8 " + H264 + " " + AAC;
+        HlsHarness.ff("files", src + " -output_ts_offset 100 -f mpegts files/j_mid.ts");
+        HlsHarness.ff("files", src + " -output_ts_offset 2 -f mpegts files/j_low.ts");
+        HlsHarness.ff("files", src + " -output_ts_offset 900 -f mpegts files/j_high.ts");
+        Path w = HlsHarness.work.resolve("files");
+        for (String second : new String[] {"low", "high"}) {
+            for (int piece : new int[] {0, 30_000, 23_000, 17_000}) {
+                byte[] mid = Files.readAllBytes(w.resolve("j_mid.ts"));
+                byte[] other = Files.readAllBytes(w.resolve("j_" + second + ".ts"));
+                Files.write(w.resolve("joined.ts"), concat(piece == 17_000 ? soundBehind(mid, other) : concat(mid, other), mid));
+                java.lang.reflect.Field flush = Class.forName("com.solarized.firedown.hls.HlsRemuxer").getDeclaredField("streamFlushBytes");
+                flush.setAccessible(true);
+                long was = flush.getLong(null);
+                // Written in small pieces, a jump falls anywhere in one, and between the two tracks.
+                if (piece > 0) flush.setLong(null, piece);
+                Path out = HlsHarness.work.resolve("joined_" + second + "_" + piece + ".mp4");
+                try {
+                    HlsHarness.downloader().downloadFile(HlsHarness.base + "files/joined.ts", 0, false, out.toFile(), null);
+                } finally {
+                    flush.setLong(null, was);
+                }
+                String n = "joined file, second part's clock " + (second.equals("low") ? "behind" : "far ahead")
+                        + (piece > 0 ? ", in pieces of " + piece : "") + (piece == 17_000 ? ", sound behind" : "");
+                int f = HlsHarness.frames(out, "v");
+                HlsHarness.check(n + ": every frame (" + f + " / 600)", f == 600);
+                HlsHarness.continuous(n, out, 24, 0.2);
+            }
+        }
+    }
+
     static void routes() throws Exception {
+        hostile();
+        joined();
         route("MPEG-TS file", "files/plain.ts", MediaFileKind.Route.REMUX, null);
         route("MPEG-TS behind a PNG", "files/png.ts", MediaFileKind.Route.REMUX, null);
         route("MPEG-TS behind junk", "files/junk.ts", MediaFileKind.Route.REMUX, null);

@@ -461,6 +461,19 @@ PY
         'boolean co64 = mdatEnd > 0xFFFFFFFFL;
             long moovSize' 'boolean co64 = false;
             long moovSize'
+    mutate "joined file: placed as one piece" HlsRemuxer.java \
+        'if (rest != null && !isPair()) {' 'if (false) {' \
+        'if (isPair()) {
+                        anchor(lane);' 'if (true) {
+                        anchor(lane);'
+    mutate "joined file: the other track not waited for" HlsRemuxer.java \
+        'MAX_JUMP_WAITS = 2;' 'MAX_JUMP_WAITS = 0;'
+    mutate "joined file: an ASF size that wraps round" OldContainers.java \
+        'if (size > n - p) {' 'if (false) {'
+    mutate "live file: its restarted clock not counted" HlsRemuxer.java \
+        'lane.streamLatestUs == C.TIME_UNSET || Math.abs(step) > STREAM_JUMP_US' 'lane.streamLatestUs == C.TIME_UNSET'
+    mutate "merge: a dripping track file waited for" TrackMerger.java \
+        '() -> HlsDownloader.stallMs' '() -> 600_000'
     mutate "live file: never told" HlsDownloader.java \
         'if (mediaUs >= tookUs * 0.8 && mediaUs <= tookUs * 1.25) {' 'if (false) {'
     mutate "live file: a drop opened again" HlsDownloader.java \

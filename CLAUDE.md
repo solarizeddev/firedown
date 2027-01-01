@@ -1813,7 +1813,8 @@ twitter.js, which imports it too). There is no JSON walk and so no depth cap
   is the reel's SD rendition, attached to the node whose asset id it names.
   Found on a HAR (2026-11): before this the reel page landed as six tiles,
   each rendition twice, titled by the page.
-- **The wire backbone** (`video*.fbcdn.net` progressive mp4s, observe-only):
+- **The wire backbone** (progressive mp4s on `video*.fbcdn.net`, or on the
+  picture hosts under `scontent*.fbcdn.net/o1/v/`; observe-only):
   titled from `fbAssetCache` (node by asset id), after waiting up to 3 s for
   a reader still parsing a body in that tab, else from the frame's
   `get-page-metadata`, else "Facebook video". Load-bearing: the block rule
@@ -1831,6 +1832,9 @@ asset id pairs renditions and keys the cache, the short side plus the node's
 else `/watch/?v=<id>`. A clip is titled by its title or its caption's first
 line (cut at 120 chars), the author as description, like X. Block rule:
 `parser-blocklist.js` `facebook`, `^https?://video[.-]…\.fbcdn\.net/`.
+Also there: the clips on the picture hosts, a live stream's `live-dash/`
+pieces (`.m4a/.m4v/.m4t`; its manifest stays capturable) and the site's own
+sounds (`rsrc.php/….mp3`).
 Pinned by `parsers-replay.mjs` (`fb doc:` / `fb pagination:` / `fb wire:`;
 mutants: no regex-literal skip, no keyword-before-regex rule, no grace
 wait, no og:video pairing, DASH captured, no Instagram guard, author as
@@ -2133,7 +2137,8 @@ delta, so a gap still teaches it; the first segment's own length from its
 with buffered ranges on the stream's clock; at the head the server holds the request until the next
 segment exists (no empty polls; `LIVE_POLL_MS` only paces a response with
 nothing new). A segment of another video (a stitched ad) is dropped. The
-recording ends on Finish, at `LIVE_MAX_MS` (6 h of media), after
+recording ends on Finish, at `LIVE_MAX_MS` (24 h of media), when the disk
+runs low (`setLiveRoomLow`, 500 MB or half of what was free), after
 `LIVE_END_MS` (90 s) with no new segment AND the head not moving (the
 broadcast ended; a dropped ad segment or a moving head counts as alive, so
 an ad break or a slow renewal is not the end), after `LIVE_STUCK_MS`
@@ -2365,15 +2370,17 @@ folder behind in `Download/Firedown` and in the vault. Rules, each pinned by
 fixtures, `Fmp4Fixtures`, built from the 14496-12 layouts and parsed back
 box by box; 65 checks; five planted bugs each fail it — a fixed 128 KB slot,
 no track-ID rewrite, durations left unpatched, pre-init fragments dropped,
-the 16-bit `reference_count` unchecked):
+one reference per fragment whatever the count):
 - **The muxer is pure Java over bytes; no codec and no device API is
   involved.** It copies `stsd` verbatim and never decodes. What fails it,
   and only this: a non-ISO-BMFF init (WebM — unreachable, the youtube
   extension picks `avc1`/`av01` + `mp4a` only), encryption boxes (DRM,
   undownloadable either way), two `trak`s in one init, a missing `trex`, a
   64-bit box size, more than 16 media fragments before both inits, a torn
-  fragment, an IO error, or more than 65 535 video fragments (a `sidx`
-  `reference_count` is 16-bit; it used to be truncated silently). The
+  fragment or an IO error. Past 65 535 video fragments (the `sidx`
+  `reference_count` is 16-bit) or a full slot, one reference covers several
+  fragments; a length past 32 bits (13 h at 90 kHz) is written as all ones
+  and readers take it from the `sidx`. The
   probe (`probePlayableDuration`) is the bundled FFmpeg at demux level, so
   a codec the phone cannot decode passes it exactly as before, and the
   codec bytes are identical whichever muxer wrote them.
@@ -13556,6 +13563,12 @@ playlist:` names a single file's route. The rules, each pinned by `sh scripts/hl
     is opened again with a Range as any file. Its clean end is its end.
     Checkpoints run from the start, and what is held is written every 20 s
     of media too (4 MB of radio is minutes). Pinned by `LiveFile.java`.
+  - **A clock that starts over inside one streamed file** (two recordings joined
+    into one TS, an encoder restart) is a splice placed by each track's own jump
+    (`anchorStream`): the samples before it go on the old clock, those after
+    wait until the other track has jumped too, then go where the media ends. As
+    one batch, 9 s of media became a 72 s file. One track alone ahead (video
+    back after a pause) keeps its time. Pinned by the `joined file` checks.
 
 - **Content decides, never names.** The playlist is parsed whatever its URL
   or type says (`stream.txt` works); a segment is TS or fMP4 by its bytes,
@@ -13911,7 +13924,7 @@ MP4):
     a body that drips (under 16 KB in 30 s of waiting, 120 s for a VOD;
     `sync/StallGuard` on the downloader's client) or a request never answered
     costs its segment, after two tries (`Patience.live`, timed from the
-    request, not from the first failure). OkHttp's timeout IS an
+    request, not from the first failure). `TrackMerger` guards its two files too. OkHttp's timeout IS an
     InterruptedIOException: `Patience` hands it on as a plain IOException, or
     it reads as a stop. A failed init section costs its segment too, the next
     one asks again (it ended the recording). 429 on everything ends it after

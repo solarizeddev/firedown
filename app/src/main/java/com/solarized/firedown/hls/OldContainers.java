@@ -78,6 +78,9 @@ final class OldContainers {
             } else if (id.equals(ASF_STREAM) && p + 24 + 54 <= n) {
                 asfStream(b, at + 24, n, res);
             }
+            if (size > n - p) {
+                return; // past the head (or a size no file has)
+            }
             p += size;
         }
     }
@@ -213,7 +216,7 @@ final class OldContainers {
                     res.durationUs = (long) (bytes / (double) bytesPerPacket * framesPerPacket * 1e6 / rate);
                 }
             }
-            if (size < 0) {
+            if (size < 0 || size > n - p - 12) {
                 return;
             }
             p += 12 + size;

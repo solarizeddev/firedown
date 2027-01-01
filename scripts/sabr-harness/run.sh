@@ -8,7 +8,7 @@
 # sized from the duration, every refusal, and the muxer fed by the real
 # downloader end to end. Mutants that must fail it: a fixed 128 KB slot
 # (M7), no track-ID rewrite (M2), the durations left unpatched (M4), the
-# pending fragments dropped (M5), the 16-bit count unchecked (M7b).
+# pending fragments dropped (M5), one reference per fragment whatever the count (M7d).
 #
 #   sh scripts/sabr-harness/run.sh
 #

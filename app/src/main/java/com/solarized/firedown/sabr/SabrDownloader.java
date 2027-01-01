@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 import okhttp3.Connection;
 import okhttp3.MediaType;
@@ -255,8 +256,13 @@ public class SabrDownloader {
 
     /** The first request at the live edge: JavaScript's MAX_SAFE_INTEGER. */
     static final long LIVE_EDGE_MS = 9007199254740991L;
-    /** A recording stops at this much media. */
-    public static final long LIVE_MAX_MS = 6L * 60 * 60 * 1000;
+    /** A recording stops at this much media: the index slot at the file's
+     *  start is sized for it (12 bytes a second, about 1 MB). Without the app
+     *  on screen Android's own 6 h limit comes first. */
+    public static final long LIVE_MAX_MS = 24L * 60 * 60 * 1000;
+    /** Live: true once the recording should end for want of room on the disk. */
+    private BooleanSupplier liveRoomLow = () -> false;
+    public void setLiveRoomLow(BooleanSupplier check) { this.liveRoomLow = check; }
     /** No new segment, and the head not moving, for this long: the broadcast
      *  ended. (Test hook: the harness shortens it.) */
     static long LIVE_END_MS = 90_000;
@@ -704,6 +710,10 @@ public class SabrDownloader {
                 }
                 if (getLiveRecordedMs() >= LIVE_MAX_MS) {
                     Log.i(TAG, "Live: the recording reached its cap (" + LIVE_MAX_MS + "ms)");
+                    break;
+                }
+                if (liveRoomLow.getAsBoolean()) {
+                    Log.w(TAG, "Live: storage low, the recording ends here");
                     break;
                 }
                 if (newSegments == 0) {

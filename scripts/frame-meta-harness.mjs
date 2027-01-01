@@ -223,6 +223,7 @@ const SITE = {
       ["t1", "Alerta por inundacion en Gandia", "/img/t1.jpg", "/assets/clips/t1.mp4"]])),
 
   // 6. The same shapes on single-clip pages: the page's own fields stay.
+  [`a.test/unread.html`]: html("(20+) Evening clips", "", `<video src="/u1.mp4" controls></video>`),
   [`a.test/single.html`]: html("Article",
     `<meta property="og:title" content="Article headline"><meta property="og:image" content="/lead.jpg">`,
     `<figure>${vjsRoot("only", "/img/only.jpg")}</figure>`
@@ -1436,6 +1437,9 @@ try {
 
   console.log("single-clip pages keep the page's own fields");
   {
+    const u = await open(`${a}/unread.html`);
+    const ur = await u.ask(u.frame("/unread.html"), "u1.mp4");
+    expect(ur.pick?.name === "Evening clips", "a title's count of unread notices is left out", ur.pick?.name);
     let o = await open(`${a}/single.html`);
     let r = await o.ask(o.frame("/single.html"), "only/master.m3u8");
     expect(r.pick?.name === "Article headline", "a single player's page keeps og:title", r.pick?.name);

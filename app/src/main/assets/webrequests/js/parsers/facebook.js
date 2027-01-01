@@ -25,8 +25,8 @@ import { pickCaptureMeta } from '../requests.js';
 //      read it; parseJsValue can. Its og:video is the reel's SD rendition,
 //      paired with the node by the asset id both URLs carry.
 //   4. The WIRE backbone: the progressive mp4 the player fetches from
-//      video*.fbcdn.net. The block rule (parser-blocklist.js `facebook`)
-//      keeps the generic catcher off that host, so a video the three
+//      video*.fbcdn.net, or from scontent*.fbcdn.net/o1/v/. The block rule (parser-blocklist.js `facebook`)
+//      keeps the generic catcher off those files, so a video the three
 //      readers above never saw (an embed whose page we did not read, a
 //      cached document, a renamed field) would otherwise be lost. It is
 //      titled from what the readers cached for the same asset, else from the
@@ -59,7 +59,9 @@ const FB_NODE_KEYS = new Set([...FB_HD_FIELDS, ...FB_SD_FIELDS, ...FB_DASH_URL_F
 // A cheap gate before any scan: a body that names none of these holds no node.
 const FB_MARKER_RE = /playable_url|browser_native_(?:hd|sd)_url|video_versions/;
 
-const FB_WIRE_HOST_RE = /^video[.-][^/]*\.fbcdn\.net$/;
+// A video file: the video CDN's hosts, or the picture hosts (scontent…), which
+// serve the clips too, under a path of their own.
+const FB_WIRE_URL_RE = /^https?:\/\/(?:video[.-][^/]*\.fbcdn\.net\/|scontent[.-][^/]*\.fbcdn\.net\/o1\/v\/)[^?#]*\.mp4(?:[?#]|$)/;
 
 // Bounds on one scan: object starts collected, characters read.
 const FB_MAX_NODES_PER_BODY = 64;
@@ -719,10 +721,7 @@ async function captureFacebookWire(details, tabId, info) {
 function listenerFacebookWire(details) {
     if (details.tabId < 0) return {};                 // our own probes / downloads
     if (isOwnRequest(details.url)) return {};
-    let host;
-    try { host = new URL(details.url).hostname; } catch (_) { return {}; }
-    if (!FB_WIRE_HOST_RE.test(host)) return {};
-    if (!/\.mp4(?:$|\?)/.test(details.url.split("#")[0])) return {};
+    if (!FB_WIRE_URL_RE.test(details.url)) return {};
     if (isMetaSibling(details.documentUrl) || isMetaSibling(details.originUrl)) return {};
     const info = fbcdnInfo(details.url);
     if (!info || info.ranged || !isProgressiveTag(info.tag)) return {};

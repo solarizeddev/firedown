@@ -9,6 +9,8 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.muxer.FiredownBoxes;
 import androidx.media3.muxer.Mp4Muxer;
 
+import com.solarized.firedown.sync.StallGuard;
+
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -72,7 +74,9 @@ public final class TrackMerger {
     private boolean indexWritten;
 
     public TrackMerger(OkHttpClient client, Map<String, String> headers) {
-        this.client = client;
+        // A body that drips is given up, as in HlsDownloader (null: local files only).
+        this.client = client == null ? null : client.newBuilder()
+                .addInterceptor(StallGuard.interceptor(() -> HlsDownloader.stallMs)).build();
         this.headers = headers;
     }
 

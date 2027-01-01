@@ -3464,7 +3464,8 @@ function sweepShadowRoots(root, onRoot) {
       : null;
     return {
       url: location.href,
-      title: document.title || '',
+      // Without the count of unread notices some sites put before it.
+      title: (document.title || '').replace(/^\s*\(\d+\+?\)\s+/, ''),
       audioRole: audioRole,
       audioLdName: audio.name || '',
       audioLdDescription: audio.description || '',

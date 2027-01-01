@@ -197,11 +197,16 @@
         return s === host || s === "www." + host || (label.length >= 2 && s === label);
     }
 
+    // The title's first part, without the count of unread notices before it.
+    function documentTitle() {
+        return (document.title || "").replace(/^\s*\(\d+\+?\)\s+/, "").split(/\s[-|]\s/)[0].trim();
+    }
+
     function pageTitle() {
         // Prefer whichever source carries a REAL title. og: normally wins, but a
         // site-name-only og: must not shadow a usable <title> (and vice versa).
         const og = ogMeta("og:title");
-        const doc = (document.title || "").split(/\s[-|]\s/)[0].trim();
+        const doc = documentTitle();
         if (og && !isSiteNameOnly(og)) return og;
         if (doc && !isSiteNameOnly(doc)) return doc;
         return og || doc || location.host || "video";
@@ -1890,7 +1895,7 @@
         if (sentKeys.has(dedupKey)) { armSpaObserver(); return true; }
         sentKeys.add(dedupKey);
 
-        const title = (document.title || "").split(/\s[-|]\s/)[0].trim();
+        const title = documentTitle();
         const img = ogMeta("og:image") || undefined;
 
         if (link.kind === "folder") {

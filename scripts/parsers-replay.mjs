@@ -806,6 +806,14 @@ async function drive(url, type, tabId, requestId, body, requestHeaders, extra) {
         lone.emits.length === 1 && lone.emits[0].msg.name === "Facebook video" && lone.emits[0].msg.pageTitled === true
             && lone.emits[0].msg.origin === "https://www.facebook.com/reel/7777/" && lone.emits[0].msg.duration === 12000,
         JSON.stringify(lone.emits.map(e => [e.msg.name, e.msg.origin, e.msg.duration])));
+    // The picture hosts serve clips too.
+    const moved = (u) => u.replace(/^https:\/\/[^/]*\/[^?]*\/([^/?]*\.mp4)/, "https://scontent.fxyz1-1.fna.fbcdn.net/o1/v/t2/f2/m412/$1");
+    const onPictures = await fbWire(moved(fbcdn("AQmoved", 888, "xpv_progressive.FACEBOOK..C3.360.sve_sd", 14)), 66, "fbW11");
+    check("fb wire: a clip on the picture hosts is captured by the parser",
+        onPictures.emits.length === 1 && onPictures.emits[0].msg.variants[0].height === 360, JSON.stringify(onPictures.emits.map(e => e.msg)));
+    const both = await fbWire(moved(B).replace("AQreelB", "AQreelBsd"), 67, "fbW12");
+    check("fb wire: there too, titled from its node by the asset",
+        both.emits.length === 1 && both.emits[0].msg.name === "Second reel", JSON.stringify(both.emits.map(e => e.msg.name)));
     const dashTrack = await fbWire(fbcdn("AQdashV", 555, "dash_vp9-basic-gen2_720p", 30), 62, "fbW5");
     const ranged = await fbWire(UNSEEN.replace("AQunseen", "AQranged") + "&bytestart=0&byteend=800", 62, "fbW6");
     check("fb wire: a DASH track or a byte-range segment is never captured",

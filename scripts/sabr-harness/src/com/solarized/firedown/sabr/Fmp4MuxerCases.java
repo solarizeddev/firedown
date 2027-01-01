@@ -217,9 +217,9 @@ final class Fmp4MuxerCases {
                     "" + mvhdDuration(f, first(top, "moov")));
         });
 
-        // ── M7d more fragments than a 16-bit reference_count holds → give up, not a corrupt sidx ──
+        // ── M7d more fragments than a 16-bit reference_count holds (18 h): one reference covers two ──
         sec("M7d", () -> {
-            int frags = 65_600;
+            int frags = 65_601;
             Run r = new Run(frags * 1000L).init(false, videoInit()).init(true, audioInit());
             r.audio(1);
             for (int i = 1; i <= frags; i++) {
@@ -227,12 +227,28 @@ final class Fmp4MuxerCases {
             }
             byte[] f = r.close();
             List<Box> top = topLevel(f);
-            check("M7d 65 600 fragments: the muxer gives up at close rather than truncate the count",
-                    r.muxer.isFailed() && r.muxer.hasHeader() && !r.muxer.isHeaderWritten(), "failed=" + r.muxer.isFailed());
-            check("M7e ...leaving the slot a free box (no sidx) and the placeholder duration — a file FFmpeg can still index",
-                    first(top, "sidx") == null && top.get(2).type.equals("free")
-                            && mvhdDuration(f, first(top, "moov")) == PLACEHOLDER_DURATION && all(top, "moof").size() == frags + 1,
-                    types(top.subList(0, Math.min(4, top.size()))));
+            check("M7d 65 601 fragments: the muxer does not give up",
+                    r.muxer.isHeaderWritten() && !r.muxer.isFailed(), "failed=" + r.muxer.isFailed());
+            Box box = first(top, "sidx");
+            Sidx sx = box == null ? null : sidx(f, box);
+            long total = 0;
+            for (int i = 0; sx != null && i < sx.count; i++) total += sx.durations[i];
+            check("M7e ...one reference covers two fragments, the last one alone, nothing missing",
+                    sx != null && sx.count == 32_801 && sx.durations[0] == 180_000 && sx.durations[32_800] == 90_000
+                            && total == frags * 90_000L, sx == null ? "no sidx" : sx.count + " refs, " + total + " ticks");
+            List<Box> moofs = all(top, "moof");
+            long at = box == null ? 0 : box.end() + readU32(f, box.off + 24);
+            boolean lands = sx != null;
+            List<Long> starts = new java.util.ArrayList<>();
+            for (Box m : moofs) if (moofTrackId(f, m) == 1) starts.add((long) m.off);
+            for (int i = 0; lands && i < sx.count; i++) {
+                lands = at == starts.get(i * 2);
+                at += readU32(f, box.off + 32 + i * 12) & 0x7FFFFFFFL;
+            }
+            check("M7f ...and each reference starts at its first fragment", lands && at == f.length, "at " + at);
+            check("M7g a length past 32 bits reads 'not stated' in the track header, never a wrapped number",
+                    mdhdDuration(f, first(children(f, first(top, "moov")), "trak")) == 0xFFFFFFFFL,
+                    "" + mdhdDuration(f, first(children(f, first(top, "moov")), "trak")));
         });
 
         // ── M8 refusals: each sets isFailed and writes no header ──
