@@ -1,6 +1,6 @@
 // Twitter / X parser — split verbatim out of the former parser-background.js.
 import { parseJsValue } from './js-literal.js';
-import { log, sendVariants, sendSubtitles, cacheTabUrl, readFilteredJson, readFilteredBody, enumerateMasterNative, MetaCache, tabUrls, allTabUrls, tabClaims, tabOfDetails, markOwnRequest, isOwnRequest, registerClipNamer, registerSpaHandler } from './common.js';
+import { log, sendVariants, sendSubtitles, cacheTabUrl, readFilteredJson, readFilteredBody, enumerateMasterNative, MetaCache, tabUrls, allTabUrls, tabClaims, tabOfDetails, markOwnRequest, isOwnRequest, registerClipNamer } from './common.js';
 
 // ============================================================================
 // Twitter / X
@@ -516,6 +516,8 @@ const TWITTER_GRAPHQL_URLS = [
 // taps the user's own authenticated response, so method/body/auth are never
 // our concern and there are zero extra requests.
 function listenerTwitterGraphql(details) {
+    // A CORS preflight answers no body ("live query: 0 bytes").
+    if (details.method === "OPTIONS") return {};
     if (TWITTER_LIVE_QUERY_RE.test(details.url)) {
         readFilteredJson(details, "TWITTER", "live query", (parsed) => rememberLiveMeta(parsed?.data));
         return {};
@@ -1044,6 +1046,7 @@ const TWITTER_LIVE_STATUS_URLS = [
 ];
 
 function listenerTwitterLiveStatus(details) {
+    if (details.method === "OPTIONS") return {};
     const m = details.url.match(/\/live_video_stream\/status\/([^/?#]+)/);
     if (!m) return {};
     const key = decodeURIComponent(m[1]);
@@ -1061,10 +1064,7 @@ browser.webRequest.onBeforeRequest.addListener(
 // consumed/replaced during hydration) via filterResponseData.
 function listenerTwitterDocument(details) {
     if (details.type !== "main_frame") return {};
-    if (details.tabId >= 0) {
-        cacheTabUrl(details.url, details.tabId);
-        documentSeen(details.tabId).add("seen");
-    }
+    if (details.tabId >= 0) cacheTabUrl(details.url, details.tabId);
     readFilteredBody(details, "TWITTER", "ssr doc", (html) => {
         processTwitterDocument(details, html);
     });
@@ -1085,48 +1085,6 @@ browser.webRequest.onBeforeRequest.addListener(
     { urls: TWITTER_DOCUMENT_URLS, types: ["main_frame"] },
     ["blocking"]
 );
-
-// A document the extension was not listening for yet: the app opened
-// straight onto an x.com link (a cold start), so the response went by before
-// the filter existed and every clip would read "X video". The same JSON
-// scripts (shape (d)) are still in the page: the content script hands their
-// texts over, with the URL the document was loaded from, and they take the
-// document path. Only for a tab whose document this never saw since it
-// started (after that, in-app navigation fires its own GraphQL calls); once
-// per (tab, document); asked again while the content script is not there yet.
-const TWITTER_HOST_RE = /^https?:\/\/(?:[a-z0-9-]+\.)?(?:x|twitter)\.com\//i;
-let RECOVER_WAIT_MS = [1500, 3000, 6000];
-function __setTwitterRecoverWaits(ms) { RECOVER_WAIT_MS = ms; }
-
-function documentSeen(tabId) {
-    return tabClaims(tabId, "tw-doc-seen", 30 * 60 * 1000, 4);
-}
-
-function recoverTwitterDocument(url, tabId) {
-    if (typeof tabId !== "number" || tabId < 0 || !TWITTER_HOST_RE.test(String(url || ""))) return;
-    if (documentSeen(tabId).has("seen")) return;
-    if (!tabClaims(tabId, "tw-doc-recover", 30 * 60 * 1000, 4).claim("recover")) return;
-    let attempt = 0;
-    const ask = () => {
-        if (documentSeen(tabId).has("seen")) return;   // the filter read it after all
-        browser.tabs.sendMessage(tabId, { kind: "get-script-texts", attr: "data-graphql-request-stream" }, { frameId: 0 })
-            .then((answer) => {
-                if (!answer || !Array.isArray(answer.texts)) throw new Error("no answer");
-                if (documentSeen(tabId).has("seen")) return;
-                documentSeen(tabId).add("seen");
-                const docUrl = typeof answer.docUrl === "string" && TWITTER_HOST_RE.test(answer.docUrl) ? answer.docUrl : url;
-                const html = answer.texts.filter((t) => typeof t === "string")
-                    .map((t) => `<script type="application/json" data-graphql-request-stream="">${t}</script>`).join("");
-                log("TWITTER", `document recovered from the page: ${answer.texts.length} script(s)`, { docUrl });
-                processTwitterDocument({ url: docUrl, documentUrl: docUrl, originUrl: docUrl, tabId, type: "main_frame" }, html);
-            })
-            .catch(() => {
-                if (++attempt < RECOVER_WAIT_MS.length) setTimeout(ask, RECOVER_WAIT_MS[attempt]);
-            });
-    };
-    setTimeout(ask, RECOVER_WAIT_MS[0]);
-}
-registerSpaHandler(recoverTwitterDocument);
 
 // ============================================================================
 // Layer 3 — wire-master backbone (the reliability floor, page-agnostic)
@@ -1289,7 +1247,7 @@ export {
     collectTweetResults, extractTweetCapture, extractSyndicationCapture, syndicationTweets, tweetTitle,
     shownTweets,
     parseTwitterSsrRecords, parseTwitterSsrStreamValues, collectTwitterSsrTweets, collectTwitterSsrBodies,
-    collectTwitterJsonBodies, rememberLiveMeta, twitterLiveNamer, __setTwitterRecoverWaits,
+    collectTwitterJsonBodies, rememberLiveMeta, twitterLiveNamer,
     twimgMediaId, isTwitterMasterUrl,
 };
 

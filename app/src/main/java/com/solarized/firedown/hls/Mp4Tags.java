@@ -2,6 +2,7 @@ package com.solarized.firedown.hls;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.Map;
 
 /**
@@ -17,8 +18,19 @@ public final class Mp4Tags {
 
     /** The {@code udta} box for {@code tags}' title and artist; empty when there is neither. */
     public static byte[] udta(Map<String, String> tags) {
-        if (tags == null || tags.isEmpty()) {
+        return udta(tags, null);
+    }
+
+    /**
+     * The same, plus {@code cover} (a JPEG or PNG) as {@code covr}: the
+     * picture an audio file shows in players and the Downloads list.
+     */
+    public static byte[] udta(Map<String, String> tags, byte[] cover) {
+        if ((tags == null || tags.isEmpty()) && (cover == null || cover.length == 0)) {
             return new byte[0];
+        }
+        if (tags == null) {
+            tags = Collections.emptyMap();
         }
         // write(b, 0, len): ByteArrayOutputStream.writeBytes is API 33.
         ByteArrayOutputStream items = new ByteArrayOutputStream();
@@ -30,6 +42,14 @@ public final class Mp4Tags {
         }
         if (artist != null && !artist.isEmpty()) {
             byte[] b = item("\u00A9ART", artist);
+            items.write(b, 0, b.length);
+        }
+        int coverType = cover != null ? imageType(cover) : 0;
+        if (coverType != 0) {
+            byte[] data = new byte[8 + cover.length];
+            data[3] = (byte) coverType;                  // 13 JPEG, 14 PNG
+            System.arraycopy(cover, 0, data, 8, cover.length);
+            byte[] b = box("covr", box("data", data));
             items.write(b, 0, b.length);
         }
         if (items.size() == 0) {
@@ -44,6 +64,17 @@ public final class Mp4Tags {
         System.arraycopy(hdlr, 0, metaBody, 4, hdlr.length);
         System.arraycopy(ilst, 0, metaBody, 4 + hdlr.length, ilst.length);
         return box("udta", box("meta", metaBody));
+    }
+
+    /** The iTunes data type of a picture: 13 JPEG, 14 PNG, 0 for anything else. */
+    static int imageType(byte[] b) {
+        if (b.length > 3 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF) {
+            return 13;
+        }
+        if (b.length > 8 && (b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') {
+            return 14;
+        }
+        return 0;
     }
 
     private static byte[] item(String type, String value) {

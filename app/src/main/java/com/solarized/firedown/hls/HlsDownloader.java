@@ -256,6 +256,13 @@ public final class HlsDownloader {
         this.tags = tags;
     }
 
+    @Nullable private byte[] cover;
+
+    /** An audio file's cover art (a JPEG or PNG), written with the tags; null for none. */
+    public void setCover(@Nullable byte[] cover) {
+        this.cover = cover;
+    }
+
     /** Lets {@link #load} take a live playlist, which {@link #record} then records. */
     public void setRecordLive(boolean recordLive) {
         this.recordLive = recordLive;
@@ -1746,7 +1753,7 @@ public final class HlsDownloader {
         }
         File scratch = scratchDir != null ? scratchDir : output.getAbsoluteFile().getParentFile();
         Mp4FileWriter writer = new Mp4FileWriter(output, scratch, durationUs);
-        writer.setTags(tags);
+        writer.setTags(tags, cover);
         if (live) {
             // A kill loses the last checkpoint interval, not the recording.
             writer.enableCheckpoints();

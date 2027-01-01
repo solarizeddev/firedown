@@ -71,6 +71,11 @@ public class DownloadRequest implements Parcelable {
     @Nullable private final String subtitleUrl;
     /** Its language (BCP 47, "en"), or null. */
     @Nullable private final String subtitleLanguage;
+    /**
+     * The capture's picture (a poster URL, or a capture-frame: key), written
+     * as an audio-only file's cover art; null for none.
+     */
+    @Nullable private final String coverUrl;
 
     private DownloadRequest(Builder builder) {
         this.url = builder.url;
@@ -110,6 +115,7 @@ public class DownloadRequest implements Parcelable {
         this.saveToVault = builder.saveToVault;
         this.subtitleUrl = builder.subtitleUrl;
         this.subtitleLanguage = builder.subtitleLanguage;
+        this.coverUrl = builder.coverUrl;
     }
 
     /**
@@ -198,7 +204,8 @@ public class DownloadRequest implements Parcelable {
                 .sabrPoToken(entity.getSabrPoToken())
                 .sabrClientVersion(entity.getSabrClientVersion())
                 .sabrVideoId(entity.getSabrVideoId())
-                .sabrVisitorData(entity.getSabrVisitorData());
+                .sabrVisitorData(entity.getSabrVisitorData())
+                .coverUrl(entity.getFileThumbnail());
 
         // Apply best stream — sort by quality descending, pick first
         ArrayList<FFmpegEntity> streams = entity.getStreams();
@@ -254,7 +261,8 @@ public class DownloadRequest implements Parcelable {
                 .sabrPoToken(entity.getSabrPoToken())
                 .sabrClientVersion(entity.getSabrClientVersion())
                 .sabrVideoId(entity.getSabrVideoId())
-                .sabrVisitorData(entity.getSabrVisitorData());
+                .sabrVisitorData(entity.getSabrVisitorData())
+                .coverUrl(entity.getFileThumbnail());
 
         if (selectedStream != null) {
             applySabrFields(builder, selectedStream);
@@ -373,7 +381,8 @@ public class DownloadRequest implements Parcelable {
                 .sabrTargetHeight(sabrTargetHeight)
                 .saveToVault(saveToVault)
                 .subtitleUrl(subtitleUrl)
-                .subtitleLanguage(subtitleLanguage);
+                .subtitleLanguage(subtitleLanguage)
+                .coverUrl(coverUrl);
     }
 
     // ========================================================================
@@ -402,6 +411,7 @@ public class DownloadRequest implements Parcelable {
     public boolean isSaveToVault() { return saveToVault; }
     @Nullable public String getSubtitleUrl() { return subtitleUrl; }
     @Nullable public String getSubtitleLanguage() { return subtitleLanguage; }
+    @Nullable public String getCoverUrl()       { return coverUrl; }
 
     // SABR getters
     @Nullable public String getSabrUrl()                { return sabrUrl; }
@@ -475,6 +485,7 @@ public class DownloadRequest implements Parcelable {
         private boolean saveToVault;
         private String subtitleUrl;
         private String subtitleLanguage;
+        private String coverUrl;
 
         public Builder(String url) {
             this.url = url;
@@ -518,6 +529,7 @@ public class DownloadRequest implements Parcelable {
         public Builder saveToVault(boolean vault) { this.saveToVault = vault; return this; }
         public Builder subtitleUrl(String url) { this.subtitleUrl = url; return this; }
         public Builder subtitleLanguage(String language) { this.subtitleLanguage = language; return this; }
+        public Builder coverUrl(String cover) { this.coverUrl = cover; return this; }
 
         public DownloadRequest build() {
             return new DownloadRequest(this);
@@ -566,6 +578,7 @@ public class DownloadRequest implements Parcelable {
         saveToVault = in.readByte() != 0;
         subtitleUrl = in.readString();
         subtitleLanguage = in.readString();
+        coverUrl = in.readString();
     }
 
     @Override
@@ -607,6 +620,7 @@ public class DownloadRequest implements Parcelable {
         dest.writeByte((byte) (saveToVault ? 1 : 0));
         dest.writeString(subtitleUrl);
         dest.writeString(subtitleLanguage);
+        dest.writeString(coverUrl);
     }
 
     @Override

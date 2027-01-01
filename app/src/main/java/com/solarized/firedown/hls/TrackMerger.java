@@ -85,6 +85,13 @@ public final class TrackMerger {
         this.tags = tags;
     }
 
+    @Nullable private byte[] cover;
+
+    /** An audio file's cover art (a JPEG or PNG), written with the tags; null for none. */
+    public void setCover(@Nullable byte[] cover) {
+        this.cover = cover;
+    }
+
     public boolean indexWritten() {
         return indexWritten;
     }
@@ -199,7 +206,7 @@ public final class TrackMerger {
             // The stated length sizes the index's reserve: the moov goes first.
             long stated = Math.max(hasVideo ? v.durationUs() : C.TIME_UNSET, hasAudio ? a.durationUs() : C.TIME_UNSET);
             writer = new Mp4FileWriter(output, scratch, stated > 0 ? stated : 0);
-            writer.setTags(tags);
+            writer.setTags(tags, cover);
             int vTrack = -1;
             int aTrack = -1;
             try {

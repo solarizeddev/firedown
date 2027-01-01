@@ -189,6 +189,12 @@ public class JavaHlsStrategy implements DownloadStrategy {
         // The capture's title and author as the file's tags (MediaTags), as
         // the FFmpeg strategies write them.
         d.setTags(MediaTags.of(request.getTitle(), request.getDescription(), file.getAbsolutePath()));
+        // Sound only: the capture's picture as its cover art (the Downloads list
+        // shows an audio file's embedded picture only). Taken now: a capture
+        // frame is in memory only.
+        if (audioOnly) {
+            d.setCover(CoverArt.load(request.getCoverUrl(), request.getOrigin(), context.getOkHttpClient()));
+        }
         // The caption chosen with the video, inside the MP4 too (DownloadRequest.withMuxedCaption).
         d.setSubtitle(request.getSubtitleUrl(), request.getSubtitleLanguage());
         if (stopped || context.isInterrupted()) {
@@ -265,6 +271,9 @@ public class JavaHlsStrategy implements DownloadStrategy {
         file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + (audioOnly ? ".m4a" : ".mp4"));
         final File out = new File(callback.onFilePathResolved(file.getAbsolutePath()));
         d.setTags(MediaTags.of(request.getTitle(), request.getDescription(), out.getAbsolutePath()));
+        if (audioOnly) {
+            d.setCover(CoverArt.load(request.getCoverUrl(), request.getOrigin(), context.getOkHttpClient()));
+        }
         if (stopped || context.isInterrupted()) {
             return;
         }
