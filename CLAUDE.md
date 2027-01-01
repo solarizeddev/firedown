@@ -17010,8 +17010,12 @@ either). Consequences, accepted:
     tab's last such capture the newest are read first, one at a time on a
     low-priority thread, each within the page's 8 shares, only while the
     capture is still listed with no picture (`needsCaptureFrame`), never on a
-    metered network. A new page drops the queue, a closed tab too
-    (`dropDeferredFrames` from `onRemoved`). The bridge gives such a page's
+    metered network. Reads the shares do not cover are PARKED, and made once,
+    last shown first, when `BrowserOptionAdapter.bindTile` binds the tile with
+    no picture (`onTileShown`): imgur's front page is some sixty clips, and the
+    tiles below the eighth stayed bare. So a page costs its 8 shares plus what
+    the user scrolls to. A new page drops the queue, a closed tab too, parked
+    reads with it (`dropDeferredFrames` from `onRemoved`). The bridge gives such a page's
     og:image only to the ONE group holding the URL the page declares
     (`og:video`, `twitter:player:stream`; `pageClipIndex`); every other group
     gets none, so it is not listed under the page's logo. A page's only clip
