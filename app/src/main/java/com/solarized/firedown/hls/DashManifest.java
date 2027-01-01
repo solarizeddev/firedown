@@ -17,6 +17,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -43,6 +47,13 @@ import okhttp3.HttpUrl;
  */
 public final class DashManifest {
 
+    /** Segments a live representation lists at most: the newest, a recording reads on from its edge. */
+    static final int MAX_LIVE_WINDOW = 120;
+    /** How long after its end a computed live segment is asked for (its availability, less a margin). */
+    static final long LIVE_MARGIN_US = 1_000_000;
+    /** No live clock: the manifest is read as a finished one. */
+    public static final long NOT_LIVE = Long.MIN_VALUE;
+
     /** The most segments one representation may list: a bad timescale can ask for millions. */
     static final int MAX_SEGMENTS = 200_000;
     /** Elements read at most: a manifest is a few thousand. */
@@ -64,6 +75,15 @@ public final class DashManifest {
         public final boolean optional;
 
         Seg(String url, long offset, long length, long startUs, long durationUs, boolean optional) {
+            this(url, offset, length, startUs, durationUs, optional, false);
+        }
+
+        /** A live template's segment computed from the clock, not listed by the manifest. */
+        public final boolean computed;
+
+        Seg(String url, long offset, long length, long startUs, long durationUs, boolean optional,
+            boolean computed) {
+            this.computed = computed;
             this.url = url;
             this.offset = offset;
             this.length = length;
@@ -244,11 +264,59 @@ public final class DashManifest {
     /** An xlink:href Period, which this does not fetch. */
     public final boolean remotePeriods;
 
+    /** availabilityStartTime, epoch ms, or {@link #NOT_LIVE}. */
+    public long availabilityStartMs = NOT_LIVE;
+    /** minimumUpdatePeriod, -1 when absent (a dynamic manifest that will not change). */
+    public long minimumUpdatePeriodUs = -1;
+    /** timeShiftBufferDepth, -1 when absent. */
+    public long timeShiftBufferDepthUs = -1;
+    /** publishTime as written, or null. */
+    @Nullable public String publishTime;
+    /** The first MPD Location, resolved: where to reload from. */
+    @Nullable public String location;
+    /** UTCTiming elements, in the manifest's order: {scheme, value}. */
+    public final List<String[]> utcTimings = new ArrayList<>();
+
     private DashManifest(boolean dynamic, long durationUs, List<Period> periods, boolean remotePeriods) {
         this.dynamic = dynamic;
         this.durationUs = durationUs;
         this.periods = Collections.unmodifiableList(periods);
         this.remotePeriods = remotePeriods;
+    }
+
+    /**
+     * A dynamic manifest that will not change any more (no minimumUpdatePeriod)
+     * and states its length: an event that has ended, read from its start.
+     */
+    public boolean finishedEvent() {
+        return dynamic && minimumUpdatePeriodUs < 0 && durationUs > 0;
+    }
+
+    /** A live manifest this reads as live: dynamic, not a finished event. */
+    public boolean live() {
+        return dynamic && !finishedEvent();
+    }
+
+    /** A Period's identity across reloads: its id, else its start. */
+    public static String periodKey(Period p) {
+        return p.id != null ? "i" + p.id : "s" + p.startUs;
+    }
+
+    /** An xs:dateTime as epoch ms ({@code Z}, an offset, or none: UTC), or {@link #NOT_LIVE}. */
+    static long parseDateTimeMs(@Nullable String s) {
+        if (s == null || s.trim().isEmpty()) {
+            return NOT_LIVE;
+        }
+        String v = s.trim();
+        try {
+            return OffsetDateTime.parse(v).toInstant().toEpochMilli();
+        } catch (DateTimeParseException e) {
+            try {
+                return LocalDateTime.parse(v).toInstant(ZoneOffset.UTC).toEpochMilli();
+            } catch (DateTimeParseException e2) {
+                return NOT_LIVE;
+            }
+        }
     }
 
     // ------------------------------------------------------------------ parse
@@ -309,7 +377,23 @@ public final class DashManifest {
             periods.add(period);
             nextStart = duration > 0 ? start + duration : start;
         }
-        return new DashManifest(dynamic, total, periods, remote);
+        DashManifest m = new DashManifest(dynamic, total, periods, remote);
+        m.availabilityStartMs = parseDateTimeMs(root.attr("availabilityStartTime"));
+        m.minimumUpdatePeriodUs = parseDurationUs(root.attr("minimumUpdatePeriod"));
+        m.timeShiftBufferDepthUs = parseDurationUs(root.attr("timeShiftBufferDepth"));
+        m.publishTime = root.attr("publishTime");
+        Node location = root.child("Location");
+        if (location != null && !location.text.toString().trim().isEmpty()) {
+            m.location = resolveUrl(base.toString(), location.text.toString().trim());
+        }
+        for (Node u : root.children("UTCTiming")) {
+            String scheme = u.attr("schemeIdUri");
+            String value = u.attr("value");
+            if (scheme != null && value != null) {
+                m.utcTimings.add(new String[] {scheme.trim(), value.trim()});
+            }
+        }
+        return m;
     }
 
     // ------------------------------------------------------------- addressing
@@ -320,13 +404,26 @@ public final class DashManifest {
      * inherited field by field from the levels above.
      */
     public static Addressing addressing(Representation r) throws IOException {
+        return addressing(r, NOT_LIVE, -1);
+    }
+
+    /**
+     * {@link #addressing(Representation)} of a live manifest at presentation
+     * time {@code nowUs} (microseconds since availabilityStartTime, the
+     * server's clock): a template with a {@code @duration} lists the segments
+     * that have ended by then (less {@link #LIVE_MARGIN_US}, plus its
+     * availabilityTimeOffset), an open-ended timeline repeats up to then, and
+     * only the newest {@link #MAX_LIVE_WINDOW} are listed, within
+     * {@code timeShiftUs} when it is known.
+     */
+    public static Addressing addressing(Representation r, long nowUs, long timeShiftUs) throws IOException {
         Node[] levels = {r.set.period.node, r.set.node, r.node};
         Period period = r.set.period;
         if (has(levels, "SegmentList")) {
-            return segmentList(r, levels, period);
+            return live(segmentList(r, levels, period), nowUs);
         }
         if (has(levels, "SegmentTemplate")) {
-            return segmentTemplate(r, levels, period);
+            return live(segmentTemplate(r, levels, period, nowUs, timeShiftUs), nowUs);
         }
         // SegmentBase, or nothing at all: the representation's BaseURL is the file.
         String init = merged(levels, "SegmentBase", "Initialization", "range");
@@ -335,6 +432,15 @@ public final class DashManifest {
         long[] xr = range(index);
         return new Addressing(ir != null ? r.baseUrl : null, ir != null ? ir[0] : 0, ir != null ? ir[1] : -1,
                 Collections.emptyList(), r.baseUrl, xr != null ? xr[0] : -1, xr != null ? xr[1] : -1);
+    }
+
+    /** A live representation's newest {@link #MAX_LIVE_WINDOW} segments; a finished one as it is. */
+    private static Addressing live(Addressing a, long nowUs) {
+        if (nowUs == NOT_LIVE || a.segments.size() <= MAX_LIVE_WINDOW) {
+            return a;
+        }
+        List<Seg> last = new ArrayList<>(a.segments.subList(a.segments.size() - MAX_LIVE_WINDOW, a.segments.size()));
+        return new Addressing(a.initUrl, a.initOffset, a.initLength, last, a.fileUrl, a.indexOffset, a.indexLength);
     }
 
     private static Addressing segmentList(Representation r, Node[] levels, Period period) throws IOException {
@@ -346,7 +452,7 @@ public final class DashManifest {
         long[] ir = range(initRange);
         Node list = nearest(levels, "SegmentList");
         List<Node> urls = list != null ? list.children("SegmentURL") : Collections.emptyList();
-        List<Long[]> timeline = timeline(levels, "SegmentList", timescale, period);
+        List<Long[]> timeline = timeline(levels, "SegmentList", timescale, period, NOT_LIVE);
         List<Seg> segs = new ArrayList<>();
         long t = 0;
         for (int i = 0; i < urls.size(); i++) {
@@ -374,8 +480,8 @@ public final class DashManifest {
                 ir != null ? ir[0] : 0, ir != null ? ir[1] : -1, segs, null, -1, -1);
     }
 
-    private static Addressing segmentTemplate(Representation r, Node[] levels, Period period)
-            throws IOException {
+    private static Addressing segmentTemplate(Representation r, Node[] levels, Period period, long nowUs,
+                                              long timeShiftUs) throws IOException {
         String media = merged(levels, "SegmentTemplate", null, "media");
         String init = merged(levels, "SegmentTemplate", null, "initialization");
         if (init == null) {
@@ -391,13 +497,43 @@ public final class DashManifest {
         if (timescale <= 0) {
             throw new IOException("a SegmentTemplate with timescale " + timescale);
         }
-        List<Long[]> timeline = timeline(levels, "SegmentTemplate", timescale, period);
+        List<Long[]> timeline = timeline(levels, "SegmentTemplate", timescale, period, nowUs);
         List<Seg> segs = new ArrayList<>();
-        if (timeline != null) {
+        if (timeline == null && nowUs != NOT_LIVE) {
+            if (duration <= 0) {
+                throw new IOException("a SegmentTemplate with neither a duration nor a timeline");
+            }
+            // The segments that have ended by now, less a margin, plus the
+            // template's availabilityTimeOffset (a low-latency server's head start).
+            double ato = parseDouble(merged(levels, "SegmentTemplate", null, "availabilityTimeOffset"), 0);
+            long atoUs = Double.isInfinite(ato) || ato < 0 ? 0
+                    : Math.min(ticksToUs(duration, timescale), (long) (ato * 1_000_000));
+            long sincePeriodUs = nowUs - period.startUs - LIVE_MARGIN_US + atoUs;
+            long ended = sincePeriodUs <= 0 ? 0 : (long) Math.floor(sincePeriodUs * (double) timescale
+                    / 1_000_000.0 / duration);
+            if (period.durationUs >= 0) {
+                long all = (long) Math.ceil(period.durationUs * (double) timescale / 1_000_000.0 / duration - 1e-9);
+                ended = Math.min(ended, all);
+            }
+            long first = Math.max(0, ended - MAX_LIVE_WINDOW);
+            if (timeShiftUs > 0) {
+                long depth = (long) Math.ceil(timeShiftUs * (double) timescale / 1_000_000.0 / duration);
+                first = Math.max(first, ended - depth);
+            }
+            for (long i = first; i < ended; i++) {
+                long t = i * duration;
+                long d = duration;
+                if (period.durationUs >= 0) {
+                    d = Math.min(duration, Math.max(1, usToTicks(period.durationUs, timescale) - t));
+                }
+                String url = resolveUrl(r.baseUrl, expand(media, r, startNumber + i, t + pto));
+                segs.add(new Seg(url, 0, -1, ticksToUs(t, timescale), ticksToUs(d, timescale), false, true));
+            }
+        } else if (timeline != null) {
             for (int i = 0; i < timeline.size(); i++) {
                 long t = timeline.get(i)[0];
                 long d = timeline.get(i)[1];
-                String url = resolveUrl(r.baseUrl, expand(media, r, startNumber + i, t));
+                String url = resolveUrl(r.baseUrl, expand(media, r, startNumber + timeline.get(i)[2], t));
                 segs.add(new Seg(url, 0, -1, ticksToUs(t - pto, timescale), ticksToUs(d, timescale), false));
             }
         } else {
@@ -415,7 +551,7 @@ public final class DashManifest {
             for (int i = 0; i < n; i++) {
                 long t = (long) i * duration;
                 long d = Math.min(duration, Math.max(1,
-                        period.durationUs * timescale / 1_000_000L - t));
+                        usToTicks(period.durationUs, timescale) - t));
                 String url = resolveUrl(r.baseUrl, expand(media, r, startNumber + i, t + pto));
                 // The last one is rounded up: it may not exist.
                 segs.add(new Seg(url, 0, -1, ticksToUs(t, timescale), ticksToUs(d, timescale), i == n - 1 && n > 1));
@@ -426,12 +562,12 @@ public final class DashManifest {
     }
 
     /**
-     * A SegmentTimeline as {start, duration} in the template's timescale, or
+     * A SegmentTimeline as {start, duration, number from 0} in the template's timescale, or
      * null when there is none. {@code r="-1"} repeats to the next S or the
      * period's end.
      */
     @Nullable
-    private static List<Long[]> timeline(Node[] levels, String kind, long timescale, Period period)
+    private static List<Long[]> timeline(Node[] levels, String kind, long timescale, Period period, long nowUs)
             throws IOException {
         Node tl = null;
         for (int i = levels.length - 1; i >= 0 && tl == null; i--) {
@@ -447,6 +583,7 @@ public final class DashManifest {
         List<Node> ss = tl.children("S");
         List<Long[]> out = new ArrayList<>();
         long t = 0;
+        long index = 0;
         for (int i = 0; i < ss.size(); i++) {
             Node s = ss.get(i);
             if (s.attr("t") != null) {
@@ -461,15 +598,38 @@ public final class DashManifest {
                 long end;
                 if (i + 1 < ss.size() && ss.get(i + 1).attr("t") != null) {
                     end = parseLong(ss.get(i + 1).attr("t"), t);
+                } else if (nowUs != NOT_LIVE) {
+                    // Live: repeated up to now, within the period.
+                    long upTo = nowUs - period.startUs - LIVE_MARGIN_US;
+                    if (period.durationUs > 0) {
+                        upTo = Math.min(upTo, period.durationUs);
+                    }
+                    end = pto + usToTicks(Math.max(0, upTo), timescale);
+                    repeat = end - t < d ? -1 : (end - t) / d - 1;
+                    if (repeat >= MAX_LIVE_WINDOW) {
+                        // Hours of repeats before the window: only the newest are read.
+                        long skip = repeat + 1 - MAX_LIVE_WINDOW;
+                        t += skip * d;
+                        index += skip;
+                        repeat -= skip;
+                    }
+                    for (long k = 0; k <= repeat; k++) {
+                        out.add(new Long[]{t, d, index++});
+                        t += d;
+                        if (out.size() > MAX_SEGMENTS) {
+                            throw new IOException("more than " + MAX_SEGMENTS + " segments");
+                        }
+                    }
+                    continue;
                 } else if (period.durationUs > 0) {
-                    end = pto + period.durationUs * timescale / 1_000_000L;
+                    end = pto + usToTicks(period.durationUs, timescale);
                 } else {
                     throw new IOException("an open-ended timeline in a period of unknown length");
                 }
                 repeat = Math.max(0, (end - t + d - 1) / d - 1);
             }
             for (long k = 0; k <= repeat; k++) {
-                out.add(new Long[]{t, d});
+                out.add(new Long[]{t, d, index++});
                 t += d;
                 if (out.size() > MAX_SEGMENTS) {
                     throw new IOException("more than " + MAX_SEGMENTS + " segments");
@@ -664,6 +824,15 @@ public final class DashManifest {
         return u != null ? u.toString() : ref;
     }
 
+    /**
+     * Microseconds as ticks of {@code timescale}, exactly and without
+     * overflow: whole seconds and the rest apart (days since an epoch
+     * availabilityStartTime at a 10 MHz timescale overflow a plain product).
+     */
+    static long usToTicks(long us, long timescale) {
+        return us / 1_000_000 * timescale + (us % 1_000_000) * timescale / 1_000_000;
+    }
+
     static long ticksToUs(long ticks, long timescale) {
         return timescale <= 0 ? 0 : Math.round(ticks * 1_000_000.0 / timescale);
     }
@@ -671,6 +840,21 @@ public final class DashManifest {
     private static String attr(Node n, String name, String fallback) {
         String v = n.attr(name);
         return v != null ? v : fallback;
+    }
+
+    static double parseDouble(@Nullable String s, double fallback) {
+        if (s == null) {
+            return fallback;
+        }
+        String v = s.trim();
+        if (v.equals("INF")) {
+            return Double.POSITIVE_INFINITY;
+        }
+        try {
+            return Double.parseDouble(v);
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     static long parseLong(@Nullable String s, long fallback) {

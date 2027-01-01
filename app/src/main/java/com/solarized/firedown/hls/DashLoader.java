@@ -6,7 +6,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The chosen Representations of a DASH manifest as finished playlists
@@ -117,6 +119,131 @@ public final class DashLoader {
         }
         long duration = m.durationUs > 0 ? m.durationUs : end;
         return HlsMediaPlaylist.finished(segments, duration, target);
+    }
+
+    /**
+     * What a live manifest's playlists carry from one reload to the next: the
+     * clock ({@link DashManifest#addressing(DashManifest.Representation, long, long)}),
+     * a number per Period that only grows (Periods slide out of the manifest,
+     * so their index there moves), and each lane's nominal segment length.
+     */
+    public static final class Live {
+        /** Presentation time now, µs since availabilityStartTime, or {@link DashManifest#NOT_LIVE}. */
+        public long nowUs = DashManifest.NOT_LIVE;
+        public long timeShiftUs = -1;
+        /** The newest 4096 Periods: hours of ad breaks, the oldest long gone from every manifest. */
+        private final Map<String, Integer> periods = new LinkedHashMap<String, Integer>(64, 0.75f, false) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
+                return size() > 4096;
+            }
+        };
+        private int nextPeriod;
+        final long[] nominalUs = new long[2];
+
+        /** The Period's discontinuity sequence: its number the first time it was seen, for good. */
+        public int sequenceOf(DashManifest.Period p) {
+            String key = DashManifest.periodKey(p);
+            Integer n = periods.get(key);
+            if (n == null) {
+                n = nextPeriod++;
+                periods.put(key, n);
+            }
+            return n;
+        }
+
+        /** A copy to build a trial playlist with: numbering Periods in it changes nothing here. */
+        Live copy() {
+            Live c = new Live();
+            c.nowUs = nowUs;
+            c.timeShiftUs = timeShiftUs;
+            c.periods.putAll(periods);
+            c.nextPeriod = nextPeriod;
+            c.nominalUs[0] = nominalUs[0];
+            c.nominalUs[1] = nominalUs[1];
+            return c;
+        }
+
+        /**
+         * Numbers the manifest's Periods in its order, before any lane is
+         * built: a Period with sound and no picture must not be numbered in
+         * the audio lane's pass, after later ones the video lane numbered.
+         */
+        public void numberPeriods(DashManifest m) {
+            for (DashManifest.Period p : m.periods) {
+                sequenceOf(p);
+            }
+        }
+    }
+
+    /**
+     * One lane of a live manifest as a live playlist ({@link HlsMediaPlaylist#live}),
+     * or a finished one when the manifest has turned static. Each segment is
+     * named by its Period and its start ({@link HlsMediaPlaylist.Segment#id}),
+     * never its URL, which a server may sign anew on every reload; its media
+     * sequence and wall-clock date come from its start, so they run on across
+     * Periods.
+     */
+    public HlsMediaPlaylist livePlaylist(DashManifest m, @Nullable List<DashManifest.Representation> reps, Live live,
+                                  int lane) throws IOException, HlsUnsupportedException {
+        List<HlsMediaPlaylist.Segment> segments = new ArrayList<>();
+        long target = live.nominalUs[lane];
+        boolean finished = !m.dynamic;
+        if (reps != null) {
+            for (int i = 0; i < reps.size(); i++) {
+                DashManifest.Representation r = reps.get(i);
+                if (r == null) {
+                    continue;
+                }
+                DashManifest.Period period = m.periods.get(i);
+                DashManifest.Addressing a;
+                if (finished) {
+                    try {
+                        a = DashManifest.addressing(r);
+                    } catch (IOException e) {
+                        // Too long to list whole (an epoch start), or of unknown
+                        // length: read by the clock, every segment of a Period
+                        // that has ended counted as there.
+                        long at = live.nowUs;
+                        if (period.durationUs >= 0) {
+                            at = Math.max(at, period.startUs + period.durationUs + DashManifest.LIVE_MARGIN_US);
+                        }
+                        a = DashManifest.addressing(r, at, live.timeShiftUs);
+                    }
+                } else {
+                    a = DashManifest.addressing(r, live.nowUs, live.timeShiftUs);
+                }
+                if (a.singleFile()) {
+                    throw new HlsUnsupportedException("a live SegmentBase representation");
+                }
+                int sequence = live.sequenceOf(period);
+                String key = DashManifest.periodKey(period);
+                // Named by Period and representation: a re-signed URL is the same section.
+                HlsMediaPlaylist.InitSection init = a.initUrl != null
+                        ? new HlsMediaPlaylist.InitSection(a.initUrl, a.initOffset, a.initLength, null, 0,
+                        key + "/" + r.id + "/init") : null;
+                for (DashManifest.Seg s : a.segments) {
+                    long start = period.startUs + s.startUs;
+                    if (live.nominalUs[lane] <= 0) {
+                        live.nominalUs[lane] = Math.max(1, s.durationUs);
+                    }
+                    long nominal = live.nominalUs[lane];
+                    long number = Math.round(start / (double) nominal);
+                    long date = m.availabilityStartMs != DashManifest.NOT_LIVE
+                            ? m.availabilityStartMs + start / 1000 : HlsMediaPlaylist.NO_DATE;
+                    segments.add(new HlsMediaPlaylist.Segment(s.url, s.durationUs, start, number, sequence,
+                            s.offset, s.length, null, init, false, date, s.optional,
+                            key + "@" + Math.round(start / 1000.0), s.computed));
+                    target = Math.max(target, s.durationUs);
+                }
+            }
+        }
+        if (target <= 0) {
+            target = 2_000_000;
+        }
+        long duration = finished && m.durationUs > 0 ? m.durationUs : -1;
+        return finished ? HlsMediaPlaylist.finished(segments, duration, target)
+                : HlsMediaPlaylist.live(segments, duration, target);
     }
 
     private static final class Split {

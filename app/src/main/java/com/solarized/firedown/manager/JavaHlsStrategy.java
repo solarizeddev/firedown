@@ -3,10 +3,13 @@ package com.solarized.firedown.manager;
 import android.text.TextUtils;
 import android.util.Log;
 
+import androidx.annotation.Nullable;
+
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.di.NetworkModule;
 import com.solarized.firedown.hls.HlsDownloader;
+import com.solarized.firedown.hls.DashLive;
 import com.solarized.firedown.hls.DashLoader;
 import com.solarized.firedown.hls.DashManifest;
 import com.solarized.firedown.hls.DashResolver;
@@ -129,11 +132,17 @@ public class JavaHlsStrategy implements DownloadStrategy {
             return;
         }
         // The media playlist recorded and reloaded (a master's resolved variant).
-        downloadLoaded(d, playlist, mediaUrl, audioOnly, request, context, callback);
+        downloadLoaded(d, playlist, mediaUrl, audioOnly, null, false, request, context, callback);
     }
 
-    /** A loaded media playlist (or one built from a DASH manifest, never live): downloaded or recorded. */
+    /**
+     * A loaded media playlist, or one built from a DASH manifest: downloaded,
+     * or recorded when live (reloaded from {@code url}, or from
+     * {@code playlists}, a live DASH manifest, on its audio lane when
+     * {@code audioLane}).
+     */
     private void downloadLoaded(HlsDownloader d, HlsMediaPlaylist playlist, final String url, boolean audioOnly,
+                                @Nullable HlsDownloader.LivePlaylists playlists, boolean audioLane,
                                 DownloadRequest request, DownloadContext context, DownloadCallback callback)
             throws IOException {
 
@@ -141,7 +150,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
         if (live) {
             // First: DownloadTask.isLive decides how the timeout seals the row.
             callback.onLiveStream(true);
-            String text = d.lastPlaylistText();
+            String text = playlists == null ? d.lastPlaylistText() : null;
             if (text != null) {
                 PrerollWait.Result waited = PrerollWait.await(text, () -> d.fetchText(url),
                         FFmpegMuxStrategy.WALL, () -> stopped || context.isInterrupted());
@@ -188,9 +197,15 @@ public class JavaHlsStrategy implements DownloadStrategy {
 
         final File out = file;
         final HlsMediaPlaylist loaded = playlist;
-        transfer(d, out, live, false, -1, listener -> live
-                ? d.record(url, loaded, out, listener) : d.download(loaded, out, listener),
-                request, context, callback);
+        transfer(d, out, live, false, -1, listener -> {
+            if (!live) {
+                return d.download(loaded, out, listener);
+            }
+            if (playlists != null) {
+                return d.recordLive(playlists, audioLane ? null : loaded, audioLane ? loaded : null, out, listener);
+            }
+            return d.record(url, loaded, out, listener);
+        }, request, context, callback);
     }
 
     /**
@@ -506,15 +521,20 @@ public class JavaHlsStrategy implements DownloadStrategy {
             throws IOException {
         HlsDownloader d = downloader;
         DashManifest m;
+        HlsDownloader.Document doc;
         try {
-            HlsDownloader.Document doc = d.fetchDocument(url);
+            doc = d.fetchDocument(url);
             m = DashManifest.parse(doc.bytes, doc.url);
         } catch (IOException e) {
             playlistFailed("DASH manifest: ", e, context, callback);
             return;
         }
-        if (m.dynamic || m.remotePeriods) {
-            runFallback(m.dynamic ? "live DASH manifest" : "DASH xlink periods", request, context, callback);
+        if (m.remotePeriods) {
+            runFallback("DASH xlink periods", request, context, callback);
+            return;
+        }
+        if (m.live()) {
+            dashLive(d, doc, m, url, request, context, callback);
             return;
         }
         DashResolver.Choice choice;
@@ -554,10 +574,44 @@ public class JavaHlsStrategy implements DownloadStrategy {
         if (plan.video != null && plan.audio != null) {
             JavaMergeStrategy merge = new JavaMergeStrategy();
             fallback = merge;
-            merge.executeDashPair(request, d, plan.video, plan.audio, context, callback);
+            merge.executeDashPair(request, d, plan.video, plan.audio, null, context, callback);
             return;
         }
         downloadLoaded(d, plan.video != null ? plan.video : plan.audio, url, choice.audioOnly(),
+                null, false, request, context, callback);
+    }
+
+    /** A live DASH manifest, recorded from its edge ({@link DashLive}, {@link HlsDownloader#recordLive}). */
+    private void dashLive(HlsDownloader d, HlsDownloader.Document doc, DashManifest m, String url,
+                          DownloadRequest request, DownloadContext context, DownloadCallback callback)
+            throws IOException {
+        DashLive live = new DashLive(d, doc, m, request.getResolution(), Locale.getDefault().getLanguage());
+        DashResolver.Choice choice;
+        HlsMediaPlaylist[] lanes;
+        try {
+            choice = live.choice();
+            lanes = live.start();
+        } catch (HlsUnsupportedException e) {
+            refuse("live DASH: ", e, request, context, callback);
+            return;
+        } catch (IOException e) {
+            playlistFailed("live DASH: ", e, context, callback);
+            return;
+        }
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "DASH live: " + choice.why + " " + live.describe());
+        }
+        if (stopped || context.isInterrupted()) {
+            return;
+        }
+        if (lanes[0] != null && lanes[1] != null) {
+            JavaMergeStrategy merge = new JavaMergeStrategy();
+            fallback = merge;
+            merge.executeDashPair(request, d, lanes[0], lanes[1], live, context, callback);
+            return;
+        }
+        boolean audioLane = lanes[0] == null;
+        downloadLoaded(d, audioLane ? lanes[1] : lanes[0], url, audioLane, live, audioLane,
                 request, context, callback);
     }
 

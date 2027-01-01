@@ -1239,6 +1239,9 @@ public final class HlsHarness {
     static void serveNow(HttpExchange ex) throws IOException {
         String path = ex.getRequestURI().getPath();
         hits.computeIfAbsent(path, k -> new AtomicInteger()).incrementAndGet();
+        if (path.startsWith("/dlive/") && DashHarness.serveLive(ex, path)) {
+            return;
+        }
         if (path.startsWith("/live/") || path.startsWith("/lsseg/")) {
             if (serveLive(ex, path)) {
                 return;

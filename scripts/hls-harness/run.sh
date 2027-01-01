@@ -54,6 +54,33 @@ if [ -z "${FFPROBE_REF:-}" ]; then
 fi
 export FFPROBE_REF FFMPEG_REF="${FFMPEG_REF:-ffmpeg}"
 
+# The DASH section makes its fixtures with FFmpeg 9.1 and compares against
+# 9.1's own reading of each manifest: a second 9.1 build with the encoders
+# the fixtures need (libx264, so GPL) and libxml2 (its DASH demuxer). Built
+# once into the cache; FFMPEG91_BIN points at another build's bin directory.
+if [ "${HLS_ONLY:-}" = dash ] && [ -z "${FFMPEG91_BIN:-}" ]; then
+    F=$CACHE/ffmpeg-9.1-full
+    if [ ! -x "$F/inst/bin/ffmpeg" ] || ! "$F/inst/bin/ffmpeg" -hide_banner -demuxers 2>/dev/null | grep -q ' dash '; then
+        for dep in x264 libxml-2.0; do
+            pkg-config --exists "$dep" || { echo "missing: $dep development files (apt install libx264-dev libxml2-dev)" >&2; exit 2; }
+        done
+        echo "building FFmpeg $REF_FFMPEG_TAG with libx264 and libxml2 for the DASH section ..."
+        rm -rf "$F"
+        mkdir -p "$F/build"
+        git clone -q --depth 1 --branch "$REF_FFMPEG_TAG" https://github.com/FFmpeg/FFmpeg.git "$F/src"
+        (cd "$F/build" && "$F/src/configure" --prefix="$F/inst" --disable-doc --disable-ffplay \
+            --disable-debug --disable-autodetect --enable-zlib --enable-gpl --enable-libx264 \
+            --enable-libxml2 >/dev/null \
+            && make -j"$(nproc)" >/dev/null 2>&1 && make install >/dev/null 2>&1) \
+            || { echo "FFmpeg $REF_FFMPEG_TAG (DASH) build failed" >&2; exit 2; }
+    fi
+    FFMPEG91_BIN=$F/inst/bin
+fi
+if [ -n "${FFMPEG91_BIN:-}" ]; then
+    PATH=$FFMPEG91_BIN:$PATH
+    export PATH
+fi
+
 fetch() {
     g=$(echo "$1" | tr . /)
     f="$2-$3.jar"
@@ -568,6 +595,33 @@ PY
                     writer.close();
                 } catch (IOException | RuntimeException ignored) {' '                    writer.abandon();
                 } catch (RuntimeException ignored) {'
+    # The DASH reader (HLS_ONLY=dash MUTANT_ONLY=^dash runs only these).
+    mutate "dash: live segments named by their URL" HlsDownloader.java \
+        'return seg.id != null ? seg.id : seg.uri + "@" + seg.byteOffset;' 'return seg.uri + "@" + seg.byteOffset;'
+    mutate "dash: a live segment not there yet skipped at once" HlsDownloader.java \
+        'if (seg.id == null || !item.source.live()) {
+            return segment(item, seg);' 'if (true) {
+            return segment(item, seg);'
+    mutate "dash: the phone clock, not the server's" DashLive.java \
+        'for (String[] timing : manifest.utcTimings) {' 'for (String[] timing : new String[0][]) {' \
+        'if (first.serverMs > 0) {' 'if (false) {'
+    mutate "dash: Periods numbered by their place in the manifest" DashLoader.java \
+        'int sequence = live.sequenceOf(period);' 'int sequence = period.index;'
+    mutate "dash: a static manifest read by the clock loses its last segment" DashLoader.java \
+        'at = Math.max(at, period.startUs + period.durationUs + DashManifest.LIVE_MARGIN_US);' 'at = at + 0;'
+    mutate "dash: the whole live window listed" DashManifest.java \
+        'long first = Math.max(0, ended - MAX_LIVE_WINDOW);' 'long first = 0;'
+    mutate "dash: the Location ignored" DashLive.java \
+        'reloadUrl = m.location != null ? m.location : doc.url.toString();' 'reloadUrl = doc.url.toString();' \
+        'this.reloadUrl = manifest.location != null ? manifest.location : first.url.toString();' 'this.reloadUrl = first.url.toString();'
+    mutate "dash: a manifest load per lane" DashLive.java \
+        '>= refreshMs() - SAME_RELOAD_MS) {' '>= 0) {'
+    mutate "dash: an open timeline not repeated up to now" DashManifest.java \
+        'long upTo = nowUs - period.startUs - LIVE_MARGIN_US;' 'long upTo = 0;'
+    mutate "dash: the last @duration segment not optional" DashManifest.java \
+        'i == n - 1 && n > 1));' 'false));'
+    mutate "dash: DRM not refused" DashResolver.java \
+        'sawProtected = true;' 'sawProtected = false;'
     # The audio extraction (HLS_ONLY=extract MUTANT_ONLY=extract runs only these, quickly).
     mutate "extract: Opus granule miscounted" AudioExtractor.java \
         'granule += n;' 'granule += n + 1;'

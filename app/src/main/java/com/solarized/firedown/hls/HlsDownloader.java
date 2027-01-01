@@ -178,6 +178,12 @@ public final class HlsDownloader {
     static final int DROP_CONSUMED = 256;
     /** The longest a live segment is waited for: past it the server has dropped it. Mutable for the harness. */
     static long liveSegmentOutageMs = 30_000;
+    /**
+     * How long a live DASH segment that answers 404/410 is asked for again:
+     * its time comes from the manifest and the clock, and a server can be a
+     * little late to have it. At most 4 of its lane's target durations.
+     */
+    static long liveNotYetMs = 20_000;
     /** Live segments the server refuses in a row (403, 404, 410) before the session counts as over. */
     static final int MAX_GONE_IN_A_ROW = 3;
     /** Live segments that fail in a row, for any reason, before the recording ends. */
@@ -260,11 +266,37 @@ public final class HlsDownloader {
     public static final class Document {
         public final byte[] bytes;
         public final HttpUrl url;
+        /** The server's time when it answered (Date + Age), epoch ms, or -1. */
+        public final long serverMs;
+        /** {@link System#nanoTime} halfway between the request and its answer. */
+        public final long atNanos;
 
-        Document(byte[] bytes, HttpUrl url) {
+        Document(byte[] bytes, HttpUrl url, long serverMs, long atNanos) {
             this.bytes = bytes;
             this.url = url;
+            this.serverMs = serverMs;
+            this.atNanos = atNanos;
         }
+    }
+
+    /**
+     * Where a live recording's playlists come from when it is not an HLS
+     * playlist reloaded from its URL: a live DASH manifest ({@link DashLive}),
+     * one call per lane per reload.
+     */
+    public interface LivePlaylists {
+        /**
+         * The lane's playlist now, or null when there is none to read this
+         * time (the next reload tries again). A 404/410 for the manifest is an
+         * {@link HttpStatusException}.
+         */
+        @Nullable
+        HlsMediaPlaylist playlist(int lane) throws IOException, HlsUnsupportedException;
+    }
+
+    /** The client this downloader uses, for requests of the stream's own (a DASH clock). */
+    OkHttpClient client() {
+        return client;
     }
 
     /** A DASH manifest, whole (at most 16 MB), with the capture's headers and the usual retries. */
@@ -274,7 +306,7 @@ public final class HlsDownloader {
             throw new IOException("not an http(s) URL");
         }
         Fetched f = fetch(new Job(null), u, -1, -1, MAX_PLAYLIST_BYTES);
-        return new Document(f.bytes, f.url);
+        return new Document(f.bytes, f.url, f.serverMs, f.atNanos);
     }
 
     /** Bytes {@code offset} to {@code offset + length - 1} of {@code url} (a DASH index). */
@@ -442,6 +474,35 @@ public final class HlsDownloader {
     }
 
     /**
+     * Records a live stream whose playlists come from {@code playlists} (a
+     * live DASH manifest, {@link DashLive}): lane 0 the video, lane 1 the
+     * audio, either null when the stream has no such track. Ends as
+     * {@link #record} and {@link #recordPair} do; a finished first copy (the
+     * manifest already static) is downloaded whole.
+     */
+    public Result recordLive(LivePlaylists playlists, @Nullable HlsMediaPlaylist video,
+                             @Nullable HlsMediaPlaylist audio, File output, @Nullable Listener listener)
+            throws IOException, HlsUnsupportedException {
+        if (video != null && audio != null) {
+            if (video.isFinished() && audio.isFinished()) {
+                return downloadPair(video, audio, output, listener);
+            }
+            long[] edges = pairEdges(video, audio);
+            return run(new Source[] {new Source(video, null, playlists, 0, (int) edges[0], true, 0),
+                    new Source(audio, null, playlists, 1, (int) edges[1], true, edges[2])}, output, listener);
+        }
+        HlsMediaPlaylist one = video != null ? video : audio;
+        if (one == null) {
+            throw new HlsUnsupportedException("a live manifest with neither video nor audio");
+        }
+        if (one.isFinished()) {
+            return download(one, output, listener);
+        }
+        return run(new Source[] {new Source(one, null, playlists, video != null ? 0 : 1,
+                Source.edge(one), false, 0)}, output, listener);
+    }
+
+    /**
      * Where a live pair starts: the video at its last
      * {@link #LIVE_EDGE_SEGMENTS} segments, the audio at the segment that
      * holds the same moment. By EXT-X-PROGRAM-DATE-TIME when both carry it,
@@ -566,6 +627,9 @@ public final class HlsDownloader {
 
         /** A live recording: the URL reloaded (as typed), null for a finished playlist. */
         @Nullable final HttpUrl liveUrl;
+        /** A live recording whose playlists come from elsewhere (a DASH manifest), and its lane there. */
+        @Nullable final LivePlaylists playlists;
+        final int lane;
         /** One lane of a live pair: sequences are numbered by declared discontinuities only. */
         boolean pairLive;
         /** The playlist said it ends (ENDLIST): no more reloads. */
@@ -593,6 +657,8 @@ public final class HlsDownloader {
         Source(HlsMediaPlaylist playlist) {
             this.playlist = playlist;
             this.liveUrl = null;
+            this.playlists = null;
+            this.lane = 0;
             this.pairLive = false;
             this.liveEnded = true;
             int order = -1;
@@ -621,8 +687,15 @@ public final class HlsDownloader {
          * lanes' clocks share one origin, so they can be compared).
          */
         Source(HlsMediaPlaylist playlist, HttpUrl url, int start, boolean pairLive, long clockUs) {
+            this(playlist, url, null, 0, start, pairLive, clockUs);
+        }
+
+        Source(HlsMediaPlaylist playlist, @Nullable HttpUrl url, @Nullable LivePlaylists playlists, int lane,
+               int start, boolean pairLive, long clockUs) {
             this.playlist = playlist;
             this.liveUrl = url;
+            this.playlists = playlists;
+            this.lane = lane;
             this.pairLive = pairLive;
             this.liveEndUs = clockUs;
             finish(playlist, appendFrom(playlist, start, false, NO_DSN));
@@ -636,7 +709,7 @@ public final class HlsDownloader {
         }
 
         static String key(HlsMediaPlaylist.Segment seg) {
-            return seg.uri + "@" + seg.byteOffset;
+            return seg.id != null ? seg.id : seg.uri + "@" + seg.byteOffset;
         }
 
         /**
@@ -693,6 +766,14 @@ public final class HlsDownloader {
             int start = 0;
             while (start < list.size() && seen.containsKey(key(list.get(start)))) {
                 start++;
+            }
+            if (playlists != null && lastMediaSequence != Long.MIN_VALUE) {
+                // A DASH lane's media sequence is its start in time: a
+                // manifest whose Periods were renamed (ids changed, the same
+                // times) adds only what comes after what was written.
+                while (start < list.size() && list.get(start).mediaSequence <= lastMediaSequence) {
+                    start++;
+                }
             }
             if (start >= list.size()) {
                 return finish(p, 0);
@@ -782,7 +863,7 @@ public final class HlsDownloader {
         }
 
         boolean live() {
-            return liveUrl != null;
+            return liveUrl != null || playlists != null;
         }
 
         synchronized void forgetWhole(String uri) {
@@ -931,7 +1012,7 @@ public final class HlsDownloader {
             }
             byte[] d;
             try {
-                d = segment(this, segment);
+                d = notYetAware(this, segment);
             } catch (TooLargeException e) {
                 streamed = true;
                 return;
@@ -975,6 +1056,46 @@ public final class HlsDownloader {
             }
         }
     }
+
+    /**
+     * A segment's bytes; a live DASH segment ({@link HlsMediaPlaylist.Segment#id})
+     * that answers 404/410 is not there YET, asked again every half second for
+     * {@link #liveNotYetMs}, then given up like any segment that is gone.
+     */
+    private byte[] notYetAware(Item item, HlsMediaPlaylist.Segment seg) throws IOException {
+        if (seg.id == null || !item.source.live()) {
+            return segment(item, seg);
+        }
+        long target = item.source.targetUs > 0 ? item.source.targetUs / 1000 : DEFAULT_TARGET_MS;
+        long until = System.nanoTime() + Math.min(liveNotYetMs, 4 * target) * 1_000_000L;
+        while (true) {
+            try {
+                return segment(item, seg);
+            } catch (HttpStatusException e) {
+                boolean notYet = e.code == 404 || e.code == 410 || (seg.computed && e.code == 403);
+                if (!notYet) {
+                    throw e;
+                }
+                if (System.nanoTime() >= until) {
+                    throw seg.computed ? new ComputedMissingException(e, seg.durationUs, item.lane) : e;
+                }
+            }
+            long wake = System.nanoTime() + NOT_YET_RETRY_MS * 1_000_000L;
+            while (System.nanoTime() < wake) {
+                if (item.halted()) {
+                    throw new InterruptedIOException("stopped");
+                }
+                try {
+                    Thread.sleep(50);
+                } catch (InterruptedException i) {
+                    Thread.currentThread().interrupt();
+                    throw new InterruptedIOException("interrupted");
+                }
+            }
+        }
+    }
+
+    private static final long NOT_YET_RETRY_MS = 500;
 
     /**
      * Hands the download thread the segments in the file's order, and has the
@@ -1406,6 +1527,9 @@ public final class HlsDownloader {
         /** The reloaded playlist, or null for a 404/410 that is not yet the end. */
         @Nullable
         private HlsMediaPlaylist fetchPlaylist() throws IOException {
+            if (source.playlists != null) {
+                return fromPlaylists();
+            }
             Patience notAPlaylist = new Patience(committed, () -> stopped);
             while (true) {
                 Fetched f;
@@ -1442,6 +1566,36 @@ public final class HlsDownloader {
                     }
                 }
             }
+        }
+
+        /** The lane's playlist from {@link Source#playlists} (a live DASH manifest), as {@link #fetchPlaylist}. */
+        @Nullable
+        private HlsMediaPlaylist fromPlaylists() throws IOException {
+            HlsMediaPlaylist p;
+            try {
+                p = source.playlists.playlist(source.lane);
+            } catch (HttpStatusException e) {
+                if (e.code == 404 || e.code == 410) {
+                    if (++goneReloads >= 2) {
+                        endReason = "manifest answered " + e.code;
+                    }
+                    return null;
+                }
+                throw new LiveReloadException("reload: " + e.getMessage(), e);
+            } catch (HlsUnsupportedException e) {
+                throw new LiveReloadException("reloaded manifest: " + e.getMessage(), e);
+            } catch (InterruptedIOException e) {
+                throw e;
+            } catch (IOException e) {
+                if (stopped) {
+                    throw new InterruptedIOException("stopped");
+                }
+                throw new LiveReloadException("reload: " + e.getMessage(), e);
+            }
+            if (p != null) {
+                goneReloads = 0;
+            }
+            return p;
         }
     }
 
@@ -1596,6 +1750,10 @@ public final class HlsDownloader {
         long skipped = 0;
         int goneInARow = 0;
         int failedInARow = 0;
+        // Media missing in a row on the lane that misses the most (the clock
+        // runs on while an encoder stalls), not wall time: each miss's own
+        // wait would count too.
+        long[] computedMissingUs = new long[2];
         // A DASH template's last segment, computed by rounding up: a 404 for
         // it ends the period, not the download.
         Set<String> optional = new HashSet<>();
@@ -1640,7 +1798,19 @@ public final class HlsDownloader {
                             && (((HttpStatusException) e).code == 404 || ((HttpStatusException) e).code == 410)) {
                         continue;
                     }
-                    if (live && skippable(e)) {
+                    if (live && e instanceof ComputedMissingException) {
+                        // The clock runs on while the encoder stalls: as much
+                        // missing media as a quiet HLS playlist is waited for.
+                        skipped++;
+                        if (!pair) {
+                            liveBump++;
+                        }
+                        ComputedMissingException c = (ComputedMissingException) e;
+                        computedMissingUs[c.lane == 1 ? 1 : 0] += Math.max(0, c.durationUs);
+                        if (Math.max(computedMissingUs[0], computedMissingUs[1]) / 1000 < liveEndMs) {
+                            continue;
+                        }
+                    } else if (live && skippable(e)) {
                         skipped++;
                         if (!pair) {
                             // A pair keeps the sequence: the gap stays on that lane.
@@ -1719,6 +1889,7 @@ public final class HlsDownloader {
                     throw fed;
                 }
                 goneInARow = 0;
+                computedMissingUs[item.lane == 1 ? 1 : 0] = 0;
                 failedInARow = 0;
                 if (live) {
                     doneUs = remuxer.writtenEndUs();
@@ -2056,7 +2227,7 @@ public final class HlsDownloader {
     private byte[] initSectionLocked(Job job, Source source, HlsMediaPlaylist.InitSection init)
             throws IOException {
         HlsMediaPlaylist.Key key = init.isEncrypted() ? init.key : null;
-        String id = init.uri + "@" + init.offset + ":" + init.length;
+        String id = init.id != null ? init.id : init.uri + "@" + init.offset + ":" + init.length;
         if (key != null) {
             id += "#" + key.uri + "#" + (key.iv != null ? Arrays.toString(key.iv) : init.sequence);
         }
@@ -2154,11 +2325,52 @@ public final class HlsDownloader {
     private static final class Fetched {
         final byte[] bytes;
         final HttpUrl url;
+        long serverMs = -1;
+        long atNanos;
 
         Fetched(byte[] bytes, HttpUrl url) {
             this.bytes = bytes;
             this.url = url;
         }
+    }
+
+    /**
+     * When the server answered, on {@link System#nanoTime}: halfway through
+     * the request's own round trip, counted back from when its headers
+     * arrived ({@code headersNanos}). Never from before the call: a wait for
+     * the host gate, DNS, TCP and TLS are not the server's time.
+     */
+    static long answeredAtNanos(Response r, long headersNanos) {
+        long sent = r.sentRequestAtMillis();
+        long received = r.receivedResponseAtMillis();
+        if (sent <= 0 || received < sent) {
+            return headersNanos;
+        }
+        return headersNanos - (received - sent) * 1_000_000L / 2;
+    }
+
+    /** A response's Date plus its Age (a cached copy is older than its Date), epoch ms, or -1. */
+    static long serverTimeMs(@Nullable String date, @Nullable String age) {
+        if (date == null) {
+            return -1;
+        }
+        long ms;
+        try {
+            ms = ZonedDateTime.parse(date.trim(), DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli();
+        } catch (DateTimeParseException e) {
+            return -1;
+        }
+        if (age != null) {
+            try {
+                long a = Long.parseLong(age.trim());
+                if (a > 0 && a < 86_400) {
+                    ms += a * 1000;
+                }
+            } catch (NumberFormatException ignored) {
+                // no Age
+            }
+        }
+        return ms;
     }
 
     /**
@@ -2209,6 +2421,7 @@ public final class HlsDownloader {
             // Let go before any wait for a retry.
             try (Closeable inside = gate.enter(job instanceof Item, job::halted);
                  Response r = call.execute()) {
+                long headersNanos = System.nanoTime();
                 int code = r.code();
                 if (code == 429 || code == 503) {
                     retryAfterMs = retryAfterMs(r.header("Retry-After"), System.currentTimeMillis());
@@ -2258,7 +2471,10 @@ public final class HlsDownloader {
                         // The server promised the whole range and sent less.
                         throw new IOException("206 short: " + bytes.length + " of " + length);
                     }
-                    return new Fetched(bytes, r.request().url());
+                    Fetched f = new Fetched(bytes, r.request().url());
+                    f.serverMs = serverTimeMs(r.header("Date"), r.header("Age"));
+                    f.atNanos = answeredAtNanos(r, headersNanos);
+                    return f;
                 }
             } catch (HttpStatusException | TooLargeException | HeadOnly e) {
                 throw e;
@@ -2538,7 +2754,7 @@ public final class HlsDownloader {
     }
 
     /** A refused request that a retry would not change. */
-    public static final class HttpStatusException extends IOException {
+    public static class HttpStatusException extends IOException {
         public final int code;
         /** The URL that was refused. */
         public final String url;
@@ -2548,5 +2764,46 @@ public final class HlsDownloader {
             this.code = code;
             this.url = url.toString();
         }
+
+        HttpStatusException(HttpStatusException e) {
+            super(e.getMessage(), e);
+            this.code = e.code;
+            this.url = e.url;
+        }
+    }
+
+    /**
+     * A computed live DASH segment still not there after its wait: the
+     * encoder stalled or the stream ended. Skipped like a gone segment, but
+     * the recording ends on how long they have been missing
+     * ({@link #liveEndMs}), not on three in a row.
+     */
+    static final class ComputedMissingException extends HttpStatusException {
+        /** The missing segment's length. */
+        final long durationUs;
+        /** Its lane (a pair's audio is 1). */
+        final int lane;
+
+        ComputedMissingException(HttpStatusException e, long durationUs, int lane) {
+            super(e);
+            this.durationUs = durationUs;
+            this.lane = lane;
+        }
+    }
+
+    /**
+     * {@link #fetchDocument(String)} that waits out an outage for at most
+     * {@code outageMs} before it throws (a live manifest reload: the last
+     * copy is read meanwhile).
+     */
+    public Document fetchDocument(String url, long outageMs) throws IOException {
+        HttpUrl u = HttpUrl.parse(url);
+        if (u == null) {
+            throw new IOException("not an http(s) URL");
+        }
+        Job job = new Job(null);
+        job.outageMs = outageMs;
+        Fetched f = fetch(job, u, -1, -1, MAX_PLAYLIST_BYTES);
+        return new Document(f.bytes, f.url, f.serverMs, f.atNanos);
     }
 }

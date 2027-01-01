@@ -13340,9 +13340,10 @@ javax.crypto, retries) → `hls/HlsRemuxer` (each segment read by Media3's own
 `TsExtractor` / `FragmentedMp4Extractor`, the way ExoPlayer reads it, every
 sample written by `hls/Mp4FileWriter`, below). **No HLS stream goes to
 FFmpeg** (2026-12): `HlsUnsupportedException` carries a `Kind`, and only
-`NOT_HLS` reaches FFmpeg, now for two inputs: a DASH manifest
-(`FFmpegMuxStrategy`, until a DASH reader exists) and a master's rendition
-pair whose URL serves a file (`FFmpegMergeStrategy`). A URL that serves no
+`NOT_HLS` reaches FFmpeg, now for two inputs: a DASH manifest with xlink
+Periods (`FFmpegMuxStrategy`; every other DASH manifest is read in Java, see
+"DASH in Java" below) and a master's rendition pair whose URL serves a file
+(`FFmpegMergeStrategy`). A URL that serves no
 playlist at all is routed by its bytes (next bullet). `DRM` (a key system's
 KEYFORMAT, an `skd:` URI) is the row's `DRM_PROTECTED` error ("This video
 uses DRM and can't be downloaded."), `UNSUPPORTED` (a codec nothing writes, a
@@ -13353,7 +13354,7 @@ its status, and a spent single-use key is `STREAM_REFUSED` ("Link expired").
 FFmpeg could not read any of these either. A download that fails before its
 first sample leaves no file. Check a site with `adb logcat -s JavaHls:*
 JavaMerge:*`: `refused:` and `playlist failed:` lines are errors, `to FFmpeg:`
-only ever names a DASH manifest, `not a playlist:` names a single file's
+only ever names xlink DASH Periods, `not a playlist:` names a single file's
 route. The rules, each pinned by `sh scripts/hls-harness/run.sh`:
 
 - **A URL that serves no playlist is routed by its head** (design agreed
@@ -14085,7 +14086,94 @@ MP4):
   dropped, as FFmpeg drops it. Pinned by the harness's `subs` section (cue
   times to 2 ms, an ad splice, a PTS wrap, the no-map rule, a failed URL,
   Media3 reading the track) and six mutants.
-- DASH manifests (MPD) are later work.
+- DASH manifests: see "DASH in Java" below.
+
+**DASH in Java** (`hls/DashManifest`, `DashResolver`, `DashLoader`,
+`DashLive`; `JavaHlsStrategy.dash` / `dashLive`, reached when a URL answers
+a DASH manifest). Each chosen Representation becomes the playlist the HLS
+download already reads, so segments, init sections, pairs, splices,
+checkpoints and live recording are the HLS path's. Rules, each pinned by
+`HLS_ONLY=dash sh scripts/hls-harness/run.sh` (139 checks, 11 `dash:`
+mutants):
+- **Parse**: SAX, DOCTYPE refused, 500k nodes, 200k segments a
+  Representation. Addressing: SegmentTemplate (`@duration` or a timeline,
+  `%0Nd`, `$$`, presentationTimeOffset), SegmentList (URLs or byte ranges),
+  SegmentBase (one file, split by its sidx: the stated indexRange, else
+  searched in its first 64 KB; WebM or no sidx is one whole segment).
+  BaseURLs nest and resolve. The last `@duration` segment is `optional`
+  (rounded up; a 404 for it ends the Period, not the download).
+- **Choice** (`DashResolver`): the video by the asked frame size as for an
+  HLS master (exact, ±16 rows, the rung below, else the smallest above;
+  H.264 first, then bandwidth); the audio by the phone's language, else Role
+  main, else the first, never a description or commentary; trick play,
+  images and an unknown EssentialProperty never. Only protected
+  Representations left → `DRM`.
+- **Periods are discontinuity sequences**: an ad Period with no sound, ids
+  that move, other codecs, as HLS splices. A single Period of SegmentBase
+  files goes to the two-file merge (`TrackMerger`, which reads WebM).
+- **Live** (`DashLive`, `HlsDownloader.recordLive`): a dynamic manifest
+  with a minimumUpdatePeriod, or with no mediaPresentationDuration. A
+  dynamic manifest with no minimumUpdatePeriod that states its length is a
+  finished event, downloaded from its start (`finishedEvent()`).
+  - One manifest load per reload for both lanes, at minimumUpdatePeriod
+    (0.5-30 s; a segment's length when it is 0), from its Location else the
+    URL that answered; an identical body is not parsed again. Between loads
+    the lanes are rebuilt from the clock (what adds a `@duration`
+    template's segments).
+  - The clock is the SERVER's: UTCTiming (direct, an ISO/xs:dateTime body,
+    a HEAD's Date; a plain request: no cookies, no capture headers, 5 s),
+    else the manifest answer's Date + Age, else the phone. Asked only after
+    the DRM check (a protected stream contacts no clock host). Run on
+    `nanoTime`; a Date clock is measured again when a load's Date + Age is
+    2 s off (`nanoTime` stops in deep sleep). The answer's moment is half
+    the request's own round trip back from its headers
+    (`HlsDownloader.answeredAtNanos`), never from before the call: the host
+    gate, DNS and TLS are not the server's time.
+  - A load OLDER than the manifest held (an earlier publishTime, or its
+    newest segment earlier) is kept out, and believed only after 3 in a
+    row (a stream that started over): one stale CDN copy used to end a
+    pair. A load that fails is retried at the next reload with the held
+    copy read meanwhile, for 3 minutes (`manifestOutageMs`); a 404/410
+    twice ends it.
+  - A `@duration` template lists the segments ended by now − 1 s (+ its
+    availabilityTimeOffset, at most one segment), within the Period's end
+    and timeShiftBufferDepth, the newest 120 at most; an open timeline
+    (`r="-1"`) repeats up to now. An epoch availabilityStartTime (numbers
+    near 10⁹) works: only the window is ever built.
+  - A segment is named by its Period (id, else start) and its start
+    (`Segment.id`), never its URL, which a server may sign anew on every
+    load; a Period keeps its number when the ones before slide out
+    (`DashLoader.Live`); media sequence and date come from the start, so
+    they run on across Periods and a pair aligns by date.
+  - A live segment that answers 404/410 is not there YET: asked again every
+    500 ms for min(20 s, 4 target durations), then gone. A segment the
+    CLOCK produced (`Segment.computed`, a `@duration` template) also takes
+    403 as not yet (storage-backed origins), and missing ones end the
+    recording after the quiet time (`liveEndMs`), not after three in a row:
+    the clock runs on while an encoder stalls.
+  - Periods are numbered in the manifest's order before any lane is built
+    (a Period with sound and no picture must not be numbered in the audio
+    lane's pass); the newest 4096 are kept. An init section is named by
+    Period and Representation, not its re-signed URL. A lane never appends
+    what starts before its last segment (a Period renamed at the end with
+    the same times added nothing twice). Ticks from microseconds go
+    through `usToTicks` (seconds and the rest apart: a plain product
+    overflows at 10 MHz days after an epoch start).
+  - The recording ends when the manifest turns static (the rest read from
+    it; a template too long to list whole is read by the clock at its
+    Period's end), on a 404/410 manifest twice, or after the quiet time.
+  - Not read: xlink Periods (FFmpeg), EventStream and emsg, MPD patches,
+    LL-DASH chunked transfer beyond availabilityTimeOffset.
+- Verify: the harness's simulated live server (`DashHarness.serveLive`)
+  records from the edge to static with @duration, a `$Time$` timeline
+  re-signed per load, a sliding startNumber, an open timeline, a redirected
+  entry plus a Location, edges 1.6 s late, the server clock 2 h off told by
+  Age or by UTCTiming, an epoch start, audio only, a stale edge copy, an
+  encoder stall, a second Period, DRM (no clock request). The section's
+  fixtures and references are FFmpeg 9.1 (run.sh builds a GPL 9.1 with
+  libx264 and libxml2 into the cache; `FFMPEG91_BIN` overrides), and each
+  static download is checked against 9.1's own reading of the manifest.
+  Reviewed by Fable. Not run on a device.
 
 ### The metadata probe without FFmpeg (`hls/MediaProbe`, `ffmpegutils/JavaMetadataReader`)
 

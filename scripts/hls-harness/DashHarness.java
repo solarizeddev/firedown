@@ -1,7 +1,9 @@
+import com.solarized.firedown.hls.DashLive;
 import com.solarized.firedown.hls.DashLoader;
 import com.solarized.firedown.hls.DashManifest;
 import com.solarized.firedown.hls.DashResolver;
 import com.solarized.firedown.hls.HlsDownloader;
+import com.solarized.firedown.hls.HlsMediaPlaylist;
 import com.solarized.firedown.hls.HlsUnsupportedException;
 import com.solarized.firedown.hls.TrackMerger;
 
@@ -10,9 +12,18 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
+
+import com.sun.net.httpserver.HttpExchange;
 
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -42,10 +53,12 @@ final class DashHarness {
         ff(av + " -f dash -seg_duration 2 -use_template 0 list/m.mpd");
         ff(av + " -f dash -seg_duration 2 -single_file 1 ranges/m.mpd");
 
-        compare("template + number", "tmpl/m.mpd", "tmpl/m.mpd");
-        compare("template + timeline", "tl/m.mpd", "tl/m.mpd");
-        compare("segment list", "list/m.mpd", "list/m.mpd");
-        compare("segment list of byte ranges", "ranges/m.mpd", "ranges/m.mpd");
+        compare("template + number", "tmpl/m.mpd", "");
+        compare("template + timeline", "tl/m.mpd", "");
+        // FFmpeg 9.1's dash demuxer misreads both: a SegmentList's first
+        // segment is dropped, and of a list of byte ranges it reads one.
+        compare("segment list", "list/m.mpd", "ffmpeg misreads");
+        compare("segment list of byte ranges", "ranges/m.mpd", "ffmpeg misreads");
 
         segmentBase(av);
         ladder();
@@ -56,6 +69,10 @@ final class DashHarness {
         refusals();
         baseUrls();
         trickPlay();
+        if (!"0".equals(System.getenv("DASH_LIVE"))) {
+            liveUnits();
+            live();
+        }
     }
 
     // ------------------------------------------------------------------ cases
@@ -278,11 +295,10 @@ final class DashHarness {
 
     /**
      * The download against the frames of the files the manifest lists (an
-     * init section and its segments joined, or the one file): FFmpeg 6.1's
-     * own copy is no reference here, it drops a timeline's last audio frame,
-     * a SegmentList's first segment, and hangs on byte ranges.
+     * init section and its segments joined, or the one file), and against
+     * FFmpeg 9.1's own reading of the manifest.
      */
-    static void compare(String name, String manifest, String unused) throws Exception {
+    static void compare(String name, String manifest, String ffmpeg) throws Exception {
         Path out = download(manifest, name.replace(' ', '_').replace('+', '_') + ".mp4");
         Path d = dir.resolve(manifest).getParent();
         Path v = listed(d, "0");
@@ -297,6 +313,24 @@ final class DashHarness {
         double refOff = HlsHarness.firstPts(a, "a:0") - HlsHarness.firstPts(v, "v:0");
         check(Math.abs(off - refOff) < 0.03, name + ": A/V offset " + off + " (the files' " + refOff + ")");
         check(HlsHarness.decodeErrors(out).isEmpty(), name + ": decodes clean");
+        // FFmpeg 9.1's own reading of the same manifest (its dash demuxer).
+        Path ff = dir.resolve("ff91-" + out.getFileName());
+        int vFf = -1;
+        int aFf = -1;
+        try {
+            // Bounded: FFmpeg 6.1 hung on a SegmentList of byte ranges.
+            HlsHarness.exec("timeout", "120", "ffmpeg", "-loglevel", "error", "-y", "-i",
+                    dir.resolve(manifest).toString(), "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", ff.toString());
+            vFf = HlsHarness.framesQuiet(ff, "v:0");
+            aFf = HlsHarness.framesQuiet(ff, "a:0");
+        } catch (IOException e) {
+            System.out.println("     (FFmpeg 9.1 could not read " + manifest + ": " + e.getMessage().trim() + ")");
+        }
+        boolean misreads = "ffmpeg misreads".equals(ffmpeg);
+        check(misreads ? vOut > vFf && aOut > aFf && vFf >= 0 : vOut == vFf && aOut == aFf,
+                name + ": " + (misreads ? "more than FFmpeg 9.1 reads from the manifest, which misreads it"
+                        : "the frames FFmpeg 9.1 reads from the manifest")
+                        + " (video " + vOut + " of " + vFf + ", audio " + aOut + " of " + aFf + ")");
     }
 
     /**
@@ -448,6 +482,567 @@ final class DashHarness {
 
     static Map<String, String> headers() {
         return new HashMap<>(Map.of("User-Agent", "harness"));
+    }
+
+
+    // ------------------------------------------------------------------ live
+
+    /** The live reader's rules that need no server: numbering, window, identity. */
+    static void liveUnits() throws Exception {
+        String astIso = "2026-01-01T00:00:00Z";
+        long ast = Instant.parse(astIso).toEpochMilli();
+        String tmpl = "<SegmentTemplate timescale=\"1000\" duration=\"2000\" startNumber=\"1\""
+                + " media=\"$RepresentationID$/$Number$.m4s?tok=%s\" initialization=\"$RepresentationID$/i.mp4?tok=%s\"/>";
+        BiFunction<String, String, String> mpd = (periods, extra) ->
+                "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"dynamic\" availabilityStartTime=\"" + astIso
+                        + "\" minimumUpdatePeriod=\"PT2S\"" + extra + ">" + periods + "</MPD>";
+        BiFunction<String, String, String> period = (id, start) ->
+                "<Period id=\"" + id + "\" start=\"" + start + "\"><AdaptationSet id=\"0\" contentType=\"video\""
+                        + " mimeType=\"video/mp4\">" + tmpl + "<Representation id=\"v\" codecs=\"avc1.42c01e\""
+                        + " bandwidth=\"900000\" width=\"640\" height=\"360\"/></AdaptationSet></Period>";
+        // Ten days in, no timeShiftBufferDepth: only the newest, all ended.
+        long nowUs = 10L * 86_400_000_000L;
+        DashManifest open = parse(mpd.apply(period.apply("p0", "PT0S").replace("%s", "a"), ""));
+        DashManifest.Addressing a = DashManifest.addressing(open.periods.get(0).sets.get(0).representations.get(0),
+                nowUs, -1);
+        DashManifest.Seg last = a.segments.get(a.segments.size() - 1);
+        check(a.segments.size() == 120 && last.startUs + last.durationUs <= nowUs - 1_000_000
+                        && last.startUs + last.durationUs > nowUs - 3_000_000,
+                "live units: an infinite window lists the newest 120, the last one ended (" + a.segments.size() + ")");
+        check(last.url.contains("/" + (1 + (last.startUs / 2_000_000)) + ".m4s"),
+                "live units: numbers run from startNumber across ten days (" + last.url + ")");
+        // timeShiftBufferDepth bounds it.
+        DashManifest shifted = parse(mpd.apply(period.apply("p0", "PT0S").replace("%s", "a"),
+                " timeShiftBufferDepth=\"PT10S\""));
+        int shiftedCount = DashManifest.addressing(shifted.periods.get(0).sets.get(0).representations.get(0),
+                nowUs, shifted.timeShiftBufferDepthUs).segments.size();
+        check(shiftedCount == 5, "live units: a 10 s time shift lists 5 segments (" + shiftedCount + ")");
+        // A period that has not begun lists nothing; one shortened lists nothing past its end.
+        DashManifest future = parse(mpd.apply(period.apply("p0", "PT864000S").replace("%s", "a"), ""));
+        check(DashManifest.addressing(future.periods.get(0).sets.get(0).representations.get(0), nowUs, -1)
+                .segments.isEmpty(), "live units: a period not begun yet lists nothing");
+        DashManifest shortened = parse(mpd.apply(period.apply("p0", "PT0S").replace("%s", "a")
+                .replace("start=\"PT0S\"", "start=\"PT0S\" duration=\"PT863990S\""), ""));
+        DashManifest.Addressing sa = DashManifest.addressing(shortened.periods.get(0).sets.get(0).representations.get(0),
+                nowUs, -1);
+        DashManifest.Seg sl = sa.segments.get(sa.segments.size() - 1);
+        check(sl.startUs + sl.durationUs <= 863_990_000_000L,
+                "live units: a shortened period lists nothing past its new end");
+        // An open timeline (r=-1) repeats up to now.
+        String tl = "<SegmentTemplate timescale=\"1000\" startNumber=\"7\" media=\"$Time$.m4s\"><SegmentTimeline>"
+                + "<S t=\"0\" d=\"2000\" r=\"-1\"/></SegmentTimeline></SegmentTemplate>";
+        DashManifest openTl = parse(mpd.apply("<Period id=\"p\" start=\"PT0S\"><AdaptationSet contentType=\"video\""
+                + " mimeType=\"video/mp4\">" + tl + "<Representation id=\"v\" codecs=\"avc1.42c01e\" bandwidth=\"1\""
+                + " width=\"640\" height=\"360\"/></AdaptationSet></Period>", ""));
+        DashManifest.Addressing ta = DashManifest.addressing(openTl.periods.get(0).sets.get(0).representations.get(0),
+                20_500_000, -1);
+        check(ta.segments.size() == 9 && ta.segments.get(8).url.endsWith("/16000.m4s"),
+                "live units: an open timeline repeats up to now (" + ta.segments.size() + ")");
+
+        // An open timeline at 10 MHz, 57 years after an epoch start: no overflow.
+        String tl10 = "<SegmentTemplate timescale=\"10000000\" media=\"$Time$.m4s\"><SegmentTimeline>"
+                + "<S t=\"%d\" d=\"20000000\" r=\"-1\"/></SegmentTimeline></SegmentTemplate>";
+        long epochNowUs = 1_798_000_000L * 1_000_000L;
+        long t10 = (epochNowUs / 1_000_000 - 100) * 10_000_000L;
+        DashManifest epochTl = parse(("<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"dynamic\""
+                + " availabilityStartTime=\"1970-01-01T00:00:00Z\" minimumUpdatePeriod=\"PT2S\">"
+                + "<Period id=\"p\" start=\"PT0S\"><AdaptationSet contentType=\"video\" mimeType=\"video/mp4\">"
+                + String.format(tl10, t10) + "<Representation id=\"v\" codecs=\"avc1.42c01e\" bandwidth=\"1\""
+                + " width=\"640\" height=\"360\"/></AdaptationSet></Period></MPD>"));
+        DashManifest.Addressing ea = DashManifest.addressing(epochTl.periods.get(0).sets.get(0).representations.get(0),
+                epochNowUs, -1);
+        DashManifest.Seg eLast = ea.segments.isEmpty() ? null : ea.segments.get(ea.segments.size() - 1);
+        check(ea.segments.size() == 49 && eLast != null && eLast.startUs + eLast.durationUs <= epochNowUs - 1_000_000
+                        && eLast.startUs + eLast.durationUs > epochNowUs - 3_000_000,
+                "live units: an epoch open timeline at 10 MHz repeats up to now (" + ea.segments.size() + ")");
+
+        // Periods keep their number when the ones before slide out; URLs re-signed do not rename segments.
+        HlsDownloader d = HlsHarness.downloader();
+        DashLoader loader = new DashLoader(d);
+        DashLoader.Live st = new DashLoader.Live();
+        st.nowUs = 30_000_000;
+        DashManifest m1 = parse(mpd.apply(period.apply("p0", "PT0S").replace("%s", "one")
+                + period.apply("p1", "PT20S").replace("%s", "one"), ""));
+        DashManifest m2 = parse(mpd.apply(period.apply("p1", "PT20S").replace("%s", "two")
+                + period.apply("p2", "PT40S").replace("%s", "two"), ""));
+        DashResolver.Choice c1 = DashResolver.resolve(m1, null, null);
+        HlsMediaPlaylist l1 = loader.livePlaylist(m1, c1.video, st, 0);
+        st.nowUs = 50_000_000;
+        DashResolver.Choice c2 = DashResolver.resolve(m2, null, null);
+        HlsMediaPlaylist l2 = loader.livePlaylist(m2, c2.video, st, 0);
+        HlsMediaPlaylist.Segment p1a = null;
+        HlsMediaPlaylist.Segment p1b = null;
+        for (HlsMediaPlaylist.Segment g : l1.segments) {
+            if (g.startUs == 22_000_000) p1a = g;
+        }
+        for (HlsMediaPlaylist.Segment g : l2.segments) {
+            if (g.startUs == 22_000_000) p1b = g;
+        }
+        check(p1a != null && p1b != null && p1a.discontinuitySequence == p1b.discontinuitySequence
+                        && p1a.discontinuitySequence == 1,
+                "live units: a Period keeps its number when the one before slides out");
+        check(p1a != null && p1b != null && !p1a.uri.equals(p1b.uri) && p1a.id.equals(p1b.id),
+                "live units: a re-signed URL is the same segment (" + (p1a != null ? p1a.id : null) + ")");
+        int lastSeq = l2.segments.get(l2.segments.size() - 1).discontinuitySequence;
+        check(lastSeq == 2, "live units: the next Period takes the next number (" + lastSeq + ")");
+        long ms0 = l2.segments.get(0).mediaSequence;
+        boolean runs = true;
+        for (int i = 1; i < l2.segments.size(); i++) {
+            runs &= l2.segments.get(i).mediaSequence == ms0 + i;
+        }
+        check(runs, "live units: media sequence runs on across Periods");
+        check(l2.segments.get(0).dateMs == ast + l2.segments.get(0).startUs / 1000,
+                "live units: each segment's date is its availability start + its start");
+        // A dynamic manifest that will not change and states its length: read from the start.
+        DashManifest ended = parse(mpd.apply(period.apply("p0", "PT0S").replace("%s", "a"), "")
+                .replace(" minimumUpdatePeriod=\"PT2S\"", " mediaPresentationDuration=\"PT12S\""));
+        check(ended.finishedEvent() && !ended.live(), "live units: a finished event is not live");
+    }
+
+    static final Map<String, Sim> sims = new ConcurrentHashMap<>();
+    static Path liveSrc;
+
+    /** A simulated live DASH server: one content of 1 s segments, a clock, what a server can get wrong. */
+    static final class Sim {
+        final String name;
+        /** SegmentTimeline (else @duration); $Time$ URLs; an open timeline (r=-1). */
+        boolean timeline;
+        boolean byTime;
+        boolean openTimeline;
+        /** Every manifest load signs its URLs anew. */
+        boolean resign;
+        /** The entry URL redirects; the manifest names a Location of its own. */
+        boolean redirect;
+        boolean location;
+        /** Segments appear this much later than their availability. */
+        long lateMs;
+        /** startNumber slides with the window (the first listed segment's number). */
+        boolean slideStartNumber;
+        boolean audioOnly;
+        /** The server's clock ahead of the phone's; told by Age, by UTCTiming, or not at all. */
+        long clockOffsetMs;
+        String clockVia = "date";
+        /** availabilityStartTime 1970: numbers in the hundreds of millions. */
+        boolean epoch;
+        /** No timeShiftBufferDepth. */
+        boolean infinite;
+        int initial = 4;
+        int window = 6;
+        /** This manifest load is served as it was 3 s earlier (another edge's older copy). */
+        int staleLoad = -1;
+        /** Content chunks that are never made (an encoder stall): [stallFrom, stallFrom + stallCount). */
+        int stallFrom = -1;
+        int stallCount;
+        /** A second Period starts at this content chunk (0: none). */
+        int periodAt;
+        /** The Representations are protected (and the manifest names a UTCTiming). */
+        boolean drm;
+        final AtomicInteger timeHits = new AtomicInteger();
+        /** Content segments before the manifest turns static. */
+        int total = 12;
+        long astMs;
+        long q0;
+        final AtomicInteger manifests = new AtomicInteger();
+        final AtomicInteger entries = new AtomicInteger();
+        final AtomicInteger locations = new AtomicInteger();
+        long recordMs;
+        final Map<String, Integer> served = new ConcurrentHashMap<>();
+        final Map<String, Integer> notYet = new ConcurrentHashMap<>();
+
+        Sim(String name) {
+            this.name = name;
+        }
+
+        long now() {
+            return System.currentTimeMillis() + clockOffsetMs;
+        }
+
+        void begin() {
+            long n = now();
+            if (epoch) {
+                astMs = 0;
+            } else {
+                astMs = n - initial * 1000L - 300;
+            }
+            q0 = (n - astMs) / 1000 - initial;
+        }
+
+        /** Segments of the presentation ended by now (presentation indexes below this). */
+        long ended() {
+            return (now() - astMs) / 1000;
+        }
+
+        boolean finished() {
+            return ended() - q0 >= total;
+        }
+    }
+
+    /** The server half: /dlive/<name>/... answered from the sim's clock. */
+    static boolean serveLive(HttpExchange ex, String path) throws IOException {
+        String[] p = path.split("/");
+        if (p.length < 4) {
+            return false;
+        }
+        Sim sim = sims.get(p[2]);
+        if (sim == null) {
+            return false;
+        }
+        String rest = path.substring(("/dlive/" + sim.name + "/").length());
+        if (rest.equals("entry.mpd") && sim.redirect) {
+            sim.entries.incrementAndGet();
+            ex.getResponseHeaders().set("Location", HlsHarness.base + "dlive/" + sim.name + "/m.mpd");
+            ex.sendResponseHeaders(302, -1);
+            ex.close();
+            return true;
+        }
+        if (rest.equals("entry.mpd") || rest.equals("m.mpd") || rest.equals("loc.mpd")) {
+            if (rest.equals("entry.mpd")) {
+                sim.entries.incrementAndGet();
+            }
+            if (rest.equals("loc.mpd")) {
+                sim.locations.incrementAndGet();
+            }
+            int load = sim.manifests.incrementAndGet();
+            byte[] b = mpd(sim, load, load == sim.staleLoad ? 3000 : 0).getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().set("Content-Type", "application/dash+xml");
+            if ("age".equals(sim.clockVia)) {
+                ex.getResponseHeaders().set("Age", String.valueOf(sim.clockOffsetMs / 1000));
+            }
+            ex.sendResponseHeaders(200, b.length);
+            ex.getResponseBody().write(b);
+            ex.close();
+            return true;
+        }
+        if (rest.equals("time")) {
+            sim.timeHits.incrementAndGet();
+            byte[] b = Instant.ofEpochMilli(sim.now()).toString().getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, b.length);
+            ex.getResponseBody().write(b);
+            ex.close();
+            return true;
+        }
+        // <lane>/init.m4s, <lane>/<number>.m4s, <lane>/t<time>.m4s
+        String[] seg = rest.split("/");
+        String lane = seg[0];
+        String stream = lane.equals("v") ? "0" : "1";
+        String prefix = "";
+        if (sim.audioOnly) {
+            stream = "0";
+            prefix = "a";
+        }
+        String file = seg[1];
+        Path f;
+        if (file.startsWith("init")) {
+            f = liveSrc.resolve(prefix + "init-stream" + stream + ".m4s");
+        } else {
+            long q;
+            if (file.startsWith("p1-")) {
+                q = sim.q0 + sim.periodAt - 1 + Long.parseLong(file.substring(3, file.indexOf('.'))) - 1;
+            } else if (file.startsWith("t")) {
+                q = Long.parseLong(file.substring(1, file.indexOf('.'))) / 1000;
+            } else {
+                q = Long.parseLong(file.substring(0, file.indexOf('.'))) - 1;
+            }
+            long availableAt = sim.astMs + (q + 1) * 1000 + sim.lateMs;
+            if (sim.now() < availableAt) {
+                sim.notYet.merge(lane + "/" + (q - sim.q0 + 1), 1, Integer::sum);
+                ex.sendResponseHeaders(404, -1);
+                ex.close();
+                return true;
+            }
+            long chunk = q - sim.q0 + 1;
+            if (sim.stallFrom > 0 && chunk >= sim.stallFrom && chunk < sim.stallFrom + sim.stallCount) {
+                ex.sendResponseHeaders(404, -1);
+                ex.close();
+                return true;
+            }
+            f = liveSrc.resolve(String.format("%schunk-stream%s-%05d.m4s", prefix, stream, chunk));
+            if (chunk < 1 || !Files.isRegularFile(f)) {
+                ex.sendResponseHeaders(404, -1);
+                ex.close();
+                return true;
+            }
+            sim.served.merge(lane + "/" + chunk, 1, Integer::sum);
+        }
+        byte[] b = Files.readAllBytes(f);
+        ex.sendResponseHeaders(200, b.length);
+        ex.getResponseBody().write(b);
+        ex.close();
+        return true;
+    }
+
+    static String iso(long ms) {
+        return Instant.ofEpochMilli(ms).toString();
+    }
+
+    /** The manifest now: dynamic with the window's segments, static once {@code total} have ended. */
+    static String mpd(Sim s, int load, long olderMs) {
+        boolean stat = s.finished() && olderMs == 0;
+        String tok = s.resign ? "k" + load : "x";
+        long nowMs = s.now() - olderMs;
+        long endQ = stat ? s.q0 + s.total : (nowMs - s.astMs) / 1000;
+        long firstQ = Math.max(s.q0, endQ - s.window);
+        StringBuilder b = new StringBuilder("<?xml version=\"1.0\"?><MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\"");
+        b.append(" type=\"").append(stat ? "static" : "dynamic").append("\"");
+        b.append(" availabilityStartTime=\"").append(iso(s.astMs)).append("\"");
+        b.append(" publishTime=\"").append(iso(nowMs)).append("\"");
+        if (stat) {
+            b.append(" mediaPresentationDuration=\"PT").append(endQ).append("S\"");
+        } else {
+            b.append(" minimumUpdatePeriod=\"PT1S\"");
+            if (!s.infinite) {
+                b.append(" timeShiftBufferDepth=\"PT").append(s.window).append("S\"");
+            }
+        }
+        b.append(">");
+        if (s.location) {
+            b.append("<Location>").append(HlsHarness.base).append("dlive/").append(s.name).append("/loc.mpd</Location>");
+        }
+        if ("utc".equals(s.clockVia) || s.drm) {
+            b.append("<UTCTiming schemeIdUri=\"urn:mpeg:dash:utc:http-xsdate:2014\" value=\"")
+                    .append(HlsHarness.base).append("dlive/").append(s.name).append("/time\"/>");
+        }
+        long boundary = s.q0 + s.periodAt - 1;
+        boolean second = s.periodAt > 0 && endQ > boundary;
+        b.append("<Period id=\"p0\" start=\"PT0S\"")
+                .append(second ? " duration=\"PT" + boundary + "S\"" : "").append(">");
+        sets(b, s, tok, firstQ, endQ, "");
+        b.append("</Period>");
+        if (second) {
+            b.append("<Period id=\"p1\" start=\"PT").append(boundary).append("S\">");
+            sets(b, s, tok, firstQ, endQ, "p1-");
+            b.append("</Period>");
+        }
+        b.append("</MPD>");
+        return b.toString();
+    }
+
+    static void sets(StringBuilder b, Sim s, String tok, long firstQ, long endQ, String prefix) {
+        String protect = s.drm ? "<ContentProtection schemeIdUri=\"urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed\"/>" : "";
+        if (!s.audioOnly) {
+            b.append("<AdaptationSet id=\"0\" contentType=\"video\" mimeType=\"video/mp4\">").append(protect)
+                    .append(template(s, "v", tok, firstQ, endQ).replace("$Number$", prefix + "$Number$"))
+                    .append("<Representation id=\"v\" codecs=\"avc1.42c01e\" bandwidth=\"900000\" width=\"640\""
+                            + " height=\"360\"/></AdaptationSet>");
+        }
+        b.append("<AdaptationSet id=\"1\" contentType=\"audio\" mimeType=\"audio/mp4\" lang=\"en\">").append(protect)
+                .append(template(s, "a", tok, firstQ, endQ).replace("$Number$", prefix + "$Number$"))
+                .append("<Representation id=\"a\" codecs=\"mp4a.40.2\" bandwidth=\"96000\"/></AdaptationSet>");
+    }
+
+    static String template(Sim s, String lane, String tok, long firstQ, long endQ) {
+        String media = s.byTime ? "$RepresentationID$/t$Time$.m4s?tok=" + tok : "$RepresentationID$/$Number$.m4s?tok=" + tok;
+        String init = "initialization=\"$RepresentationID$/init.m4s?tok=" + tok + "\"";
+        if (!s.timeline) {
+            return "<SegmentTemplate timescale=\"1000\" duration=\"1000\" startNumber=\"1\" media=\"" + media + "\" "
+                    + init + "/>";
+        }
+        long startNumber = s.slideStartNumber ? 1 + firstQ : 1;
+        long startIndex = s.slideStartNumber ? firstQ : 0;
+        StringBuilder b = new StringBuilder("<SegmentTemplate timescale=\"1000\" startNumber=\"" + startNumber
+                + "\" media=\"" + media + "\" " + init + "><SegmentTimeline>");
+        if (s.openTimeline) {
+            b.append("<S t=\"").append(firstQ * 1000).append("\" d=\"1000\" r=\"-1\"/>");
+        } else if (s.slideStartNumber) {
+            b.append("<S t=\"").append(firstQ * 1000).append("\" d=\"1000\" r=\"")
+                    .append(endQ - firstQ - 1).append("\"/>");
+        } else {
+            // Numbers count from the first S of the whole presentation: list from 0.
+            b.append("<S t=\"").append(startIndex * 1000).append("\" d=\"1000\" r=\"")
+                    .append(endQ - startIndex - 1).append("\"/>");
+        }
+        return b.append("</SegmentTimeline></SegmentTemplate>").toString();
+    }
+
+    /** Records one sim from its entry manifest to its end, as the strategy does. */
+    static HlsDownloader.Result record(Sim sim, Path out) throws Exception {
+        sims.put(sim.name, sim);
+        sim.begin();
+        HlsDownloader d = HlsHarness.downloader();
+        d.setRecordLive(true);
+        HlsDownloader.Document doc = d.fetchDocument(HlsHarness.base + "dlive/" + sim.name + "/entry.mpd");
+        DashManifest m = DashManifest.parse(doc.bytes, doc.url);
+        DashLive live = new DashLive(d, doc, m, null, "en");
+        HlsMediaPlaylist[] lanes = live.start();
+        long t0 = System.currentTimeMillis();
+        HlsDownloader.Result r = d.recordLive(live, lanes[0], lanes[1], out.toFile(), null);
+        sim.recordMs = System.currentTimeMillis() - t0;
+        return r;
+    }
+
+    /** The source's init + chunks [from, to] of one stream as a file, the reference. */
+    static Path chunks(Sim s, String prefix, String stream, int from, int to, String name) throws IOException {
+        ByteArrayOutputStream all = new ByteArrayOutputStream();
+        all.write(Files.readAllBytes(liveSrc.resolve(prefix + "init-stream" + stream + ".m4s")));
+        for (int i = from; i <= to; i++) {
+            if (s.stallFrom > 0 && i >= s.stallFrom && i < s.stallFrom + s.stallCount) {
+                continue;
+            }
+            all.write(Files.readAllBytes(liveSrc.resolve(String.format("%schunk-stream%s-%05d.m4s", prefix, stream, i))));
+        }
+        Path f = dir.resolve(name);
+        Files.write(f, all.toByteArray());
+        return f;
+    }
+
+    /** What a sim served of a lane: {first chunk, last chunk, served twice, holes}. */
+    static int[] servedRange(Sim s, String lane) {
+        TreeMap<Integer, Integer> got = new TreeMap<>();
+        for (Map.Entry<String, Integer> e : s.served.entrySet()) {
+            if (e.getKey().startsWith(lane + "/")) {
+                got.put(Integer.parseInt(e.getKey().substring(lane.length() + 1)), e.getValue());
+            }
+        }
+        if (got.isEmpty()) {
+            return new int[] {0, -1, 0, 0};
+        }
+        int twice = 0;
+        for (int v : got.values()) {
+            if (v > 1) twice++;
+        }
+        int first = got.firstKey();
+        int last = got.lastKey();
+        return new int[] {first, last, twice, (last - first + 1) - got.size()};
+    }
+
+    /** One recorded sim, checked: from the edge to the end, each segment once, every frame, clean. */
+    static void checkRecording(Sim s, HlsDownloader.Result r, Path out) throws Exception {
+        String n = "live " + s.name + ": ";
+        check("endlist".equals(r.liveEnd) && r.liveError == null,
+                n + "ends when the manifest turns static (" + r.liveEnd + ", " + r.liveError + ")");
+        String[] lanes = s.audioOnly ? new String[] {"a"} : new String[] {"v", "a"};
+        for (String lane : lanes) {
+            int[] g = servedRange(s, lane);
+            int holes = s.stallFrom > 0 ? s.stallCount : 0;
+            check(g[1] == s.total && g[0] >= 1 && g[0] <= s.initial && g[2] == 0 && g[3] == holes,
+                    n + lane + " from the edge to the last, each once (" + g[0] + ".." + g[1] + ", twice " + g[2]
+                            + ", holes " + g[3] + ")");
+            String stream = s.audioOnly ? "0" : (lane.equals("v") ? "0" : "1");
+            Path ref = chunks(s, s.audioOnly ? "a" : "", stream, Math.max(1, g[0]), Math.max(1, g[1]), "ref-" + s.name + "-" + lane + ".mp4");
+            String t = lane.equals("v") ? "v:0" : "a:0";
+            int want = HlsHarness.framesQuiet(ref, t);
+            int got = HlsHarness.framesQuiet(out, t);
+            // A pair's tracks end together: the audio's last frame past the picture's end is cut.
+            boolean pairAudio = !s.audioOnly && lane.equals("a");
+            check(got > 0 && (pairAudio ? got <= want && got >= want - 2 : got == want),
+                    n + lane + " every frame (" + got + " of " + want + ")");
+        }
+        if (!s.audioOnly) {
+            double off = HlsHarness.firstPts(out, "a:0") - HlsHarness.firstPts(out, "v:0");
+            check(Math.abs(off) < 0.1, n + "picture and sound start together (" + off + ")");
+        }
+        long wantSkipped = s.stallFrom > 0 ? (long) s.stallCount * lanes.length : 0;
+        check(r.liveSkipped == wantSkipped, n + "skipped only what was never made (" + r.liveSkipped + ")");
+        check(HlsHarness.decodeErrors(out).isEmpty(), n + "decodes clean");
+    }
+
+    /** Live DASH against the simulated server. */
+    static void live() throws Exception {
+        // DRM is refused before the clock is asked for.
+        Sim drm = new Sim("drm");
+        drm.drm = true;
+        boolean refused = false;
+        try {
+            record(drm, dir.resolve("live-drm.mp4"));
+        } catch (HlsUnsupportedException e) {
+            refused = e.getMessage() != null;
+        }
+        check(refused && drm.timeHits.get() == 0, "live drm: refused, the UTCTiming host never asked ("
+                + drm.timeHits.get() + ")");
+        liveSrc = dir.resolve("livesrc");
+        Files.createDirectories(liveSrc);
+        HlsHarness.exec("ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "40",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "25", "-keyint_min", "25",
+                "-sc_threshold", "0", "-c:a", "aac", "-b:a", "96k", "-f", "dash", "-seg_duration", "1",
+                "-use_template", "1", "-use_timeline", "0", liveSrc.resolve("m.mpd").toString());
+        HlsHarness.exec("ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+                "-t", "40", "-c:a", "aac", "-b:a", "96k", "-f", "dash", "-seg_duration", "1",
+                "-use_template", "1", "-use_timeline", "0", "-init_seg_name", "ainit-stream$RepresentationID$.$ext$",
+                "-media_seg_name", "achunk-stream$RepresentationID$-$Number%05d$.$ext$",
+                liveSrc.resolve("a.mpd").toString());
+        HlsHarness.setStatic("liveEndMs", 6000);
+        HlsHarness.setStatic("liveSegmentOutageMs", 3000);
+
+        List<Sim> cases = new ArrayList<>();
+        cases.add(new Sim("duration"));
+        Sim tl = new Sim("timeline");
+        tl.timeline = true;
+        tl.byTime = true;
+        tl.resign = true;
+        cases.add(tl);
+        Sim slide = new Sim("slide");
+        slide.timeline = true;
+        slide.slideStartNumber = true;
+        cases.add(slide);
+        Sim open = new Sim("open");
+        open.timeline = true;
+        open.byTime = true;
+        open.openTimeline = true;
+        cases.add(open);
+        Sim redirect = new Sim("redirect");
+        redirect.redirect = true;
+        redirect.location = true;
+        redirect.resign = true;
+        cases.add(redirect);
+        Sim late = new Sim("late");
+        late.lateMs = 1600;
+        cases.add(late);
+        Sim age = new Sim("age");
+        age.clockOffsetMs = 7_200_000;
+        age.clockVia = "age";
+        cases.add(age);
+        Sim utc = new Sim("utc");
+        utc.clockOffsetMs = -7_200_000;
+        utc.clockVia = "utc";
+        cases.add(utc);
+        Sim epoch = new Sim("epoch");
+        epoch.epoch = true;
+        epoch.infinite = true;
+        cases.add(epoch);
+        Sim audio = new Sim("audioonly");
+        audio.audioOnly = true;
+        cases.add(audio);
+        Sim stale = new Sim("stale");
+        stale.timeline = true;
+        stale.staleLoad = 4;
+        cases.add(stale);
+        Sim staleDuration = new Sim("staleduration");
+        staleDuration.staleLoad = 4;
+        cases.add(staleDuration);
+        Sim stall = new Sim("stall");
+        stall.stallFrom = 6;
+        stall.stallCount = 3;
+        stall.total = 14;
+        cases.add(stall);
+        Sim periods = new Sim("periods");
+        periods.periodAt = 7;
+        cases.add(periods);
+        for (Sim s : cases) {
+            Path out = dir.resolve("live-" + s.name + ".mp4");
+            HlsDownloader.Result r;
+            try {
+                r = record(s, out);
+            } catch (Exception e) {
+                e.printStackTrace();
+                check(false, "live " + s.name + ": recorded (" + e + ")");
+                continue;
+            }
+            checkRecording(s, r, out);
+            if (s == redirect) {
+                check(s.entries.get() == 1 && s.locations.get() > 0,
+                        "live redirect: the entry URL asked once, then the Location (" + s.entries.get() + ", "
+                                + s.locations.get() + ")");
+            }
+            // One manifest load per reload for both lanes, about one a second (minimumUpdatePeriod PT1S).
+            int loads = s.manifests.get();
+            check(loads <= s.recordMs / 1000.0 * 1.3 + 3,
+                    "live " + s.name + ": one manifest load per reload (" + loads + " in " + s.recordMs + " ms)");
+            if (s == late) {
+                check(!s.notYet.isEmpty(), "live late: segments asked before they were there, then read ("
+                        + s.notYet.size() + ")");
+            }
+        }
     }
 
     static void check(boolean c, String m) {
