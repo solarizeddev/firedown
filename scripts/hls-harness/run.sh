@@ -27,15 +27,15 @@ else
     trap 'rm -rf "${OUT:?}"' EXIT
 fi
 
-for t in javac java git ffmpeg ffprobe; do
+for t in javac java git make pkg-config; do
     command -v "$t" >/dev/null 2>&1 || { echo "missing: $t" >&2; exit 2; }
 done
 
 # The probe's reference is FFmpeg 9.1 (the version the app ships), not
 # whatever the system has: its ffprobe names the formats and codecs the Java
 # probe is checked against. Built once into the cache (about ten minutes);
-# FFPROBE_REF / FFMPEG_REF point at another build. The system ffmpeg still
-# makes the fixtures (it has the encoders).
+# FFPROBE_REF / FFMPEG_REF point at another build. The fixtures are made
+# with the full 9.1 below (it has the encoders).
 REF_FFMPEG_TAG=n9.1
 if [ -z "${FFPROBE_REF:-}" ]; then
     R=$CACHE/ffmpeg-9.1-probe
@@ -54,25 +54,33 @@ if [ -z "${FFPROBE_REF:-}" ]; then
 fi
 export FFPROBE_REF FFMPEG_REF="${FFMPEG_REF:-ffmpeg}"
 
-# The DASH section makes its fixtures with FFmpeg 9.1 and compares against
-# 9.1's own reading of each manifest: a second 9.1 build with the encoders
-# the fixtures need (libx264, so GPL) and libxml2 (its DASH demuxer). Built
-# once into the cache; FFMPEG91_BIN points at another build's bin directory.
-if [ "${HLS_ONLY:-}" = dash ] && [ -z "${FFMPEG91_BIN:-}" ]; then
+# Every section makes its fixtures with FFmpeg 9.1, and the sections that
+# compare against FFmpeg compare against 9.1 (the DASH section against its
+# dash demuxer): a second 9.1 build with the encoders the fixtures use (GPL
+# for libx264/libx265) and libxml2. Built once into the cache, again when
+# the feature list below changes; FFMPEG91_BIN points at another build's
+# bin directory. The probe's reference stays the build above (the formats
+# the app's FFmpeg knows).
+FULL_FEATURES="--enable-gpl --enable-libx264 --enable-libx265 --enable-libvpx --enable-libopus \
+--enable-libmp3lame --enable-libvorbis --enable-libtheora --enable-libwebp --enable-libsvtav1 \
+--enable-libaom --enable-libjxl --enable-libdav1d --enable-libxml2"
+if [ -z "${FFMPEG91_BIN:-}" ]; then
     F=$CACHE/ffmpeg-9.1-full
-    if [ ! -x "$F/inst/bin/ffmpeg" ] || ! "$F/inst/bin/ffmpeg" -hide_banner -demuxers 2>/dev/null | grep -q ' dash '; then
-        for dep in x264 libxml-2.0; do
-            pkg-config --exists "$dep" || { echo "missing: $dep development files (apt install libx264-dev libxml2-dev)" >&2; exit 2; }
+    if [ ! -x "$F/inst/bin/ffmpeg" ] || [ "$(cat "$F/features" 2>/dev/null)" != "$FULL_FEATURES" ]; then
+        for dep in x264 x265 vpx opus vorbis theora libwebp SvtAv1Enc aom libjxl dav1d libxml-2.0; do
+            pkg-config --exists "$dep" || { echo "missing: $dep development files (apt install libx264-dev libx265-dev libvpx-dev libopus-dev libmp3lame-dev libvorbis-dev libtheora-dev libwebp-dev libsvtav1enc-dev libaom-dev libjxl-dev libdav1d-dev libxml2-dev)" >&2; exit 2; }
         done
-        echo "building FFmpeg $REF_FFMPEG_TAG with libx264 and libxml2 for the DASH section ..."
+        echo "building FFmpeg $REF_FFMPEG_TAG with the fixtures' encoders (about fifteen minutes, once) ..."
         rm -rf "$F"
         mkdir -p "$F/build"
-        git clone -q --depth 1 --branch "$REF_FFMPEG_TAG" https://github.com/FFmpeg/FFmpeg.git "$F/src"
+        git -c advice.detachedHead=false clone -q --depth 1 --branch "$REF_FFMPEG_TAG" \
+            https://github.com/FFmpeg/FFmpeg.git "$F/src"
+        # shellcheck disable=SC2086
         (cd "$F/build" && "$F/src/configure" --prefix="$F/inst" --disable-doc --disable-ffplay \
-            --disable-debug --disable-autodetect --enable-zlib --enable-gpl --enable-libx264 \
-            --enable-libxml2 >/dev/null \
+            --disable-debug --disable-autodetect --enable-zlib $FULL_FEATURES >/dev/null \
             && make -j"$(nproc)" >/dev/null 2>&1 && make install >/dev/null 2>&1) \
-            || { echo "FFmpeg $REF_FFMPEG_TAG (DASH) build failed" >&2; exit 2; }
+            || { echo "FFmpeg $REF_FFMPEG_TAG (full) build failed" >&2; exit 2; }
+        printf '%s' "$FULL_FEATURES" > "$F/features"
     fi
     FFMPEG91_BIN=$F/inst/bin
 fi
@@ -622,6 +630,18 @@ PY
         'i == n - 1 && n > 1));' 'false));'
     mutate "dash: DRM not refused" DashResolver.java \
         'sawProtected = true;' 'sawProtected = false;'
+    mutate "dash: an older manifest load believed" DashLive.java \
+        'if (olderThanHeld(m) && ++olderLoads < MAX_OLDER_LOADS) {' 'if (false) {'
+    mutate "dash: missing computed segments counted as gone" HlsDownloader.java \
+        'if (live && e instanceof ComputedMissingException) {' 'if (false) {'
+    mutate "dash: the clock asked before the DRM check" DashLive.java \
+        '        this.firstDoc = first;
+    }' '        this.firstDoc = first;
+        syncClock(first);
+        clockSynced = true;
+    }'
+    mutate "dash: microseconds to ticks as a plain product" DashManifest.java \
+        'return us / 1_000_000 * timescale + (us % 1_000_000) * timescale / 1_000_000;' 'return us * timescale / 1_000_000;'
     # The audio extraction (HLS_ONLY=extract MUTANT_ONLY=extract runs only these, quickly).
     mutate "extract: Opus granule miscounted" AudioExtractor.java \
         'granule += n;' 'granule += n + 1;'

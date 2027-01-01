@@ -760,10 +760,10 @@ public final class MediaProbe {
             // A raw audio file with no header saying how long: FFmpeg's
             // estimate is the bitrate of the frames it read over the length.
             output.wantSamples = RAW_AUDIO_FRAMES;
-            // Media3's ADTS reader averages its frames itself; its MP3
-            // reader takes the first frame's bitrate, wrong for a VBR file
-            // without a Xing header.
-            output.measureGuess = extractor instanceof Mp3Extractor;
+            // Media3's MP3 reader takes the first frame's bitrate, wrong for a
+            // VBR file without a Xing header; its ADTS average is of the frames
+            // it read while sniffing, 3% off on FFmpeg 9.1's encoder output.
+            output.measureGuess = extractor instanceof Mp3Extractor || extractor instanceof AdtsExtractor;
         }
         extractor.init(output);
         ExtractorInput input = first;

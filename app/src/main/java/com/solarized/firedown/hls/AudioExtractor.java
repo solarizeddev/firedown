@@ -173,6 +173,13 @@ public final class AudioExtractor implements Closeable {
             }
             throw new Refused(Refused.NO_AUDIO, "no audio track");
         }
+        long delayNs = source.codecDelayNs();
+        if (delayNs > 0 && delayNs <= MAX_CODEC_DELAY_NS && f.encoderDelay == 0 && f.sampleRate > 0
+                && !MimeTypes.AUDIO_OPUS.equals(f.sampleMimeType)) {
+            // A Matroska track's CodecDelay (FFmpeg writes it for MP3, AAC and
+            // Vorbis; Media3 reads it for Opus only): the start trim kept.
+            f = f.buildUpon().setEncoderDelay((int) Math.round(delayNs * (double) f.sampleRate / 1e9)).build();
+        }
         format = f;
         kind = kindOf(f);
         if (kind == Kind.M4A && !m4aTakes(f)) {
@@ -342,6 +349,12 @@ public final class AudioExtractor implements Closeable {
         long lastUs = C.TIME_UNSET;
         long stepUs = Long.MAX_VALUE;
         long frameUs = defaultFrameUs(f);
+        long lastDiscardNs = 0;
+        // Matroska stamps frames in whole milliseconds: an AAC frame copied
+        // into an MP4 goes back on its 1024-sample grid when its stamp is
+        // within that rounding, so the durations add up to whole frames.
+        double gridUs = source.isMatroska() && k == Kind.M4A && f.sampleRate > 0
+                && MimeTypes.AUDIO_AAC.equals(f.sampleMimeType) ? 1024 * 1e6 / f.sampleRate : 0;
         boolean closed = false;
         try {
             while (true) {
@@ -368,6 +381,12 @@ public final class AudioExtractor implements Closeable {
                     origin = s.timeUs;
                 }
                 long t = s.timeUs - origin;
+                if (gridUs > 0) {
+                    double onGrid = Math.rint(t / gridUs) * gridUs;
+                    if (Math.abs(t - onGrid) <= MATROSKA_STAMP_US) {
+                        t = Math.round(onGrid);
+                    }
+                }
                 if (lastUs != C.TIME_UNSET) {
                     if (t > lastUs) {
                         stepUs = Math.min(stepUs, t - lastUs);
@@ -379,6 +398,7 @@ public final class AudioExtractor implements Closeable {
                 }
                 if (sink.write(s, t)) {
                     samplesWritten++;
+                    lastDiscardNs = s.discardPaddingNs;
                 }
                 lastUs = t;
                 if (progress != null) {
@@ -388,6 +408,14 @@ public final class AudioExtractor implements Closeable {
             if (samplesWritten == 0) {
                 // A track the header names and no sample carries: nothing to keep.
                 throw new Refused(Refused.NO_AUDIO, "the audio track holds no samples");
+            }
+            if (lastDiscardNs == 0 && k != Kind.OPUS) {
+                // Media3 passes a Matroska block's DiscardPadding on for Opus only.
+                lastDiscardNs = source.lastDiscardPaddingNs();
+            }
+            if (lastDiscardNs > 0 && f.sampleRate > 0 && k != Kind.OPUS) {
+                // Opus counts it in its own granule (OpusSink).
+                sink.endTrim((int) Math.round(lastDiscardNs * (double) f.sampleRate / 1e9));
             }
             sink.close();
             closed = true;
@@ -431,6 +459,12 @@ public final class AudioExtractor implements Closeable {
     }
 
     /** One audio frame, for a time that repeats before the stream has shown its step. */
+    /** A CodecDelay past this is a broken file's (a second is generous): not used. */
+    private static final long MAX_CODEC_DELAY_NS = 1_000_000_000L;
+
+    /** A Matroska timestamp's rounding (the usual 1 ms TimestampScale). */
+    private static final long MATROSKA_STAMP_US = 1_000;
+
     private static long defaultFrameUs(Format f) {
         int rate = f.sampleRate > 0 ? f.sampleRate : 48_000;
         int samples;
@@ -473,6 +507,13 @@ public final class AudioExtractor implements Closeable {
         /** @return whether the sample was written (an empty or broken one is not) */
         boolean write(TrackFileSource.Sample s, long timeUs) throws IOException;
 
+        /**
+         * The samples to leave out at the end (the last Matroska block's
+         * DiscardPadding), told before {@link #close} of a whole file.
+         */
+        default void endTrim(int samples) {
+        }
+
         void close() throws IOException;
 
         void abandon();
@@ -510,7 +551,9 @@ public final class AudioExtractor implements Closeable {
                 if (chosen.encoderDelay > 0 || chosen.encoderPadding > 0) {
                     // The container's duration is the source's edit length
                     // (Media3's MP4 readers report it so).
-                    writer.keepGapless(track, expected != C.TIME_UNSET ? expected : 0);
+                    // A Matroska file's duration is the Segment's (ms), not the
+                    // track's: no cap then.
+                    writer.keepGapless(track, expected != C.TIME_UNSET && source.isMp4() ? expected : 0);
                 }
                 ok = true;
             } finally {
@@ -527,6 +570,11 @@ public final class AudioExtractor implements Closeable {
             }
             writer.writeSample(track, s.data, 0, s.data.length, timeUs, true);
             return true;
+        }
+
+        @Override
+        public void endTrim(int samples) {
+            writer.setEncoderPadding(track, samples);
         }
 
         @Override
@@ -598,7 +646,7 @@ public final class AudioExtractor implements Closeable {
      */
     private static final class Mp3Sink implements Sink {
         private final RandomAccessFile file;
-        private final Format format;
+        private Format format;
         private final long xingAt;
         @Nullable private byte[] xing;
         private boolean xingTried;
@@ -674,6 +722,11 @@ public final class AudioExtractor implements Closeable {
                 file.write(buffer, 0, buffered);
                 buffered = 0;
             }
+        }
+
+        @Override
+        public void endTrim(int samples) {
+            format = format.buildUpon().setEncoderPadding(samples).build();
         }
 
         @Override
@@ -1069,6 +1122,8 @@ public final class AudioExtractor implements Closeable {
         private boolean seenFirst;
         /** Bytes after each packet that are not the packet (Media3's sample count). */
         private final int trailing;
+        /** Samples left out at the end ({@link #endTrim}). */
+        private int trim;
 
         VorbisSink(File output, Format f, @Nullable Map<String, String> tags, boolean samplesCarryCount)
                 throws IOException {
@@ -1121,8 +1176,15 @@ public final class AudioExtractor implements Closeable {
         }
 
         @Override
+        public void endTrim(int samples) {
+            trim = samples;
+        }
+
+        @Override
         void finish() throws IOException {
-            ogg.finish(-1);
+            // Vorbis I 4.3.8 / RFC 7845-style: a last granule short of the
+            // samples decoded trims the end, from the last page's samples.
+            ogg.finish(trim > 0 ? granule - Math.min(trim, granule - pageStart) : -1);
         }
     }
 

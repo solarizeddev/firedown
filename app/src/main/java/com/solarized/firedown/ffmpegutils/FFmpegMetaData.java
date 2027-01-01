@@ -238,8 +238,12 @@ public class FFmpegMetaData {
         if(hasAudio && !hasVideo)
             return true;
 
-
-        Log.d(TAG, "Format Audio Name: " + mFormatName);
+        // An Ogg file with a picture stream is a video (Theora + Vorbis, a
+        // .ogv), whatever the container's name says. In MP3 and ADTS a
+        // picture is only ever cover art.
+        if (hasVideo && mFormatName.equals("ogg")) {
+            return false;
+        }
 
         return (mFormatName.equals("mp3")
                 || mFormatName.equals("vorbis")

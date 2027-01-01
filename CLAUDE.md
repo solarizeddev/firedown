@@ -12578,9 +12578,17 @@ re-encoding (it was an FFmpeg AAC re-encode: `FFmpegEncoder` and
   progress, and the Ogg page rules on empty, 255-multiple and multi-page
   packets. Where FFmpeg's own copy is worse (it keeps an Opus end trim out
   of Ogg, and no fragmented file's padding), the source's decoded length
-  is the reference. Two trims Media3 does not expose stay in the output,
-  under one frame: Matroska's CodecDelay for MP3 and an Ogg source's end
-  granule. The task half is `sh scripts/task-harness/run.sh` (807 checks;
+  is the reference. Matroska's CodecDelay and the last block's
+  DiscardPadding (FFmpeg 9.1 writes both for MP3, AAC and Vorbis; Media3
+  reads them for Opus only) are read by `MatroskaDelays` (the head's
+  TrackEntries; a 64 KB tail walked back for the track's last BlockGroup,
+  a file on the phone only): the delay becomes the format's encoder delay,
+  the padding a `Sink.endTrim` (MP3 LAME padding, Vorbis last granule, the
+  M4A's gapless edit, `Mp4FileWriter.setEncoderPadding`). A Matroska
+  source's gapless edit is not capped by its duration (the Segment's, in
+  ms), and its AAC stamps within 1 ms of the 1024-sample grid are put on
+  it, so the durations add up to whole frames. One trim stays in the
+  output, under one frame: an Ogg source's end granule. The task half is `sh scripts/task-harness/run.sh` (807 checks;
   a fake `AudioExtractor` with the real contract; mutants M1–M10, M8–M10
   for this task: a cut short also announced, the descriptor never closed,
   the video's id kept). Reviewed by Fable. Not covered: HE-AAC (no
@@ -13558,6 +13566,17 @@ paths (HLS, pair, two files) go through those two writer lines.
 Output is classic, not fragmented MP4, so a process death mid-download
 leaves no playable file (FFmpeg's path is the same).
 
+**Every section's fixtures and FFmpeg references are FFmpeg 9.1**
+(2027-01, the user's call): run.sh builds a GPL 9.1 with the fixtures'
+encoders (libx264/x265, vpx, opus, lame, vorbis, theora, webp, SVT-AV1,
+aom, jxl, dav1d) and libxml2 into the cache once, and puts it first on
+PATH (`FFMPEG91_BIN` overrides; the probe's reference stays the plain
+9.1 build). What moved with it: 9.1's HLS reader wants
+`-extension_picky 0` for segments named unlike their format; 9.1
+honours an MP4 edit's length (the SABR check is the source's 11 s, not
+the inline file's decode, whose "to the end" edit plays the padding);
+and its Matroska muxer writes CodecDelay/DiscardPadding (above).
+
 **Verify**: `sh scripts/hls-harness/run.sh` compiles Media3's common,
 container, decoder, extractor and muxer sources (cloned from
 github.com/androidx/media at the pinned tag: Google's Maven is not reachable
@@ -14097,7 +14116,7 @@ MP4):
 a DASH manifest). Each chosen Representation becomes the playlist the HLS
 download already reads, so segments, init sections, pairs, splices,
 checkpoints and live recording are the HLS path's. Rules, each pinned by
-`HLS_ONLY=dash sh scripts/hls-harness/run.sh` (139 checks, 11 `dash:`
+`HLS_ONLY=dash sh scripts/hls-harness/run.sh` (205 checks, 15 `dash:`
 mutants):
 - **Parse**: SAX, DOCTYPE refused, 500k nodes, 200k segments a
   Representation. Addressing: SegmentTemplate (`@duration` or a timeline,
@@ -14165,7 +14184,11 @@ mutants):
     overflows at 10 MHz days after an epoch start).
   - The recording ends when the manifest turns static (the rest read from
     it; a template too long to list whole is read by the clock at its
-    Period's end), on a 404/410 manifest twice, or after the quiet time.
+    Period's end), on a 404/410 manifest twice, or after the quiet time,
+    which for a DASH lane is at least 3 manifest refreshes
+    (`LivePlaylists.changeIntervalMs`): a timeline loaded every 30 s brings
+    its segments in batches. `Result.liveSequences` says how many sequences
+    a recording was read as (1 with no splice).
   - Not read: xlink Periods (FFmpeg), EventStream and emsg, MPD patches,
     LL-DASH chunked transfer beyond availabilityTimeOffset.
 - Verify: the harness's simulated live server (`DashHarness.serveLive`)
@@ -14256,7 +14279,8 @@ player's aspect check. Design agreed with Fable (2026-12). The rules:
     mehd/sidx, then within the budget and estimated past it;
   - a raw MP3 whose only duration is Media3's first-frame guess: 300
     frames' measured bitrate over the bytes after the first frame (an ID3
-    cover is not audio); ADTS keeps Media3's own 1000-frame average; AC-3,
+    cover is not audio); ADTS the same way (Media3's average is of the
+    frames it read while sniffing, 3% off on FFmpeg 9.1's encoder); AC-3,
     AC-4, AMR with none: the header's bitrate. Only with a known length (a
     radio stream has none);
   - an FLV with no onMetaData duration: its last tag's timestamp (the tag
@@ -16957,6 +16981,20 @@ either). Consequences, accepted:
     to the first `moof`, which the probe took as the end of input, before
     any sample (the glyph on a device). A frame cut before a seek never
     counts as whole.
+  - **A page posting many clips from its state at once** (the page-state
+    bridge's progressive groups, skipProbe, no poster of their own) gets its
+    frames LATER and in the sheet's order (`GeckoInspectTask.DeferredFrames`):
+    the smallest video file of each clip is queued per tab, and 1 s after the
+    tab's last such capture the newest are read first, one at a time on a
+    low-priority thread, each within the page's 8 shares, only while the
+    capture is still listed with no picture (`needsCaptureFrame`), never on a
+    metered network. A new page drops the queue, a closed tab too
+    (`dropDeferredFrames` from `onRemoved`). The bridge gives such a page's
+    og:image only to the ONE group holding the URL the page declares
+    (`og:video`, `twitter:player:stream`; `pageClipIndex`); every other group
+    gets none, so it is not listed under the page's logo. A page's only clip
+    keeps og:image. Pinned by `bridge-dom-harness.mjs` (`og:image:`, a
+    mutant giving every group the picture fails two).
   - Why a tile has no picture: `adb logcat -s CaptureFrame:* JavaProbe:*`
     (debug builds). CaptureFrame logs one line per tile (the JPEG, or the
     reason); JavaProbe's line says `frame=... (own read|free)` or

@@ -321,6 +321,20 @@ const pages = {
           { src: location.origin + "/m/rp/rp-video-650-recap.mp4", type: "video/mp4" }]),
         videoTitle: "Recap with the reporter", contentType: "video" };
     </script>`,
+  // Page state holding two clips, no poster of their own, and og:image the
+  // page's own picture: it belongs only to the clip og:video declares.
+  "/ogmany": `<meta property="og:image" content="/img/page.jpg">
+    <meta property="og:video" content="/m/main_720p.mp4">
+    <script>window.wrappedJSObject = window;
+      window.clipA = { videoUrl: location.origin + "/m/main_720p.mp4", title: "Main clip" };
+      window.clipB = { videoUrl: location.origin + "/m/other_720p.mp4", title: "Other clip" };</script>`,
+  "/ogmany-none": `<meta property="og:image" content="/img/page.jpg">
+    <script>window.wrappedJSObject = window;
+      window.clipA = { videoUrl: location.origin + "/m/main_720p.mp4", title: "Main clip" };
+      window.clipB = { videoUrl: location.origin + "/m/other_720p.mp4", title: "Other clip" };</script>`,
+  "/ogone": `<meta property="og:image" content="/img/page.jpg">
+    <script>window.wrappedJSObject = window;
+      window.clipA = { videoUrl: location.origin + "/m/main_720p.mp4", title: "Main clip" };</script>`,
 };
 const waits = { "/late": 6200, "/churn": 6400, "/many": 15500, "/swap": 6200, "/preroll": 5600, "/sitename": 4600 };
 
@@ -403,6 +417,20 @@ check("videojs: the root's \"Video Player\" label is never a title",
 check("videojs: on a page of several players each master names its clip",
   vjs.length === 3 && new Set(vjs.map((m) => m.payload.clipId)).size === 3 && vjs.every((m) => m.payload.clipId),
   JSON.stringify(vjs.map((m) => m.payload.clipId)));
+
+const progBy = (path, file) => results[path].find((m) => m.kind === "page-state-progressive"
+  && m.payload.variants[0].url === `${base}/m/${file}`);
+check("og:image: on a page of clips only the declared clip takes the page's picture",
+  progBy("/ogmany", "main_720p.mp4")?.payload.img === "/img/page.jpg"
+    && progBy("/ogmany", "other_720p.mp4") && !progBy("/ogmany", "other_720p.mp4").payload.img,
+  JSON.stringify(results["/ogmany"].map((m) => [m.payload.variants?.[0]?.url, m.payload.img])));
+check("og:image: with no declared clip none of them takes it",
+  progBy("/ogmany-none", "main_720p.mp4") && progBy("/ogmany-none", "other_720p.mp4")
+    && results["/ogmany-none"].every((m) => !m.payload.img),
+  JSON.stringify(results["/ogmany-none"].map((m) => [m.payload.variants?.[0]?.url, m.payload.img])));
+check("og:image: a page's only clip keeps it",
+  progBy("/ogone", "main_720p.mp4")?.payload.img === "/img/page.jpg",
+  JSON.stringify(results["/ogone"].map((m) => [m.payload.variants?.[0]?.url, m.payload.img])));
 
 const late = results["/late"];
 const lateHls = late.filter((m) => m.kind === "page-state-hls");

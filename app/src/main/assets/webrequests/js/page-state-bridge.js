@@ -1614,7 +1614,7 @@
     // is the group's own, else the generic page title; duration/poster come from
     // the group when present. `multiClip`: this frame holds more than one clip,
     // so a master carries its clip's identity (see postHlsMaster).
-    async function emitOneGroup(grp, label, multiClip) {
+    async function emitOneGroup(grp, label, multiClip, pageImgOk = true) {
         const progressive = grp.variants.slice(); // { url, height }
         const hlsSet = new Set(grp.hls);
 
@@ -1641,7 +1641,10 @@
         // background then asks the frame's content script, whose card walk
         // and page-JSON reading can name it (titleFromPage).
         const titleFromPage = !ownTitle;
-        const img = grp.img || meta.img;
+        // The page's og:image belongs to the page's own clip: on a page of
+        // many clips only the group holding the declared video takes it, the
+        // rest get none (the native side reads their own frame).
+        const img = grp.img || (pageImgOk ? meta.img : undefined);
         const durationMs = grp.durationSec > 0 ? Math.round(grp.durationSec * 1000) : 0;
 
         // ONE ENTITY PER GROUP. A group is one clip; a player holding both an HLS
@@ -1722,11 +1725,51 @@
         try { return document.querySelectorAll("video, audio").length; } catch (_) { return 0; }
     }
 
+    // The URL the page declares as its video (og:video, twitter:player:stream),
+    // without its fragment.
+    function declaredVideoUrls() {
+        const out = new Set();
+        for (const prop of ["og:video", "og:video:url", "og:video:secure_url", "twitter:player:stream"]) {
+            const v = ogMeta(prop);
+            if (!v) continue;
+            try { out.add(new URL(v, location.href).href.split("#")[0]); } catch (_) {}
+        }
+        return out;
+    }
+
+    function groupHoldsAny(grp, urls) {
+        const lists = [grp.variants.map(v => v.url), grp.hls, grp.delegates.map(d => d.url)];
+        for (const list of lists) {
+            for (const u of list) {
+                if (typeof u !== "string") continue;
+                let key;
+                try { key = new URL(u, location.href).href.split("#")[0]; } catch (_) { continue; }
+                if (urls.has(key)) return true;
+            }
+        }
+        return false;
+    }
+
+    // Index of the one group that holds the page's declared video, else -1.
+    function pageClipIndex(groups) {
+        const declared = declaredVideoUrls();
+        if (!declared.size) return -1;
+        let found = -1;
+        for (let i = 0; i < groups.length; i++) {
+            if (!groupHoldsAny(groups[i], declared)) continue;
+            if (found >= 0) return -1;
+            found = i;
+        }
+        return found;
+    }
+
     async function resolveAndEmitPlayerMedia(groups, label) {
         const multiClip = groups.length > 1 || mediaElementCount() > 1;
         stripTitleTemplate(groups);
-        for (const grp of groups) {
-            try { await emitOneGroup(grp, label, multiClip); } catch (_) {}
+        const pageClip = multiClip ? pageClipIndex(groups) : -1;
+        for (let i = 0; i < groups.length; i++) {
+            const pageImgOk = !multiClip || i === pageClip;
+            try { await emitOneGroup(groups[i], label, multiClip, pageImgOk); } catch (_) {}
         }
         return true;
     }

@@ -70,8 +70,13 @@ final class SabrRemux {
         double offOut = HlsHarness.firstPts(out, "a:0") - HlsHarness.firstPts(out, "v:0");
         check(Math.abs(offIn - offOut) < 0.005, "sabr whole: A/V offset kept, the priming edit included ("
                 + offOut + " vs " + offIn + ")");
-        check(pcmBytes(out) == pcmBytes(inline), "sabr whole: the sound decodes to the same length, priming skipped ("
-                + pcmBytes(out) + " vs " + pcmBytes(inline) + ")");
+        // The source's 11 s at 48 kHz, priming and padding left out. Not the
+        // inline file's decode: its audio edit says "to the end" (length 0),
+        // so a decoder that honours an edit's length (FFmpeg 9.1) plays its
+        // last frame's 384 padding samples there, and not in the remux.
+        long want = 11L * 48_000 * 2;
+        check(pcmBytes(out) == want, "sabr whole: the sound decodes to the source's 11 s, priming and padding"
+                + " left out (" + pcmBytes(out) + " vs " + want + ", inline " + pcmBytes(inline) + ")");
 
         check(offset(out, "moov") < offset(out, "mdat"), "sabr whole: the index before the media");
 

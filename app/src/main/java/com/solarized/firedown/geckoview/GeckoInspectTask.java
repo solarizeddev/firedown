@@ -44,6 +44,7 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.security.SecureRandom;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -53,6 +54,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /**
@@ -110,6 +115,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
      * parser's master (Twitch's usher starts a session with an ad per GET).
      */
     @Nullable private String mFrameUrl;
+    /** The frame is read later, with the page's other clips ({@link DeferredFrames}). */
+    private boolean mDeferredFrame;
     @Nullable private Map<String, String> mFrameHeaders;
     /** The capture's own Java probe already read the keyframe (or found none): no second read. */
     @Nullable private Keyframe mProbeKeyframe;
@@ -417,6 +424,26 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             new VariantProcessor(mRequestHeaders, mSkipProbe, mManifest)
                     .setProbeRegistry(this)
                     .process(entity, mVariants);
+            if (mSkipProbe && !mManifest && TextUtils.isEmpty(mImg)) {
+                // A progressive clip the page described but gave no picture
+                // (a page of many): its smallest video file is read for a
+                // frame, later and in the sheet's order (DeferredFrames).
+                FFmpegEntity smallest = null;
+                for (FFmpegEntity v : mVariants) {
+                    String u = v.getStreamUrl();
+                    if (v.isAudioOnly() || TextUtils.isEmpty(u)) {
+                        continue;
+                    }
+                    if (smallest == null || (v.getHeight() > 0 && v.getHeight() < smallest.getHeight())) {
+                        smallest = v;
+                    }
+                }
+                if (smallest != null) {
+                    mFrameUrl = smallest.getStreamUrl();
+                    mFrameHeaders = mRequestHeaders;
+                    mDeferredFrame = true;
+                }
+            }
             return true;
 
         } else if (mSkipProbe && processMediaSkipProbe(entity)) {
@@ -560,6 +587,16 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         if (context == null) {
             return;
         }
+        if (mDeferredFrame) {
+            if (metered()) {
+                logFrame("none: a file on a metered network " + url);
+                return;
+            }
+            DeferredFrames.add(new DeferredFrames.Job(entity, url,
+                    mFrameHeaders != null ? mFrameHeaders : mRequestHeaders, mTabId, mVisitId,
+                    mBrowserDownloadRepository));
+            return;
+        }
         Keyframe k = mProbeKeyframe;
         if (mFrameRead) {
             // The capture's own probe read it (its share, if it cost one, is counted).
@@ -606,6 +643,127 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         frame.recycle();
         mBrowserDownloadRepository.setCaptureFrame(entity, jpeg);
         logFrame(k + " -> " + jpeg.length + " bytes " + url);
+    }
+
+    /**
+     * Frames for the progressive clips of a page that posted many at once
+     * with no pictures (page state, skipProbe). The page's shares go to the
+     * tiles on top: the sheet lists the newest first, so the reads wait
+     * until the tab has posted none for {@link #QUIET_MS} and take the
+     * newest first, one at a time on a low-priority thread, each only while
+     * its capture is still listed with no picture.
+     */
+    /** The tab closed: the frame reads waiting for it go. */
+    static void dropDeferredFrames(int tabId) {
+        DeferredFrames.dropTab(tabId);
+    }
+
+    static final class DeferredFrames {
+        static final long QUIET_MS = 1_000;
+        /** Waiting per tab at most (the oldest go first). */
+        static final int MAX_WAITING = 64;
+
+        static final class Job {
+            final BrowserDownloadEntity entity;
+            final String url;
+            final Map<String, String> headers;
+            final int tabId;
+            final int visitId;
+            final BrowserDownloadRepository repository;
+
+            Job(BrowserDownloadEntity entity, String url, Map<String, String> headers, int tabId, int visitId,
+                BrowserDownloadRepository repository) {
+                this.entity = entity;
+                this.url = url;
+                this.headers = headers;
+                this.tabId = tabId;
+                this.visitId = visitId;
+                this.repository = repository;
+            }
+        }
+
+        private static final ScheduledExecutorService EXEC = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "capture-frames");
+            t.setDaemon(true);
+            t.setPriority(Thread.MIN_PRIORITY);
+            return t;
+        });
+        private static final Map<Integer, ArrayDeque<Job>> WAITING = new HashMap<>();
+        private static final Map<Integer, ScheduledFuture<?>> TIMERS = new HashMap<>();
+
+        private DeferredFrames() {}
+
+        static synchronized void add(Job job) {
+            ArrayDeque<Job> q = WAITING.computeIfAbsent(job.tabId, k -> new ArrayDeque<>());
+            Job first = q.peekFirst();
+            if (first != null && first.visitId != job.visitId) {
+                // The tab moved to another page: its tiles are behind the fold.
+                q.clear();
+            }
+            q.addLast(job);
+            while (q.size() > MAX_WAITING) {
+                q.pollFirst();
+            }
+            ScheduledFuture<?> old = TIMERS.remove(job.tabId);
+            if (old != null) {
+                old.cancel(false);
+            }
+            final int tab = job.tabId;
+            TIMERS.put(tab, EXEC.schedule(() -> run(tab), QUIET_MS, TimeUnit.MILLISECONDS));
+        }
+
+        /** The tab closed: its waiting reads go. */
+        static synchronized void dropTab(int tabId) {
+            WAITING.remove(tabId);
+            ScheduledFuture<?> t = TIMERS.remove(tabId);
+            if (t != null) {
+                t.cancel(false);
+            }
+        }
+
+        private static void run(int tabId) {
+            ArrayDeque<Job> q;
+            synchronized (DeferredFrames.class) {
+                TIMERS.remove(tabId);
+                q = WAITING.remove(tabId);
+            }
+            if (q == null) {
+                return;
+            }
+            Context context = App.getAppContext();
+            Job job;
+            while (context != null && (job = q.pollLast()) != null) {
+                if (!job.repository.needsCaptureFrame(job.entity)) {
+                    continue;
+                }
+                if (!claimFrame(job.tabId, job.visitId)) {
+                    logFrame("none: the page's " + FRAMES_PER_PAGE + " frame reads are spent " + job.url);
+                    return;
+                }
+                JavaMetadataReader reader = new JavaMetadataReader(NetworkModule.requireClient());
+                Keyframe k;
+                try {
+                    k = reader.keyframe(job.url, job.headers, frameBytes());
+                } catch (RuntimeException e) {
+                    k = null;
+                } finally {
+                    reader.release();
+                }
+                if (k == null) {
+                    logFrame("none: " + reader.keyframeMiss() + " " + job.url);
+                    continue;
+                }
+                Bitmap frame = ClipFrame.decode(k, context.getCacheDir(), FRAME_WIDTH);
+                if (frame == null) {
+                    logFrame("none: the clip did not decode (" + k + ") " + job.url);
+                    continue;
+                }
+                byte[] jpeg = ClipFrame.jpeg(frame);
+                frame.recycle();
+                job.repository.setCaptureFrame(job.entity, jpeg);
+                logFrame(k + " -> " + jpeg.length + " bytes (deferred) " + job.url);
+            }
+        }
     }
 
     private static void logFrame(String m) {

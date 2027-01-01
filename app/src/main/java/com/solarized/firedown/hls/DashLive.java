@@ -142,6 +142,11 @@ public final class DashLive implements HlsDownloader.LivePlaylists {
         return baseServerMs + (System.nanoTime() - baseNanos) / 1_000_000;
     }
 
+    @Override
+    public long changeIntervalMs() {
+        return refreshMs();
+    }
+
     /** How often the manifest is loaded again. */
     long refreshMs() {
         long mup = manifest.minimumUpdatePeriodUs;

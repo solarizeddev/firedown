@@ -628,13 +628,15 @@ final class DashHarness {
         boolean infinite;
         int initial = 4;
         int window = 6;
-        /** This manifest load is served as it was 3 s earlier (another edge's older copy). */
+        /** This manifest load is served older than the load before it (another edge's older copy). */
         int staleLoad = -1;
         /** Content chunks that are never made (an encoder stall): [stallFrom, stallFrom + stallCount). */
         int stallFrom = -1;
         int stallCount;
         /** A second Period starts at this content chunk (0: none). */
         int periodAt;
+        /** minimumUpdatePeriod, seconds. */
+        int mupSec = 1;
         /** The Representations are protected (and the manifest names a UTCTiming). */
         boolean drm;
         final AtomicInteger timeHits = new AtomicInteger();
@@ -703,7 +705,9 @@ final class DashHarness {
                 sim.locations.incrementAndGet();
             }
             int load = sim.manifests.incrementAndGet();
-            byte[] b = mpd(sim, load, load == sim.staleLoad ? 3000 : 0).getBytes(StandardCharsets.UTF_8);
+            // Older than the load before it: what another edge still serves.
+            long older = load == sim.staleLoad ? sim.mupSec * 1000L + 2000 : 0;
+            byte[] b = mpd(sim, load, older).getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().set("Content-Type", "application/dash+xml");
             if ("age".equals(sim.clockVia)) {
                 ex.getResponseHeaders().set("Age", String.valueOf(sim.clockOffsetMs / 1000));
@@ -789,7 +793,7 @@ final class DashHarness {
         if (stat) {
             b.append(" mediaPresentationDuration=\"PT").append(endQ).append("S\"");
         } else {
-            b.append(" minimumUpdatePeriod=\"PT1S\"");
+            b.append(" minimumUpdatePeriod=\"PT").append(s.mupSec).append("S\"");
             if (!s.infinite) {
                 b.append(" timeShiftBufferDepth=\"PT").append(s.window).append("S\"");
             }
@@ -933,6 +937,10 @@ final class DashHarness {
         }
         long wantSkipped = s.stallFrom > 0 ? (long) s.stallCount * lanes.length : 0;
         check(r.liveSkipped == wantSkipped, n + "skipped only what was never made (" + r.liveSkipped + ")");
+        // One sequence a Period, plus one after what was never made (a lane's own split).
+        int wantSequences = (s.periodAt > 0 ? 2 : 1) + (s.stallFrom > 0 && s.audioOnly ? 1 : 0);
+        check(r.liveSequences == wantSequences, n + "read as " + wantSequences + " sequence(s) ("
+                + r.liveSequences + ")");
         check(HlsHarness.decodeErrors(out).isEmpty(), n + "decodes clean");
     }
 
@@ -1002,10 +1010,15 @@ final class DashHarness {
         cases.add(epoch);
         Sim audio = new Sim("audioonly");
         audio.audioOnly = true;
+        audio.timeline = true;
+        audio.byTime = true;
+        audio.resign = true;
         cases.add(audio);
         Sim stale = new Sim("stale");
         stale.timeline = true;
-        stale.staleLoad = 4;
+        stale.staleLoad = 3;
+        // Loaded every 4 s with 1 s segments: the stale copy would stand for four reloads.
+        stale.mupSec = 4;
         cases.add(stale);
         Sim staleDuration = new Sim("staleduration");
         staleDuration.staleLoad = 4;
@@ -1036,7 +1049,7 @@ final class DashHarness {
             }
             // One manifest load per reload for both lanes, about one a second (minimumUpdatePeriod PT1S).
             int loads = s.manifests.get();
-            check(loads <= s.recordMs / 1000.0 * 1.3 + 3,
+            check(loads <= s.recordMs / 1000.0 / s.mupSec * 1.3 + 3,
                     "live " + s.name + ": one manifest load per reload (" + loads + " in " + s.recordMs + " ms)");
             if (s == late) {
                 check(!s.notYet.isEmpty(), "live late: segments asked before they were there, then read ("

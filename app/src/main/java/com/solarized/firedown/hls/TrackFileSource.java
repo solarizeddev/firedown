@@ -191,7 +191,103 @@ final class TrackFileSource implements Closeable {
                 editOffsetUs = wantType == C.TRACK_TYPE_VIDEO ? edits.videoOffsetUs : edits.audioOffsetUs;
             }
         }
+        if (extractor instanceof MatroskaExtractor) {
+            peekMatroskaHead(input);
+        }
         extractor.init(new Output());
+    }
+
+    @Nullable private Map<Long, Long> codecDelays;
+
+    /** The head of the file read for the Matroska tracks' CodecDelay (the Tracks come before any Cluster). */
+    static final int MATROSKA_HEAD_BYTES = 256 << 10;
+
+    private void peekMatroskaHead(ExtractorInput in) throws IOException {
+        byte[] head = new byte[MATROSKA_HEAD_BYTES];
+        int got = 0;
+        try {
+            while (got < head.length) {
+                int r = in.peek(head, got, head.length - got);
+                if (r == C.RESULT_END_OF_INPUT) {
+                    break;
+                }
+                got += r;
+            }
+        } finally {
+            in.resetPeekPosition();
+        }
+        codecDelays = MatroskaDelays.parse(head, got);
+        cuesOffset = MatroskaDelays.cuesOffset(head, got);
+    }
+
+    /** Where a Matroska file's Cues start, or -1. */
+    private long cuesOffset = -1;
+
+    boolean isMatroska() {
+        return extractor instanceof MatroskaExtractor;
+    }
+
+    /** An MP4 (classic or fragmented): its duration is the track's edit length. */
+    boolean isMp4() {
+        return extractor instanceof Mp4Extractor || extractor instanceof FragmentedMp4Extractor;
+    }
+
+    /** The tail read for a Matroska track's last DiscardPadding. */
+    static final int MATROSKA_TAIL_BYTES = 64 << 10;
+
+    /**
+     * The DiscardPadding of the chosen Matroska track's last block, ns, or 0:
+     * Media3 passes it on for Opus only. A file on the phone only (one more
+     * read of its tail).
+     */
+    long lastDiscardPaddingNs() {
+        Track t = chosen;
+        long length = reader.length();
+        if (t == null || !local || !(extractor instanceof MatroskaExtractor) || length <= 0) {
+            return 0;
+        }
+        long found = discardBefore(length, t.id);
+        if (found < 0 && cuesOffset > 0 && cuesOffset < length) {
+            // The Cues after the last Cluster filled the tail: the bytes before them.
+            found = discardBefore(cuesOffset, t.id);
+        }
+        return Math.max(0, found);
+    }
+
+    /** The DiscardPadding of the track's last BlockGroup in the 64 KB before {@code end}; -1: none found. */
+    private long discardBefore(long end, int track) {
+        int n = (int) Math.min(MATROSKA_TAIL_BYTES, end);
+        byte[] tail = new byte[n];
+        TrackBytes r = reader.another();
+        try {
+            r.open(end - n);
+            int got = 0;
+            while (got < n) {
+                int k = r.read(tail, got, n - got);
+                if (k == C.RESULT_END_OF_INPUT) {
+                    break;
+                }
+                got += k;
+            }
+            return MatroskaDelays.lastDiscardPaddingNs(tail, got, track);
+        } catch (IOException e) {
+            return -1;
+        } finally {
+            r.close();
+        }
+    }
+
+    /**
+     * The chosen track's CodecDelay, ns (the samples a decoder drops at the
+     * start of a Matroska track), or 0.
+     */
+    long codecDelayNs() {
+        Track t = chosen;
+        if (t == null || codecDelays == null) {
+            return 0;
+        }
+        Long d = codecDelays.get((long) t.id);
+        return d != null ? d : 0;
     }
 
     /** From here on an outage is waited out ({@link Patience}). */
@@ -517,12 +613,12 @@ final class TrackFileSource implements Closeable {
                 if (!candidates.isEmpty()) {
                     return new Discard();
                 }
-                Track t = new Track();
+                Track t = new Track(id);
                 candidates.add(t);
                 chosen = t;
                 return t;
             }
-            Track t = new Track();
+            Track t = new Track(id);
             candidates.add(t);
             return t;
         }
@@ -615,10 +711,16 @@ final class TrackFileSource implements Closeable {
 
     /** Collects the samples of one track of the wanted type; only the chosen one keeps them. */
     private final class Track implements TrackOutput, HasFormat {
+        /** The extractor's id for it (a Matroska TrackNumber). */
+        final int id;
         private byte[] data = new byte[64 * 1024];
         private int length;
         @Nullable Format own;
         long ownDurationUs = C.TIME_UNSET;
+
+        Track(int id) {
+            this.id = id;
+        }
 
         @Override
         public void durationUs(long durationUs) {
