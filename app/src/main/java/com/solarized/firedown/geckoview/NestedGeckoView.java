@@ -65,6 +65,14 @@ public class NestedGeckoView extends GeckoView implements NestedScrollingChild {
     private enum InitialScrollDirection { NOT_YET, DOWN, UP }
     private InitialScrollDirection initialScrollDirection = InitialScrollDirection.NOT_YET;
 
+    /**
+     * Counts up at every {@code ACTION_DOWN} and again at its end. APZ's answer to
+     * a tap or a quick flick can arrive after the finger is up; taken then, it left
+     * {@link #gestureCanReachParent} false for the NEXT gesture, whose own answer
+     * was dropped: a pull down after a tap did not bring the bars back.
+     */
+    private int gesture;
+
     // ── Nested-scroll helper ──────────────────────────────────────────────────────────────────────
 
     private final NestedScrollingChildHelper mChildHelper;
@@ -146,6 +154,7 @@ public class NestedGeckoView extends GeckoView implements NestedScrollingChild {
 
             case MotionEvent.ACTION_DOWN: {
                 // A new gesture started. Ask GV if it can handle this.
+                gesture++;
                 if (viewParent != null) viewParent.requestDisallowInterceptTouchEvent(true);
                 updateInputResult(event);
 
@@ -165,6 +174,7 @@ public class NestedGeckoView extends GeckoView implements NestedScrollingChild {
                 // features that poll getInputResultDetail() see a clean state immediately.
                 // Matches upstream comment: "inputResultDetail needs to be reset here and not in
                 // the next ACTION_DOWN".
+                gesture++;
                 inputResultDetail = InputResultDetail.newInstance(true);
                 stopNestedScroll();
 
@@ -190,6 +200,7 @@ public class NestedGeckoView extends GeckoView implements NestedScrollingChild {
     @SuppressLint("WrongThread")
     private void updateInputResult(MotionEvent event) {
         final int eventAction = event.getActionMasked();
+        final int asked = gesture;
 
         GeckoResult<PanZoomController.InputResultDetail> geckoResult =
                 super.onTouchEventForDetailResult(event);
@@ -200,7 +211,7 @@ public class NestedGeckoView extends GeckoView implements NestedScrollingChild {
             // Since the response from APZ is async, we could theoretically get a response
             // that is out of time when ACTION_MOVE events have already been processed.
             // We do not want to forward this to the parent pre-emptively.
-            if (!gestureCanReachParent) {
+            if (!gestureCanReachParent || asked != gesture) {
                 return;
             }
 
