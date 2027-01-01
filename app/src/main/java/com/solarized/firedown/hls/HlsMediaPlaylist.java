@@ -130,6 +130,13 @@ public final class HlsMediaPlaylist {
          * yet", and missing ones end the recording on time, not on a count.
          */
         public final boolean computed;
+        /**
+         * A DASH segment: from its start to its Period's end, in playlist
+         * time, or -1 (HLS, or a Period of unknown length). Samples past the
+         * end are not the Period's (a packager's last audio segment runs
+         * over it); players drop them (MSE's appendWindowEnd).
+         */
+        public final long remainingUs;
 
         Segment(String uri, long durationUs, long startUs, long mediaSequence,
                 int discontinuitySequence, long byteOffset, long byteLength,
@@ -157,6 +164,15 @@ public final class HlsMediaPlaylist {
                 int discontinuitySequence, long byteOffset, long byteLength,
                 @Nullable Key key, @Nullable InitSection init, boolean gap, long dateMs, boolean optional,
                 @Nullable String id, boolean computed) {
+            this(uri, durationUs, startUs, mediaSequence, discontinuitySequence, byteOffset, byteLength,
+                    key, init, gap, dateMs, optional, id, computed, -1);
+        }
+
+        Segment(String uri, long durationUs, long startUs, long mediaSequence,
+                int discontinuitySequence, long byteOffset, long byteLength,
+                @Nullable Key key, @Nullable InitSection init, boolean gap, long dateMs, boolean optional,
+                @Nullable String id, boolean computed, long remainingUs) {
+            this.remainingUs = remainingUs;
             this.computed = computed;
             this.id = id;
             this.optional = optional;
@@ -187,7 +203,7 @@ public final class HlsMediaPlaylist {
         /** This segment placed on another timeline: a live recording's own clock and splices. */
         Segment rebased(long startUs, int discontinuitySequence) {
             return new Segment(uri, durationUs, startUs, mediaSequence, discontinuitySequence,
-                    byteOffset, byteLength, key, init, gap, dateMs, optional, id, computed);
+                    byteOffset, byteLength, key, init, gap, dateMs, optional, id, computed, remainingUs);
         }
     }
 

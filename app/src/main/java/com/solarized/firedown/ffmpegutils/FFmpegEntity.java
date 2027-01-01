@@ -126,12 +126,19 @@ public class FFmpegEntity implements Parcelable {
         return audioNumber;
     }
 
+    /**
+     * No video. A stream number of -1 says so for FFmpeg's entries and the
+     * parsers' (JsonHelper), but the Java probe numbers no stream (its
+     * indices are not FFmpeg's): its video rows are VIDEO with a frame size.
+     */
     public boolean isAudioOnly(){
-        return videoNumber == FFmpegConstants.UNKNOWN_STREAM;
+        return videoNumber == FFmpegConstants.UNKNOWN_STREAM
+                && !(codecType == FFmpegStreamInfo.CodecType.VIDEO.getValue() && width > 0 && height > 0);
     }
 
+    /** A video stream with no audio paired to it (never said of the Java probe's unnumbered rows). */
     public boolean isVideoOnly(){
-        return audioNumber == FFmpegConstants.UNKNOWN_STREAM;
+        return audioNumber == FFmpegConstants.UNKNOWN_STREAM && videoNumber != FFmpegConstants.UNKNOWN_STREAM;
     }
 
 
