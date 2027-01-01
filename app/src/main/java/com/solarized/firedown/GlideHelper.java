@@ -1226,9 +1226,9 @@ public class GlideHelper {
             String thumbnail = entity.getFileThumbnail();
             boolean hasThumbnail = !TextUtils.isEmpty(thumbnail);
             // A video or audio capture the page gave no picture is its type's
-            // glyph. No frame is read from the stream itself: that took more
-            // requests to the media host for every tile, and could spend a
-            // stream's single-use key before the download.
+            // glyph here. The callback then has one frame of the file read
+            // (GeckoInspectTask.onTileBare); Glide never opens the stream
+            // itself, which took more requests for every tile.
             if (!hasThumbnail && !FileUriHelper.isImage(mimeType)) {
                 logThumbnailGlyph("no poster", entity);
                 clearSafe(image);
