@@ -16992,10 +16992,16 @@ either). Consequences, accepted:
   the A42). `metadatareader.c` reports a stream with
   `AV_DISPOSITION_ATTACHED_PIC` as an attachment (no size, no frame rate),
   so the file stays audio. On-device unverified at write time.
-- **A poster-less video capture gets ONE frame, read when it is captured**
-  (branch `claude/java-hls-experiment`, with the Java probe; designed and
-  reviewed with Fable, 2026-12). Never at bind: a tile on screen costs no
-  request. Rules:
+- **A captured video shows a picture, on any site: a frame of its own when the
+  page's poster is missing or does not load** (branch
+  `claude/java-hls-experiment`, with the Java probe; designed and reviewed with
+  Fable, 2026-12). The first 8 of a page are read when captured. The rest, and
+  a poster that failed or a frame gone from memory, are read when the TILE ends
+  on its glyph on screen (`BrowserOptionAdapter.bindTile`'s fallback callback →
+  `GeckoInspectTask.onTileBare`). This lifts the first rule, "never at bind": the
+  user's call (2027-01), "there is no point on showing a glyph on a captured
+  image", and the same on mobile data as on Wi-Fi. A tile shown costs one read,
+  at most 3 per capture (`MAX_READS`). Rules:
   - The probe (`MediaProbe.setWantKeyframe(bytes)`) keeps the first video
     keyframe it meets, and counts it only once it is proven WHOLE: the next
     sample of its track starts after it, or the input really ended (a whole
@@ -17008,9 +17014,9 @@ either). Consequences, accepted:
     progressive MP4's keyframe comes from the SAME read as its facts, with
     its sample tables, by a seek to min(3 s, a tenth of its length); any
     other file is read forward to that time.
-  - Bounds: at most 1 MB of segment or file for the frame, half that on a
-    metered network, where a plain file gets no extra probe. At most 8 READS
-    OF THEIR OWN per tab visit (`GeckoInspectTask.claimFrame`); a frame from
+  - Bounds: at most 1 MB of segment or file for the frame, on every network.
+    At most 8 READS OF THEIR OWN per tab visit before a tile asks
+    (`GeckoInspectTask.claimFrame`); a frame from
     bytes the facts read anyway (a TS playlist's segment) is not counted.
     The share is claimed BEFORE the capture's probe (parallel probes keep
     the bound exact), the probe may read for the frame alone only with it
@@ -17031,12 +17037,13 @@ either). Consequences, accepted:
     the smallest video file of each clip is queued per tab, and 1 s after the
     tab's last such capture the newest are read first, one at a time on a
     low-priority thread, each within the page's 8 shares, only while the
-    capture is still listed with no picture (`needsCaptureFrame`), never on a
-    metered network. Reads the shares do not cover are PARKED, and made once,
-    last shown first, when `BrowserOptionAdapter.bindTile` binds the tile with
-    no picture (`onTileShown`): imgur's front page is some sixty clips, and the
-    tiles below the eighth stayed bare. So a page costs its 8 shares plus what
-    the user scrolls to. A new page drops the queue, a closed tab too, parked
+    capture is still listed with no picture (`needsCaptureFrame`). Reads the
+    shares do not cover are PARKED until `onTileBare`, the last tile to ask
+    first: imgur's front page is some sixty clips, and the tiles below the
+    eighth stayed bare. So a page costs its 8 shares plus what the user
+    scrolls to. A probe refused a share has NOT read the frame
+    (`mFrameRead`): it counted as "none there", and the ninth clip of a page
+    without a parser stayed bare. A new page drops the queue, a closed tab too, parked
     reads with it (`dropDeferredFrames` from `onRemoved`). The bridge gives such a page's
     og:image only to the ONE group holding the URL the page declares
     (`og:video`, `twitter:player:stream`; `pageClipIndex`); every other group
@@ -17049,8 +17056,8 @@ either). Consequences, accepted:
     `frame=none: <reason>` (`ProbeResult.keyframeMiss`).
   - Release builds (FFmpeg probe, `MetadataReaders.JAVA` false): no frame
     is free there, each is a separate read at capture time (a TS playlist:
-    the playlist again and a segment), bounded by the 8 and the metered
-    rule only.
+    the playlist again and a segment), bounded by the 8 and
+    by the tiles that ask.
   - No key is ever fetched for a thumbnail (`setFetchKeys(false)`: an
     AES-128 playlist gets a frame only when `KeyCache` already holds its
     key). SAMPLE-AES, DRM and the parsers' masters get none.
@@ -17060,10 +17067,11 @@ either). Consequences, accepted:
     (`glide/ClipFrame`), rotated, checked flat, 320 px wide, JPEG 80.
   - Storage: memory only (`data/CaptureFrameStore`, 6 MB LRU, dropped with
     the tab and on clear). The capture's thumbnail becomes
-    `capture-frame:<tab>:<uid>`, loaded by `GlideHelper` as bytes with
-    `DiskCacheStrategy.NONE`; an evicted frame shows the glyph and is never
-    read again. Only a capture with no thumbnail takes one
-    (`BrowserDownloadRepository.setCaptureFrame`).
+    `capture-frame:<tab>:<uid>:<n>`, loaded by `GlideHelper` as bytes with
+    `DiskCacheStrategy.NONE`; an evicted frame is read again when its tile
+    shows, under a new number (the same string would be no change to the list).
+    Only a capture with no thumbnail, or with the one that failed to load,
+    takes one (`BrowserDownloadRepository.setCaptureFrame`).
   - **DASH** (`MediaProbe.dashKeyframe`, design agreed with Fable): the
     init section and one segment head of the SMALLEST clear video
     Representation, both within the frame's bytes (two requests). A VOD's

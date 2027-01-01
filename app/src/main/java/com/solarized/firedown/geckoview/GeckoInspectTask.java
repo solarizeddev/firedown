@@ -2,7 +2,6 @@ package com.solarized.firedown.geckoview;
 
 import android.content.Context;
 import android.graphics.Bitmap;
-import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.text.TextUtils;
 import android.util.Base64;
@@ -53,7 +52,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -425,10 +423,11 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             new VariantProcessor(mRequestHeaders, mSkipProbe, mManifest)
                     .setProbeRegistry(this)
                     .process(entity, mVariants);
-            if (!mManifest && TextUtils.isEmpty(mImg)) {
-                // A progressive clip the page described but gave no picture
-                // (a page of many): its smallest video file is read for a
-                // frame, later and in the sheet's order (DeferredFrames).
+            if (!mManifest) {
+                // A progressive clip the page described: its smallest video
+                // file is read for a frame when the page gave no picture (a
+                // page of many), later and in the sheet's order
+                // (DeferredFrames), or when the picture does not load.
                 // Probed or not: the variant probe reads no keyframe.
                 FFmpegEntity smallest = null;
                 for (FFmpegEntity v : mVariants) {
@@ -471,12 +470,11 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             // reads anyway (a TS playlist's segment: free). Bytes read for the
             // frame alone (an fMP4 segment head, an MP4's sample tables) take
             // one of the page's shares, claimed now (parallel probes keep the
-            // bound exact) and given back when none was spent; a plain file
-            // reads none on a metered network. A share held by a probe that
-            // turns out free can refuse another capture meanwhile: accepted.
-            boolean playlistUrl = url.toLowerCase(Locale.US).contains(".m3u8");
-            frameClaimed = (playlistUrl || !metered()) && claimFrame(mTabId, mVisitId);
-            mFFmpegMetaDataReader.wantKeyframe(frameBytes(), frameClaimed);
+            // bound exact) and given back when none was spent. A share held by a
+            // probe that turns out free can refuse another capture meanwhile:
+            // accepted.
+            frameClaimed = claimFrame(mTabId, mVisitId);
+            mFFmpegMetaDataReader.wantKeyframe(FRAME_BYTES, frameClaimed);
         }
         FFmpegMetaData metadata;
         try {
@@ -504,7 +502,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                 // Read already (or none there): no second probe.
                 mProbeKeyframe = mFFmpegMetaDataReader.keyframe();
                 mFrameMiss = mFFmpegMetaDataReader.keyframeMiss();
-                mFrameRead = true;
+                // Without a share the probe did not look: the tile's to ask for.
+                mFrameRead = mProbeKeyframe != null || frameClaimed;
             }
             mFrameUrl = url;
             mFrameHeaders = mRequestHeaders;
@@ -512,7 +511,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         return true;
     }
 
-    /** A Captured tile's keyframe costs at most this much of a segment (half on a metered network). */
+    /** A Captured tile's keyframe costs at most this much of a segment. */
     private static final int FRAME_BYTES = 1 << 20;
     /** A Captured tile's picture is this wide at most. */
     private static final int FRAME_WIDTH = 320;
@@ -525,16 +524,6 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     private static final int FRAMES_PER_PAGE = 8;
     /** Per tab: the page (visit id) the count is for, and how many frames it took. */
     private static final Map<Integer, int[]> sFramesTaken = new LinkedHashMap<>();
-
-    private static boolean metered() {
-        Context context = App.getAppContext();
-        ConnectivityManager cm = context != null ? context.getSystemService(ConnectivityManager.class) : null;
-        return cm == null || cm.isActiveNetworkMetered();
-    }
-
-    private static int frameBytes() {
-        return metered() ? FRAME_BYTES / 2 : FRAME_BYTES;
-    }
 
     /** A share given back: the frame cost no read of its own. */
     private static void releaseFrame(int tabId, int visitId) {
@@ -575,14 +564,21 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
      * DRM), decoded as a one-frame MP4, kept in memory (CaptureFrameStore).
      * The tile shows its glyph until it lands, and keeps it when nothing does.
      * When the capture's own Java probe read it, nothing is fetched again; a
-     * page's reads of their own are at most {@link #FRAMES_PER_PAGE}; on a
-     * metered network only a playlist's segment head is read for it, never a
-     * file's. A debug build logs why a tile got no picture (tag CaptureFrame).
+     * page's reads of their own are at most {@link #FRAMES_PER_PAGE}, and what
+     * they do not cover waits for its tile ({@link #onTileBare}), as does the
+     * frame of a capture whose poster may yet fail. A debug build logs why a tile got no picture (tag CaptureFrame).
      */
     private void captureFrame(BrowserDownloadEntity entity) {
         String url = mFrameUrl;
-        if (url == null || !TextUtils.isEmpty(mImg) || isCancelled()
-                || !FileUriHelper.isVideo(entity.getMimeType())) {
+        if (url == null || isCancelled() || !FileUriHelper.isVideo(entity.getMimeType())) {
+            return;
+        }
+        DeferredFrames.Job job = new DeferredFrames.Job(entity, url,
+                mFrameHeaders != null ? mFrameHeaders : mRequestHeaders, mTabId, mVisitId,
+                mBrowserDownloadRepository);
+        if (!TextUtils.isEmpty(mImg)) {
+            // The page's poster; the frame is for when it does not load.
+            DeferredFrames.park(job);
             return;
         }
         Context context = App.getAppContext();
@@ -590,13 +586,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             return;
         }
         if (mDeferredFrame) {
-            if (metered()) {
-                logFrame("none: a file on a metered network " + url);
-                return;
-            }
-            DeferredFrames.add(new DeferredFrames.Job(entity, url,
-                    mFrameHeaders != null ? mFrameHeaders : mRequestHeaders, mTabId, mVisitId,
-                    mBrowserDownloadRepository));
+            DeferredFrames.add(job);
             return;
         }
         Keyframe k = mProbeKeyframe;
@@ -607,21 +597,14 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                 return;
             }
         } else {
-            boolean playlist = url.toLowerCase(Locale.US).contains(".m3u8");
-            if (metered() && !playlist) {
-                logFrame("none: a file on a metered network " + url);
-                return;
-            }
             if (!claimFrame(mTabId, mVisitId)) {
-                DeferredFrames.park(new DeferredFrames.Job(entity, url,
-                        mFrameHeaders != null ? mFrameHeaders : mRequestHeaders, mTabId, mVisitId,
-                        mBrowserDownloadRepository));
+                DeferredFrames.park(job);
                 return;
             }
             JavaMetadataReader reader = new JavaMetadataReader(NetworkModule.requireClient());
             setActiveReader(reader);
             try {
-                k = reader.keyframe(url, mFrameHeaders != null ? mFrameHeaders : mRequestHeaders, frameBytes());
+                k = reader.keyframe(url, mFrameHeaders != null ? mFrameHeaders : mRequestHeaders, FRAME_BYTES);
             } finally {
                 setActiveReader(null);
                 reader.release();
@@ -645,7 +628,9 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         }
         byte[] jpeg = ClipFrame.jpeg(frame);
         frame.recycle();
-        mBrowserDownloadRepository.setCaptureFrame(entity, jpeg);
+        mBrowserDownloadRepository.setCaptureFrame(entity, null, jpeg);
+        // For when it is gone from memory.
+        DeferredFrames.keep(job);
         logFrame(k + " -> " + jpeg.length + " bytes " + url);
     }
 
@@ -655,12 +640,14 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     }
 
     /**
-     * A Captured tile with no picture came on screen: the frame read the page's
-     * share did not cover is made now, once per capture. Any thread; a capture
-     * with nothing parked is a map lookup.
+     * A Captured tile on screen ended on its glyph: no poster, one that did not
+     * load, or a frame gone from memory. A frame of the video itself is read
+     * for it now. Any thread; a capture with nothing parked is a map lookup.
      */
-    public static void onTileShown(BrowserDownloadEntity entity) {
-        DeferredFrames.shown(entity);
+    public static void onTileBare(BrowserDownloadEntity entity) {
+        if (FileUriHelper.isVideo(entity.getMimeType())) {
+            DeferredFrames.bare(entity);
+        }
     }
 
     /**
@@ -670,7 +657,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
      * until the tab has posted none for {@link #QUIET_MS} and take the
      * newest first, one at a time on a low-priority thread, each only while
      * its capture is still listed with no picture. What the shares do not cover
-     * is parked until its tile is on screen ({@link #onTileShown}): a page of
+     * is parked until its tile is on screen ({@link #onTileBare}): a page of
      * sixty clips costs what the user scrolls to, and no tile seen stays bare.
      */
     static final class DeferredFrames {
@@ -679,6 +666,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         static final int MAX_WAITING = 64;
         /** Parked at most, over all tabs (the oldest go first). */
         static final int MAX_PARKED = 512;
+        /** Reads per capture at most: a frame that is read but never shows must not loop. */
+        static final int MAX_READS = 3;
 
         static final class Job {
             final BrowserDownloadEntity entity;
@@ -687,6 +676,9 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             final int tabId;
             final int visitId;
             final BrowserDownloadRepository repository;
+            /** The picture its tile failed to show (null: it had none). */
+            @Nullable String failed;
+            int reads;
 
             Job(BrowserDownloadEntity entity, String url, Map<String, String> headers, int tabId, int visitId,
                 BrowserDownloadRepository repository) {
@@ -707,12 +699,12 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         });
         private static final Map<Integer, ArrayDeque<Job>> WAITING = new HashMap<>();
         private static final Map<Integer, ScheduledFuture<?>> TIMERS = new HashMap<>();
-        /** Reads past the page's shares, by capture, until the tile shows. */
+        /** Every capture's frame source, by capture, until its tile asks for it. */
         private static final Map<String, Job> PARKED = new LinkedHashMap<>();
-        /** Parked reads whose tile showed; the last one shown is read first. */
+        /** Parked reads whose tile asked; the last one to ask is read first. */
         private static final ArrayDeque<Job> SHOWN = new ArrayDeque<>();
-        /** Tiles that showed bare before their read was parked (the sheet was open). */
-        private static final Set<String> BARE = new LinkedHashSet<>();
+        /** Tiles that asked before their read was parked (the sheet was open): the picture that failed. */
+        private static final Map<String, String> BARE = new LinkedHashMap<>();
 
         private DeferredFrames() {}
 
@@ -740,7 +732,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             WAITING.remove(tabId);
             PARKED.values().removeIf(job -> job.tabId == tabId);
             SHOWN.removeIf(job -> job.tabId == tabId);
-            BARE.removeIf(key -> key.startsWith(tabId + ":"));
+            BARE.keySet().removeIf(key -> key.startsWith(tabId + ":"));
             ScheduledFuture<?> t = TIMERS.remove(tabId);
             if (t != null) {
                 t.cancel(false);
@@ -753,7 +745,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
 
         static synchronized void park(Job job) {
             String key = key(job.entity);
-            if (BARE.remove(key) && !metered()) {
+            if (BARE.containsKey(key)) {
+                job.failed = BARE.remove(key);
                 readShown(job);
                 return;
             }
@@ -761,16 +754,23 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             trim(PARKED.keySet());
         }
 
-        static synchronized void shown(BrowserDownloadEntity entity) {
+        /** Parked for the next time its tile asks; a tile that asked meanwhile is being served. */
+        static synchronized void keep(Job job) {
+            String key = key(job.entity);
+            BARE.remove(key);
+            PARKED.put(key, job);
+            trim(PARKED.keySet());
+        }
+
+        static synchronized void bare(BrowserDownloadEntity entity) {
             String key = key(entity);
-            Job job = PARKED.get(key);
-            if (job == null) {
-                BARE.add(key);
-                trim(BARE);
-            } else if (!metered()) {
-                // On a metered network it stays parked: the tile may show again on Wi-Fi.
-                PARKED.remove(key);
+            Job job = PARKED.remove(key);
+            if (job != null) {
+                job.failed = entity.getFileThumbnail();
                 readShown(job);
+            } else {
+                BARE.put(key, entity.getFileThumbnail());
+                trim(BARE.keySet());
             }
         }
 
@@ -790,7 +790,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                 synchronized (DeferredFrames.class) {
                     next = SHOWN.pollLast();
                 }
-                if (next != null && next.repository.needsCaptureFrame(next.entity)) {
+                if (next != null && next.repository.needsCaptureFrame(next.entity, next.failed)) {
                     read(next);
                 }
             });
@@ -807,7 +807,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             }
             Job job;
             while ((job = q.pollLast()) != null) {
-                if (!job.repository.needsCaptureFrame(job.entity)) {
+                if (!job.repository.needsCaptureFrame(job.entity, job.failed)) {
                     continue;
                 }
                 if (claimFrame(job.tabId, job.visitId)) {
@@ -820,13 +820,16 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
 
         private static void read(Job job) {
             Context context = App.getAppContext();
-            if (context == null) {
+            if (context == null || job.reads++ >= MAX_READS) {
                 return;
             }
+            // Parked again first, whatever comes of it: a read that failed
+            // (offline) or a frame gone from memory is the tile's to ask for.
+            keep(job);
             JavaMetadataReader reader = new JavaMetadataReader(NetworkModule.requireClient());
             Keyframe k;
             try {
-                k = reader.keyframe(job.url, job.headers, frameBytes());
+                k = reader.keyframe(job.url, job.headers, FRAME_BYTES);
             } catch (RuntimeException e) {
                 k = null;
             } finally {
@@ -843,7 +846,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             }
             byte[] jpeg = ClipFrame.jpeg(frame);
             frame.recycle();
-            job.repository.setCaptureFrame(job.entity, jpeg);
+            job.repository.setCaptureFrame(job.entity, job.failed, jpeg);
             logFrame(k + " -> " + jpeg.length + " bytes (deferred) " + job.url);
         }
     }

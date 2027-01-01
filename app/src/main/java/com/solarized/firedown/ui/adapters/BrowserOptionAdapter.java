@@ -404,14 +404,14 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             options = options.override(WIDE_THUMB_WIDTH, WIDE_THUMB_HEIGHT);
         }
         logBind("tile", entity);
-        if (TextUtils.isEmpty(entity.getFileThumbnail())) {
-            GeckoInspectTask.onTileShown(entity);
-        }
         GlideHelper.load(entity, options, holder.image, fallback -> {
             logOutcome("tile", boundUid, holder.boundUid == boundUid, fallback);
             if (holder.boundUid == boundUid) {
                 holder.photo = !fallback;
                 applyTileGround(holder);
+                if (fallback) {
+                    GeckoInspectTask.onTileBare(entity);
+                }
             }
         });
         bindProgress(holder.progress, item.mark, holder.photo ? PHOTO_TRACK : mProgressTrack);
@@ -1002,7 +1002,9 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
                 BrowserDownloadEntity entity = item.preview.get(i);
                 thumb.setVisibility(View.VISIBLE);
                 logBind("fold preview", entity);
-                GlideHelper.load(entity, optionsFor(entity, CaptureItem.TYPE_TILE), thumb);
+                GlideHelper.load(entity, optionsFor(entity, CaptureItem.TYPE_TILE), thumb, fallback -> {
+                    if (fallback) GeckoInspectTask.onTileBare(entity);
+                });
                 shown++;
             } else {
                 GlideHelper.clearSafe(thumb);

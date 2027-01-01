@@ -6,6 +6,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 
+import androidx.annotation.Nullable;
 import androidx.lifecycle.MutableLiveData;
 import com.solarized.firedown.data.capture.CaptureRenditions;
 import com.solarized.firedown.data.CaptureFrameStore;
@@ -593,20 +594,23 @@ public class BrowserDownloadRepository {
      * closed), folded away or given a picture by a later copy leaves nothing
      * in memory.
      */
-    /** Whether {@code captured} is still listed with no picture (a frame read for it is not wasted). */
-    public boolean needsCaptureFrame(BrowserDownloadEntity captured) {
+    /**
+     * Whether {@code captured} is still listed with no picture, or still with the
+     * one that {@code failed} to load (a frame read for it is not wasted).
+     */
+    public boolean needsCaptureFrame(BrowserDownloadEntity captured, @Nullable String failed) {
         synchronized (mInterceptedList) {
             for (BrowserDownloadEntity listed : mInterceptedList) {
                 if (listed.getUid() == captured.getUid() && listed.getTabId() == captured.getTabId()) {
                     String thumbnail = listed.getFileThumbnail();
-                    return thumbnail == null || thumbnail.isEmpty();
+                    return thumbnail == null || thumbnail.isEmpty() || thumbnail.equals(failed);
                 }
             }
         }
         return false;
     }
 
-    public void setCaptureFrame(BrowserDownloadEntity captured, byte[] jpeg) {
+    public void setCaptureFrame(BrowserDownloadEntity captured, @Nullable String failed, byte[] jpeg) {
         boolean changed = false;
         synchronized (mInterceptedList) {
             BrowserDownloadEntity match = null;
@@ -617,7 +621,7 @@ public class BrowserDownloadRepository {
                 }
             }
             String thumbnail = match != null ? match.getFileThumbnail() : null;
-            if (match != null && (thumbnail == null || thumbnail.isEmpty())) {
+            if (match != null && (thumbnail == null || thumbnail.isEmpty() || thumbnail.equals(failed))) {
                 BrowserDownloadEntity copy = new BrowserDownloadEntity(match);
                 copy.setFileThumbnail(CaptureFrameStore.put(match.getTabId(), match.getUid(), jpeg));
                 // The queue has no slots: as every copy here, it goes to the

@@ -5,6 +5,7 @@ import android.util.LruCache;
 import androidx.annotation.Nullable;
 
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The pictures decoded for Captured tiles the page gave no poster (a frame of
@@ -37,6 +38,8 @@ public final class CaptureFrameStore {
         }
     };
 
+    private static final AtomicInteger NUMBER = new AtomicInteger();
+
     private CaptureFrameStore() {}
 
     public static boolean isKey(@Nullable String thumbnail) {
@@ -45,7 +48,9 @@ public final class CaptureFrameStore {
 
     /** Keeps the picture; returns the key the capture's thumbnail names it by. */
     public static String put(int tabId, int uid, byte[] jpeg) {
-        String key = SCHEME + tabId + ":" + uid;
+        // Numbered: a frame read again after an eviction is a new picture to
+        // the list and to Glide, or the tile would never ask for it.
+        String key = SCHEME + tabId + ":" + uid + ":" + NUMBER.incrementAndGet();
         CACHE.put(key, new Entry(tabId, jpeg));
         return key;
     }
