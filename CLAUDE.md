@@ -10267,6 +10267,10 @@ every entry as one byte must fail the budget check):
   degrades a private tab to the surface placeholder until its next
   contentful paint — the trade that was always made, now under one policy.
   The adapter never loads a file for an incognito entity.
+  The Captured sheet and the long-press menu follow the same rule (2027-01):
+  `GlideHelper.inMemoryIfPrivate` puts `DiskCacheStrategy.NONE` on every picture
+  of an incognito capture, preloads included, so a poster evicted from Glide's
+  bounded memory cache is fetched again. What was cached before ages out.
 - **Memory is ONE byte budget shared by both modes** — an eighth of the heap
   clamped to [4, 24] MB (~16 MB on the 128 MB heap, about six half-res
   ARGB_8888 shots), evicted least-recently-USED (a bind counts). That

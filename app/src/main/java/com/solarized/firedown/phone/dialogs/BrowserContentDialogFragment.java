@@ -4,6 +4,7 @@ import android.content.res.Resources;
 import android.content.res.TypedArray;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.LayoutInflater;
@@ -18,6 +19,8 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.RequestBuilder;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.load.model.GlideUrl;
 import com.bumptech.glide.load.model.LazyHeaders;
 import com.solarized.firedown.Keys;
@@ -163,7 +166,11 @@ public class BrowserContentDialogFragment extends BaseDialogFragment
                 headers.addHeader(BrowserHeaders.REFERER, referer);
             }
             Object model = srcUri.startsWith("data:") ? srcUri : new GlideUrl(srcUri, headers.build());
-            Glide.with(this).load(model).into(thumbnail);
+            // A private tab's picture is not written to disk (GlideHelper.inMemoryIfPrivate).
+            boolean incognito = getArguments() != null && getArguments().getBoolean(Keys.OPEN_INCOGNITO, false);
+            RequestBuilder<Drawable> request = Glide.with(this).load(model);
+            if (incognito) request = request.diskCacheStrategy(DiskCacheStrategy.NONE);
+            request.into(thumbnail);
         }
 
         // The rows: grouped sheet cards (fragment_dialog_content_item), no

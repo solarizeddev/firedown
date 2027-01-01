@@ -1212,7 +1212,7 @@ public class GlideHelper {
                 return;
             }
             GlideUrl url = buildGlideUrl(entity);
-            RequestBuilder<?> builder = Glide.with(image).load(url)
+            RequestBuilder<?> builder = inMemoryIfPrivate(entity, Glide.with(image).load(url))
                     .signature(signature)
                     .listener(fallbackListener(mimeType, image, callback));
             if (FileUriHelper.isSVG(mimeType)) {
@@ -1298,11 +1298,11 @@ public class GlideHelper {
                 request = Glide.with(image).load(Uri.parse(source));
                 listener = fallbackListener(mimeType, image, callback);
             }
-            request.override(THUMB_WIDTH, THUMB_HEIGHT)
+            request = request.override(THUMB_WIDTH, THUMB_HEIGHT)
                     .signature(signature)
                     .listener(listener)
-                    .apply(requestOptions).centerCrop()
-                    .into(image);
+                    .apply(requestOptions).centerCrop();
+            inMemoryIfPrivate(entity, request).into(image);
 
         } else {
             logThumbnailGlyph("mime is not video, image or audio", entity);
@@ -1351,7 +1351,7 @@ public class GlideHelper {
                 return null;
             }
             GlideUrl url = buildGlideUrl(entity);
-            RequestBuilder<?> builder = glide.load(url).signature(signature);
+            RequestBuilder<?> builder = inMemoryIfPrivate(entity, glide.load(url)).signature(signature);
             if (FileUriHelper.isSVG(mimeType)) {
                 return builder.apply(requestOptions).fitCenter();
             }
@@ -1389,10 +1389,10 @@ public class GlideHelper {
             } else {
                 request = glide.load(Uri.parse(source));
             }
-            return request
+            return inMemoryIfPrivate(entity, request
                     .override(THUMB_WIDTH, THUMB_HEIGHT)
                     .signature(signature)
-                    .apply(requestOptions).centerCrop();
+                    .apply(requestOptions).centerCrop());
         }
 
         return null;
@@ -1405,6 +1405,17 @@ public class GlideHelper {
 
     public static int browserThumbHeight() {
         return THUMB_HEIGHT;
+    }
+
+    /**
+     * A private tab's picture is not written to Glide's disk cache: nothing of
+     * the tab is to be left when it closes. Glide's memory cache is bounded, so
+     * the cost is a fetch after an eviction. Called last, after a caller's
+     * options.
+     */
+    private static <T> RequestBuilder<T> inMemoryIfPrivate(@NonNull BrowserDownloadEntity entity,
+                                                           @NonNull RequestBuilder<T> request) {
+        return entity.isIncognito() ? request.diskCacheStrategy(DiskCacheStrategy.NONE) : request;
     }
 
     private static GlideUrl buildGlideUrl(@NonNull BrowserDownloadEntity entity) {
