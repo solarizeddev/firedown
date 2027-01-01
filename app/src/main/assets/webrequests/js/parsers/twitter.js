@@ -1,6 +1,6 @@
 // Twitter / X parser — split verbatim out of the former parser-background.js.
 import { parseJsValue } from './js-literal.js';
-import { log, sendVariants, sendSubtitles, cacheTabUrl, readFilteredJson, readFilteredBody, enumerateMasterNative, MetaCache, tabUrls, allTabUrls, tabClaims, tabOfDetails, markOwnRequest, isOwnRequest } from './common.js';
+import { log, sendVariants, sendSubtitles, cacheTabUrl, readFilteredJson, readFilteredBody, enumerateMasterNative, MetaCache, tabUrls, allTabUrls, tabClaims, tabOfDetails, markOwnRequest, isOwnRequest, registerClipNamer } from './common.js';
 
 // ============================================================================
 // Twitter / X
@@ -516,6 +516,10 @@ const TWITTER_GRAPHQL_URLS = [
 // taps the user's own authenticated response, so method/body/auth are never
 // our concern and there are zero extra requests.
 function listenerTwitterGraphql(details) {
+    if (TWITTER_LIVE_QUERY_RE.test(details.url)) {
+        readFilteredJson(details, "TWITTER", "live query", (parsed) => rememberLiveMeta(parsed?.data));
+        return {};
+    }
     const kind = twitterQueryKind(details.url);
     if (!kind) return {};
 
@@ -907,12 +911,17 @@ function collectTwitterSsrTweets(html, details, values = null) {
 function processTwitterDocument(details, html) {
     // Cheap gate: the store marker is absent on non-tweet documents and on the
     // ad/tracker iframes this never matches anyway (main_frame only).
-    if (!html || (html.indexOf("relayRecords") === -1 && html.indexOf('$R["tsr"]') === -1)) return;
+    if (!html || (html.indexOf("relayRecords") === -1 && html.indexOf('$R["tsr"]') === -1
+        && html.indexOf("data-graphql-request-stream") === -1)) return;
     let bodies = [];
     let tweets;
     try {
         const values = html.indexOf('$R["tsr"]') === -1 ? [] : parseTwitterSsrStreamValues(html);
-        bodies = collectTwitterSsrBodies(values);
+        // Shape (d), signed in: the same messages as plain JSON in their own
+        // scripts, the router carrying no body.
+        const json = collectTwitterJsonBodies(html);
+        for (const body of json) rememberLiveMeta(body.data);
+        bodies = collectTwitterSsrBodies(values).concat(json);
         tweets = collectTwitterSsrTweets(html, details, values);
     } catch (e) {
         log("TWITTER", "ssr doc parse threw", { error: e.message });
@@ -931,6 +940,122 @@ function processTwitterDocument(details, html) {
     }
     log("TWITTER", `ssr doc: ${bodies.length} streamed body(ies), ${withVideo}/${tweets.length} inline tweet(s) with video`);
 }
+
+// Shape (d): signed in, the document carries the GraphQL messages as JSON
+// in <script type="application/json" data-graphql-request-stream> elements,
+// several per document: [{kind:0, requestId, key, name}, {kind:1, requestId,
+// key, result:{kind:0, value:{data:{...}}}}]. The value is an OBJECT here
+// (shape (c) has it as a string). A start message, or a script that does not
+// parse, is skipped.
+const TWITTER_JSON_STREAM_RE = /<script\b[^>]*\bdata-graphql-request-stream\b[^>]*>([\s\S]*?)<\/script>/g;
+const TWITTER_JSON_STREAM_MAX = 4 * 1024 * 1024;
+
+function collectTwitterJsonBodies(html) {
+    const out = [];
+    for (const m of String(html || "").matchAll(TWITTER_JSON_STREAM_RE)) {
+        if (m[1].length > TWITTER_JSON_STREAM_MAX) continue;
+        let messages;
+        try { messages = JSON.parse(m[1]); } catch (_) { continue; }
+        for (const msg of (Array.isArray(messages) ? messages : [])) {
+            const body = msg?.result?.value;
+            if (body && typeof body === "object" && body.data && typeof body.data === "object") out.push(body);
+        }
+    }
+    return out;
+}
+
+// ============================================================================
+// Broadcasts and Spaces — words for a stream the catcher captures
+// ============================================================================
+// A recorded broadcast plays from *.video.pscp.tv, which the generic catcher
+// captures with no words of its own (the page's title). X names it twice:
+// BroadcastQuery (in the document's scripts and as a GraphQL call) carries
+// broadcast_by_rest_id {media_key, status: the title, image_url,
+// user_results}, and live_video_stream/status/<media_key> answers the
+// master's URL (source.location, noRedirectPlaybackUrl). A Space the same
+// way (AudioSpaceById: metadata {media_key, title, creator_results}).
+// The two are tied by the media key, and the catcher asks this namer
+// (registerClipNamer) when it sends the capture.
+const TWITTER_LIVE_QUERY_RE = /\/graphql\/[^/]+\/(?:Broadcast|AudioSpace)\w*/;
+const liveMeta = new MetaCache(256);       // media_key -> { name, img, description }
+const livePlaylists = new MetaCache(256);  // playlist URL, no query -> media_key
+const LIVE_WALK_NODES = 20000;
+const LIVE_WALK_DEPTH = 30;
+
+function rememberLiveMeta(root) {
+    if (!root || typeof root !== "object") return 0;
+    let budget = LIVE_WALK_NODES;
+    let found = 0;
+    const walk = (node, depth) => {
+        if (!node || typeof node !== "object" || depth > LIVE_WALK_DEPTH || --budget < 0) return;
+        if (Array.isArray(node)) {
+            for (const v of node) walk(v, depth + 1);
+            return;
+        }
+        if (typeof node.media_key === "string" && node.media_key) {
+            const words = typeof node.title === "string" && node.title ? node.title
+                : typeof node.status === "string" ? node.status : "";
+            const name = tweetTitle(words);
+            if (name) {
+                const user = node.user_results?.result || node.creator_results?.result;
+                const screen = user?.core?.screen_name || user?.legacy?.screen_name;
+                liveMeta.set(node.media_key, {
+                    name,
+                    img: typeof node.image_url === "string" && node.image_url ? node.image_url : undefined,
+                    description: screen ? `@${screen}` : undefined
+                });
+                found++;
+            }
+        }
+        for (const k in node) {
+            const v = node[k];
+            if (v && typeof v === "object") walk(v, depth + 1);
+        }
+    };
+    walk(root, 0);
+    return found;
+}
+
+function withoutQuery(url) {
+    const s = String(url || "");
+    const q = s.search(/[?#]/);
+    return q === -1 ? s : s.slice(0, q);
+}
+
+function rememberLivePlaylist(key, body) {
+    const source = body?.source;
+    if (!key || !source || typeof source !== "object") return;
+    for (const u of [source.location, source.noRedirectPlaybackUrl]) {
+        if (typeof u === "string" && /^https?:\/\//.test(u)) livePlaylists.set(withoutQuery(u), key);
+    }
+}
+
+function twitterLiveNamer(url) {
+    const key = livePlaylists.get(withoutQuery(url));
+    return key ? (liveMeta.get(key) || null) : null;
+}
+registerClipNamer(twitterLiveNamer);
+
+const TWITTER_LIVE_STATUS_URLS = [
+    "*://api.x.com/1.1/live_video_stream/status/*",
+    "*://x.com/i/api/1.1/live_video_stream/status/*",
+    "*://api.twitter.com/1.1/live_video_stream/status/*",
+    "*://twitter.com/i/api/1.1/live_video_stream/status/*"
+];
+
+function listenerTwitterLiveStatus(details) {
+    const m = details.url.match(/\/live_video_stream\/status\/([^/?#]+)/);
+    if (!m) return {};
+    const key = decodeURIComponent(m[1]);
+    readFilteredJson(details, "TWITTER", "live status", (parsed) => rememberLivePlaylist(key, parsed));
+    return {};
+}
+
+browser.webRequest.onBeforeRequest.addListener(
+    listenerTwitterLiveStatus,
+    { urls: TWITTER_LIVE_STATUS_URLS, types: ["xmlhttprequest"] },
+    ["blocking"]
+);
 
 // Read the main_frame document RESPONSE (not the DOM — the SSR <script> can be
 // consumed/replaced during hydration) via filterResponseData.
@@ -1119,6 +1244,7 @@ export {
     collectTweetResults, extractTweetCapture, extractSyndicationCapture, syndicationTweets, tweetTitle,
     shownTweets,
     parseTwitterSsrRecords, parseTwitterSsrStreamValues, collectTwitterSsrTweets, collectTwitterSsrBodies,
+    collectTwitterJsonBodies, rememberLiveMeta, twitterLiveNamer,
     twimgMediaId, isTwitterMasterUrl,
 };
 

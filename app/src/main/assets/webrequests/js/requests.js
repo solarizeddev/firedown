@@ -4,6 +4,7 @@ import { handleCookieRequest } from './cookies.js';
 import { MetaCache } from './bounded.js';
 import { tabState, peekTabState, allTabStates, tabClaims } from './tab-state.js';
 import { isBlockedRequest, countBlocked, setActiveTab } from './blocked-stats.js';
+import { nameClip } from './parsers/common.js';
 
 // Configuration
 const MAX_PENDING_REQUESTS = 1024;
@@ -1207,6 +1208,17 @@ async function emitCapture(data, listenerName, decision) {
   // user-saveable. The query is fire-and-forget with a short timeout;
   // if the content script isn't there yet or the page blocks messaging,
   // the message just goes without the enriched fields.
+  // A site module that knows what this stream is called (X's broadcasts,
+  // Pluto's channels: registerClipNamer) names it before the page is asked.
+  if (data.type === 'media' || data.type === 'object') {
+    const own = nameClip(data.url);
+    if (own) {
+      if (own.name && !message.name) message.name = own.name;
+      if (own.description && !message.description) message.description = own.description;
+      if (own.img && !message.img) message.img = own.img;
+      if (interesting) dlog('meta:namer', data.url, `name=${JSON.stringify(String(own.name).slice(0, 60))}`);
+    }
+  }
   if ((data.type === 'media' || data.type === 'object') && tabId >= 0) {
     try {
       // Target the FRAME that owns the media (data.frameId), not a broadcast, so
