@@ -1586,8 +1586,11 @@ public final class HlsHarness {
             List<Double> a = sorted(f, "a");
             String label = "live pair (" + (dates ? "PROGRAM-DATE-TIME" : "no dates, by time from the end") + ")";
             check(label + ": video from the edge to ENDLIST (" + v.size() + " / 375, " + r.liveEnd + ")", v.size() == 375 && "endlist".equals(r.liveEnd));
-            check(label + ": audio starts where the edge's moment is (lead " + fmt(v.get(0) - a.get(0)) + " s, 1 expected)",
-                    Math.abs(v.get(0) - a.get(0) - 1.0) < 0.06);
+            // The audio segment holding the edge's moment starts 1 s before
+            // the picture: that sound is dropped, the recording starts on a picture.
+            check(label + ": audio starts with the picture, its lead dropped (lead " + fmt(v.get(0) - a.get(0))
+                            + " s, " + r.leadSoundTrimmed + " frames dropped)",
+                    Math.abs(v.get(0) - a.get(0)) < 0.03 && r.leadSoundTrimmed > 0);
             check(label + ": they end together (" + fmt(v.get(v.size() - 1)) + " / " + fmt(a.get(a.size() - 1)) + ")",
                     Math.abs(v.get(v.size() - 1) - a.get(a.size() - 1)) < 0.1);
             check(label + ": decodes cleanly", decodeErrors(f).isEmpty());

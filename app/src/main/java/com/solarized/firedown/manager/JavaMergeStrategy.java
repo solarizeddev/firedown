@@ -258,6 +258,8 @@ public class JavaMergeStrategy implements DownloadStrategy {
                     + " droppedSequences=" + result.droppedSequences
                     + " pairJumps=" + result.pairJumps + " byTime=" + result.pairByTime
                     + " periodTrimmed=" + result.periodTrimmedSamples
+                    + " leadingDropped=" + result.leadingFramesDropped + " leadSoundTrimmed=" + result.leadSoundTrimmed
+                    + " videoStartUs=" + result.videoStartUs + " audioStartUs=" + result.audioStartUs
                     + " bytes=" + result.bytes + " waitMs=" + result.waitMs + " tookMs=" + result.tookMs + " slowed=" + result.slowed
                     + " subtitleCues=" + result.subtitleCues
                     + (result.subtitleError != null ? " (" + result.subtitleError + ")" : "")

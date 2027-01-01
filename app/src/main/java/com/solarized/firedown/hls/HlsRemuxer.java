@@ -337,6 +337,15 @@ public final class HlsRemuxer implements Closeable {
         return video.droppedSequences + audio.droppedSequences;
     }
 
+    /** Where the video's and the sound's first samples are in the file, µs (C.TIME_UNSET for none). */
+    public long videoStartUs() {
+        return video.firstWrittenUs;
+    }
+
+    public long audioStartUs() {
+        return audio.firstWrittenUs;
+    }
+
     /** Video frames dropped because their sequence had not reached a keyframe. */
     public long leadingFramesDropped() {
         return video.leadingDropped;
@@ -601,6 +610,24 @@ public final class HlsRemuxer implements Closeable {
      */
     void setPairByTime() {
         pairByTime = true;
+    }
+
+    private boolean trimLeadSound;
+    private long leadSoundTrimmed;
+
+    /**
+     * A live pair: the recording starts on its first picture. The two lanes'
+     * start segments hold the same moment, so the sound's can start up to a
+     * segment before the picture's (ORF: 3.8 s of sound with no picture);
+     * that sound is dropped. A VOD pair keeps its source's offset.
+     */
+    void setTrimLeadSound() {
+        trimLeadSound = true;
+    }
+
+    /** Audio frames dropped from before a live pair's first picture. */
+    public long leadSoundTrimmed() {
+        return leadSoundTrimmed;
     }
 
     /**
@@ -1018,6 +1045,18 @@ public final class HlsRemuxer implements Closeable {
             return;
         }
         periodWindow(other);
+        if (trimLeadSound && both && !anySequenceAnchored) {
+            Lane pictures = lanes[VIDEO_LANE];
+            Lane sound = lanes[AUDIO_LANE];
+            long first = pictures.earliestHeld();
+            if (first != Long.MAX_VALUE) {
+                long half = (audio.frameUs != Long.MAX_VALUE && audio.frameUs > 0
+                        ? audio.frameUs : defaultAudioFrameUs()) / 2;
+                int before = sound.held.size();
+                sound.held.removeIf(h -> h.track == audio && h.timeUs + half < first);
+                leadSoundTrimmed += before - sound.held.size();
+            }
+        }
         long mine = l.earliestHeld();
         long theirs = both ? other.earliestHeld() : Long.MAX_VALUE;
         if (mine == Long.MAX_VALUE && theirs == Long.MAX_VALUE) {
@@ -1376,6 +1415,8 @@ public final class HlsRemuxer implements Closeable {
         long lastUs = C.TIME_UNSET;
         /** The current sequence's edit-list offset (fMP4 only). */
         long editOffsetUs;
+        /** The file time of the first sample written (the log's start check). */
+        long firstWrittenUs = C.TIME_UNSET;
         /** The shortest step between consecutive samples: one frame, B-frames or not. */
         long frameUs = Long.MAX_VALUE;
         /** Highest presentation time written (B-frames arrive out of order). */
@@ -1555,6 +1596,9 @@ public final class HlsRemuxer implements Closeable {
 
         /** A sample on the output timeline. */
         void writeNow(byte[] buf, int offset, int size, long timeUs, int flags) {
+            if (firstWrittenUs == C.TIME_UNSET) {
+                firstWrittenUs = timeUs;
+            }
             if (lastUs != C.TIME_UNSET) {
                 long delta = timeUs - lastUs;
                 if (delta > 0 && delta < frameUs) {
@@ -1590,6 +1634,9 @@ public final class HlsRemuxer implements Closeable {
     }
 
     /** The extractor's per-track output: buffers sample bytes until their metadata arrives. */
+    /** avc3 / hev1: the samples looked through for parameter sets before the stream is refused. */
+    static final int MAX_SAMPLES_WITHOUT_SETS = 300;
+
     private final class SegmentTrack implements TrackOutput {
         @Nullable final LogicalTrack target;
         byte[] data = new byte[64 * 1024];
@@ -1605,6 +1652,15 @@ public final class HlsRemuxer implements Closeable {
          * overrides.
          */
         @Nullable byte[] inbandPrefix;
+        /**
+         * An H.264/H.265 format with no parameter sets (avc3 / hev1 with an
+         * empty config): held back until the samples bring them
+         * ({@link InbandParameterSets}); the frames before are dropped (they
+         * come before the first keyframe that carries them).
+         */
+        @Nullable private Format awaitingSets;
+        @Nullable private InbandParameterSets.Collector sets;
+        private int samplesWithoutSets;
 
         final Lane lane;
         final int trackType;
@@ -1622,6 +1678,18 @@ public final class HlsRemuxer implements Closeable {
             if (MimeTypes.VIDEO_MPEG2.equals(format.sampleMimeType) && mpeg2 == null) {
                 mpeg2 = new Mpeg2Times();
             }
+            if (target != null && trackType == C.TRACK_TYPE_VIDEO && InbandParameterSets.needed(format)) {
+                awaitingSets = format;
+                sets = new InbandParameterSets.Collector(format);
+                samplesWithoutSets = 0;
+                return;
+            }
+            awaitingSets = null;
+            sets = null;
+            applyFormat(format);
+        }
+
+        private void applyFormat(Format format) {
             if (target != null) {
                 Format before = target.format;
                 dropped = !target.setFormat(format, sourceEntry());
@@ -1706,6 +1774,23 @@ public final class HlsRemuxer implements Closeable {
             }
             if (mpeg2 != null && target != null && !dropped) {
                 timeUs = mpeg2.correct(data, start, start + size, timeUs);
+            }
+            if (awaitingSets != null && sets != null) {
+                sets.add(data, start, start + size);
+                Format built = sets.format(awaitingSets);
+                if (built == null) {
+                    if (++samplesWithoutSets > MAX_SAMPLES_WITHOUT_SETS) {
+                        throw new UnsupportedRuntime(new HlsUnsupportedException(
+                                "H.264/H.265 with no parameter sets in its entry nor in its first "
+                                        + MAX_SAMPLES_WITHOUT_SETS + " samples"));
+                    }
+                    System.arraycopy(data, start + size, data, 0, offset);
+                    length = offset;
+                    return;
+                }
+                awaitingSets = null;
+                sets = null;
+                applyFormat(built);
             }
             if (target != null && !dropped) {
                 if (lane.sampleAes != null || lane.previousSampleAes != null) {

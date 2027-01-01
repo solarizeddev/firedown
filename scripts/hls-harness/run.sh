@@ -648,6 +648,11 @@ PY
         'timeUs -= lane.periodPtoUs;' 'timeUs -= 0;'
     mutate "dash: a Period's sound cut by the frame's start" HlsRemuxer.java \
         'long half = frame / 2;' 'long half = 0;'
+    mutate "dash: avc3 / hev1 parameter sets not read from the stream" InbandParameterSets.java \
+        '        return (MimeTypes.VIDEO_H264.equals(mime) || MimeTypes.VIDEO_H265.equals(mime))
+                && f.initializationData.isEmpty();' '        return false;'
+    mutate "live: a pair's sound before its first picture kept" HlsRemuxer.java \
+        'if (trimLeadSound && both && !anySequenceAnchored) {' 'if (false) {'
     mutate "dash: the sound before a Period kept" HlsRemuxer.java \
         'return periodUs + half < 0 && !(firstOfFile && periodUs >= -frame);' 'return false;'
     # The audio extraction (HLS_ONLY=extract MUTANT_ONLY=extract runs only these, quickly).

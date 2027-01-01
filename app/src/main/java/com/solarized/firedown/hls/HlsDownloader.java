@@ -120,8 +120,15 @@ public final class HlsDownloader {
         public int subtitleCues;
         /** Why the subtitles were left out, or null. */
         @Nullable public String subtitleError;
-        /** DASH: audio frames dropped for running past their Period's end. */
+        /** DASH: audio frames dropped for lying outside their Period. */
         public long periodTrimmedSamples;
+        /** Video frames dropped before a sequence's first keyframe. */
+        public long leadingFramesDropped;
+        /** A live pair: audio frames dropped from before its first picture. */
+        public long leadSoundTrimmed;
+        /** The file time of each track's first sample, µs (-1: none). */
+        public long videoStartUs = -1;
+        public long audioStartUs = -1;
 
         Result(boolean stopped, long durationUs, long samples, int droppedSequences, int pairJumps,
                long bytes, long waitMs, long tookMs) {
@@ -1752,6 +1759,9 @@ public final class HlsDownloader {
         if (pair && sources[0].byTime) {
             remuxer.setPairByTime();
         }
+        if (pair && live) {
+            remuxer.setTrimLeadSound();
+        }
         long bytes = 0;
         long doneUs = 0;
         long waitNs = 0;
@@ -1960,6 +1970,10 @@ public final class HlsDownloader {
             result.subtitleCues = subtitleCues;
             result.subtitleError = subtitleError;
             result.periodTrimmedSamples = remuxer.periodTrimmedSamples();
+            result.leadingFramesDropped = remuxer.leadingFramesDropped();
+            result.leadSoundTrimmed = remuxer.leadSoundTrimmed();
+            result.videoStartUs = remuxer.videoStartUs() != C.TIME_UNSET ? remuxer.videoStartUs() : -1;
+            result.audioStartUs = remuxer.audioStartUs() != C.TIME_UNSET ? remuxer.audioStartUs() : -1;
             if (live) {
                 Source s = sources[0];
                 result.liveError = liveError;

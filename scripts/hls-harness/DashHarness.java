@@ -65,6 +65,7 @@ final class DashHarness {
         languages();
         twoPeriods();
         periodOverrun();
+        inbandParameterSets();
         avOffset();
         lastSegmentMissing();
         refusals();
@@ -343,6 +344,120 @@ final class DashHarness {
             return false;
         }
         return !(periodS + frame / 2 < 0 && !(first && periodS >= -frame - 1e-6));
+    }
+
+    /**
+     * avc3 / hev1 with empty sample-entry configs (BBC's live channels): the
+     * parameter sets are only in the stream. Written as avc1 / hvc1 with the
+     * sets read from the samples, every frame, a clean decode.
+     */
+    static void inbandParameterSets() throws Exception {
+        Path d = dir.resolve("avc3");
+        Files.createDirectories(d);
+        HlsHarness.exec("ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
+                "-t", "8", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "50",
+                "-x264-params", "repeat-headers=1", "-f", "dash", "-seg_duration", "2", "-use_template", "1",
+                "-use_timeline", "1", d.resolve("m.mpd").toString());
+        Path hd = dir.resolve("hev1");
+        Files.createDirectories(hd);
+        HlsHarness.exec("ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
+                "-t", "8", "-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-x265-params", "keyint=50:min-keyint=50:repeat-headers=1:log-level=error",
+                "-f", "dash", "-seg_duration", "2", "-use_template", "1", "-use_timeline", "1",
+                hd.resolve("m.mpd").toString());
+        int refAvc = HlsHarness.framesQuiet(listed(d, "0"), "v:0");
+        int refHevc = HlsHarness.framesQuiet(listed(hd, "0"), "v:0");
+        emptyConfig(d.resolve("init-stream0.m4s"), "avcC", "avc1", "avc3");
+        emptyConfig(hd.resolve("init-stream0.m4s"), "hvcC", "hvc1", "hev1");
+        Files.writeString(d.resolve("m.mpd"), Files.readString(d.resolve("m.mpd")).replace("avc1.", "avc3."));
+        Files.writeString(hd.resolve("m.mpd"), Files.readString(hd.resolve("m.mpd")).replace("hvc1.", "hev1."));
+        for (Object[] c : new Object[][]{{"avc3", d, refAvc, "avc1", "h264"}, {"hev1", hd, refHevc, "hvc1", "hevc"}}) {
+            String name = (String) c[0];
+            Path out;
+            try {
+                out = download(name + "/m.mpd", name + ".mp4");
+            } catch (Exception e) {
+                check(false, name + ": downloaded (" + e + ")");
+                continue;
+            }
+            int frames = HlsHarness.framesQuiet(out, "v:0");
+            check(frames == (int) c[2], name + ": every frame with sets only in the stream (" + frames + " of "
+                    + c[2] + ")");
+            String tag = HlsHarness.probe(out, "v:0", "stream=codec_tag_string,width,height").trim();
+            check(tag.contains((String) c[3]) && tag.contains("640") && tag.contains("360"),
+                    name + ": written as " + c[3] + " with the SPS's size (" + tag + ")");
+            check(HlsHarness.decodeErrors(out).isEmpty(), name + ": decodes clean");
+        }
+    }
+
+    /**
+     * An init section's codec config emptied (no parameter sets) and its
+     * sample entry renamed, every enclosing box's size fixed.
+     */
+    static void emptyConfig(Path init, String config, String from, String to) throws IOException {
+        byte[] b = Files.readAllBytes(init);
+        int at = indexOf(b, config, 0) - 4;
+        int oldSize = (int) u32(b, at);
+        byte[] payload;
+        if (config.equals("avcC")) {
+            // version, profile, compatibility, level, 0xff (4-byte lengths), 0xe0 (no SPS), 0 PPS.
+            payload = new byte[]{1, b[at + 9], b[at + 10], b[at + 11], (byte) 0xff, (byte) 0xe0, 0};
+        } else {
+            // The 22 bytes of the HEVC decoder configuration, then no arrays.
+            payload = new byte[23];
+            System.arraycopy(b, at + 8, payload, 0, 22);
+            payload[22] = 0;
+        }
+        // FFmpeg may already write the in-band name (hev1).
+        if (indexOfOrMinus(b, from) < 0) {
+            from = to;
+        }
+        int newSize = 8 + payload.length;
+        int delta = newSize - oldSize;
+        String[] parents = {"moov", "trak", "mdia", "minf", "stbl", "stsd", from};
+        byte[] out = new byte[b.length + delta];
+        System.arraycopy(b, 0, out, 0, at);
+        out[at] = (byte) (newSize >>> 24);
+        out[at + 1] = (byte) (newSize >>> 16);
+        out[at + 2] = (byte) (newSize >>> 8);
+        out[at + 3] = (byte) newSize;
+        System.arraycopy(b, at + 4, out, at + 4, 4);
+        System.arraycopy(payload, 0, out, at + 8, payload.length);
+        System.arraycopy(b, at + oldSize, out, at + newSize, b.length - at - oldSize);
+        for (String p : parents) {
+            int q = indexOf(out, p, 0) - 4;
+            long size = u32(out, q) + delta;
+            out[q] = (byte) (size >>> 24);
+            out[q + 1] = (byte) (size >>> 16);
+            out[q + 2] = (byte) (size >>> 8);
+            out[q + 3] = (byte) size;
+        }
+        int e = indexOf(out, from, 0);
+        byte[] t = to.getBytes(StandardCharsets.ISO_8859_1);
+        System.arraycopy(t, 0, out, e, 4);
+        Files.write(init, out);
+    }
+
+    static int indexOfOrMinus(byte[] b, String type) {
+        try {
+            return indexOf(b, type, 0);
+        } catch (IllegalStateException e) {
+            return -1;
+        }
+    }
+
+    static int indexOf(byte[] b, String type, int from) {
+        byte[] t = type.getBytes(StandardCharsets.ISO_8859_1);
+        for (int i = from; i + 4 <= b.length; i++) {
+            if (b[i] == t[0] && b[i + 1] == t[1] && b[i + 2] == t[2] && b[i + 3] == t[3]) {
+                return i;
+            }
+        }
+        throw new IllegalStateException("no " + type);
+    }
+
+    static long u32(byte[] b, int off) {
+        return ((b[off] & 0xFFL) << 24) | ((b[off + 1] & 0xFFL) << 16) | ((b[off + 2] & 0xFFL) << 8) | (b[off + 3] & 0xFFL);
     }
 
     /** Audio starting 100 ms after video keeps that offset. */

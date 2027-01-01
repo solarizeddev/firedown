@@ -14167,6 +14167,25 @@ mutants):
   first segment's sound lies wholly outside its Period, the manifest and the
   media disagree and the window is off for that sequence.
   `Result.periodTrimmedSamples`, logged as `periodTrimmed=`.
+- **avc3 / hev1 with the parameter sets only in the stream**
+  (`InbandParameterSets`; BBC's live channels: an avcC with 0 SPS / 0 PPS,
+  "01 64 00 20 ff e0 00"): Media3 hands a Format with no initialization data,
+  size or codec string, and the writer refused it. The track's format is held
+  back and its samples read for SPS and PPS (VPS too) until all are in (up to
+  300 samples, then STREAM_UNSUPPORTED; the frames before are dropped), and the
+  track is written as avc1 / hvc1 with them, the frame size and the codec
+  string from the SPS (as Media3's TS readers build them). The samples keep
+  their in-band copies. The DASH capture frame builds its format from its own
+  keyframe the same way. Pinned by the DASH section's `avc3` / `hev1` cases
+  (configs emptied in FFmpeg's init sections, every enclosing box resized).
+- **A live pair starts on its first picture**
+  (`HlsRemuxer.setTrimLeadSound`): the lanes' start segments hold the same
+  moment, so the sound's can start up to one of its segments before the
+  picture (ORF: 3.8 s of sound with no picture; the HLS live pair fixture's
+  1 s lead had been pinned as right). That sound is dropped at the first
+  anchor, by the frame's middle. A VOD pair keeps its source's offset.
+  `Result.leadSoundTrimmed`; the done line also logs `leadingDropped`,
+  `videoStartUs`, `audioStartUs`.
 - **Live** (`DashLive`, `HlsDownloader.recordLive`): a dynamic manifest
   with a minimumUpdatePeriod, or with no mediaPresentationDuration. A
   dynamic manifest with no minimumUpdatePeriod that states its length is a

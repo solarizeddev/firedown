@@ -1931,7 +1931,18 @@ public final class MediaProbe {
                 if (firstSampleUs == C.TIME_UNSET) {
                     firstSampleUs = timeUs;
                 }
-                unconfirmed = new Keyframe(format, Arrays.copyOfRange(pending, start, end), timeUs);
+                byte[] frame = Arrays.copyOfRange(pending, start, end);
+                Format keyFormat = format;
+                if (InbandParameterSets.needed(format)) {
+                    // avc3 / hev1 with an empty config: the keyframe's own sets.
+                    InbandParameterSets.Collector sets = new InbandParameterSets.Collector(format);
+                    sets.add(frame, 0, frame.length);
+                    Format built = sets.format(format);
+                    if (built != null) {
+                        keyFormat = built;
+                    }
+                }
+                unconfirmed = new Keyframe(keyFormat, frame, timeUs);
                 unconfirmedInTime = timeUs - firstSampleUs >= keyframeAfterUs;
             } else if (firstSampleUs == C.TIME_UNSET && start >= 0) {
                 firstSampleUs = timeUs;
