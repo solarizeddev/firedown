@@ -17240,7 +17240,9 @@ either). Consequences, accepted:
     by the tiles that ask.
   - No key is ever fetched for a thumbnail (`setFetchKeys(false)`: an
     AES-128 playlist gets a frame only when `KeyCache` already holds its
-    key). SAMPLE-AES, DRM and the parsers' masters get none.
+    key). SAMPLE-AES and DRM get none. A
+    parser's master (`processHlsMaster`: X, Kick) is read only when its tile
+    ends on the glyph, never at capture (`mFrameForTile`).
   - Decoding: the keyframe is wrapped in a one-frame MP4 (`KeyframeClip`,
     through `Mp4FileWriter`, a temp file in `cache/clip-frames` only while
     written, swept at boot) and decoded by MediaMetadataRetriever from memory
