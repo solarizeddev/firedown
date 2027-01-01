@@ -16,7 +16,6 @@ import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.MediaTags;
 import com.solarized.firedown.utils.MessageHelper;
 
-import org.apache.commons.io.FilenameUtils;
 
 import java.io.File;
 import java.io.IOException;
@@ -70,7 +69,7 @@ public class JavaMergeStrategy implements DownloadStrategy {
 
         callback.onMimeResolved(FileUriHelper.MIMETYPE_MP4);
         File file = context.getOutputFile();
-        file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + ".mp4");
+        file = new File(file.getParent(), FileUriHelper.baseNameOf(file.getName()) + ".mp4");
         file = new File(callback.onFilePathResolved(file.getAbsolutePath()));
         // The capture's title and author as the file's tags (MediaTags), as
         // the FFmpeg strategies write them.
@@ -248,7 +247,7 @@ public class JavaMergeStrategy implements DownloadStrategy {
         }
         callback.onMimeResolved(FileUriHelper.MIMETYPE_MP4);
         File file = context.getOutputFile();
-        file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + ".mp4");
+        file = new File(file.getParent(), FileUriHelper.baseNameOf(file.getName()) + ".mp4");
         file = new File(callback.onFilePathResolved(file.getAbsolutePath()));
         // The capture's title and author as the file's tags (MediaTags), as
         // the FFmpeg strategies write them.

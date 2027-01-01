@@ -27,6 +27,7 @@ import com.solarized.firedown.utils.WebUtils;
 import org.apache.commons.io.FilenameUtils;
 
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.Locale;
 
@@ -182,7 +183,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
             callback.onDescriptionResolved(WebUtils.getTitle(request.getOrigin()));
         }
         File file = context.getOutputFile();
-        file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + (audioOnly ? ".m4a" : ".mp4"));
+        file = new File(file.getParent(), FileUriHelper.baseNameOf(file.getName()) + (audioOnly ? ".m4a" : ".mp4"));
         file = new File(callback.onFilePathResolved(file.getAbsolutePath()));
         // The capture's title and author as the file's tags (MediaTags), as
         // the FFmpeg strategies write them.
@@ -266,7 +267,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
             callback.onDescriptionResolved(WebUtils.getTitle(request.getOrigin()));
         }
         File file = context.getOutputFile();
-        file = new File(file.getParent(), FilenameUtils.getBaseName(file.getName()) + (audioOnly ? ".m4a" : ".mp4"));
+        file = new File(file.getParent(), FileUriHelper.baseNameOf(file.getName()) + (audioOnly ? ".m4a" : ".mp4"));
         final File out = new File(callback.onFilePathResolved(file.getAbsolutePath()));
         d.setTags(MediaTags.of(request.getTitle(), request.getDescription(), out.getAbsolutePath()));
         if (audioOnly) {
@@ -474,6 +475,10 @@ public class JavaHlsStrategy implements DownloadStrategy {
             if (t instanceof HlsDownloader.DecryptException) {
                 // A single-use key already spent: the page has a fresh session.
                 return MessageHelper.STREAM_REFUSED;
+            }
+            if (t instanceof FileNotFoundException) {
+                // Only the output is a file: its folder is gone (an SD card pulled).
+                return MessageHelper.EXTERNAL_STORAGE;
             }
             String m = t.getMessage();
             if (m != null && (m.contains("ENOSPC") || m.contains("No space left"))) {
