@@ -19,20 +19,20 @@ public final class PageClearKeys {
     static final int MAX_TABS = 64;
     static final int MAX_KEYS_PER_TAB = 256;
 
-    private static final class Entry {
+    private static final class KeyEntry {
         final String key;
         final boolean topFrame;
 
-        Entry(String key, boolean topFrame) {
+        KeyEntry(String key, boolean topFrame) {
             this.key = key;
             this.topFrame = topFrame;
         }
     }
 
-    private static final LinkedHashMap<Integer, LinkedHashMap<String, Entry>> TABS =
-            new LinkedHashMap<Integer, LinkedHashMap<String, Entry>>(16, 0.75f, true) {
+    private static final LinkedHashMap<Integer, LinkedHashMap<String, KeyEntry>> TABS =
+            new LinkedHashMap<Integer, LinkedHashMap<String, KeyEntry>>(16, 0.75f, true) {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<Integer, LinkedHashMap<String, Entry>> e) {
+                protected boolean removeEldestEntry(Map.Entry<Integer, LinkedHashMap<String, KeyEntry>> e) {
                     return size() > MAX_TABS;
                 }
             };
@@ -50,11 +50,11 @@ public final class PageClearKeys {
             return;
         }
         synchronized (TABS) {
-            LinkedHashMap<String, Entry> tab = TABS.get(tabId);
+            LinkedHashMap<String, KeyEntry> tab = TABS.get(tabId);
             if (tab == null) {
-                tab = new LinkedHashMap<String, Entry>(16, 0.75f, false) {
+                tab = new LinkedHashMap<String, KeyEntry>(16, 0.75f, false) {
                     @Override
-                    protected boolean removeEldestEntry(Map.Entry<String, Entry> e) {
+                    protected boolean removeEldestEntry(Map.Entry<String, KeyEntry> e) {
                         return size() > MAX_KEYS_PER_TAB;
                     }
                 };
@@ -66,11 +66,11 @@ public final class PageClearKeys {
                 if (kid == null || key == null || !kid.matches("[0-9a-f]{32}") || !key.matches("[0-9a-f]{32}")) {
                     continue;
                 }
-                Entry was = tab.get(kid);
+                KeyEntry was = tab.get(kid);
                 if (was != null && was.topFrame && !topFrame) {
                     continue;
                 }
-                tab.put(kid, new Entry(key, topFrame));
+                tab.put(kid, new KeyEntry(key, topFrame));
             }
         }
     }
@@ -79,9 +79,9 @@ public final class PageClearKeys {
     public static HashMap<String, String> forTab(int tabId) {
         HashMap<String, String> out = new HashMap<>();
         synchronized (TABS) {
-            LinkedHashMap<String, Entry> tab = TABS.get(tabId);
+            LinkedHashMap<String, KeyEntry> tab = TABS.get(tabId);
             if (tab != null) {
-                for (Map.Entry<String, Entry> e : tab.entrySet()) {
+                for (Map.Entry<String, KeyEntry> e : tab.entrySet()) {
                     out.put(e.getKey(), e.getValue().key);
                 }
             }
