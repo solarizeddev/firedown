@@ -1892,7 +1892,10 @@ public final class HlsDownloader {
                         remuxer.feed(data, init, seg.discontinuitySequence + liveBump, item.sampleAes);
                     }
                 } catch (HlsUnsupportedException e) {
-                    if (remuxer.samplesWritten() == 0) {
+                    // Encrypted samples with no key: a VOD can never be
+                    // completed, so it leaves no partial file; a live recording
+                    // keeps what it recorded before them.
+                    if (remuxer.samplesWritten() == 0 || (e.encrypted && !live)) {
                         throw e;
                     }
                     // Committed: half a file in Java and the rest in FFmpeg

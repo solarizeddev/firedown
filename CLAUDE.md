@@ -14217,6 +14217,13 @@ mutants):
   - The same test on the init section's pssh (`HlsRemuxer.isDrmSystem`)
     refuses it as DRM before a sample is written; encrypted samples with no
     key and no such pssh are "encrypted, no key" (unsupported).
+  - **Encrypted samples leave no partial file** (`HlsUnsupportedException
+    .encrypted`): a VOD that meets them after clear samples can never be
+    completed, so `HlsDownloader` and `TrackMerger` delete what they wrote
+    instead of keeping it as a partial (on the A42 a ClearKey DASH pair left
+    a 4.8 MB file under an ERROR row). A live recording keeps what it
+    recorded before them. Pinned by the cenc section's "no key after clear
+    ones" case and its mutant.
   - A Period that lists video or sound none of its Representations can give
     is refused, never downloaded without it: DRM when protection is why,
     else unsupported (naming the unknown EssentialProperty's scheme). So a

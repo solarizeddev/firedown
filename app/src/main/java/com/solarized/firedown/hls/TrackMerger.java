@@ -288,7 +288,8 @@ public final class TrackMerger {
             ok = true;
             return new Result(stopped, samples, end);
         } catch (HlsUnsupportedException e) {
-            if (writer != null && writer.samplesWritten() > 0) {
+            // Encrypted samples: the rest can never be read, so no partial file.
+            if (writer != null && writer.samplesWritten() > 0 && !e.encrypted) {
                 throw new IOException("unsupported after start: " + e.getMessage(), e);
             }
             if (writer != null) {
