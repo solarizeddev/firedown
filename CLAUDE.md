@@ -14148,6 +14148,21 @@ mutants):
 - **Periods are discontinuity sequences**: an ad Period with no sound, ids
   that move, other codecs, as HLS splices. A single Period of SegmentBase
   files goes to the two-file merge (`TrackMerger`, which reads WebM).
+- **A Period's sound stops at the Period's end** (`Segment.remainingUs`,
+  `HlsRemuxer.periodEnd`): a packager's audio segments can run past the
+  Period (1.962 s segments, 128 of them for a 250 s Period), and kept, the
+  next Period was anchored after the sound, leaving a 2 s hole in the
+  picture. The end is the sequence's first segment's own first sample plus
+  its time to the Period's end, the later of the two lanes on one clock
+  (the sound's AAC priming starts 21 ms before the picture); a frame whose
+  middle is past it is dropped (MSE's appendWindowEnd drops even more), and
+  so is everything after it in that sequence. Sound only: a video frame
+  past the end can be another's reference. An end shorter than its segment
+  is a wrong manifest and ignored; a live Period that states its length
+  only later gets it from the first segment that does. A lane on its own
+  clock (a pair by time) measures from its own first frame, so its end can
+  be a frame early. Samples before a Period's start are kept.
+  `Result.periodTrimmedSamples`, logged as `periodTrimmed=`.
 - **Live** (`DashLive`, `HlsDownloader.recordLive`): a dynamic manifest
   with a minimumUpdatePeriod, or with no mediaPresentationDuration. A
   dynamic manifest with no minimumUpdatePeriod that states its length is a
@@ -14235,7 +14250,11 @@ player's aspect check. Design agreed with Fable (2026-12). The rules:
   list, moved verbatim out of `FFmpegMetaDataReader`), so the two readers
   cannot disagree past the facts. Stream numbers are always -1: Media3's
   track ids are not FFmpeg's indices, and a release build can still download
-  through FFmpeg.
+  through FFmpeg. So a stream number says nothing about presence here:
+  `FFmpegEntity.isAudioOnly()` takes a VIDEO row with a frame size for video
+  whatever its number (every Java-probed video row read as "audio" in the
+  picker, CaptureChoice and DownloadRequest), and `isVideoOnly()` is never
+  said of an unnumbered row.
 - **What it reads.** The head is sniffed: a playlist (a master is handed
   back as text; a media playlist's duration is its EXTINF sum, 0 when live,
   and its streams come from one segment's head, the first, or for a live

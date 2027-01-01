@@ -64,6 +64,7 @@ final class DashHarness {
         ladder();
         languages();
         twoPeriods();
+        periodOverrun();
         avOffset();
         lastSegmentMissing();
         refusals();
@@ -183,8 +184,11 @@ final class DashHarness {
         int v1 = HlsHarness.framesQuiet(listed(dir.resolve("p1"), "0"), "v:0");
         int vOut = HlsHarness.framesQuiet(out, "v:0");
         check(vOut == v0 + v1, "periods: every video frame of both (" + vOut + " of " + (v0 + v1) + ")");
-        int a0 = HlsHarness.framesQuiet(listed(dir.resolve("p0"), "1"), "a:0");
-        int a1 = HlsHarness.framesQuiet(listed(dir.resolve("p1"), "1"), "a:0");
+        // Each Period's sound up to its end: an AAC tail frame (mostly padding)
+        // whose middle is past the Period's end is not played (MSE's
+        // appendWindowEnd drops it too).
+        int a0 = keptBefore(dir.resolve("p0"), 6.0);
+        int a1 = keptBefore(dir.resolve("p1"), 4.0);
         int aOut = HlsHarness.framesQuiet(out, "a:0");
         check(aOut == a0 + a1, "periods: every audio frame of both (" + aOut + " of " + (a0 + a1) + ")");
         check(Math.abs(HlsHarness.duration(out) - 10.0) < 0.15, "periods: 10 s (" + HlsHarness.duration(out) + ")");
@@ -200,8 +204,86 @@ final class DashHarness {
         int vAd = HlsHarness.framesQuiet(listed(dir.resolve("ad"), "0"), "v:0");
         check(HlsHarness.framesQuiet(outAd, "v:0") == v0 + vAd + v1,
                 "periods: an ad with no sound keeps every picture (" + HlsHarness.framesQuiet(outAd, "v:0") + ")");
-        check(HlsHarness.framesQuiet(outAd, "a:0") == a0 + a1, "periods: the sound on both sides of it");
+        // The sound's Periods do not splice like the picture's (no sound in
+        // the ad): paired by time, where a part's first frame (its AAC priming,
+        // 21 ms before its picture) goes where its playlist says, so its end
+        // can fall one frame earlier.
+        int aAd = HlsHarness.framesQuiet(outAd, "a:0");
+        check(aAd <= a0 + a1 && aAd >= a0 + a1 - 1, "periods: the sound on both sides of it ("
+                + aAd + " of " + (a0 + a1) + ")");
         check(HlsHarness.decodeErrors(outAd).isEmpty(), "periods: the ad break decodes clean");
+    }
+
+    /**
+     * A Period whose sound runs past its end (a packager's audio segments
+     * longer than the video's, the last one over the Period's @duration):
+     * the sound is cut at the end, by the frame's middle, and the next
+     * Period's picture follows with no hole.
+     */
+    static void periodOverrun() throws Exception {
+        Path d = dir.resolve("over");
+        Files.createDirectories(d);
+        HlsHarness.exec("ffmpeg", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-t", "6", "-i", "testsrc2=size=640x360:rate=25",
+                "-f", "lavfi", "-t", "7.5", "-i", "sine=frequency=440:sample_rate=48000",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "50",
+                "-c:a", "aac", "-b:a", "96k", "-f", "dash", "-seg_duration", "2",
+                "-adaptation_sets", "id=0,streams=v id=1,seg_duration=3.5,streams=a",
+                "-use_template", "1", "-use_timeline", "1", d.resolve("m.mpd").toString());
+        String p0 = periodFrom("over/m.mpd", "a", "PT0S", "PT6S", "over/", false);
+        String p1 = periodFrom("p1/m.mpd", "b", "PT6S", "PT4S", "p1/", true);
+        Files.writeString(dir.resolve("overrun.mpd"), header("PT10S") + p0 + p1 + "</MPD>");
+        Path out = download("overrun.mpd", "overrun.mp4");
+        int v0 = HlsHarness.framesQuiet(listed(d, "0"), "v:0");
+        int v1 = HlsHarness.framesQuiet(listed(dir.resolve("p1"), "0"), "v:0");
+        check(HlsHarness.framesQuiet(out, "v:0") == v0 + v1, "overrun: every video frame ("
+                + HlsHarness.framesQuiet(out, "v:0") + " of " + (v0 + v1) + ")");
+        List<Double> vp = HlsHarness.sorted(out, "v:0");
+        double gap = 0;
+        for (int i = 1; i < vp.size(); i++) {
+            gap = Math.max(gap, vp.get(i) - vp.get(i - 1));
+        }
+        // A frame and the next Period's AAC priming, as at any join; the bug was 2 s.
+        check(gap < 0.07, "overrun: no hole in the picture at the Period's end (" + gap + " s)");
+        // The source's sound: the frames whose middle is before the Period's
+        // end, 6 s after the picture starts, are kept.
+        List<Double> src = HlsHarness.sorted(listed(d, "1"), "a:0");
+        int kept = keptBefore(d, 6.0);
+        int a1 = keptBefore(dir.resolve("p1"), 4.0);
+        int aOut = HlsHarness.framesQuiet(out, "a:0");
+        check(aOut == kept + a1, "overrun: the sound cut at the Period's end, by the frame's middle ("
+                + aOut + " of " + (kept + a1) + ")");
+        long trimmed = lastResult != null ? lastResult.periodTrimmedSamples : -1;
+        int trimmedRef = src.size() - kept
+                + HlsHarness.framesQuiet(listed(dir.resolve("p1"), "1"), "a:0") - a1;
+        check(trimmed == trimmedRef, "overrun: the frames past the end counted (" + trimmed + " of "
+                + trimmedRef + ")");
+        check(Math.abs(HlsHarness.duration(out) - 10.0) < 0.1, "overrun: 10 s (" + HlsHarness.duration(out) + ")");
+        // Period 2's sound starts with its picture, as in its files.
+        List<Double> ap = HlsHarness.sorted(out, "a:0");
+        double p2Video = vp.get(v0);
+        double p2Audio = ap.get(kept);
+        double refOff = HlsHarness.firstPts(listed(dir.resolve("p1"), "1"), "a:0")
+                - HlsHarness.firstPts(listed(dir.resolve("p1"), "0"), "v:0");
+        check(Math.abs((p2Audio - p2Video) - refOff) < 0.03, "overrun: Period 2's sound starts with its picture ("
+                + (p2Audio - p2Video) + " vs " + refOff + ")");
+        check(HlsHarness.decodeErrors(out).isEmpty(), "overrun: decodes clean");
+    }
+
+    /**
+     * A DASH fixture's audio frames whose middle is before its Period's end,
+     * {@code periodS} after its picture starts.
+     */
+    static int keptBefore(Path d, double periodS) throws Exception {
+        double end = HlsHarness.firstPts(listed(d, "0"), "v:0") + periodS;
+        double frame = 1024 / 48000.0;
+        int kept = 0;
+        for (double t : HlsHarness.sorted(listed(d, "1"), "a:0")) {
+            if (t + frame / 2 < end) {
+                kept++;
+            }
+        }
+        return kept;
     }
 
     /** Audio starting 100 ms after video keeps that offset. */
@@ -365,8 +447,12 @@ final class DashHarness {
         check(HlsHarness.decodeErrors(out).isEmpty(), name + ": decodes clean");
     }
 
+    /** The last segment download's result (null after a file merge). */
+    static HlsDownloader.Result lastResult;
+
     /** The harness's download of a manifest: parse, choose, plan, download. */
     static Path download(String manifest, String name) throws Exception {
+        lastResult = null;
         HlsDownloader d = HlsHarness.downloader();
         HlsDownloader.Document doc = d.fetchDocument(HlsHarness.base + "dash/" + manifest);
         DashManifest m = DashManifest.parse(doc.bytes, doc.url);
@@ -376,9 +462,9 @@ final class DashHarness {
         if (plan.files()) {
             new TrackMerger(client(), headers()).merge(plan.videoFile, plan.audioFile, out.toFile(), null);
         } else if (plan.video != null && plan.audio != null) {
-            d.downloadPair(plan.video, plan.audio, out.toFile(), null);
+            lastResult = d.downloadPair(plan.video, plan.audio, out.toFile(), null);
         } else {
-            d.download(plan.video != null ? plan.video : plan.audio, out.toFile(), null);
+            lastResult = d.download(plan.video != null ? plan.video : plan.audio, out.toFile(), null);
         }
         return out;
     }

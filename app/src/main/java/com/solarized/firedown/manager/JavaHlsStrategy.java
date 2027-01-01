@@ -407,6 +407,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
         if (BuildConfig.DEBUG) {
             Log.d(TAG, "done: samples=" + result.samples + " durationUs=" + result.durationUs
                     + " droppedSequences=" + result.droppedSequences
+                    + " periodTrimmed=" + result.periodTrimmedSamples
                     + " bytes=" + result.bytes + " waitMs=" + result.waitMs + " tookMs=" + result.tookMs + " slowed=" + result.slowed
                     + " subtitleCues=" + result.subtitleCues
                     + (result.subtitleError != null ? " (" + result.subtitleError + ")" : "")

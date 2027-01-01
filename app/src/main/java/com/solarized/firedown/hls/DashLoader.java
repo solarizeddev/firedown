@@ -106,10 +106,12 @@ public final class DashLoader {
             }
             HlsMediaPlaylist.InitSection init = initUrl != null
                     ? new HlsMediaPlaylist.InitSection(initUrl, initOffset, initLength, null, sequence) : null;
+            long periodEnd = periodEndUs(m, period);
             for (DashManifest.Seg s : segs) {
                 long start = period.startUs + s.startUs;
                 segments.add(new HlsMediaPlaylist.Segment(s.url, s.durationUs, start, sequence++,
-                        period.index, s.offset, s.length, null, init, false, HlsMediaPlaylist.NO_DATE, s.optional));
+                        period.index, s.offset, s.length, null, init, false, HlsMediaPlaylist.NO_DATE, s.optional,
+                        null, false, remaining(periodEnd, start)));
                 target = Math.max(target, s.durationUs);
                 end = Math.max(end, start + s.durationUs);
             }
@@ -222,6 +224,7 @@ public final class DashLoader {
                 HlsMediaPlaylist.InitSection init = a.initUrl != null
                         ? new HlsMediaPlaylist.InitSection(a.initUrl, a.initOffset, a.initLength, null, 0,
                         key + "/" + r.id + "/init") : null;
+                long periodEnd = periodEndUs(m, period);
                 for (DashManifest.Seg s : a.segments) {
                     long start = period.startUs + s.startUs;
                     if (live.nominalUs[lane] <= 0) {
@@ -233,7 +236,7 @@ public final class DashLoader {
                             ? m.availabilityStartMs + start / 1000 : HlsMediaPlaylist.NO_DATE;
                     segments.add(new HlsMediaPlaylist.Segment(s.url, s.durationUs, start, number, sequence,
                             s.offset, s.length, null, init, false, date, s.optional,
-                            key + "@" + Math.round(start / 1000.0), s.computed));
+                            key + "@" + Math.round(start / 1000.0), s.computed, remaining(periodEnd, start)));
                     target = Math.max(target, s.durationUs);
                 }
             }
@@ -244,6 +247,26 @@ public final class DashLoader {
         long duration = finished && m.durationUs > 0 ? m.durationUs : -1;
         return finished ? HlsMediaPlaylist.finished(segments, duration, target)
                 : HlsMediaPlaylist.live(segments, duration, target);
+    }
+
+    /**
+     * Where a Period ends on the manifest's timeline: its @duration, else the
+     * presentation's end for the last one; -1 when neither says.
+     */
+    static long periodEndUs(DashManifest m, DashManifest.Period period) {
+        if (period.durationUs > 0) {
+            return period.startUs + period.durationUs;
+        }
+        boolean last = period.index == m.periods.size() - 1;
+        if (last && !m.dynamic && m.durationUs > period.startUs) {
+            return m.durationUs;
+        }
+        return -1;
+    }
+
+    /** From a segment's start to its Period's end, or -1 (unknown, or a segment past it). */
+    private static long remaining(long periodEndUs, long startUs) {
+        return periodEndUs > startUs ? periodEndUs - startUs : -1;
     }
 
     private static final class Split {

@@ -120,6 +120,8 @@ public final class HlsDownloader {
         public int subtitleCues;
         /** Why the subtitles were left out, or null. */
         @Nullable public String subtitleError;
+        /** DASH: audio frames dropped for running past their Period's end. */
+        public long periodTrimmedSamples;
 
         Result(boolean stopped, long durationUs, long samples, int droppedSequences, int pairJumps,
                long bytes, long waitMs, long tookMs) {
@@ -1858,6 +1860,7 @@ public final class HlsDownloader {
                 }
                 IOException fed = null;
                 remuxer.setSegmentPosition(seg.byteLength >= 0 ? seg.byteOffset : 0);
+                remuxer.setSegmentRemaining(seg.remainingUs, seg.durationUs);
                 try {
                     if (item.streamed) {
                         bytes += streamSegment(item, remuxer, pair,
@@ -1954,6 +1957,7 @@ public final class HlsDownloader {
             result.slowed = slowed.get();
             result.subtitleCues = subtitleCues;
             result.subtitleError = subtitleError;
+            result.periodTrimmedSamples = remuxer.periodTrimmedSamples();
             if (live) {
                 Source s = sources[0];
                 result.liveError = liveError;
