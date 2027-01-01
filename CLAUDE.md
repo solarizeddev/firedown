@@ -4287,6 +4287,9 @@ type, not a mode.
     (`Captions.ridesWithVideo`; a tile each was a second door to one file).
     With several videos, with none, or when the track names no language (a
     plain site's `.vtt`; YouTube, X and TikTok name it), it keeps its tile.
+    A file's own name counts (`SubtitleNames`): `Film.de.srt` and `subs/en.vtt`
+    name their language, and a track beside `Film.mp4` under its name is that
+    video's on a page of several too.
     The tile says "CC EN" for what is saved, "no CC" when captions are on and
     it has none to add, nothing when they are off.
   - **The sentence and its menu's parts show only while they change something
@@ -16915,7 +16918,8 @@ for SVG, `PdfDecoder`. Rules:
   - Decoding: the keyframe is wrapped in a one-frame MP4 (`KeyframeClip`,
     through `Mp4FileWriter`, a temp file in `cache/clip-frames` only while
     written, swept at boot) and decoded by MediaMetadataRetriever from memory
-    (`glide/ClipFrame`), rotated, checked flat, 320 px wide, JPEG 80.
+    (`glide/ClipFrame`), rotated, checked flat, 640 px wide (the page's only video
+    spans the row), JPEG 80.
   - Storage: memory only (`data/CaptureFrameStore`, 6 MB LRU, dropped with
     the tab and on clear). The capture's thumbnail becomes
     `capture-frame:<tab>:<uid>:<n>`, loaded by `GlideHelper` as bytes with
@@ -16936,7 +16940,8 @@ for SVG, `PdfDecoder`. Rules:
     only partly of I slices (a stream refreshed a part at a time) is never
     taken: half of it is an earlier picture's.
   - **One flat colour is read again further in** (`MediaProbe.setKeyframeStep`:
-    4, then 20 times the default place, at most half of the file), for captures
+    4, then 20 times the default place, and a tenth, then three
+    tenths of the file when that is later: a film's first minute is logos), for captures
     and Downloads; flat a third time is the glyph. A file is then read from the
     keyframe AFTER the place: the one before it can be the flat one again.
   - **A keyframe cut by the 1 MB is read again with 4 MB, for a tile on screen

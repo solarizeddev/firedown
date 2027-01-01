@@ -233,6 +233,8 @@ PY
         '(plane.get(at + 1) & 0xFF) + (plane.get(at) & 0xFF) / 256f' 'plane.get(at) & 0xFF'
     mutate "stills: a later frame not further in" MediaProbe.java \
         'defaultUs * STEP_TIMES[keyframeStep]' 'defaultUs'
+    mutate "stills: a film's later frame still in its first minute" MediaProbe.java \
+        'STEP_FROM_TENTHS = {0, 1, 3}' 'STEP_FROM_TENTHS = {0, 0, 0}'
     mutate "stills: the flat keyframe read again" MediaProbe.java \
         'keyframeStep > 0 ? points.second : points.first' 'points.first'
     mutate "stills: MPEG-1 system streams not read" MediaProbe.java \

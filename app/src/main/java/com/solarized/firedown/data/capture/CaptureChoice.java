@@ -12,9 +12,11 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -33,7 +35,8 @@ import java.util.regex.Pattern;
  *       be ranked, so the choice stands down and the tap saves what it always
  *       did, as with "Best".</li>
  *   <li><b>Captions</b> a video's own playlist lists are that video's
- *       ({@link BrowserDownloadEntity#getCaptionOf}). Others are matched to a
+ *       ({@link BrowserDownloadEntity#getCaptionOf}), and so are files named
+ *       after its own ("Film.de.srt" beside "Film.mp4"). Others are matched to a
  *       video by its page's address alone, so
  *       they are only added by themselves when that page has ONE video: with
  *       several, a tap would save another video's track beside this one. One
@@ -189,18 +192,24 @@ public final class CaptureChoice {
     public static final class Captions {
 
         public static final Captions NONE =
-                new Captions(Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap());
+                new Captions(Collections.emptyMap(), Collections.emptyMap(), Collections.emptySet(),
+                        Collections.emptyMap());
 
         /** The tracks no listed video claims, by page. */
         private final Map<String, List<BrowserDownloadEntity>> mTracks;
-        /** The tracks a listed video's playlist names, by that video's uid. */
+        /** The tracks a listed video's playlist names, or that are named after
+         *  its file, by that video's uid. */
         private final Map<Integer, List<BrowserDownloadEntity>> mListed;
+        /** Of those, the ones named after the file, by their own uid. */
+        private final Set<Integer> mNamed;
         private final Map<String, Integer> mVideos;
 
         private Captions(Map<String, List<BrowserDownloadEntity>> tracks,
-                         Map<Integer, List<BrowserDownloadEntity>> listed, Map<String, Integer> videos) {
+                         Map<Integer, List<BrowserDownloadEntity>> listed, Set<Integer> named,
+                         Map<String, Integer> videos) {
             mTracks = tracks;
             mListed = listed;
+            mNamed = named;
             mVideos = videos;
         }
 
@@ -210,6 +219,7 @@ public final class CaptureChoice {
             Map<String, List<BrowserDownloadEntity>> tracks = new HashMap<>();
             Map<Integer, List<BrowserDownloadEntity>> listed = new HashMap<>();
             Map<String, Integer> videos = new HashMap<>();
+            Set<Integer> named = new HashSet<>();
             for (BrowserDownloadEntity e : tab) {
                 if (e != null && CaptureSections.isVideo(e)) listed.put(e.getUid(), new ArrayList<>());
             }
@@ -221,12 +231,33 @@ public final class CaptureChoice {
                 String origin = e != null ? e.getFileOrigin() : null;
                 if (origin == null || origin.isEmpty()) continue;
                 if (FileUriHelper.isSubtitle(e.getMimeType())) {
+                    for (BrowserDownloadEntity video : besideOf(e, tab)) {
+                        listed.get(video.getUid()).add(e);
+                        named.add(e.getUid());
+                    }
+                    if (named.contains(e.getUid())) continue;
                     tracks.computeIfAbsent(origin, k -> new ArrayList<>()).add(e);
                 } else if (CaptureSections.isVideo(e)) {
                     videos.merge(origin, 1, Integer::sum);
                 }
             }
-            return new Captions(tracks, listed, videos);
+            return new Captions(tracks, listed, named, videos);
+        }
+
+        /** The videos of the track's page whose file it is named after ("Film.de.srt"
+         *  beside "Film.mp4"): several are one film in several formats. */
+        @NonNull
+        private static List<BrowserDownloadEntity> besideOf(@NonNull BrowserDownloadEntity track,
+                                                            @NonNull Collection<BrowserDownloadEntity> tab) {
+            List<BrowserDownloadEntity> videos = new ArrayList<>();
+            if (languageTag(track.getFileName()) == null) return videos;
+            for (BrowserDownloadEntity e : tab) {
+                if (e != null && CaptureSections.isVideo(e) && track.getFileOrigin().equals(e.getFileOrigin())
+                        && SubtitleNames.isBeside(track.getFileUrl(), e.getFileUrl())) {
+                    videos.add(e);
+                }
+            }
+            return videos;
         }
 
         /** A track of a video that is itself listed. */
@@ -245,8 +276,8 @@ public final class CaptureChoice {
             return tracks;
         }
 
-        /** The tracks that are surely this video's: its playlist lists them, or
-         *  its page has no other video. */
+        /** The tracks that are surely this video's: its playlist lists them,
+         *  they are named after its file, or its page has no other video. */
         @NonNull
         List<BrowserDownloadEntity> ownTracksOf(@NonNull BrowserDownloadEntity video) {
             return Integer.valueOf(1).equals(mVideos.get(video.getFileOrigin())) ? tracksOf(video) : listedOf(video);
@@ -264,7 +295,7 @@ public final class CaptureChoice {
          * language (a plain site's .vtt), which "My language" can't match.
          */
         public boolean ridesWithVideo(@NonNull BrowserDownloadEntity e) {
-            if (isListed(e, mListed)) return true;
+            if (isListed(e, mListed) || mNamed.contains(e.getUid())) return true;
             return FileUriHelper.isSubtitle(e.getMimeType()) && e.getFileOrigin() != null
                     && languageTag(e.getFileName()) != null
                     && Integer.valueOf(1).equals(mVideos.get(e.getFileOrigin()));

@@ -820,6 +820,34 @@ public class CaptureHarness {
     BrowserDownloadEntity podcast = e(43, "video/mp4", "ad.m4a", "https://r.example/a"); podcast.audio = true;
     BrowserDownloadEntity noOrigin = e(49, "video/mp4", "nv", null);
     CaptureChoice.Captions cap = CaptureChoice.Captions.of(List.of(one, q1, q2, podcast, noOrigin));
+    // Subtitle files named after the video's own file.
+    {
+      String d = "https://cdn.example/Some%20Film/";
+      BrowserDownloadEntity film = e(301, "video/mp4", "Some Film", P), other = e(302, "video/mp4", "Trailer", P);
+      film.url = d + "Some%20Film.mp4"; other.url = d + "Trailer.mp4";
+      BrowserDownloadEntity de = track(303, P, "de"), far = track(304, P, "en"), plain = track(305, P, null);
+      de.url = "http://CDN.example/Some Film/Some%20Film.de.srt?x=1"; far.url = "https://cdn.example/else/Some%20Film.en.srt"; plain.url = d + "Some%20Film.srt";
+      CaptureChoice.Captions c = CaptureChoice.Captions.of(List.of(film, other, de, far, plain));
+      check("named captions: the video's own on a page of two; another folder's and one with no language keep their tiles",
+          c.ridesWithVideo(de) && !c.ridesWithVideo(far) && !c.ridesWithVideo(plain)
+          && c.tracksOf(film).contains(de) && !c.tracksOf(other).contains(de) && c.tracksOf(other).contains(far));
+      CaptureChoice.Setting german = new CaptureChoice.Setting(0, true, List.of("de"));
+      check("named captions: a tap on its video saves it, on the other not",
+          CaptureChoice.of(film, german, c, ORDER).caption == de && CaptureChoice.of(other, german, c, ORDER).caption == null);
+      BrowserDownloadEntity webm = e(306, "video/webm", "Some Film", P); webm.url = d + "Some%20Film.webm";
+      CaptureChoice.Captions formats = CaptureChoice.Captions.of(List.of(film, webm, other, de));
+      check("named captions: one film in two formats, a track of each",
+          formats.ridesWithVideo(de) && formats.tracksOf(film).contains(de) && formats.tracksOf(webm).contains(de) && !formats.tracksOf(other).contains(de));
+      check("named captions: the language of a file name",
+          "pt-BR".equals(SubtitleNames.language(d + "Film.pt_br.srt")) && "es-419".equals(SubtitleNames.language(d + "Film.es-419.vtt"))
+          && "en".equals(SubtitleNames.language("https://a.example/subs/en.vtt?t=1")) && SubtitleNames.title("https://a.example/subs/en.vtt") == null
+          && "Dr. Who".equals(SubtitleNames.title("https://a.example/Dr.%20Who.fr.srt"))
+          && SubtitleNames.language(d + "as-it-is.vtt") == null && SubtitleNames.language(d + "Film.xx.srt") == null
+          && SubtitleNames.language(d + "subs.vtt") == null && SubtitleNames.language(d + "Film.S01.srt") == null
+          && "pt-BR".equals(SubtitleNames.language(d + "pt-BR.vtt")) && "en".equals(SubtitleNames.language(d + "Film.eng.srt"))
+          && SubtitleNames.language(d + "my-film.vtt") == null && SubtitleNames.language(d + "to-do.srt") == null
+          && SubtitleNames.language(d + "cat.vtt") == null && SubtitleNames.language(null) == null && SubtitleNames.language(d + "100%.de.srt").equals("de"));
+    }
     check("track rides with its page's one video", cap.ridesWithVideo(track(44, P, "en")) && cap.ridesWithVideo(track(44, P, "es")));
     check("a track that names no language keeps its tile", !cap.ridesWithVideo(track(44, P, null)));
     check("track keeps its tile: two videos, no video, no origin", !cap.ridesWithVideo(track(45, Q, "en"))

@@ -13,6 +13,7 @@ import com.solarized.firedown.App;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.di.NetworkModule;
 import com.solarized.firedown.data.entity.AudioTrackEntity;
+import com.solarized.firedown.data.capture.SubtitleNames;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.entity.MediaTagEntity;
 import com.solarized.firedown.data.entity.GeckoInspectEntity;
@@ -523,8 +524,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     private static final int FRAME_BYTES = 1 << 20;
     /** And this much once the first read did not hold a whole one (a 4K intra frame). */
     private static final int LARGE_FRAME_BYTES = 4 << 20;
-    /** A Captured tile's picture is this wide at most. */
-    private static final int FRAME_WIDTH = 320;
+    /** A Captured tile's picture is this wide at most: the page's only video spans a phone's screen. */
+    private static final int FRAME_WIDTH = 640;
     /**
      * Frame reads of their own per page of a tab (a feed of bare clips costs
      * no more than this). A frame from bytes the capture's probe read anyway
@@ -1160,7 +1161,13 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         String mime = lower.contains(".srt") ? FileUriHelper.MIMETYPE_SRT : FileUriHelper.MIMETYPE_VTT;
         entity.setMimeType(mime);
         entity.setType(UrlType.SUBTITLE.getValue());
-        appendLanguageTag(entity);
+        // Nothing named the language: the file's own name may ("Film.de.srt").
+        String language = TextUtils.isEmpty(mLanguage) ? SubtitleNames.language(mUrl) : mLanguage;
+        if (TextUtils.isEmpty(mLanguage) && language != null && !entity.isNamedByPage()) {
+            String title = SubtitleNames.title(mUrl);
+            entity.setFileName(title != null ? title : language);
+        }
+        appendLanguageTag(entity, language);
     }
 
     private void appendLanguageTag(BrowserDownloadEntity entity) {

@@ -148,8 +148,8 @@ final class Stills {
                 Keyframe d = keyframe(f, s, 0);
                 at[s] = d != null ? d.timeUs : -1;
             }
-            HlsHarness.check(f + ": three places, the last a minute in (" + Arrays.toString(at) + ")",
-                    at[0] >= 0 && at[1] > at[0] && at[1] >= 11_900_000 && at[2] >= 59_900_000 && at[2] <= 95_000_000);
+            HlsHarness.check(f + ": a tenth in, then three tenths (" + Arrays.toString(at) + ")",
+                    at[0] >= 0 && at[0] <= 3_200_000 && at[1] >= 24_000_000 && at[2] >= 72_000_000 && at[2] > at[1]);
         }
     }
 

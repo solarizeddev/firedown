@@ -193,6 +193,8 @@ public final class MediaProbe {
     private static final int[] STEP_TIMES = {1, 4, 20};
     /** And at most this many tenths of a known length. */
     private static final int[] STEP_TENTHS = {1, 4, 5};
+    /** And at least this many: a film's first minute is logos, a tenth in is a scene. */
+    private static final int[] STEP_FROM_TENTHS = {0, 1, 3};
     /** The last step there is. */
     public static final int LAST_KEYFRAME_STEP = 2;
     /** Why the last probe stopped reading: complete, budget, eof, deadline. */
@@ -265,7 +267,9 @@ public final class MediaProbe {
     /** {@code defaultUs} in, at most a tenth of a length that is known (not 0); further in by the step. */
     private long frameTarget(long defaultUs, long durationUs) {
         long at = defaultUs * STEP_TIMES[keyframeStep];
-        return durationUs > 0 ? Math.min(at, durationUs * STEP_TENTHS[keyframeStep] / 10) : at;
+        if (durationUs <= 0) return at;
+        return Math.max(Math.min(at, durationUs * STEP_TENTHS[keyframeStep] / 10),
+                durationUs * STEP_FROM_TENTHS[keyframeStep] / 10);
     }
 
     /** Why the last probe stopped reading (for the shadow log). */
@@ -756,7 +760,6 @@ public final class MediaProbe {
             Output o = new Output();
             o.keyframeAfterUs = keyframeAtUs > 0 ? keyframeAtUs : frameTarget(FILE_FRAME_US, 0);
             o.keyframeAtTenth = keyframeAtUs <= 0;
-            o.tenths = STEP_TENTHS[keyframeStep];
             output = drive(extractor, reader, input, res.length, o, o.keyframeAfterUs, -1);
         } else {
             output = drive(extractor, reader, input, res.length);
@@ -1037,7 +1040,7 @@ public final class MediaProbe {
                     long target = seekToUs;
                     long d = output.seekMap.getDurationUs();
                     if (output.keyframeAtTenth && d != C.TIME_UNSET && d > 0) {
-                        target = Math.min(target, d * output.tenths / 10);
+                        target = frameTarget(FILE_FRAME_US, d);
                     }
                     SeekMap.SeekPoints points = output.seekMap.getSeekPoints(target);
                     // Further in, the one before can be the flat one again.
@@ -2460,7 +2463,6 @@ public final class MediaProbe {
         long keyframeAfterUs = -1;
         /** The keyframe's time is at most a tenth of the file (the default, not a Regenerate's). */
         boolean keyframeAtTenth;
-        int tenths = 1;
         @Nullable SeekMap seekMap;
         /** What decrypts the samples (SAMPLE-AES, ClearKey), how cbc1 chains, and what the TS says. */
         @Nullable SampleAes sampleKeys;

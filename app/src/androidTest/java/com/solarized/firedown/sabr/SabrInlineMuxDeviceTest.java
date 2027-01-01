@@ -228,7 +228,7 @@ public class SabrInlineMuxDeviceTest {
         return -1;
     }
 
-    private static void remux(File in, File out, Map<String, String> tags) throws IOException {
+    private static void remux(File in, File out, Map<String, String> tags) throws Exception {
         TrackMerger merger = new TrackMerger(null, Collections.emptyMap());
         merger.setTags(tags);
         merger.remuxFile(in, out, null);
