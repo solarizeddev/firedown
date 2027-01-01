@@ -523,7 +523,11 @@ public final class ImageHeaders {
 
     // ---------------------------------------------------------------- AVIF / HEIF
 
-    /** Brands that make an ISO file a still image (MediaInfo.isImage's list). */
+    /**
+     * Brands that make an ISO file a picture, not a video: AVIF, HEIF with
+     * HEVC pictures (single, and the hevc/hevx/hevm/hevs sequences), HEIF
+     * with H.264 ones (avci, avcs) and the codec-neutral mif1/msf1.
+     */
     public static boolean isImageBrand(@Nullable String brand) {
         if (brand == null) {
             return false;
@@ -535,8 +539,30 @@ public final class ImageHeaders {
             case "heix":
             case "heim":
             case "heis":
+            case "hevc":
+            case "hevx":
+            case "hevm":
+            case "hevs":
+            case "avci":
+            case "avcs":
             case "mif1":
             case "msf1":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static boolean isSequenceBrand(String brand) {
+        switch (brand) {
+            case "avis":
+            case "msf1":
+            case "heis":
+            case "hevc":
+            case "hevx":
+            case "hevm":
+            case "hevs":
+            case "avcs":
                 return true;
             default:
                 return false;
@@ -547,7 +573,7 @@ public final class ImageHeaders {
      * An AVIF/HEIF: the size of the primary item ({@code pitm}) from the
      * {@code ispe} property {@code ipma} gives it (the grid's own size for a
      * grid image), else the largest ispe. Codec from the item's type: av01 is
-     * AV1, hvc1 HEVC.
+     * AV1, avc1 H.264, hvc1 HEVC.
      */
     @Nullable
     private static Info heif(byte[] b, int len) {
@@ -707,8 +733,10 @@ public final class ImageHeaders {
         String codec = "hevc";
         if ("av01".equals(primaryType) || brand.startsWith("avi")) {
             codec = "av1";
+        } else if ("avc1".equals(primaryType) || brand.startsWith("avc")) {
+            codec = "h264";
         }
-        return new Info("mov,mp4,m4a,3gp,3g2,mj2", codec, w, h, brand.equals("avis") || brand.equals("msf1") || brand.equals("heis"), brand);
+        return new Info("mov,mp4,m4a,3gp,3g2,mj2", codec, w, h, isSequenceBrand(brand), brand);
     }
 
     // ---------------------------------------------------------------- bytes

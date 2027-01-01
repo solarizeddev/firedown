@@ -17427,6 +17427,14 @@ either). Consequences, accepted:
     VOD, pre-roll, SegmentBase, live, WebM). Its 19 `probe: thumb:` mutants
     each fail it. On-device unverified at write
     time.
+- **HEIF by any name is a picture** (`ImageHeaders.isImageBrand`, the one
+  brand list: heic/heix/heim/heis, the hevc/hevx/hevm/hevs sequences, H.264's
+  avci/avcs, mif1/msf1; names `.heic .heif .hif` with their `s` forms, `.avci
+  .avcs`). HEVC and AV1 ones are Android's to decode; an H.264 one (avci) is
+  listed as `image/heif` and may show the glyph. Gecko cannot stand in:
+  162.0.2 has no HEIF or TIFF picture decoder, and its HEVC and H.264 are the
+  phone's MediaCodec. Pinned by `ImageHeadersHeifTest` and the smoke's
+  `classify:` checks.
 - **JPEG XL, and an AVIF Android cannot decode, go to Gecko's own decoder**
   (`glide/GeckoImageFallback`, designed with Fable; it replaced libavif in
   2027-01, a second AV1 decoder of ~0.87 MB, at the user's request). Android

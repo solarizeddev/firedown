@@ -67,7 +67,7 @@ const PATTERNS = {
   rtveCdn: /^https?:\/\/[^/]*rtve[^/]*\.mpd/,
   subtitle: /^https?:\/\/[^/]+\/[^?#]*\.(?:vtt|srt)(?:[?#]|$)/i,
   html: /^https?:\/\/[^/]+\/[^?#]*\.(?:html?|aspx|css|js)(?:[?#]|$)/i,
-  image: /^https?:\/\/[^/]+\/[^?#]*\.(?:gif|webp|png|jpe?g|avif|bmp|tiff?|apng|heic|heif)(?:[?#]|$)/i,
+  image: /^https?:\/\/[^/]+\/[^?#]*\.(?:gif|webp|png|jpe?g|avif|bmp|tiff?|apng|hei[cf]s?|hifs?|avc[is])(?:[?#]|$)/i,
   media: /^https?:\/\/[^/]+\/[^?#]*\.(?:mp[34]|flv|avi|3gp|m4v|aac|mpe?g|wmv|mkv|mpd|m3u8?|webm|wav|midi|weba|opus|flac|m4a)(?:[?#]|$)/i,
   ts: /^https?:\/\/[^/]+\/[^?#]*\.ts(?:[?#]|$)/i,
   svg: /^https?:\/\/[^/]+\/[^?#]*\.svg(?:[?#]|$)/i,
@@ -2372,7 +2372,7 @@ const IMAGE_DESCRIPTION_MAX = 1000;
 export function pickImageMeta(meta) {
   const str = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
   let name = str(meta && meta.name, IMAGE_NAME_MAX);
-  if (/^https?:\/\//i.test(name) || /\.(?:jpe?g|png|gif|webp|avif|svg|bmp|tiff?|heic)$/i.test(name)) name = '';
+  if (/^https?:\/\//i.test(name) || /\.(?:jpe?g|png|gif|webp|avif|svg|bmp|tiff?|hei[cf]s?|hifs?|avc[is])$/i.test(name)) name = '';
   let description = str(meta && meta.description, IMAGE_DESCRIPTION_MAX);
   if (!name || description === name) description = '';
   return { name, description };

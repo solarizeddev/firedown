@@ -5,6 +5,7 @@ import android.content.Context;
 import androidx.annotation.VisibleForTesting;
 
 import com.solarized.firedown.data.di.Qualifiers;
+import com.solarized.firedown.hls.ImageHeaders;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -257,16 +258,13 @@ public final class FaviconStore {
         }
         if (b.length >= 12 && b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p') {
             String brand = new String(b, 8, 4, StandardCharsets.ISO_8859_1);
-            return IMAGE_FTYP_BRANDS.contains(brand);  // not any ISO-BMFF: an mp4 is one too
+            return ImageHeaders.isImageBrand(brand);  // not any ISO-BMFF: an mp4 is one too
         }
         int head = Math.min(b.length, 1024);
         String start = new String(b, 0, head, StandardCharsets.ISO_8859_1).toLowerCase(Locale.ROOT);
         // An HTML error page can carry an inline <svg> logo near the top.
         return start.contains("<svg") && !start.contains("<html") && !start.contains("<!doctype html");
     }
-
-    private static final Set<String> IMAGE_FTYP_BRANDS =
-            Set.of("avif", "avis", "heic", "heix", "mif1", "msf1");
 
     private static String sha1Hex(String s) {
         try {
