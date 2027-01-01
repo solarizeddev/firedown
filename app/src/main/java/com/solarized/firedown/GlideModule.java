@@ -14,8 +14,7 @@ import com.bumptech.glide.load.model.GlideUrl;
 import com.bumptech.glide.module.AppGlideModule;
 import com.caverock.androidsvg.SVG;
 import com.solarized.firedown.glide.ApkIconDecoder;
-import com.solarized.firedown.glide.AvifFallback;
-import com.solarized.firedown.glide.JxlFallback;
+import com.solarized.firedown.glide.GeckoImageFallback;
 import com.solarized.firedown.glide.DataUriModelLoader;
 import com.solarized.firedown.glide.DownloadEntityModelLoaderFactory;
 import com.solarized.firedown.glide.MediaFile;
@@ -110,23 +109,16 @@ public class GlideModule extends AppGlideModule {
         registry.append(MediaFile.class, Bitmap.class, new AudioArtDecoder(glide.getBitmapPool()));
         registry.append(ParcelFileDescriptor.class, Bitmap.class, new PdfDecoder(glide.getBitmapPool()));
         registry.prepend(Registry.BUCKET_BITMAP, InputStream.class, Bitmap.class, new ApkIconDecoder(context, glide.getBitmapPool()));
-        // AVIF Android cannot read (before 12; 4:4:4 and animated ones on 12):
-        // appended, so Android's decoder answers first and libavif only runs
-        // when it failed. See AvifFallback.
+        // JPEG XL and the AVIF Android cannot read (before 12; 4:4:4 and
+        // animated ones on 12): Gecko's own decoder, from the bytes already
+        // fetched, appended so Android's decoder answers first. See
+        // GeckoImageFallback.
         registry.append(Registry.BUCKET_BITMAP, InputStream.class, Bitmap.class,
-                new AvifFallback.StreamDecoder(glide.getBitmapPool()));
+                new GeckoImageFallback.StreamDecoder(glide.getBitmapPool()));
         registry.append(Registry.BUCKET_BITMAP, ByteBuffer.class, Bitmap.class,
-                new AvifFallback.ByteBufferDecoder(glide.getBitmapPool()));
+                new GeckoImageFallback.ByteBufferDecoder(glide.getBitmapPool()));
         registry.append(Registry.BUCKET_BITMAP, ParcelFileDescriptor.class, Bitmap.class,
-                new AvifFallback.FileDecoder(glide.getBitmapPool()));
-        // JPEG XL, which Android cannot read: Gecko's own decoder, from the
-        // bytes already fetched. See JxlFallback.
-        registry.append(Registry.BUCKET_BITMAP, InputStream.class, Bitmap.class,
-                new JxlFallback.StreamDecoder(glide.getBitmapPool()));
-        registry.append(Registry.BUCKET_BITMAP, ByteBuffer.class, Bitmap.class,
-                new JxlFallback.ByteBufferDecoder(glide.getBitmapPool()));
-        registry.append(Registry.BUCKET_BITMAP, ParcelFileDescriptor.class, Bitmap.class,
-                new JxlFallback.FileDecoder(glide.getBitmapPool()));
+                new GeckoImageFallback.FileDecoder(glide.getBitmapPool()));
         registry.append(SVG.class, new SVGEncoder(glide.getArrayPool(), glide.getBitmapPool()));
         registry.append(InputStream.class, SVG.class, new SvgDecoder());
         registry.prepend(String.class, InputStream.class, new DataUriModelLoader.Factory());

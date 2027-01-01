@@ -212,10 +212,6 @@ dependencies {
 
     implementation 'com.github.bumptech.glide:glide:5.0.10'
     implementation 'com.github.bumptech.glide:recyclerview-integration:5.0.10'
-    // libavif (dav1d): AVIF pictures Android cannot decode, see glide/AvifFallback.
-    // Used directly rather than through Glide's avif-integration, whose module
-    // PREPENDS the decoder and so would decode every AVIF in software, full size.
-    implementation 'org.aomedia.avif.android:avif:1.3.0.841110fd'
     // Skip this if you don't want to use integration libraries or configure Glide.
     annotationProcessor 'com.github.bumptech.glide:compiler:5.0.10'
 

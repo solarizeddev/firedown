@@ -5,8 +5,7 @@ import android.graphics.BitmapFactory;
 
 import androidx.annotation.Nullable;
 
-import com.solarized.firedown.glide.AvifFallback;
-import com.solarized.firedown.glide.JxlFallback;
+import com.solarized.firedown.glide.GeckoImageFallback;
 import com.solarized.firedown.hls.MediaProbe;
 
 import java.nio.ByteBuffer;
@@ -15,16 +14,16 @@ import java.nio.ByteBuffer;
  * The Java probe's picture decoder: Android's own, at the smallest power-of-two
  * sample size that keeps the picture at about 8x the dHash's 9x8 grid (a
  * thumbnail and its full-size copy then reduce alike; Skia samples, it does
- * not average, below that). An AVIF Android cannot decode goes to libavif
- * ({@link AvifFallback}), a JPEG XL to Gecko's decoder ({@link JxlFallback}).
+ * not average, below that). A JPEG XL, and an AVIF Android cannot decode, go
+ * to Gecko's decoder ({@link GeckoImageFallback}).
  */
 final class BitmapPixels implements MediaProbe.PixelDecoder {
 
     /** A decode larger than this is sampled down further, whatever the grid asks. */
     private static final long MAX_PIXELS = 1L << 20;
 
-    /** How long a JPEG XL hash waits for Gecko (a capture thread waits). */
-    private static final long JXL_TIMEOUT_MS = 2_000;
+    /** How long a hash waits for Gecko (a capture thread waits). */
+    private static final long GECKO_TIMEOUT_MS = 2_000;
 
     @Nullable
     @Override
@@ -52,17 +51,16 @@ final class BitmapPixels implements MediaProbe.PixelDecoder {
             o.inSampleSize = sample;
             o.inPreferredConfig = Bitmap.Config.ARGB_8888;
             Bitmap b = BitmapFactory.decodeByteArray(data, 0, length, o);
-            if (b == null && AvifFallback.isAvif(data, Math.min(length, 64))) {
-                // An AVIF Android cannot read: libavif, scaled to the sample's size.
-                ByteBuffer direct = ByteBuffer.allocateDirect(length);
-                direct.put(data, 0, length);
-                direct.flip();
-                b = AvifFallback.decode(direct, Math.max(1, width / sample), Math.max(1, height / sample), null);
-            }
-            if (b == null && JxlFallback.isJxl(data, Math.min(length, 256))) {
-                // A JPEG XL: Gecko's decoder, with a short wait (a capture thread waits).
-                b = JxlFallback.decode(data, length, Math.max(1, width / sample), Math.max(1, height / sample),
-                        JXL_TIMEOUT_MS);
+            if (b == null && GeckoImageFallback.decodes(data, Math.min(length, GeckoImageFallback.HEAD_BYTES))) {
+                // A JPEG XL, or an AVIF Android cannot read: Gecko's decoder,
+                // with a short wait (a capture thread waits), never arming
+                // the tiles' refusal.
+                try {
+                    b = GeckoImageFallback.decode(data, length, Math.max(1, width / sample),
+                            Math.max(1, height / sample), GECKO_TIMEOUT_MS, false);
+                } catch (GeckoImageFallback.Busy e) {
+                    b = null;
+                }
             }
             if (b == null) {
                 return null;

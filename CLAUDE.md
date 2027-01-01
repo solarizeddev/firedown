@@ -14569,7 +14569,7 @@ player's aspect check. Design agreed with Fable (2026-12). The rules:
   JPEG under both readers). JPEG XL matters because GeckoView 162 lists
   `image/jxl` in its image `Accept` (checked on the A42): a site that
   negotiates serves the page a JPEG XL, which the probe refused as "unknown".
-  Android cannot decode it; Gecko's decoder does (`glide/JxlFallback`, see
+  Android cannot decode it; Gecko's decoder does (`glide/GeckoImageFallback`, see
   under Thumbnails). The harness's JPEG XL files are in `fixtures/jxl` (the
   harness's FFmpeg has no libjxl; `make.py` made them).
 - **How far it reads.** An extractor is driven until it has named its
@@ -17374,39 +17374,47 @@ either). Consequences, accepted:
     VOD, pre-roll, SegmentBase, live, WebM). Its 19 `probe: thumb:` mutants
     each fail it. On-device unverified at write
     time.
-- **An AVIF Android cannot decode goes to libavif** (`glide/AvifFallback`,
-  `org.aomedia.avif.android:avif`, dav1d inside, ~0.87 MB arm64). Android
-  reads AVIF only from 12, and on an Android 12 phone 4:4:4 and animated AVIF
-  still came back as the glyph; the removed FFmpeg fallbacks (built with
-  dav1d) had covered both. Three decoders (InputStream, ByteBuffer, a
-  download's ParcelFileDescriptor, mapped) are APPENDED to Glide's bitmap
-  bucket, so Android's own decoder answers first and libavif runs only when it
-  failed. That is why Glide's `avif-integration` is NOT used: its module
-  PREPENDS, so every AVIF would be decoded in software at full size. libavif
-  has no sampled decode: the whole picture is decoded (refused over 4096x4096,
-  one decode at a time) and scaled to Glide's size; an animated AVIF gives its
-  first frame. The probe's dHash (`BitmapPixels`) uses it too, so such AVIFs
-  still fold. On-device unverified at write time (the image-format page,
-  `scripts/image-format-page/make.sh`, has 4:2:0, 4:4:4 and animated AVIF).
-- **A JPEG XL goes to Gecko's own decoder** (`glide/JxlFallback`, design
-  agreed with Fable): Android has none, and the engine offers `image/jxl` to
-  sites (`image.jxl.enabled`, on in this Gecko), so pages are served it.
-  GeckoView's `org.mozilla.gecko.util.ImageDecoder` (MPL, what Firefox uses
-  for favicons) decodes the bytes already fetched, handed over as a
-  `data:image/jxl;base64,` URI (Gecko's `network.url.max-length` is 512 MB;
-  the 1 MB cap is for standard URLs): nothing written to disk, a private
-  tab's picture included, and never the capture's own URL (that would be a
-  second fetch without its headers). Appended to Glide's bitmap bucket like
-  the AVIF fallback, plus the probe's dHash (`BitmapPixels`, 2 s). Guards,
-  because Gecko decodes in the app's own process: the declared size is read
-  first (`ImageHeaders`) and over 4096x4096 is refused; 8 MB at most; one
-  decode at a time, a waiting one gives up after 500 ms; Gecko not ready
-  (`GeckoThread` short of PROFILE_READY) or a decode that did not answer in
-  3 s refuses at once, the latter for 30 s; none of these marks anything for
-  good. Natural size (`decode(uri, 0)`): a desired length makes Gecko return a
-  SQUARE frame (`GetFrameAtSize(n, n)`), then scaled here. An animated JPEG
-  XL gives its first frame. On-device unverified at write time (the
-  image-format page has JPEG XL files).
+- **JPEG XL, and an AVIF Android cannot decode, go to Gecko's own decoder**
+  (`glide/GeckoImageFallback`, designed with Fable; it replaced libavif in
+  2027-01, a second AV1 decoder of ~0.87 MB, at the user's request). Android
+  has no JPEG XL decoder, and the engine offers `image/jxl` to sites
+  (`image.jxl.enabled`, on in this Gecko), so pages are served it; Android
+  reads AVIF only from 12, and on an Android 12 phone 4:4:4 and animated
+  AVIF still came back as the glyph. GeckoView's
+  `org.mozilla.gecko.util.ImageDecoder` (MPL, what Firefox uses for
+  favicons; dav1d for AVIF) decodes the bytes already fetched, handed over
+  as a `data:image/jxl|avif;base64,` URI (Gecko's `network.url.max-length`
+  is 512 MB): nothing written to disk, a private tab's picture included, and
+  never the capture's own URL (a second fetch without its headers). Rules:
+  - **Appended** to Glide's bitmap bucket (InputStream, ByteBuffer, a
+    download's ParcelFileDescriptor), so Android's decoder answers first and
+    Gecko runs only when it failed; Glide's `avif-integration` was never
+    used because its module PREPENDS. Also the probe's dHash
+    (`BitmapPixels`, 2 s, never arming the refusal below).
+  - **Sniff**: JPEG XL by its signature, AVIF by an ftyp major or compatible
+    brand `avif`/`avis` (HEVC HEIF stays Android's), then the declared size
+    from `ImageHeaders` in the first 4096 bytes; an unknown size, or over
+    4096x4096, is refused (the pixel cap is the only memory guard). 8 MB at
+    most (libavif took 32; memory is about six times the file).
+  - **Decodes share a budget of 16 megapixels** (a fair semaphore): small
+    pictures run two or three at a time, one over 1 MB or 4 MP alone. A tile
+    waits up to 5 s for its share (it queued behind libavif's lock too; a
+    tile refused at once stays a glyph until it scrolls back). A share is
+    held until Gecko ANSWERS (a daemon thread waits out a late answer, 30 s
+    at most), so timed-out decodes cannot pile up inside Gecko.
+  - **A refusal is `GeckoImageFallback.Busy`**, never a plain failure: Gecko
+    not ready after 3 s (a cold start), no share in 5 s, or no answer in 3 s.
+    `GlideHelper.isAccessFailure` treats it like an access failure, so it
+    never strikes a download's thumbnail or marks it unavailable. After a
+    decode that did not answer, decodes are refused for 5 s (30 s after two
+    in a row; any success resets it).
+  - Natural size (`decode(uri, 0)`): a desired length makes Gecko return a
+    SQUARE frame (`GetFrameAtSize(n, n)`), so it is scaled here. An
+    animated picture gives its first frame.
+  - Verified here: the sniff on real AVIF (4:2:0, 4:4:4, animated, 1x1),
+    JPEG XL and HEIC files, and a compile against stubs. On-device
+    unverified at write time (the image-format page,
+    `scripts/image-format-page/make.sh`, has AVIF and JPEG XL files).
 - **The backup preview** (`VaultThumbnail`) has no FFmpeg either: a clip MMR
   cannot open is stored with no preview.
 

@@ -48,6 +48,7 @@ import com.solarized.firedown.data.FaviconStore;
 import com.solarized.firedown.glide.DomainThumbnail;
 import com.solarized.firedown.glide.FaviconModel;
 import com.solarized.firedown.glide.MimeTypeThumbnail;
+import com.solarized.firedown.glide.GeckoImageFallback;
 import com.solarized.firedown.glide.ThumbnailStrikes;
 import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.utils.BrowserHeaders;
@@ -621,7 +622,8 @@ public class GlideHelper {
             return false;
         }
         for (Throwable cause : e.getRootCauses()) {
-            if (cause instanceof FileNotFoundException) {
+            // Gecko's decoder busy or not ready yet says nothing about the file either.
+            if (cause instanceof FileNotFoundException || cause instanceof GeckoImageFallback.Busy) {
                 return true;
             }
         }
