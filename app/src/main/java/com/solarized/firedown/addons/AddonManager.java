@@ -19,6 +19,7 @@ import androidx.annotation.UiThread;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 
+import com.solarized.firedown.geckoview.ExtensionsReady;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.IntentActions;
 import com.solarized.firedown.Keys;
@@ -459,8 +460,12 @@ public class AddonManager {
             controller.setAddonManagerDelegate(mAddonManagerDelegate);
             controller.list().accept(list -> {
                 WebExtension legacyUblock = null;
+                Set<String> starting = new HashSet<>();
                 if (list != null) {
                     for (WebExtension extension : list) {
+                        if (extension.metaData.enabled) {
+                            starting.add(extension.id);
+                        }
                         if (extension.isBuiltIn && AddonPolicy.isUblockId(extension.id)) {
                             // The patched copy Firedown used to register as a
                             // built-in; its files no longer ship.
@@ -470,6 +475,7 @@ public class AddonManager {
                         }
                     }
                 }
+                ExtensionsReady.SHARED.expect(starting);
                 mLoaded = true;
                 mLoadedLiveData.setValue(true);
                 if (mReviews.retainOnly(mInstalled.keySet())) {
@@ -2034,6 +2040,7 @@ public class AddonManager {
 
         @Override
         public void onReady(@NonNull WebExtension extension) {
+            ExtensionsReady.SHARED.ready(extension.id);
             if (isUserAddon(extension) && mInstalled.containsKey(extension.id)) {
                 onChanged(extension);
             }

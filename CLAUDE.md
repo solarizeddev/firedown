@@ -5144,6 +5144,22 @@ browser's usual logged-out state.
 
 ## WebExtension loading & versioning (GeckoView gotcha)
 
+**The first browser window opens after the extensions started**
+(`geckoview/ExtensionsReady`, 2027-01). Gecko holds a request for an extension
+that has started and is not running yet (its blocking listeners are persisted),
+but not one sent before it started (Mozilla bug 1653237, open). Opening a window
+takes Gecko's main thread for over a second, and the extensions' start landed
+after it, together with the page: on a cold start with a link the capture
+extension missed the document (an X post was "X video").
+`BrowserFragment.setGeckoViewSession` waits until every enabled extension
+reported `AddonManagerDelegate.onReady`, 1.5 s at most, once per process. Hold
+the WINDOW, not the load: with the window open first, `onReady` comes at 4.6 to
+5.1 s from launch, not at 2 s, and waiting costs a second and more. A53, debug:
+held 0.14 to 0.9 s, the page at most about 0.2 s later; document seen in 31 of 32
+cold starts on sites with a document parser, 17 of 20 elsewhere (the rest not
+explained), against 4 of 18 before. uBlock lost nothing either way: what follows
+the document was always blocked.
+
 `registerBuiltIn` → `WebExtensionController.ensureBuiltIn(uri, id)` caches the
 extension **keyed by the manifest `version`**. If you change ANY of an
 extension's files (JS, content scripts, the manifest itself) but **don't bump

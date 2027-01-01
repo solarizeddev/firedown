@@ -86,6 +86,7 @@ import com.solarized.firedown.geckoview.GeckoComponents;
 import com.solarized.firedown.geckoview.GeckoState;
 import com.solarized.firedown.geckoview.GeckoSwipeRefreshLayout;
 import com.solarized.firedown.geckoview.GeckoToolbar;
+import com.solarized.firedown.geckoview.ExtensionsReady;
 import com.solarized.firedown.geckoview.GeckoToolbarBehavior;
 import com.solarized.firedown.geckoview.NestedGeckoView;
 import com.solarized.firedown.geckoview.NestedGeckoViewBehavior;
@@ -3516,6 +3517,17 @@ public class BrowserFragment extends BaseBrowserFragment
     }
 
     private void setGeckoViewSession(GeckoState geckoState) {
+        // The first window of a process opens after the extensions started
+        // (ExtensionsReady): a fraction of a second, once.
+        if (!ExtensionsReady.SHARED.isOpen()) {
+            ExtensionsReady.SHARED.run(() -> {
+                // The view may be gone or another tab chosen meanwhile.
+                if (getView() != null && peekCurrentGeckoState() == geckoState) {
+                    setGeckoViewSession(geckoState);
+                }
+            });
+            return;
+        }
         Log.d(TAG, "setGeckoViewSession: id=" + geckoState.getEntityId()
                 + " uri=" + geckoState.getEntityUri());
 
