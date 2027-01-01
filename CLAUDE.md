@@ -5099,8 +5099,13 @@ wrapper change degrades metadata precision at worst, never loses the video:
   (`pageIsPost`: /p/, /reel/, /reels/, /tv/ with the same code): a feed's
   carousels would put every slide of every post in the sheet. The page's
   own `<img>` of a slide is a smaller copy the native picture hash folds
-  into it. Pinned by `instagram-replay.mjs` 3b (mutants: every page, no
-  claim, never — each fails).
+  into it. "The post's page" is the request's page OR the tab's newest
+  address: a post opened from a profile grid is an in-app navigation, and
+  the data that carries it can belong to the profile's document. Slides
+  seen while the tab is elsewhere are kept per (tab, post) for 10 minutes
+  (`igPendingPictures`) and sent when the SPA handler sees the tab open
+  that post. Pinned by `instagram-replay.mjs` 3b and 3c (mutants: every
+  page, no claim, never, no tab address, no send on opening — each fails).
 - `sendInstagramItem`/`parseInstagramQuery` return their EMIT COUNT — that
   is what gates the fetch-path fallbacks; keep the returns accurate.
 - **The SPA handler (`checkAndProcessInstagramUrl`) is the LAST-RESORT

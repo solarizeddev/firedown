@@ -204,6 +204,43 @@ for (const url of [
     check("another post's page lists none of its pictures", other.pictures.length === 0, other.pictures.length);
 }
 
+// 3c. The carousel's data seen on a profile, the post opened later: nothing
+// listed on the profile, the pictures once the tab opens the post (an in-app
+// navigation to /<account>/p/<code>/), once; and a tab already on the post's
+// address lists them though the body names the profile.
+{
+    const body = readFileSync(join(fixtureDir, "feed-graphql.json"), "utf8");
+    const code = "DbzTzGECqtltYxlYFXv2MBZIvI4wG-_yn-syFI0";
+    const profile = "https://www.instagram.com/nasaartemis/";
+    const onUpdated = registrations.filter(r => r.path === "tabs.onUpdated").map(r => r.fn);
+    const tick = (tabId, url) => { for (const fn of onUpdated) fn(tabId, { url }, { id: tabId, url, incognito: false }); };
+    const picturesSince = (n) => nativeSent.slice(n).filter(s => s.msg?.type === "image");
+    tick(35, profile);
+    const grid = await feed("https://www.instagram.com/graphql/query", "xmlhttprequest", 35, "gqlGrid", body, profile);
+    check("profile: its grid data lists no picture", grid.pictures.length === 0, grid.pictures.length);
+    let before = nativeSent.length;
+    tick(35, `https://www.instagram.com/nasaartemis/p/${code}/`);
+    await new Promise(r => setTimeout(r, 40));
+    check("profile → post: the post's two pictures listed on opening it", picturesSince(before).length === 2,
+        picturesSince(before).length);
+    before = nativeSent.length;
+    tick(35, `https://www.instagram.com/nasaartemis/p/${code}/?img_index=2`);
+    await new Promise(r => setTimeout(r, 40));
+    check("profile → post: a later tick lists nothing again", picturesSince(before).length === 0, picturesSince(before).length);
+    tick(36, profile);
+    await feed("https://www.instagram.com/graphql/query", "xmlhttprequest", 36, "gqlGrid2", body, profile);
+    before = nativeSent.length;
+    tick(36, "https://www.instagram.com/nasaartemis/p/SomeOtherPost/");
+    await new Promise(r => setTimeout(r, 40));
+    check("profile → another post: none of this carousel's pictures", picturesSince(before).length === 0,
+        picturesSince(before).length);
+    tick(37, `https://www.instagram.com/nasaartemis/p/${code}/`);
+    const onPost = await feed("https://www.instagram.com/graphql/query", "xmlhttprequest", 37, "gqlOnPost", body, profile);
+    check("tab already on the post: pictures listed from the body", onPost.pictures.length === 2, onPost.pictures.length);
+    // The ticks above schedule shortcode fallbacks: let them land before 9 counts fetches.
+    await new Promise(r => setTimeout(r, 2800));
+}
+
 // ---------------------------------------------------------------------------
 // 4. Reel document — gated xig_polaris shape + DASH audio pairing
 // ---------------------------------------------------------------------------

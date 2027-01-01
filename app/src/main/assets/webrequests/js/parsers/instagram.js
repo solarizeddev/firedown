@@ -1,7 +1,8 @@
 // Instagram parser — split verbatim out of the former parser-background.js.
 // Also exports sendInstagramItem + the media-item walk helpers for the
 // Threads parser (same backend, same item shape — see threads.js).
-import { log, tryParseJson, isOwnRequest, markOwnRequest, sendVariants, sendNative, cacheTabUrl, ensureTabId, registerSpaHandler, readFilteredBody, decodeHtmlEntities, alreadySentUnder, tabClaims, tabOfDetails } from './common.js';
+import { log, tryParseJson, isOwnRequest, markOwnRequest, sendVariants, sendNative, cacheTabUrl, ensureTabId, registerSpaHandler, readFilteredBody, decodeHtmlEntities, alreadySentUnder, tabClaims, tabOfDetails, tabUrls } from './common.js';
+import { tabCache } from '../tab-state.js';
 
 const QUEUE_MAX_LENGTH = 256;
 
@@ -318,10 +319,44 @@ function buildInstagramItemVariants(item) {
  * so callers can decide whether a fallback extraction is still needed.
  */
 /** Whether the request belongs to the page of the post {@code code} (/p/, /reel/, /reels/, /tv/). */
+const IG_POST_RE = /^https?:\/\/[^/]*instagram\.com\/(?:[^/?#]+\/)?(?:p|reels?|tv)\/([A-Za-z0-9_-]+)/;
+
+function urlIsPost(url, code) {
+    const m = IG_POST_RE.exec(url || "");
+    return !!m && m[1] === code;
+}
+
+// The request's page, or the tab's newest address: a post opened from a
+// profile grid is an in-app navigation, and the body carrying it can belong to
+// the profile's document.
 function pageIsPost(details, code) {
     const page = details.type === "main_frame" ? details.url : (details.documentUrl || details.originUrl || "");
-    const m = /^https?:\/\/[^/]*instagram\.com\/(?:[^/?#]+\/)?(?:p|reels?|tv)\/([A-Za-z0-9_-]+)/.exec(page || "");
-    return !!m && m[1] === code;
+    if (urlIsPost(page, code)) return true;
+    let newest = null;
+    let newestTs = -1;
+    for (const [url, ts] of tabUrls(tabOfDetails(details))) {
+        if (ts >= newestTs) { newest = url; newestTs = ts; }
+    }
+    return urlIsPost(newest, code);
+}
+
+// A carousel's picture slides seen while the tab was not on the post (the
+// profile grid's data): sent when the tab opens that post.
+function igPendingPictures(tabId) {
+    return tabCache(tabId, "ig-pending-pictures", 32, 10 * 60 * 1000);
+}
+
+function sendPendingPictures(tabId, code) {
+    const pending = igPendingPictures(tabId);
+    const p = pending.get(code);
+    if (!p) return;
+    pending.delete(code);
+    const details = { tabId, _resolvedTabId: tabId, requestId: p.requestId };
+    let n = 0;
+    for (const media of p.slides) {
+        if (sendInstagramPicture(details, media, p.origin, p.author, p.caption)) n++;
+    }
+    log("IG-ITEM", `Sent ${n} carousel picture(s) on opening the post`, { code, tabId });
 }
 
 /**
@@ -402,10 +437,13 @@ function sendInstagramItem(details, item, originOverride) {
         // shows one slide at a time, so the rest were listed only once swiped to.
         const pictures = !!code && pageIsPost(details, code);
         let carouselPictures = 0;
+        const parked = [];
         for (const media of item.carousel_media) {
             const cv = buildInstagramItemVariants(media);
             if (cv.variants.length === 0) {
-                if (pictures && sendInstagramPicture(details, media, origin, author, videoText)) {
+                if (!pictures) {
+                    parked.push(media);
+                } else if (sendInstagramPicture(details, media, origin, author, videoText)) {
                     carouselPictures++;
                     sent++;
                 }
@@ -427,7 +465,12 @@ function sendInstagramItem(details, item, originOverride) {
             });
             sent++;
         }
-        log("IG-ITEM", `Carousel: ${carouselVideos} video(s), ${carouselPictures} picture(s) in ${item.carousel_media.length} slides`, { code });
+        if (parked.length > 0 && code && tabOfDetails(details) >= 0) {
+            igPendingPictures(tabOfDetails(details)).set(code, {
+                slides: parked, origin, author, caption: videoText, requestId: details.requestId,
+            });
+        }
+        log("IG-ITEM", `Carousel: ${carouselVideos} video(s), ${carouselPictures} picture(s) in ${item.carousel_media.length} slides`, { code, parked: parked.length });
     }
 
     if (sent === 0) {
@@ -1395,6 +1438,7 @@ function checkAndProcessInstagramUrl(url, tabId) {
     if (!match?.[1]) return;
     const shortcode = match[1];
     log("IG-PAGE", `SPA navigation detected`, { shortcode, url: url.slice(0, 80), tabId });
+    sendPendingPictures(tabId, shortcode);
     scheduleShortcodeFallback(tabId, shortcode, () => ({ tabId, url, _resolvedTabId: tabId }));
 }
 
