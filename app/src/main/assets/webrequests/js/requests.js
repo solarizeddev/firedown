@@ -68,7 +68,7 @@ const PATTERNS = {
   subtitle: /^https?:\/\/[^/]+\/[^?#]*\.(?:vtt|srt)(?:[?#]|$)/i,
   html: /^https?:\/\/[^/]+\/[^?#]*\.(?:html?|aspx|css|js)(?:[?#]|$)/i,
   image: /^https?:\/\/[^/]+\/[^?#]*\.(?:gif|webp|png|jpe?g|avif|bmp|tiff?|apng|hei[cf]s?|hifs?|avc[is])(?:[?#]|$)/i,
-  media: /^https?:\/\/[^/]+\/[^?#]*\.(?:mp[34]|flv|avi|3gp|m4v|aac|mpe?g|wmv|mkv|mpd|m3u8?|webm|wav|midi|weba|opus|flac|m4a)(?:[?#]|$)/i,
+  media: /^https?:\/\/[^/]+\/[^?#]*\.(?:mp[34]|flv|avi|3gp|m4v|aac|mpe?g|wmv|mkv|mpd|m3u8?|webm|wav|midi|weba|opus|flac|m4a|mov|og[gva]|wma|aiff?|caf)(?:[?#]|$)/i,
   ts: /^https?:\/\/[^/]+\/[^?#]*\.ts(?:[?#]|$)/i,
   svg: /^https?:\/\/[^/]+\/[^?#]*\.svg(?:[?#]|$)/i,
   // CMAF fragment used by fMP4 HLS / DASH. Always a fragment of a master
@@ -449,7 +449,7 @@ function getTypeFromUrl(url) {
 // an <audio>/<video> bound to it; see the emit site), else the sound keeps
 // its filename. Video, HLS/DASH manifests and tokenized/extensionless URLs are
 // always enriched (urlIsStandaloneAudio is false for them).
-const AUDIO_FILE_RE = /^https?:\/\/[^/]+\/[^?#]*\.(?:mp3|m4a|aac|wav|weba|opus|flac|oga|midi?)(?:[?#]|$)/i;
+const AUDIO_FILE_RE = /^https?:\/\/[^/]+\/[^?#]*\.(?:mp3|m4a|aac|wav|weba|opus|flac|og[ga]|wma|aiff?|caf|midi?)(?:[?#]|$)/i;
 function urlIsStandaloneAudio(url) {
   return AUDIO_FILE_RE.test(url);
 }

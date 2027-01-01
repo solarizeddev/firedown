@@ -727,6 +727,7 @@ final class ProbeHarness {
         Path gen = root.resolve("gen");
         if (Files.exists(gen.resolve(".done"))) return;
         Files.createDirectories(gen.resolve("av"));
+        Files.createDirectories(gen.resolve("old"));
         Files.createDirectories(gen.resolve("audio"));
         Files.createDirectories(gen.resolve("img"));
         Files.createDirectories(gen.resolve("sub"));
@@ -774,8 +775,19 @@ final class ProbeHarness {
         ff(gen, "-f lavfi -i sine=frequency=440:sample_rate=48000 -t 10 -c:a ac3 audio/a.ac3");
         ff(gen, "-f lavfi -i sine=frequency=440:sample_rate=48000 -t 10 -c:a eac3 audio/a.eac3");
         ff(gen, a + " -t 10 -c:a libopus -b:a 64k audio/opus.webm");
+        // Containers only OldContainers reads.
+        ff(gen, v + " " + a + " -t 6 -c:v wmv2 -b:v 300k -c:a wmav2 -b:a 96k -f asf old/a.wmv");
+        ff(gen, v + " -t 6 -c:v msmpeg4 -b:v 300k -f asf old/v.wmv");
+        ff(gen, a + " -t 6 -c:a wmav2 -b:a 96k -f asf old/a.wma");
+        ff(gen, a + " -t 6 -c:a pcm_s16be old/a.aiff");
+        ff(gen, a + " -t 6 -ac 2 -c:a pcm_s24be old/a24.aif");
+        ff(gen, a + " -t 6 -c:a pcm_mulaw -ar 8000 old/mulaw.aiff");
+        ff(gen, a + " -t 6 -c:a pcm_s16le old/sowt.aiff");
+        ff(gen, a + " -t 6 -c:a pcm_s16le old/a.caf");
+        ff(gen, a + " -t 6 -c:a pcm_f32le old/f32.caf");
+        ff(gen, a + " -t 6 -c:a alac old/alac.caf");
         ff(gen, "-f lavfi -i testsrc2=size=640x480:rate=1 -frames:v 1 img/a.png");
-        ff(gen, "-f lavfi -i testsrc2=size=1x1:rate=1 -frames:v 1 img/pixel.png");
+        ff(gen, "-f lavfi -i color=red:s=1x1:r=1 -frames:v 1 img/pixel.png");
         ff(gen, "-f lavfi -i testsrc2=size=320x200:rate=4 -t 1 -plays 0 -f apng img/anim.png");
         ff(gen, "-f lavfi -i testsrc2=size=800x600:rate=1 -frames:v 1 -q:v 3 img/a.jpg");
         ff(gen, "-f lavfi -i testsrc2=size=4000x3000:rate=1 -frames:v 1 -q:v 3 img/big.jpg");
@@ -870,6 +882,8 @@ final class ProbeHarness {
 
     /** Filled once the first run shows what differs and why; see the class comment. */
     static void deviations() {
+        DEVIATIONS.put("gen/old/alac.caf",
+                "its packet table, which says how long it runs, comes after the sound: not read for");
         DEVIATIONS.put("m3/amr/sample_nb_with_silence_frames.amr",
                 "AMR with silence frames: Media3's constant-bitrate estimate, FFmpeg counts frames; 7% off, AMR is not a web format");
         DEVIATIONS.put("m3/jpeg/ultraHDR.jpg",

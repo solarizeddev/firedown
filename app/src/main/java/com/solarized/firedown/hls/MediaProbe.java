@@ -457,6 +457,10 @@ public final class MediaProbe {
                 return ogg(res, reader, ogg, head, n);
             }
         }
+        if (OldContainers.read(head, n, res.length, res)) {
+            stopReason = "complete";
+            return res;
+        }
         if (n > 0 && looksLikeText(head, n)) {
             // HTML, JSON, XML: an error page or a login wall, not media.
             stopReason = "text";

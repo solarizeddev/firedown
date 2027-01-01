@@ -114,11 +114,18 @@ public class GlideModule extends AppGlideModule {
         // fetched, appended so Android's decoder answers first. See
         // GeckoImageFallback.
         registry.append(Registry.BUCKET_BITMAP, InputStream.class, Bitmap.class,
-                new GeckoImageFallback.StreamDecoder(glide.getBitmapPool()));
+                new GeckoImageFallback.StreamDecoder(glide.getBitmapPool(), false));
         registry.append(Registry.BUCKET_BITMAP, ByteBuffer.class, Bitmap.class,
-                new GeckoImageFallback.ByteBufferDecoder(glide.getBitmapPool()));
+                new GeckoImageFallback.ByteBufferDecoder(glide.getBitmapPool(), false));
         registry.append(Registry.BUCKET_BITMAP, ParcelFileDescriptor.class, Bitmap.class,
-                new GeckoImageFallback.FileDecoder(glide.getBitmapPool()));
+                new GeckoImageFallback.FileDecoder(glide.getBitmapPool(), false));
+        // The AVIF Android only refuses after most of a second: Gecko first.
+        registry.prepend(Registry.BUCKET_BITMAP, InputStream.class, Bitmap.class,
+                new GeckoImageFallback.StreamDecoder(glide.getBitmapPool(), true));
+        registry.prepend(Registry.BUCKET_BITMAP, ByteBuffer.class, Bitmap.class,
+                new GeckoImageFallback.ByteBufferDecoder(glide.getBitmapPool(), true));
+        registry.prepend(Registry.BUCKET_BITMAP, ParcelFileDescriptor.class, Bitmap.class,
+                new GeckoImageFallback.FileDecoder(glide.getBitmapPool(), true));
         registry.append(SVG.class, new SVGEncoder(glide.getArrayPool(), glide.getBitmapPool()));
         registry.append(InputStream.class, SVG.class, new SvgDecoder());
         registry.prepend(String.class, InputStream.class, new DataUriModelLoader.Factory());

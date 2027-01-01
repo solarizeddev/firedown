@@ -1140,7 +1140,7 @@ function sweepShadowRoots(root, onRoot) {
   // Every <video> and <audio> of the page, those in shadow roots included.
   const allMediaElements = () => queryDeep(document, 'audio, video');
   // requests.js' urlIsStandaloneAudio, by extension.
-  const AUDIO_URL_RE = /^https?:\/\/[^/]+\/[^?#]*\.(?:mp3|m4a|aac|wav|weba|opus|flac|oga|midi?)(?:[?#]|$)/i;
+  const AUDIO_URL_RE = /^https?:\/\/[^/]+\/[^?#]*\.(?:mp3|m4a|aac|wav|weba|opus|flac|og[ga]|wma|aiff?|caf|midi?)(?:[?#]|$)/i;
 
   // A label that can serve as a clip title, or ''.
   const usableCardLabel = (raw) => {
@@ -3564,7 +3564,7 @@ function sweepShadowRoots(root, onRoot) {
   // The element each image URL was reported from, until its batch is sent
   // (buildImageMetadata names the picture from it).
   const imageEls = new Map();
-  const MEDIA_URL_RE = /\.(?:mp4|m4v|mov|m3u8|m3u|mpd|webm|mkv|m4a|mp3|aac|flac|wav|opus|weba|oga|ogg)(?:[?#]|$)/i;
+  const MEDIA_URL_RE = /\.(?:mp4|m4v|mov|m3u8|m3u|mpd|webm|mkv|m4a|mp3|aac|flac|wav|opus|weba|og[gva]|wmv|wma)(?:[?#]|$)/i;
 
   // A media URL's metadata travels WITH its report, so the background needs no
   // get-page-metadata round trip for it. That round trip is answered on the
@@ -3814,7 +3814,7 @@ function sweepShadowRoots(root, onRoot) {
   // cookies, applies the parser block-list (so parser-owned sites don't dupe),
   // and the repository dedups against a later wire capture if the user does play.
   // -------------------------------------------------------------------------
-  const MEDIA_EXT = 'mp4|m4v|mov|m3u8|m3u|mpd|webm|mkv|m4a|mp3|aac|flac|wav|opus|weba|ts';
+  const MEDIA_EXT = 'mp4|m4v|mov|m3u8|m3u|mpd|webm|mkv|m4a|mp3|aac|flac|wav|opus|weba|og[gva]|ts';
   // A media key (allow-listed) → quoted/bare media URL. Keys are the ones that
   // in practice hold a playable URL; pairing the key with a media extension is
   // what makes the blind script scan "targeted". `\\/` handling below covers
@@ -4067,7 +4067,7 @@ function sweepShadowRoots(root, onRoot) {
       const text = s.textContent;
       if (!text) continue;
       // Cheap reject: skip scripts that mention no media extension at all.
-      if (!/\.(?:mp4|m4v|mov|m3u8|m3u|mpd|webm|mkv|m4a|mp3|aac|flac|wav|opus|weba|ts)\b/i.test(text)) {
+      if (!/\.(?:mp4|m4v|mov|m3u8|m3u|mpd|webm|mkv|m4a|mp3|aac|flac|wav|opus|weba|og[gva]|ts)\b/i.test(text)) {
         continue;
       }
       const slice = text.length > state.budget ? text.slice(0, state.budget) : text;

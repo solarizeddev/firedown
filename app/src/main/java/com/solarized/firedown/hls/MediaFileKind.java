@@ -280,6 +280,10 @@ public final class MediaFileKind {
             }
             return null;
         }
+        String old = OldContainers.mime(b);
+        if (old != null) {
+            return old;
+        }
         if (SegmentBytes.isProgramStream(b, 0)) {
             return "video/mpeg";
         }

@@ -881,6 +881,12 @@ PY
         'deadline = nanoTime == 0 ? 1 : nanoTime;' 'deadline = 0;'
     mutate "probe: SAMPLE-AES stream types not read" MediaProbe.java \
         'streamType = SampleAes.clearStreamType(streamType);' 'streamType = streamType;'
+    mutate "probe: ASF length with its preroll" OldContainers.java \
+        ' - le(b, d + 56, 8) * 1000' ''
+    mutate "probe: CAF data length without its edit count" OldContainers.java \
+        'size >= 0 ? size - 4' 'size >= 0 ? size - 40000'
+    mutate "probe: AIFF sowt taken for big-endian" OldContainers.java \
+        'case "sowt": return bytes <= 1 ? "pcm_s8" : "pcm_s" + bytes * 8 + "le";' 'case "sowt": return "pcm_s16be";'
     mutate "probe: a live playlist read from its oldest segment" MediaProbe.java \
         'int from = res.live ? Math.max(0, playlist.segments.size() - LIVE_EDGE_SEGMENTS) : 0;' 'int from = 0;'
     mutate "probe: DASH looked for in the first 512 characters" MediaProbe.java \

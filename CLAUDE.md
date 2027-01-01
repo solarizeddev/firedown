@@ -5092,6 +5092,10 @@ wrapper change degrades metadata precision at worst, never loses the video:
   (HAR-verified: a 20-slide carousel with two videos emitted one). The pk is
   stable across re-reads where the signed URL rotates, so refresh dedup
   still holds.
+- **A post of pictures only is an item too** (`isInstagramMediaItem`: a coded
+  carousel whose slides have `image_versions2`). The walk knew items by their
+  videos alone, so such a post was never seen: nothing listed, and a fallback
+  fetch for it. A listed slide marks the post as captured. Replay 3d.
 - **A carousel's picture slides are listed on the post's own page**
   (`sendInstagramPicture`, `type: "image"`, the slide's largest
   `image_versions2` candidate, named like the post's videos; once per
@@ -14641,6 +14645,9 @@ player's aspect check. Design agreed with Fable (2026-12). The rules:
   read by `OggHeaders`: the BOS pages name each stream, the granule of each
   stream's last page in the file's last 128 KB says how long it runs, the
   longest is the file's (unknown length or Range ignored: no duration).
+  ASF (WMV/WMA), AIFF and CAF, which nothing
+  else here opens, are listed from their heads (`OldContainers`) and saved as
+  served; RealMedia and MIDI are not (nothing on a phone plays the first).
   Text that is HTML/JSON/XML is not media. `bmp`/`tiff` formats get their
   image mime in `MetadataFacts` (they fell to `video/mp4` with FFmpeg too),
   and so does JPEG XL (`image/jxl`, tested before `jpeg`, which took it for a
@@ -17467,6 +17474,13 @@ either). Consequences, accepted:
   capture drops. The packet headers must differ among themselves: a flat
   uncompressed picture lines up too. It is what makes `TSInterceptor`
   unnecessary once FFmpeg goes.
+- **An AVIF past 4:2:0 goes to Gecko FIRST where Android has no dav1d codec**
+  (`GeckoImageFallback.preferred`, the same decoders prepended; the chroma is
+  read from `av1C`, `ImageHeaders.avifFullChroma`, `AvifChromaTest`). Android
+  12's AV1 decoder takes 0.7 to 0.8 s to refuse such a picture, Gecko decodes
+  it in 40 ms (A42). Only when Gecko is already up; a failure falls through to
+  Android and the appended decoders. 4:2:0 stays with Android (0.2 s, no Gecko
+  measurement to beat it).
 - **HEIF by any name is a picture** (`ImageHeaders.isImageBrand`, the one
   brand list: heic/heix/heim/heis, the hevc/hevx/hevm/hevs sequences, H.264's
   avci/avcs, mif1/msf1; names `.heic .heif .hif` with their `s` forms, `.avci

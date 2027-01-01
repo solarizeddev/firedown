@@ -2,6 +2,8 @@ package com.solarized.firedown.glide;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.system.ErrnoException;
@@ -59,6 +61,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * file has no thumbnail". After a decode that did not answer, decodes are
  * refused for a while (5 s, 30 s after two in a row; any success resets it).
  * An animated picture gives its first frame.
+ *
+ * <p>One kind is asked of Gecko FIRST ({@link #preferred}, the same decoders
+ * prepended): an AVIF whose colour is not 4:2:0, on a phone without the dav1d
+ * codec. Android's AV1 decoder there makes several codecs before it refuses
+ * such a file, 0.7 to 0.8 s a picture, and Gecko decodes it in 40 ms.
  *
  * <p>It also answers for TIFF, which neither Android nor Gecko reads: that is
  * {@link TiffImage}, in Java, under the same slots.
@@ -194,6 +201,36 @@ public final class GeckoImageFallback {
      *  or a TIFF, which Gecko has no decoder for either ({@link TiffImage}). */
     public static boolean decodes(byte[] head, int length) {
         return TiffImage.isTiff(head, length) || kindOf(head, length) != null;
+    }
+
+    /**
+     * An AVIF Android would only refuse, slowly, and Gecko can take now. A
+     * failure here leaves it to Android and the appended decoders as before.
+     */
+    private static boolean preferred(byte[] head, int length) {
+        return ImageHeaders.avifFullChroma(head, length) && !Av1Codec.HAS_DAV1D
+                && SystemClock.elapsedRealtime() >= sRefuseUntil
+                && GeckoThread.isStateAtLeast(GeckoThread.State.PROFILE_READY)
+                && kindOf(head, length) != null;
+    }
+
+    /** Whether Android decodes AV1 with dav1d, which reads every chroma (asked once, when first needed). */
+    private static final class Av1Codec {
+        static final boolean HAS_DAV1D = find();
+
+        private static boolean find() {
+            try {
+                for (MediaCodecInfo c : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+                    if (!c.isEncoder() && c.getName().contains("dav1d")) {
+                        return true;
+                    }
+                }
+            } catch (RuntimeException e) {
+                // The media service is down: Android first, as before.
+                return true;
+            }
+            return false;
+        }
     }
 
     /** The largest file read, by its first bytes: a TIFF is mostly not packed. */
@@ -421,16 +458,19 @@ public final class GeckoImageFallback {
     public static final class StreamDecoder implements ResourceDecoder<InputStream, Bitmap> {
 
         private final BitmapPool mPool;
+        private final boolean mFirst;
 
-        public StreamDecoder(@NonNull BitmapPool pool) {
+        /** @param first asked before Android, for {@link #preferred} pictures only */
+        public StreamDecoder(@NonNull BitmapPool pool, boolean first) {
             mPool = pool;
+            mFirst = first;
         }
 
         @Override
         public boolean handles(@NonNull InputStream source, @NonNull Options options) throws IOException {
             byte[] head = new byte[HEAD_BYTES];
             int n = readUpTo(source, head, HEAD_BYTES);
-            return decodes(head, n);
+            return mFirst ? preferred(head, n) : decodes(head, n);
         }
 
         @Nullable
@@ -449,9 +489,12 @@ public final class GeckoImageFallback {
     public static final class ByteBufferDecoder implements ResourceDecoder<ByteBuffer, Bitmap> {
 
         private final BitmapPool mPool;
+        private final boolean mFirst;
 
-        public ByteBufferDecoder(@NonNull BitmapPool pool) {
+        /** @param first asked before Android, for {@link #preferred} pictures only */
+        public ByteBufferDecoder(@NonNull BitmapPool pool, boolean first) {
             mPool = pool;
+            mFirst = first;
         }
 
         @Override
@@ -461,7 +504,7 @@ public final class GeckoImageFallback {
             for (int i = 0; i < n; i++) {
                 head[i] = source.get(source.position() + i);
             }
-            return decodes(head, n);
+            return mFirst ? preferred(head, n) : decodes(head, n);
         }
 
         @Nullable
@@ -484,9 +527,12 @@ public final class GeckoImageFallback {
     public static final class FileDecoder implements ResourceDecoder<ParcelFileDescriptor, Bitmap> {
 
         private final BitmapPool mPool;
+        private final boolean mFirst;
 
-        public FileDecoder(@NonNull BitmapPool pool) {
+        /** @param first asked before Android, for {@link #preferred} pictures only */
+        public FileDecoder(@NonNull BitmapPool pool, boolean first) {
             mPool = pool;
+            mFirst = first;
         }
 
         @Override
@@ -495,7 +541,7 @@ public final class GeckoImageFallback {
                 // pread leaves the descriptor's position where the next decoder expects it.
                 byte[] head = new byte[HEAD_BYTES];
                 int n = Os.pread(source.getFileDescriptor(), head, 0, HEAD_BYTES, 0);
-                return decodes(head, n);
+                return mFirst ? preferred(head, n) : decodes(head, n);
             } catch (ErrnoException | IOException | RuntimeException e) {
                 return false;
             }

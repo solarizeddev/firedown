@@ -258,6 +258,12 @@ public class FileUriHelper {
 
     public static final String MIMETYPE_WMV = "video/x-ms-wmv";
 
+    public static final String MIMETYPE_WMA = "audio/x-ms-wma";
+
+    public static final String MIMETYPE_AIFF = "audio/x-aiff";
+
+    public static final String MIMETYPE_CAF = "audio/x-caf";
+
     public static final String MIMETYPE_DAT = "zz-application/zz-winassoc-dat";
 
     public static final String MIMETYPE_3GP = "video/3gpp";
@@ -627,6 +633,12 @@ public class FileUriHelper {
                 mimeType = MIMETYPE_AVI;
             } else if (extension.contains("wmv")) {
                 mimeType = MIMETYPE_WMV;
+            } else if (extension.contains("wma")) {
+                mimeType = MIMETYPE_WMA;
+            } else if (extension.contains("aif")) {
+                mimeType = MIMETYPE_AIFF;
+            } else if (extension.equals("caf")) {
+                mimeType = MIMETYPE_CAF;
             } else if (extension.contains("dat")) {
                 mimeType = MIMETYPE_DAT;
             } else if (extension.contains("3gp")) {
@@ -871,6 +883,12 @@ public class FileUriHelper {
                     extension = "avi";
                 } else if (mime.contains(MIMETYPE_WMV)) {
                     extension = "wmv";
+                } else if (mime.contains(MIMETYPE_WMA)) {
+                    extension = "wma";
+                } else if (mime.contains(MIMETYPE_AIFF)) {
+                    extension = "aiff";
+                } else if (mime.contains(MIMETYPE_CAF)) {
+                    extension = "caf";
                 } else if (mime.contains(MIMETYPE_DAT)) {
                     extension = "dat";
                 } else if (mime.contains(MIMETYPE_3GP)) {

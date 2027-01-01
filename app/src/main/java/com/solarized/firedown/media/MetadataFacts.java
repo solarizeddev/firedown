@@ -126,6 +126,12 @@ public final class MetadataFacts {
             return FileUriHelper.MIMETYPE_ICO;
         else if (formatName.contains("flv"))
             return FileUriHelper.MIMETYPE_X_FLV;
+        else if (formatName.equals("asf"))
+            return hasVideo ? FileUriHelper.MIMETYPE_WMV : FileUriHelper.MIMETYPE_WMA;
+        else if (formatName.equals("aiff"))
+            return FileUriHelper.MIMETYPE_AIFF;
+        else if (formatName.equals("caf"))
+            return FileUriHelper.MIMETYPE_CAF;
         else if (formatName.contains("srt"))
             return FileUriHelper.MIMETYPE_SRT;
         else if (formatName.contains("webvtt"))

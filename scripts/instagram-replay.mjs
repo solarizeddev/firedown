@@ -241,6 +241,33 @@ for (const url of [
     await new Promise(r => setTimeout(r, 2800));
 }
 
+// 3d. A post of pictures only, its item in the post's own document: every slide
+// listed, and no fallback fetch for a post already captured. On a feed page,
+// nothing.
+{
+    const code = "PicturesOnly1";
+    const slide = (n) => ({ pk: `77${n}`, media_type: 1, image_versions2: { candidates: [
+        { url: `https://scontent.example.fbcdn.net/v/p${n}_small.jpg?sig=1`, width: 320, height: 320 },
+        { url: `https://scontent.example.fbcdn.net/v/p${n}.jpg?sig=1`, width: 1080, height: 1080 }] } });
+    const item = { pk: "770", code, media_type: 8, user: { username: "somebody" }, caption: { text: "Three pictures" },
+        carousel_media: [slide(1), slide(2), slide(3)] };
+    const html = `<html><script type="application/json" data-sjs>${JSON.stringify(
+        { require: [["x", [{ __bbox: { result: { data: { media: item } } } }]]] })}</script></html>`;
+    const page = `https://www.instagram.com/p/${code}/`;
+    const before = cookieReads;
+    const doc = await feed(page, "main_frame", 38, "docPics", html);
+    check("pictures-only post: its three slides listed from the document", doc.pictures.length === 3, doc.pictures.length);
+    check("pictures-only post: the largest file of each",
+        doc.pictures.every(p => /\/p\d\.jpg/.test(p.msg.url)), JSON.stringify(doc.pictures.map(p => p.msg.url)));
+    const onUpdated = registrations.filter(r => r.path === "tabs.onUpdated").map(r => r.fn);
+    for (const fn of onUpdated) fn(38, { url: page }, { id: 38, url: page, incognito: false });
+    await new Promise(r => setTimeout(r, 2800));
+    check("pictures-only post: no fallback fetch", cookieReads === before, cookieReads - before);
+    const home = await feed("https://www.instagram.com/", "main_frame", 39, "homePics", html);
+    check("pictures-only post: a feed lists none of it", home.pictures.length === 0 && home.emits.length === 0,
+        home.pictures.length);
+}
+
 // ---------------------------------------------------------------------------
 // 4. Reel document — gated xig_polaris shape + DASH audio pairing
 // ---------------------------------------------------------------------------

@@ -788,6 +788,10 @@ expect(!matchInParserBlocklist("https://m.youtube.com/watch?v=abc")
 
   // A linked HEIF, whatever its codec or maker's extension (the response type
   // is generic here: only the name says picture).
+  for (const e of ["ogv", "ogg", "oga", "mov", "wmv", "wma", "aiff", "caf"]) {
+    const d = { type: "image", url: `https://files.example/a/Trailer_400p.${e}?utm_content=original` };
+    expect(classifyByUrl(d) === true && d.type === "media", `classify: a page's own .${e} is media (got ${d.type})`);
+  }
   for (const e of ["heic", "heics", "heif", "heifs", "hif", "hifs", "avci", "avcs"]) {
     d = { url: `https://cdn.example.com/IMG_0001.${e}?x=1`, type: "other" };
     expect(classifyByUrl(d) === true && d.type === "image", `classify: .${e} is an image (got ${d.type})`);

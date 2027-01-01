@@ -50,6 +50,10 @@ final class SingleFiles {
         HlsHarness.ff(f, "-f lavfi -i sine=frequency=440:sample_rate=48000 -t 3 -c:a libopus files/a.opus");
         HlsHarness.ff(f, "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 3 -c:a flac files/a.flac");
         HlsHarness.ff(f, "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 3 files/a.wav");
+        HlsHarness.ff(f, AV + " -t 2 -c:v wmv2 -c:a wmav2 -f asf files/a.wmv");
+        HlsHarness.ff(f, "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 3 -c:a wmav2 -f asf files/a.wma");
+        HlsHarness.ff(f, "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 3 files/a.aiff");
+        HlsHarness.ff(f, "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 3 files/a.caf");
         HlsHarness.ff(f, "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 3 " + AAC + " -f adts files/a.aac");
         HlsHarness.ff(f, "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 5 -c:a libmp3lame files/a_raw.mp3");
         // An MP3 whose ID3 tag (its cover) is larger than the head read.
@@ -101,6 +105,10 @@ final class SingleFiles {
         route("Ogg Opus", "files/a.opus", MediaFileKind.Route.RAW, "audio/ogg");
         route("FLAC", "files/a.flac", MediaFileKind.Route.RAW, "audio/flac");
         route("WAV", "files/a.wav", MediaFileKind.Route.RAW, "audio/wav");
+        route("Windows Media video", "files/a.wmv", MediaFileKind.Route.RAW, "video/x-ms-wmv");
+        route("Windows Media audio", "files/a.wma", MediaFileKind.Route.RAW, "audio/x-ms-wma");
+        route("AIFF", "files/a.aiff", MediaFileKind.Route.RAW, "audio/x-aiff");
+        route("CAF", "files/a.caf", MediaFileKind.Route.RAW, "audio/x-caf");
         route("ADTS AAC", "files/a.aac", MediaFileKind.Route.RAW, "audio/aac");
         route("MP3", "files/a_raw.mp3", MediaFileKind.Route.RAW, "audio/mpeg");
         byte[] cover = Files.readAllBytes(HlsHarness.work.resolve("files/cover.mp3"));

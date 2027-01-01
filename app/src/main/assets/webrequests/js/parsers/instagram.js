@@ -1,7 +1,7 @@
 // Instagram parser — split verbatim out of the former parser-background.js.
 // Also exports sendInstagramItem + the media-item walk helpers for the
 // Threads parser (same backend, same item shape — see threads.js).
-import { log, tryParseJson, isOwnRequest, markOwnRequest, sendVariants, sendNative, cacheTabUrl, ensureTabId, registerSpaHandler, readFilteredBody, decodeHtmlEntities, alreadySentUnder, tabClaims, tabOfDetails, tabUrls } from './common.js';
+import { log, tryParseJson, isOwnRequest, markOwnRequest, sendVariants, sendNative, cacheTabUrl, ensureTabId, registerSpaHandler, readFilteredBody, decodeHtmlEntities, markSent, alreadySentUnder, tabClaims, tabOfDetails, tabUrls } from './common.js';
 import { tabCache } from '../tab-state.js';
 
 const QUEUE_MAX_LENGTH = 256;
@@ -343,7 +343,7 @@ function pageIsPost(details, code) {
 // A carousel's picture slides seen while the tab was not on the post (the
 // profile grid's data): sent when the tab opens that post.
 function igPendingPictures(tabId) {
-    return tabCache(tabId, "ig-pending-pictures", 32, 10 * 60 * 1000);
+    return tabCache(tabId, "ig-pending-pictures", 64, 10 * 60 * 1000);
 }
 
 function sendPendingPictures(tabId, code) {
@@ -377,6 +377,8 @@ function sendInstagramPicture(details, media, origin, author, caption) {
     if (author) message.name = author;
     if (caption) message.description = caption;
     log("IG-ITEM", `Sending carousel picture`, { slide, url: url.slice(0, 80) });
+    // The post is captured: no fallback fetch for it.
+    markSent(`${origin}#${slide}`, tabOfDetails(details));
     sendNative(message);
     return true;
 }
@@ -507,6 +509,11 @@ function isInstagramMediaItem(obj) {
         && obj.carousel_media.some(m =>
             (Array.isArray(m?.video_versions) && m.video_versions.length > 0)
             || (typeof m?.video_dash_manifest === "string" && m.video_dash_manifest.indexOf("<MPD") !== -1))) {
+        return true;
+    }
+    // A carousel of pictures only: its slides are listed on its own page.
+    if (Array.isArray(obj.carousel_media) && (obj.code || obj.shortcode)
+        && obj.carousel_media.some(m => m?.image_versions2?.candidates?.length > 0)) {
         return true;
     }
     return false;
@@ -1288,7 +1295,7 @@ function listenerInstagramPage(details) {
             }
         }
 
-        log("IG-PAGE", `doc filter: ${bytes} bytes, ${scriptCount} script(s) scanned, ${bestByCode.size} video item(s)`, { url: url.slice(0, 100) });
+        log("IG-PAGE", `doc filter: ${bytes} bytes, ${scriptCount} script(s) scanned, ${bestByCode.size} media item(s)`, { url: url.slice(0, 100) });
 
         // A PERMALINK document addresses exactly one post — emit only the
         // item whose code matches the URL's shortcode. A logged-in reel/post

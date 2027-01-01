@@ -45,6 +45,28 @@ public final class ImageHeaders {
     private ImageHeaders() {}
 
     /**
+     * Whether an AVIF keeps its colour at 4:4:4 or 4:2:2, by its AV1
+     * configuration box (an alpha plane has one of its own, with no colour).
+     */
+    public static boolean avifFullChroma(byte[] b, int len) {
+        if (len < 12 || !ascii(b, 4, 4).equals("ftyp")) {
+            return false;
+        }
+        for (int p = 12; p + 8 <= len; p++) {
+            if (b[p] == 'a' && b[p + 1] == 'v' && b[p + 2] == '1' && b[p + 3] == 'C' && (b[p + 4] & 0xFF) == 0x81) {
+                int flags = b[p + 6];
+                boolean mono = (flags & 0x10) != 0;
+                boolean halfWidth = (flags & 0x08) != 0;
+                boolean halfHeight = (flags & 0x04) != 0;
+                if (!mono && !(halfWidth && halfHeight)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
      * The picture in {@code b} (its first bytes; a JPEG's SOF can sit behind
      * a large EXIF block, so give it what is at hand), or null when it is not
      * one of these formats or its header is cut before the size.
