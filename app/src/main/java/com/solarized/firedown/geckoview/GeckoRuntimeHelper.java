@@ -726,6 +726,7 @@ public class GeckoRuntimeHelper {
                     // Drop the closed tab's queued inspect tasks so its backlog
                     // doesn't saturate the pool and starve the next tab.
                     mPriorityExecutor.cancelTab(removedTabId);
+                    GeckoInspectTask.dropDeferredFrames(removedTabId);
                 }
                 case "onHeadersReceived", "onResponseStarted", "contentScript" -> {
                     handleExtractionMessage(json);

@@ -593,6 +593,19 @@ public class BrowserDownloadRepository {
      * closed), folded away or given a picture by a later copy leaves nothing
      * in memory.
      */
+    /** Whether {@code captured} is still listed with no picture (a frame read for it is not wasted). */
+    public boolean needsCaptureFrame(BrowserDownloadEntity captured) {
+        synchronized (mInterceptedList) {
+            for (BrowserDownloadEntity listed : mInterceptedList) {
+                if (listed.getUid() == captured.getUid() && listed.getTabId() == captured.getTabId()) {
+                    String thumbnail = listed.getFileThumbnail();
+                    return thumbnail == null || thumbnail.isEmpty();
+                }
+            }
+        }
+        return false;
+    }
+
     public void setCaptureFrame(BrowserDownloadEntity captured, byte[] jpeg) {
         boolean changed = false;
         synchronized (mInterceptedList) {

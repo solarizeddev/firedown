@@ -7,6 +7,7 @@ import androidx.media3.extractor.ogg.OggExtractor;
 import androidx.media3.extractor.text.SubtitleParser;
 
 import com.solarized.firedown.hls.AudioExtractor;
+import com.solarized.firedown.hls.MatroskaDelays;
 import com.solarized.firedown.hls.OggWriterCheck;
 
 import java.io.ByteArrayOutputStream;
@@ -44,7 +45,73 @@ final class ExtractAudio {
         TAGS.put("artist", "@someone");
     }
 
+    /** Matroska CodecDelay, Cues and DiscardPadding read from crafted bytes. */
+    static void matroskaUnits() {
+        byte[] ebml = hex("1A45DFA3 84 4286 8101");
+        // Segment of unknown size: SeekHead (Cues at segment data + 0x1234), Tracks (track 2, delay 0x0457D2).
+        byte[] seek = cat(hex("53AB 84 1C53BB6B"), hex("53AC 82 1234"));
+        byte[] seekHead = cat(hex("114D9B74"), size(2 + 1 + seek.length), hex("4DBB"), size(seek.length), seek);
+        byte[] entry = cat(hex("D7 81 02"), hex("56AA 83 0457D2"));
+        byte[] tracks = cat(hex("1654AE6B"), size(2 + entry.length), hex("AE"), size(entry.length), entry);
+        byte[] segHead = cat(hex("18538067 01FFFFFFFFFFFFFF"));
+        byte[] file = cat(ebml, segHead, seekHead, tracks);
+        Map<Long, Long> d = MatroskaDelays.parse(file, file.length);
+        HlsHarness.check("extract: Matroska CodecDelay read by track (" + d + ")",
+                d.size() == 1 && d.get(2L) == 0x0457D2L);
+        long cues = MatroskaDelays.cuesOffset(file, file.length);
+        long segmentData = ebml.length + segHead.length;
+        HlsHarness.check("extract: Matroska Cues found through the SeekHead (" + cues + ")",
+                cues == segmentData + 0x1234);
+        // An element of unknown size before the Tracks: no delay, no crash.
+        byte[] odd = cat(ebml, segHead, hex("EC 01FFFFFFFFFFFFFF"), tracks);
+        boolean threw = false;
+        try {
+            Map<Long, Long> o = MatroskaDelays.parse(odd, odd.length);
+            threw = !o.isEmpty();
+        } catch (RuntimeException e) {
+            threw = true;
+        }
+        HlsHarness.check("extract: an unknown-size element before Tracks reads nothing, no crash", !threw);
+        byte[] unknownEntry = cat(ebml, segHead, hex("1654AE6B 01FFFFFFFFFFFFFF AE 01FFFFFFFFFFFFFF D7 81 02"));
+        threw = false;
+        try {
+            MatroskaDelays.parse(unknownEntry, unknownEntry.length);
+        } catch (RuntimeException e) {
+            threw = true;
+        }
+        HlsHarness.check("extract: an unknown-size TrackEntry, no crash", !threw);
+        // The track's last BlockGroup and its DiscardPadding; a stray 0xA0 after it is not a group.
+        byte[] block = hex("81 0000 80 A0A0A0");
+        byte[] group = cat(hex("A1"), size(block.length), block, hex("75A2 83 05F5E1"));
+        byte[] tail = cat(hex("A3 85 82 0000 80 FF"), hex("A0"), size(group.length), group, hex("A0 FF 00"));
+        HlsHarness.check("extract: the last block's DiscardPadding, of the track named",
+                MatroskaDelays.lastDiscardPaddingNs(tail, tail.length, 1) == 0x05F5E1
+                        && MatroskaDelays.lastDiscardPaddingNs(tail, tail.length, 2) == -1);
+    }
+
+    static byte[] hex(String s) {
+        String t = s.replace(" ", "");
+        byte[] b = new byte[t.length() / 2];
+        for (int i = 0; i < b.length; i++) {
+            b[i] = (byte) Integer.parseInt(t.substring(2 * i, 2 * i + 2), 16);
+        }
+        return b;
+    }
+
+    static byte[] size(int n) {
+        return n < 0x7F ? new byte[] {(byte) (0x80 | n)} : new byte[] {(byte) (0x40 | (n >> 8)), (byte) n};
+    }
+
+    static byte[] cat(byte[]... parts) {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        for (byte[] p : parts) {
+            o.write(p, 0, p.length);
+        }
+        return o.toByteArray();
+    }
+
     static void run() throws Exception {
+        matroskaUnits();
         List<String> ogg = OggWriterCheck.run();
         HlsHarness.check("extract: Ogg pages hold empty, 255-multiple and multi-page packets "
                 + (ogg.isEmpty() ? "" : ogg.toString()), ogg.isEmpty());

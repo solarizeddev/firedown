@@ -481,6 +481,17 @@ final class Mp4FileWriter implements Closeable {
     }
 
     /**
+     * The padding at the track's end, known only once its last sample came (a
+     * Matroska source's DiscardPadding): left out of the gapless edit like
+     * the format's {@code encoderPadding}. Call before {@link #close}.
+     */
+    void setEncoderPadding(int trackIndex, int samples) {
+        TrackState t = tracks.get(trackIndex);
+        t.gapless = true;
+        t.paddingSamples = Math.max(0, samples);
+    }
+
+    /**
      * The file ended early (a stop, a Finish, a source cut short): the audio's
      * last sample is not the stream's end, so a gapless edit keeps the encoder
      * delay but no longer leaves out the padding or caps the length.
@@ -828,8 +839,9 @@ final class Mp4FileWriter implements Closeable {
                     // edit starts after the delay and ends before the padding,
                     // as the source's own edit did (ticks are samples here).
                     long delay = Math.round(t.format.encoderDelay * (double) timescale / t.format.sampleRate);
+                    int paddingSamples = t.paddingSamples >= 0 ? t.paddingSamples : t.format.encoderPadding;
                     long padding = t.endedEarly ? 0
-                            : Math.round(t.format.encoderPadding * (double) timescale / t.format.sampleRate);
+                            : Math.round(paddingSamples * (double) timescale / t.format.sampleRate);
                     if (delay >= 0 && padding >= 0 && delay + padding < mediaDurationTicks) {
                         delayTicks = delay;
                         presentedDurationTicks = mediaDurationTicks - delay - padding;
@@ -1368,6 +1380,8 @@ final class Mp4FileWriter implements Closeable {
         boolean gapless;
         /** With {@link #gapless}: the presented length the source stated, or 0. */
         long gaplessPresentedUs;
+        /** {@link #setEncoderPadding}: the padding known at the end, in place of the format's, or -1. */
+        int paddingSamples = -1;
         /** {@link #endedEarly()}: the padding is not trimmed, the length not capped. */
         boolean endedEarly;
         /** The mdcv and clli boxes found in SEI so far. */
@@ -1383,6 +1397,7 @@ final class Mp4FileWriter implements Closeable {
             TrackState v = new TrackState(id, format, entry(), index, false, 0);
             v.gapless = gapless;
             v.gaplessPresentedUs = gaplessPresentedUs;
+            v.paddingSamples = paddingSamples;
             long left = keep;
             int chunks = 0;
             v.chunkOffsets = Arrays.copyOf(chunkOffsets, Math.max(1, chunkCount));

@@ -981,7 +981,7 @@ public final class HlsHarness {
         Path ref = work.resolve("ref_" + name);
         boolean was = ignoreRange;
         ignoreRange = false;
-        exec("ffmpeg", "-loglevel", "error", "-y", "-allowed_extensions", "ALL",
+        exec("ffmpeg", "-loglevel", "error", "-y", "-allowed_extensions", "ALL", "-extension_picky", "0",
                 "-protocol_whitelist", "file,http,tcp,crypto,https,tls",
                 "-i", base + refPlaylist, "-c", "copy", ref.toString());
         ignoreRange = was;
@@ -3102,7 +3102,7 @@ public final class HlsHarness {
         for (String dir : new String[]{"basic", "ac3"}) {
             if (dir.equals("basic")) {
                 String clearA = exec("ffmpeg", "-v", "error", "-i", dir + "/index.m3u8", "-map", "0:a", "-f", "framemd5", "-");
-                String encA = exec("ffmpeg", "-v", "error", "-allowed_extensions", "ALL", "-i", "sa_" + dir + "/seq.m3u8",
+                String encA = exec("ffmpeg", "-v", "error", "-allowed_extensions", "ALL", "-extension_picky", "0", "-i", "sa_" + dir + "/seq.m3u8",
                         "-map", "0:a", "-f", "framemd5", "-");
                 check("fixture: FFmpeg decrypts sa_basic's AAC to the clear frames", stripComments(clearA).equals(stripComments(encA)));
             }
@@ -3120,7 +3120,7 @@ public final class HlsHarness {
                 at += n;
             }
             List<String> got = new ArrayList<>();
-            for (String line : exec("ffmpeg", "-v", "error", "-allowed_extensions", "ALL", "-i", "sa_" + dir + "/iv.m3u8",
+            for (String line : exec("ffmpeg", "-v", "error", "-allowed_extensions", "ALL", "-extension_picky", "0", "-i", "sa_" + dir + "/iv.m3u8",
                     "-map", "0:v", "-c", "copy", "-f", "framemd5", "-").split("\n")) {
                 if (!line.startsWith("#") && !line.isBlank()) {
                     // dts, pts, duration, size, then the packet's hash (side data after it).
