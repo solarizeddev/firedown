@@ -69,10 +69,9 @@ so one check covers every later update. In-app updates are checked before the
 install prompt appears (`UpdateApkVerifier`: the SHA-256 published in
 `status.json`, then the signature against the installed app's).
 
-The engine builds are public too: GeckoView with our patches in
-[`solarizeddev/firedown-geckoview`](https://github.com/solarizeddev/firedown-geckoview),
-FFmpeg in [`solarizeddev/firedown-ffmpeg`](https://github.com/solarizeddev/firedown-ffmpeg).
-A release links them as prebuilt artifacts pinned in `gradle.properties`.
+The engine build is public too: GeckoView with our patches in
+[`solarizeddev/firedown-geckoview`](https://github.com/solarizeddev/firedown-geckoview).
+A release links it as a prebuilt artifact pinned in `gradle.properties`.
 
 **Builds are not reproducible yet.** Reading this source tells you what the
 code does, not that the APK you installed was built from it; that link rests

@@ -7,7 +7,6 @@ import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.di.NetworkModule;
 import com.solarized.firedown.hls.FileCopy;
-import com.solarized.firedown.media.MediaEngine;
 import com.solarized.firedown.utils.BrowserHeaders;
 import com.solarized.firedown.utils.DataUris;
 import com.solarized.firedown.utils.FileUriHelper;
@@ -53,7 +52,7 @@ public class HttpDownloadStrategy implements DownloadStrategy {
     private volatile boolean stopped;
     private long downloadedLength;
     // Set when the response turns out to be an HLS/DASH manifest and we hand off
-    // to ffmpeg mid-execute; stop() must forward cancellation to it.
+    // to JavaHlsStrategy mid-execute; stop() must forward cancellation to it.
     private volatile DownloadStrategy mDelegate;
     /** The bytes being copied, for stop(). */
     private volatile FileCopy mCopy;
@@ -193,21 +192,20 @@ public class HttpDownloadStrategy implements DownloadStrategy {
 
             // Backstop: if the body is actually an HLS/DASH manifest, this URL is
             // not a progressive file — saving the playlist text as the "video"
-            // would produce a tiny broken file. Hand off to ffmpeg instead. This
+            // would produce a tiny broken file. Hand off to JavaHlsStrategy. This
             // inspects ground truth (the bytes the server returned), so it catches
             // anything that reached this raw path misclassified — most importantly
             // the generic catcher's obfuscated/tokenized manifests that carry no
             // .m3u8/.mpd extension to classify by. Whenever the answer is the
             // whole document (a 200, also to a resume: a partial file that is
             // playlist text must not be appended to); a 206 is a byte range,
-            // not the document head. The Java path reads HLS itself and sends
-            // only DASH on to FFmpeg.
+            // not the document head.
             if (mManifestHandoff && status == HttpURLConnection.HTTP_OK && looksLikeManifest(httpResponse)) {
                 Log.w(TAG, "execute: body is an HLS/DASH manifest — handing off: " + downloadUrl);
                 closeQuietly(null, null, body, httpResponse);
                 body = null;
                 httpResponse = null;
-                mDelegate = MediaEngine.JAVA ? new JavaHlsStrategy() : new FFmpegMuxStrategy();
+                mDelegate = new JavaHlsStrategy();
                 if (stopped) {
                     return;
                 }
@@ -373,7 +371,7 @@ public class HttpDownloadStrategy implements DownloadStrategy {
             // A server that holds the answer back would hold the stop too.
             call.cancel();
         }
-        // If we handed the download off to ffmpeg (manifest backstop), forward
+        // If we handed the download off (manifest backstop), forward
         // the cancellation — DownloadRunnable only holds this strategy.
         DownloadStrategy delegate = mDelegate;
         if (delegate != null) {

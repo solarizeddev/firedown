@@ -10,7 +10,7 @@ import java.util.Locale;
  * body (pure Java, no I/O). Decides the route of a media download that is not
  * a playlist:
  * <ul>
- *   <li>{@link Route#DASH}: a DASH manifest (FFmpeg's, until a DASH reader exists);</li>
+ *   <li>{@link Route#DASH}: a DASH manifest, read by {@link DashLoader};</li>
  *   <li>{@link Route#REMUX}: MPEG-TS, or fragmented MP4 (a {@code moof}, or a
  *       {@code moov} holding {@code mvex}), remuxed to MP4 like a segment of
  *       HLS ({@link HlsDownloader#downloadFile});</li>

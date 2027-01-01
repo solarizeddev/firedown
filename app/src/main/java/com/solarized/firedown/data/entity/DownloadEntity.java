@@ -107,7 +107,7 @@ public class DownloadEntity implements Download, Parcelable {
      * Negative cache for the Glide thumbnail pipeline. Set to true once
      * every decoder in the chain has failed for a completed file —
      * audio with no embedded cover, video with no decodable frame at t=0,
-     * mp4 with no video track, corrupt media, anything FFmpeg can't crack.
+     * mp4 with no video track, corrupt media, anything no decoder here reads.
      *
      * <p>When true, {@code GlideHelper.load} short-circuits to the static
      * mime-type icon without spinning up {@code MediaMetadataRetriever}

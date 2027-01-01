@@ -100,7 +100,7 @@ public class ProgressGateTest {
 
     @Test
     public void aPercentageOutsideTheRange_isClamped_neverTheFinishingSentinel() {
-        // FFmpeg: media time over a declared duration shorter than the stream.
+        // Media time over a declared duration shorter than the stream.
         assertEquals(99, ProgressGate.sanePercent(101));    // 101 = PROCESSING_PROGRESS; still running
         assertEquals(99, ProgressGate.sanePercent(250));
         assertEquals(100, ProgressGate.sanePercent(100));   // a real end stays 100

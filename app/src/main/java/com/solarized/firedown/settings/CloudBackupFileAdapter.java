@@ -562,7 +562,7 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
      *
      * <p>{@code stored} is the entry's manifest preview, when it has one. A
      * local-file model then loads it as the request's {@code thumbnail()}: the
-     * local frame takes a real decode (MediaMetadataRetriever / FFmpeg, hundreds
+     * local frame takes a real decode (MediaMetadataRetriever, hundreds
      * of ms per file), and dropping to the mime glyph for that window was the
      * visible flicker on opening Backups in grid mode. Glide paints the stored
      * preview (a base64 decode of bytes already in memory, or a memory-cache

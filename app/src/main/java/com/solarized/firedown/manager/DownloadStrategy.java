@@ -4,7 +4,7 @@ import java.io.IOException;
 
 /**
  * Strategy for executing a download.
- * Each implementation handles a specific download type (HTTP, FFmpeg mux, FFmpeg merge, Gecko, TimedText).
+ * Each implementation handles a specific download type (HTTP, HLS and DASH, track pairs, Gecko, TimedText).
  * Strategies are stateless — all input comes from DownloadRequest, all output goes through DownloadCallback.
  */
 public interface DownloadStrategy {

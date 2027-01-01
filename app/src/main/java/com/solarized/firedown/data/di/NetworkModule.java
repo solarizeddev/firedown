@@ -6,7 +6,6 @@ import com.solarized.firedown.okhttp.DohDns;
 import com.solarized.firedown.okhttp.GzipInterceptor;
 import com.solarized.firedown.okhttp.OriginInterceptor;
 import com.solarized.firedown.okhttp.RateLimitInterceptor;
-import com.solarized.firedown.okhttp.TSInterceptor;
 import com.solarized.firedown.okhttp.UserAgentInterceptor;
 import com.solarized.firedown.utils.BrowserHeaders;
 
@@ -28,11 +27,8 @@ import okhttp3.Protocol;
 public class NetworkModule {
 
     /**
-     * Static reference kept for JNI / static access from FFmpegOkhttp.
-     *
-     * NOTE: This is a pragmatic escape hatch — DI is the right answer for
-     * everything else, but native code called from FFmpeg threads has no
-     * Hilt entry point available. The field is volatile so the assignment
+     * Static reference for classes no component creates (Glide's decoders,
+     * the capture probe). The field is volatile so the assignment
      * in {@link #provideOkHttpClient()} publishes safely to other threads.
      * OkHttpClient itself is thread-safe, so reading the reference and
      * using it concurrently is safe.
@@ -69,17 +65,14 @@ public class NetworkModule {
          * Interceptor order matters. On requests, interceptors run top-down;
          * on responses, bottom-up. We want:
          *
-         *   Request  : UserAgent → Origin → Gzip → TS → RateLimit → network
-         *   Response : network → RateLimit → TS → Gzip → Origin → UserAgent
+         *   Request  : UserAgent → Origin → Gzip → RateLimit → network
+         *   Response : network → RateLimit → Gzip → Origin → UserAgent
          *
          * Rationale:
          *   - UserAgentInterceptor fills a missing User-Agent with the app's
          *     Firefox one, so no request goes out as OkHttp's "okhttp/x.y".
          *   - OriginInterceptor shapes outgoing request headers (outermost).
-         *   - GzipInterceptor handles transparent compression next so TS
-         *     sees the *decoded* body.
-         *   - TSInterceptor transforms PNG-disguised TS payloads after gzip
-         *     has been undone.
+         *   - GzipInterceptor undoes compression for the caller.
          *   - RateLimitInterceptor is innermost so it retries the fully
          *     prepared request and only fires once per physical call.
          */
@@ -88,7 +81,6 @@ public class NetworkModule {
                 .addInterceptor(userAgent)
                 .addInterceptor(new OriginInterceptor())
                 .addInterceptor(new GzipInterceptor())
-                .addInterceptor(new TSInterceptor())
                 .addInterceptor(new RateLimitInterceptor())
                 .retryOnConnectionFailure(true)
                 .protocols(protocols)

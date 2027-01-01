@@ -14,17 +14,15 @@ import okhttp3.Headers;
  * <p>okhttp's {@code Headers.of} enforces RFC 7230 token grammar on names
  * and a printable-ASCII (plus TAB) rule on values; any violation raises
  * {@link IllegalArgumentException}. Header data flowing through this app
- * arrives from three places we don't fully control:
+ * arrives from two places we don't fully control:
  *
  * <ul>
  *   <li>the GeckoView extension capture (web pages can return arbitrary
  *       response header bytes — non-ASCII filenames, stray CR/LF from a
- *       buggy origin),</li>
+ *       buggy origin), and</li>
  *   <li>persisted {@code BrowserDownloadEntity.fileHeaders} that were
  *       URL-encoded then decoded back into a map (encoding round-trips
- *       have hit malformed entries before), and</li>
- *   <li>the ffmpeg native side, which serialises its option dict into a
- *       string and parses it back ({@link com.solarized.firedown.ffmpegutils.FFmpegOkhttp}).</li>
+ *       have hit malformed entries before).</li>
  * </ul>
  *
  * <p>A single bad entry would otherwise kill the whole download (the

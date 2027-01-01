@@ -10,11 +10,10 @@ import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
 import com.solarized.firedown.data.repository.LiveProgressStore;
 import com.solarized.firedown.donation.DonationPrompt;
-import com.solarized.firedown.media.MediaEngine;
 import com.solarized.firedown.media.StreamEntity;
 import com.solarized.firedown.media.MediaInfo;
 import com.solarized.firedown.media.MetadataReader;
-import com.solarized.firedown.media.MetadataReaders;
+import com.solarized.firedown.media.JavaMetadataReader;
 import com.solarized.firedown.media.StreamInfo;
 import com.solarized.firedown.media.MediaUtils;
 import com.solarized.firedown.geckoview.PoTokenGenerator;
@@ -324,7 +323,7 @@ public class DownloadTask implements DownloadCallback {
                 mStatusBeforeFinishing = Integer.MIN_VALUE;
             }
             // Always write — entity has the correct status (FINISHED from
-            // sealWithStatus, or ERROR from onError). For SABR/FFmpeg finish,
+            // sealWithStatus, or ERROR from onError). For a muxed finish,
             // onFileSizeKnown already updated the size before we get here.
             //
             // FINISHED requires a file. A user Finish that lands while the
@@ -386,9 +385,9 @@ public class DownloadTask implements DownloadCallback {
             return new SabrStrategy();
         }
 
-        // Separate video + audio URLs: merged in Java (debug builds), else by FFmpeg
+        // Separate video + audio URLs, merged
         if (request.hasAudioUrl()) {
-            return MediaEngine.JAVA ? new JavaMergeStrategy() : new FFmpegMergeStrategy();
+            return new JavaMergeStrategy();
         }
 
         UrlType type = UrlType.getType(request.getFileType());
@@ -405,10 +404,9 @@ public class DownloadTask implements DownloadCallback {
             return new DeezerStrategy();
         }
 
-        // HLS, DASH, TS manifests. The experimental Java HLS path takes the
-        // VOD HLS it can read and hands everything else to FFmpeg.
-        if (type.usesFFmpeg()) {
-            return MediaEngine.JAVA ? new JavaHlsStrategy() : new FFmpegMuxStrategy();
+        // HLS, DASH, TS manifests
+        if (type.isStream()) {
+            return new JavaHlsStrategy();
         }
 
         // GeckoView WebResponse body stream
@@ -464,7 +462,7 @@ public class DownloadTask implements DownloadCallback {
         if (decision == ProgressGate.Decision.PUBLISH_AND_MARK_LIVE) entity.setFilelive(true);
         setBarProgress(entity.getFileIsLive() ? DownloadProgressGroup.UNKNOWN : clampPercent(percent));
         // Update file size from disk so the UI can show current size during download.
-        // For FFmpeg strategies, 'downloaded' is a timestamp not bytes, so use file length.
+        // For a stream 'downloaded' is media time, not bytes, so use the file's length.
         String filePath = entity.getFilePath();
         if (filePath != null) {
             long fileLen = new File(filePath).length();
@@ -744,7 +742,7 @@ public class DownloadTask implements DownloadCallback {
 
         Log.d(TAG, "refreshMetadataFromFile: probing " + path);
         long duration = 0;
-        MetadataReader reader = MetadataReaders.create("refresh");
+        MetadataReader reader = new JavaMetadataReader();
         // Watchdog: a local-file probe is normally sub-second; if it wedges
         // (FUSE stall, odd partial file) nothing else would ever unblock the
         // download thread — the row would sit on "Finishing…" forever and the

@@ -22,7 +22,7 @@ import okhttp3.HttpUrl;
  * <p>Pure Java (OkHttp's {@link HttpUrl} resolves the URIs), so the JDK
  * harness runs the real parser. A tag it does not know is skipped, which is
  * what the RFC asks of a client; a key method it cannot decrypt is kept and
- * reported, so the caller can hand the stream to FFmpeg.
+ * reported, so the caller can refuse the stream.
  */
 public final class HlsMediaPlaylist {
 

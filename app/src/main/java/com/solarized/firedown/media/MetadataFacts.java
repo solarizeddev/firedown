@@ -1,6 +1,5 @@
 package com.solarized.firedown.media;
 
-import com.solarized.firedown.ffmpegutils.FFmpegDownloader;
 import android.util.Log;
 
 import com.solarized.firedown.data.capture.CaptureFacts;
@@ -12,13 +11,13 @@ import java.util.Locale;
 /**
  * What the capture code makes of a probe's facts (MediaInfo: format
  * name, streams, major brand): the file's mime type and its quality list.
- * One definition for every metadata reader, FFmpeg's and the Java one.
+ * In FFmpeg's vocabulary, which the capture code was written in.
  */
 public final class MetadataFacts {
 
     private static final String TAG = "MetadataFacts";
 
-    /** "Pick the audio yourself" to the native downloader. */
+    /** No stream number: the downloader picks its own. */
     static final int UNKNOWN_STREAM = -1;
 
     private MetadataFacts() {}
@@ -79,7 +78,7 @@ public final class MetadataFacts {
         else if (formatName.contains("wav"))
             return FileUriHelper.MIMETYPE_AUDIO_WAV;
         else if (formatName.equals("matroska")) {
-            // The Java probe names a Matroska file by its DocType; FFmpeg
+            // The probe names a Matroska file by its DocType; FFmpeg
             // names every one "matroska,webm", read as WebM below.
             if (!hasVideo)
                 return FileUriHelper.MIMETYPE_AUDIO_MATROSKA;
@@ -106,7 +105,7 @@ public final class MetadataFacts {
             return FileUriHelper.MIMETYPE_PNG;
         else if (formatName.contains("webp"))
             return FileUriHelper.MIMETYPE_WEBP;
-        // Before "jpeg": FFmpeg's and the Java probe's JPEG XL formats are
+        // Before "jpeg": the probe's JPEG XL formats are
         // jpegxl_pipe and jpegxl_anim, which "jpeg" would take for a JPEG.
         else if (formatName.contains("jpegxl"))
             return FileUriHelper.MIMETYPE_JXL;
@@ -279,18 +278,8 @@ public final class MetadataFacts {
     }
 
     private static int getRelatedAudioNumber(int bitrate, StreamInfo[] streamInfo) {
-        // Pair the audio for a video stream by matching the video's bitrate. This
-        // is only meaningful when the video carries a REAL (non-zero) bitrate: on
-        // a muxed HLS master ffmpeg reports per-stream bit_rate=0 for every stream,
-        // so the old unconditional `bitrate == info.getBitRate()` matched 0==0 and
-        // returned the FIRST audio — pairing every quality with the lowest rung's
-        // audio, which lives in a DIFFERENT variant program than the chosen video
-        // (the unplayable-Periscope/X bug: two child playlists muxed at once).
-        // When we can't pair reliably, return UNKNOWN_STREAM (-1 = "auto", the
-        // FFmpegDownloader contract) and let the native downloader pick the audio
-        // in the SAME AVProgram as the chosen video (av_find_best_stream with
-        // related_stream), exactly as `ffmpeg -i master.m3u8 -c copy` does — rather
-        // than emit a confidently-wrong index here.
+        // Only a real (non-zero) bitrate pairs: 0 would match the first audio,
+        // another quality's sound. Unknown leaves the choice to the download.
         if (bitrate <= 0) {
             return UNKNOWN_STREAM;
         }

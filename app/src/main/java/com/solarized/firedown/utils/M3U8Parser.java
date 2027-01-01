@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
  *
  * <p>Text-only: it reads the master's {@code EXT-X-STREAM-INF} /
  * {@code EXT-X-MEDIA} tags and never opens a segment, so it never decrypts and
- * never fetches an AES key (unlike the ffmpeg metadatareader probe). That's what
+ * never fetches an AES key. That's what
  * lets us enumerate qualities at capture time without burning a single-use
  * key.
  *

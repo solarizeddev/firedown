@@ -7,8 +7,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * The tags a download's file carries (FFmpeg's output metadata dictionary,
- * downloader.c, the SABR muxer's udta (Fmp4Muxer.tagsBox) and the Java
+ * The tags a download's file carries (the SABR muxer's udta (Fmp4Muxer.tagsBox) and the Java
  * writers: Mp4FileWriter, the audio extraction's ID3 and Vorbis comments):
  * {@code title}, the capture's full title (the row's file_title: the file
  * name may be cut, this keeps up to {@link #MAX_TITLE_CHARS}), and

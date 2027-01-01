@@ -10,7 +10,7 @@ import com.solarized.firedown.data.entity.MediaTagEntity;
 import com.solarized.firedown.media.StreamEntity;
 import com.solarized.firedown.media.MediaInfo;
 import com.solarized.firedown.media.MetadataReader;
-import com.solarized.firedown.media.MetadataReaders;
+import com.solarized.firedown.media.JavaMetadataReader;
 import com.solarized.firedown.media.StreamInfo;
 import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.utils.FileUriHelper;
@@ -37,11 +37,11 @@ public class VariantProcessor {
     // Optional: lets the owning GeckoInspectTask interrupt our probe reader when
     // its tab is closed. Null for callers that don't need cancellation.
     private ProbeRegistry mProbeRegistry;
-    // Parser/enumerator-declared: the variants are HLS/DASH manifests (ffmpeg
-    // must mux them). Authoritative over the URL-extension fallback below.
+    // Parser/enumerator-declared: the variants are HLS/DASH manifests (to be
+    // muxed). Authoritative over the URL-extension fallback below.
     private final boolean mManifest;
 
-    // An HLS/DASH manifest (ffmpeg must mux it) — as opposed to a progressive
+    // An HLS/DASH manifest (read and written again) — as opposed to a progressive
     // container, downloaded raw via HttpDownloadStrategy. Matches the extension
     // followed by a query (?…), a fragment (#…), or end-of-string. The fragment
     // case is load-bearing: a signed rendition can end in
@@ -68,7 +68,7 @@ public class VariantProcessor {
 
     /**
      * @param manifest the caller/parser declares these variants are HLS/DASH
-     *                 manifest playlists that ffmpeg must mux (entity type MEDIA).
+     *                 manifest playlists (entity type MEDIA).
      *                 This is the authoritative signal — the code that parsed the
      *                 master (M3U8Parser / parseHlsMaster) or knows the protocol
      *                 sets it, so we don't have to guess from the URL extension
@@ -100,8 +100,8 @@ public class VariantProcessor {
 
     public void process(BrowserDownloadEntity entity, ArrayList<StreamEntity> variants) {
         if(BuildConfig.DEBUG){
-            for(StreamEntity fFmpegEntity : variants){
-                Log.d(TAG, "processVariants: " + fFmpegEntity.getStreamUrl());
+            for(StreamEntity variant : variants){
+                Log.d(TAG, "processVariants: " + variant.getStreamUrl());
             }
         }
 
@@ -115,9 +115,9 @@ public class VariantProcessor {
         // per variant by JsonHelper.parseVariants; duration comes from the message.
         if (mSkipProbe) {
             // entity type drives strategy selection (DownloadTask.selectStrategy):
-            // MEDIA → ffmpeg (FFmpegMux/Merge), FILE → HttpDownloadStrategy (raw,
-            // byte-exact copy with truncation-resume). A variant needs ffmpeg
-            // (MEDIA) when it's a separate video+audio pair OR an HLS/DASH
+            // MEDIA → JavaHlsStrategy / JavaMergeStrategy, FILE → HttpDownloadStrategy (raw,
+            // byte-exact copy with truncation-resume). A variant is MEDIA
+            // when it's a separate video+audio pair OR an HLS/DASH
             // manifest; otherwise it's a single progressive file (FILE).
             //
             // The manifest decision is AUTHORITATIVELY the parser's: the code
@@ -189,13 +189,13 @@ public class VariantProcessor {
         String audioUrl = first.getStreamAudioUrl();
         boolean hasAudioUrl = !TextUtils.isEmpty(audioUrl);
 
-        MetadataReader reader = MetadataReaders.create("variant");
+        MetadataReader reader = new JavaMetadataReader();
         if (mProbeRegistry != null) {
             mProbeRegistry.setActiveReader(reader);
         }
         try {
 
-            Log.d(TAG, "processVariants ffmpeg: " + (hasAudioUrl ? ( " videoUrl: " + videoUrl) : (" videoUrl: " + videoUrl + " audioUrl: " +audioUrl)));
+            Log.d(TAG, "processVariants probe: " + (hasAudioUrl ? ( " videoUrl: " + videoUrl) : (" videoUrl: " + videoUrl + " audioUrl: " +audioUrl)));
 
             MediaInfo metadata = hasAudioUrl
                     ? reader.getStreamInfo(new String[]{videoUrl, audioUrl}, mHeaders, false)
@@ -265,7 +265,7 @@ public class VariantProcessor {
         for (StreamEntity variant : variants) {
             if (variant.isAudioOnly() || variant.getHeight() > 0) continue;
             if (cancelled.getAsBoolean() || opened++ >= MAX_MEASURED) return;
-            MetadataReader reader = MetadataReaders.create("measure");
+            MetadataReader reader = new JavaMetadataReader();
             if (mProbeRegistry != null) mProbeRegistry.setActiveReader(reader);
             try {
                 MediaInfo metadata = reader.getStreamInfo(variant.getStreamUrl(), mHeaders, false);

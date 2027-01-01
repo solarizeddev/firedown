@@ -38,9 +38,8 @@ public class WebUtils {
 
     // _HLS_* are Low-Latency HLS request directives a player adds to a media
     // playlist URL (RFC 8216bis 6.2.5). _HLS_skip=YES asks for a DELTA update
-    // that leaves out the older segments behind an EXT-X-SKIP tag, which FFmpeg
-    // does not read: it numbers the listed segments from the stated media
-    // sequence, finds the same numbers on every reload and waits forever.
+    // that leaves out the older segments behind an EXT-X-SKIP tag, which
+    // nothing here follows.
     // Without the directives the server sends the full playlist.
     // Rumble's r_range is a part of ONE file, but beside r_file (which file of a
     // .tar) it says where that file is: without it the server sends the whole

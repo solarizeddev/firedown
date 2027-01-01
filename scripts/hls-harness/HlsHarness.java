@@ -285,8 +285,7 @@ public final class HlsHarness {
         packedFixtures();
 
         // Obfuscated: the playlist named .txt, segments named .jpg, each behind
-        // a whole PNG (or the PNG with its signature already cut, as the app's
-        // TSInterceptor leaves it), or behind arbitrary bytes.
+        // a whole PNG, or behind arbitrary bytes.
         ff("obf", "-f lavfi -i color=c=red:size=16x16 -frames:v 1 obf/cover.png");
         byte[] png = Files.readAllBytes(work.resolve("obf/cover.png"));
         byte[] junk = new byte[3000];
@@ -294,7 +293,6 @@ public final class HlsHarness {
         for (int i = 0; i < junk.length; i++) if (junk[i] == 0x47) junk[i] = 0x46;
         Map<String, byte[]> prefixes = new LinkedHashMap<>();
         prefixes.put("png", png);
-        prefixes.put("png8", Arrays.copyOfRange(png, 8, png.length));
         prefixes.put("junk", junk);
         for (Map.Entry<String, byte[]> e : prefixes.entrySet()) {
             StringBuilder pl = new StringBuilder();
@@ -567,7 +565,7 @@ public final class HlsHarness {
         ignoreRange = false;
 
         section("obfuscated");
-        for (String k : new String[]{"png", "png8", "junk"}) {
+        for (String k : new String[]{"png", "junk"}) {
             sameAs("TS behind " + k + ", .jpg names, .txt playlist", "obf/" + k + "-stream.txt", "basic/index.m3u8");
         }
         sameAs("fMP4 and its init behind a PNG, .png names", "obf/fmp4-stream.txt", "fmp4/index.m3u8");
@@ -667,7 +665,7 @@ public final class HlsHarness {
         Files.writeString(work.resolve("aes/decoy.m3u8"), Files.readString(work.resolve("aes/iv.m3u8")).replace("key.bin", "decoy.bin"));
         failsWithError("a key that decrypts nothing (single-use, spent)", "aes/decoy.m3u8");
         check("a key that decrypts nothing: nothing left on disk", !Files.exists(work.resolve("u.mp4")));
-        // The capture's FFmpeg probe got the real key first (FFmpegOkhttp records it).
+        // The page's own player got the real key first (KeyCache has it).
         KeyCache.record(base + "aes/decoy.bin", Files.readAllBytes(work.resolve("aes/key.bin")));
         sameAs("single-use key spent by the probe: its copy is used", "aes/decoy.m3u8", "aes/iv.m3u8");
         KeyCache.clear();
@@ -1135,7 +1133,7 @@ public final class HlsHarness {
         }
     }
 
-    /** Refused before anything is written, with this kind (only NOT_HLS goes to FFmpeg). */
+    /** Refused before anything is written, with this kind. */
     static void refusedAs(String label, String playlist, HlsUnsupportedException.Kind kind) throws Exception {
         try {
             HlsDownloader dl = downloader();

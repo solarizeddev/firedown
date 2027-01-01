@@ -286,7 +286,7 @@ public class FileUriHelper {
 
     public static final int MIN_LENGTH = 1024; //1KB
 
-    private static final List<String> MIMETYPES_FFMPEG = Arrays.asList(MIMETYPE_APPLICATION_X_MPGEURL,
+    private static final List<String> MIMETYPES_STREAM = Arrays.asList(MIMETYPE_APPLICATION_X_MPGEURL,
             MIMETYPE_APPLICATION_X_MPGEURL_2,
             MIMETYPE_M3U8,
             MIMETYPE_M3U8_CAPITAL,
@@ -414,10 +414,10 @@ public class FileUriHelper {
         return false;
     }
 
-    public static boolean isFFmpeg(String mimetype) {
+    public static boolean isStream(String mimetype) {
         if(mimetype == null)
             return false;
-        for (String mime : MIMETYPES_FFMPEG) {
+        for (String mime : MIMETYPES_STREAM) {
             if (mimetype.contains(mime)) {
                 return true;
             }
@@ -513,17 +513,15 @@ public class FileUriHelper {
     /**
      * Returns false for audio mime types that cannot carry embedded cover art —
      * raw ADTS (audio/aac) and MIDI. Callers can use this to short-circuit
-     * FFmpeg's attached-picture extraction, which would always fail for these
+     * the cover-art read, which would always fail for these
      * formats and waste a network fetch or decode just to render the same
      * mime-type icon we can produce instantly.
      *
      * <p>Returns true for everything else, including playlist mimes
      * (audio/mpegurl, audio/m3u, audio/x-m3u) — those can resolve to either
-     * audio or video streams and FFmpeg may extract a frame from the
-     * underlying media. Also true for null/unknown mimes (preserve current
-     * behavior, let FFmpeg try).
+     * audio or video streams. Also true for null/unknown mimes.
      *
-     * <p>Coverage of the formats kept on the FFmpeg path: MP3 (ID3v2 APIC),
+     * <p>Formats that carry a picture: MP3 (ID3v2 APIC),
      * MP4/M4A (covr atom), FLAC (PICTURE block), Ogg/Opus
      * (METADATA_BLOCK_PICTURE), WMA (WM/Picture).
      */

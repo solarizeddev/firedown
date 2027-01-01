@@ -922,7 +922,7 @@ public class GeckoRuntimeHelper {
          * Logic for categorizing task urgency
          */
         private int getPriority(UrlType type) {
-            if (type.usesFFmpeg() || type == UrlType.SABR || type == UrlType.HLS_MASTER
+            if (type.isStream() || type == UrlType.SABR || type == UrlType.HLS_MASTER
                     || type == UrlType.MEGA) {
                 // MEGA, like HLS_MASTER, does a network enumeration at capture
                 // (the cs `f` tree listing), so it earns the high lane.

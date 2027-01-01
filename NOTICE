@@ -52,21 +52,5 @@ uBlock Origin
   https://github.com/gorhill/uBlock
 
 --------------------------------------------------------------------------------
-FFmpeg
-  Copyright (c) FFmpeg developers
-  License: GNU Lesser General Public License v2.1 or later
-  https://ffmpeg.org/
-
-  Firedown links a build of FFmpeg with project-specific patches. The
-  patches and build configuration are maintained in a separate repository:
-
-    https://github.com/solarizeddev/firedown-ffmpeg
-
-  Per LGPL-2.1, users have the right to replace the bundled FFmpeg library
-  with a modified version. Build instructions for producing a compatible
-  libavformat from source are documented in that repository.
-
---------------------------------------------------------------------------------
-
 For a complete list of build-time dependencies and their licenses, see the
 build manifest (app/build.gradle and the generated dependency report).

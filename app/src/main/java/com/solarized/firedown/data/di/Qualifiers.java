@@ -16,7 +16,7 @@ public class Qualifiers {
      * <p>SHORT, BOUNDED work only — this is a single shared thread and the
      * Downloads list (among others) depends on it for timely DB mutations.
      * Anything that can run long or block on the outside world (recursive
-     * cache sweeps, full-mirror writes, FFmpeg probes) goes on {@link HeavyIO}
+     * cache sweeps, full-mirror writes, metadata probes) goes on {@link HeavyIO}
      * instead: a delete queued behind a minutes-long job here looked exactly
      * like "delete does nothing" in the UI, because Room invalidation only
      * fires when the DELETE actually runs.</p>
@@ -27,7 +27,7 @@ public class Qualifiers {
 
     /**
      * Used for long-running / unbounded background jobs (cache folder sweep,
-     * backup-mirror rewrite, FFmpeg metadata probes). Serialized on its own
+     * backup-mirror rewrite, metadata probes). Serialized on its own
      * thread so they can only starve each other — never the short DB
      * mutations on {@link DiskIO}.
      */

@@ -9,7 +9,7 @@ import androidx.annotation.NonNull;
 
 public class StreamEntity implements Parcelable {
 
-    /** A stream number not known: the reader picks (FFmpeg's -1, "auto"). */
+    /** A stream number not known: the reader picks. */
     public static final int UNKNOWN_STREAM = -1;
 
     int codecType;
@@ -18,7 +18,7 @@ public class StreamEntity implements Parcelable {
 
     int audioNumber;
 
-    /** Bits per second (ffmpeg's bit_rate, an HLS BANDWIDTH, a parser's
+    /** Bits per second (the probe's, an HLS BANDWIDTH, a parser's
      *  bitrate field), or -1 / 0 when unknown. With the capture's duration it
      *  gives the size ESTIMATE the quality picker shows when no exact size is
      *  known (see CaptureFacts). */
@@ -130,9 +130,8 @@ public class StreamEntity implements Parcelable {
     }
 
     /**
-     * No video. A stream number of -1 says so for FFmpeg's entries and the
-     * parsers' (JsonHelper), but the Java probe numbers no stream (its
-     * indices are not FFmpeg's): its video rows are VIDEO with a frame size.
+     * No video. A stream number of -1 says so for the parsers' entries
+     * (JsonHelper), but the probe numbers no stream: its video rows are VIDEO with a frame size.
      */
     public boolean isAudioOnly(){
         return videoNumber == UNKNOWN_STREAM

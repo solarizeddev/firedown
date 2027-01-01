@@ -15,7 +15,7 @@ import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.entity.MimeUsageEntity;
 import com.solarized.firedown.media.MediaInfo;
 import com.solarized.firedown.media.MetadataReader;
-import com.solarized.firedown.media.MetadataReaders;
+import com.solarized.firedown.media.JavaMetadataReader;
 import com.solarized.firedown.media.MediaUtils;
 import com.solarized.firedown.glide.ThumbnailStrikes;
 import com.solarized.firedown.utils.GalleryPublisher;
@@ -440,7 +440,7 @@ public class DownloadDataRepository {
      * the chain has failed for a {@link Download#FINISHED} file. The
      * next paging access reads the flag from the entity and short-
      * circuits to the static mime icon — no more {@code MediaMetadata-
-     * Retriever} or FFmpeg contexts per scroll past this row.
+     * Retriever} per scroll past this row.
      *
      * <p>Dispatched on {@code mDiskExecutor} so the Room write never
      * runs on the main thread.</p>
@@ -455,7 +455,7 @@ public class DownloadDataRepository {
     /**
      * Refreshes metadata and thumbnail timestamp for a download.
      *
-     * <p>The FFmpeg probe runs on the HEAVY executor, not {@code @DiskIO}:
+     * <p>The probe runs on the HEAVY executor, not {@code @DiskIO}:
      * it can grind for a long time on a corrupt/odd file, and {@code @DiskIO}
      * is the single serial lane all short DB mutations (incl. deletes) ride
      * on — one wedged probe there froze the Downloads list for the rest of
@@ -498,7 +498,7 @@ public class DownloadDataRepository {
             long duration = newEntity.getDuration();
 
             if (duration <= 0) {
-                MetadataReader reader = MetadataReaders.create("regenerate");
+                MetadataReader reader = new JavaMetadataReader();
                 try {
                     MediaInfo meta = reader.getStreamInfo(filePath, null, true);
                     if (meta != null) {

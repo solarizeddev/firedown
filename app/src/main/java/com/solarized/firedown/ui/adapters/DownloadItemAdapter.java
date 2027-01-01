@@ -938,7 +938,7 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
      * Partial bind path. setActionMode / selectAll / deselectAll /
      * setEnabled all flip selection chrome on every visible row; the
      * full bind would re-resolve mime text, rebuild status views, and
-     * fire Glide loads (which re-decode FFmpeg thumbnails on miss).
+     * fire Glide loads (which re-decode thumbnails on miss).
      * When the only payload is {@link #PAYLOAD_SELECTION}, just update
      * the selection-related views and skip the rest.
      */

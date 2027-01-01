@@ -1,6 +1,5 @@
 package com.solarized.firedown.media;
 
-import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
 import android.graphics.Bitmap;
 import android.text.TextUtils;
 import android.util.Log;
@@ -265,8 +264,8 @@ public class MediaInfo {
         // ffprobe reports them in the mov,mp4,m4a,3gp,3g2,mj2 family —
         // none of which would match the format-name list below.
         // Discriminate via the ftyp major_brand, mirroring the brand
-        // list in FFmpegMetaDataReader.getMimeType. Without this,
-        // FFmpegMetaDataReader.getStreams falls into the "%dp" video
+        // list in MetadataFacts. Without this,
+        // the quality list falls into the "%dp" video
         // formatter and the BrowserOption row renders "190p" for a
         // 190x190 still — the user-visible "IMAGE 190p" symptom.
         if (mFormatName.contains("mp4")) {

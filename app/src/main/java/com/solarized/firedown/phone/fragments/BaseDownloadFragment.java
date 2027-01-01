@@ -1141,11 +1141,11 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
 
     /**
      * Warms Glide's memory cache 8 items ahead of the scroll direction so
-     * the FFmpeg-decoded video frames (and image / PDF / APK thumbnails)
+     * the decoded video frames (and image / PDF / APK thumbnails)
      * for rows about to enter the viewport are already in memory by the
      * time {@code onBindViewHolder} fires. Big win for fast scroll-back
      * after a long scroll: without preloading, the original top-row
-     * bitmaps have been LRU-evicted and bind has to redo the FFmpeg
+     * bitmaps have been LRU-evicted and bind has to redo the
      * decode.
      *
      * No-op for non-thumbnail mime types — {@link GlideHelper#preloadDownload}
@@ -1215,8 +1215,8 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
                 // and the decode contention hurts the visible bind more
                 // than the prefetch helps the next viewport. A larger
                 // window only pays off if Glide's decoders can finish
-                // ahead of the scroll, which isn't true with FFmpeg in
-                // the chain.
+                // ahead of the scroll, which isn't true for
+                // video frames.
                 8);
         mRecyclerView.addOnScrollListener(preloader);
         mPreloaderInstalledOn = mRecyclerView;

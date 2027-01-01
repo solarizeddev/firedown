@@ -176,8 +176,6 @@
     <string-array name="settings_license">
         <item><![CDATA[<h3>Mozilla GeckoView</h3><p>Copyright https://www.mozilla.org/en-US/MPL/2.0/</p><a href="https://mozilla.github.io/geckoview/">Mozilla Public License 2.0</a><br>]]></item>
         <item><![CDATA[<h3>Mozilla Android Components</h3><p>Copyright https://github.com/mozilla-mobile/firefox-android/tree/main/android-components</p><a href="https://github.com/mozilla-mobile/firefox-android/tree/main/android-components">Mozilla Public License 2.0</a><br>]]></item>
-        <item><![CDATA[<h3>FFmpeg</h3><p>Copyright © 2000–2013 by FFmpeg Developers</p><a href="http://www.ffmpeg.org/legal.html">LGPL 2.1</a><br>]]></item>
-        <item><![CDATA[<h3>Libdav1d</h3><p>Copyright © 2018–2019 by VideoLAN Developers</p><a href="https://code.videolan.org/videolan/dav1d">Other</a><br>]]></item>
         <item><![CDATA[<h3>Apache Commons</h3><p>Copyright © 2021 The Apache Software Foundation</p><a href="https://www.apache.org/">Apache License 2.0</a><br>]]></item>
         <item><![CDATA[<h3>Okhttp</h3><p>Copyright 2019 Square, Inc.</p><a href="https://github.com/square/okhttp/blob/master/LICENSE.txt">Apache License 2.0</a><br>]]></item>
         <item><![CDATA[<h3>Glide</h3><p>Copyright Bumptech.</p><a href="https://github.com/bumptech/glide/blob/master/LICENSE">BSD, part MIT and Apache 2.0</a><br>]]></item>

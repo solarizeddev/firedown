@@ -31,7 +31,7 @@ import java.util.UUID;
 
 /**
  * Extract audio: a downloaded video's sound copied out as its own file, with
- * no re-encoding and no FFmpeg ({@link AudioExtractor}). The new file sits
+ * no re-encoding ({@link AudioExtractor}). The new file sits
  * beside the video (a Safe Folder video's stays in the Safe Folder), named
  * after it with the extension its codec plays in.
  */

@@ -17,7 +17,6 @@ import com.solarized.firedown.hls.HlsMasterResolver;
 import com.solarized.firedown.hls.HlsMediaPlaylist;
 import com.solarized.firedown.hls.HlsUnsupportedException;
 import com.solarized.firedown.hls.MediaFileKind;
-import com.solarized.firedown.media.MediaEngine;
 import com.solarized.firedown.utils.BrowserHeaders;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.MediaTags;
@@ -34,7 +33,7 @@ import java.util.Locale;
 import okhttp3.HttpUrl;
 
 /**
- * EXPERIMENTAL: an HLS download with no FFmpeg (see {@link HlsDownloader}).
+ * An HLS download (see {@link HlsDownloader}).
  *
  * <p>Every HLS stream is downloaded here: a master (resolved in Java), a
  * media playlist of MPEG-TS, fragmented-MP4 or packed audio segments, clear,
@@ -45,9 +44,8 @@ import okhttp3.HttpUrl;
  * fragmented MP4 file is remuxed here like a one-segment playlist, any other
  * media file is saved as served ({@link HttpDownloadStrategy}), and a DASH
  * manifest is read as one. A stream nothing here reads (DRM, an unknown
- * codec) is an error; no FFmpeg path remains.
+ * codec) is an error.
  *
- * <p>Used while {@link MediaEngine#JAVA}.
  */
 public class JavaHlsStrategy implements DownloadStrategy {
 
@@ -80,13 +78,13 @@ public class JavaHlsStrategy implements DownloadStrategy {
         String mediaUrl = requestUrl;
         // An audio capture, not a playlist mime (audio/mpegurl names HLS itself).
         String captured = request.getMimeType();
-        boolean audioOnly = FileUriHelper.isAudio(captured) && !FileUriHelper.isFFmpeg(captured)
+        boolean audioOnly = FileUriHelper.isAudio(captured) && !FileUriHelper.isStream(captured)
                 && !captured.toLowerCase(Locale.ROOT).contains("mpegurl");
         try {
             playlist = d.load(requestUrl);
         } catch (HlsDownloader.MasterPlaylistException e) {
             // A master (the generic catcher's capture): the variant the user
-            // picked, by its frame size, never FFmpeg's stream numbers.
+            // picked, by its frame size.
             HlsMasterResolver.Choice choice;
             try {
                 choice = HlsMasterResolver.resolve(d.lastPlaylistText(), d.lastPlaylistUrl(),
@@ -173,7 +171,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
             }
         }
 
-        // Sound only: an .m4a, as FFmpeg names an audio capture's file. Known
+        // Sound only: an .m4a. Known
         // before a byte from the capture's mime, the master's CODECS, or a
         // playlist of packed audio segments.
         audioOnly |= packedAudioPlaylist(playlist);
@@ -186,7 +184,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
         file = new File(file.getParent(), FileUriHelper.baseNameOf(file.getName()) + (audioOnly ? ".m4a" : ".mp4"));
         file = new File(callback.onFilePathResolved(file.getAbsolutePath()));
         // The capture's title and author as the file's tags (MediaTags), as
-        // the FFmpeg strategies write them.
+        // the other strategies write them.
         d.setTags(MediaTags.of(request.getTitle(), request.getDescription(), file.getAbsolutePath()));
         // Sound only: the capture's picture as its cover art (the Downloads list
         // shows an audio file's embedded picture only). Taken now: a capture
@@ -260,7 +258,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
         }
         resolveNames(e, request, callback);
         String captured = request.getMimeType();
-        boolean audioOnly = FileUriHelper.isAudio(captured) && !FileUriHelper.isFFmpeg(captured)
+        boolean audioOnly = FileUriHelper.isAudio(captured) && !FileUriHelper.isStream(captured)
                 && !captured.toLowerCase(Locale.ROOT).contains("mpegurl");
         callback.onMimeResolved(audioOnly ? FileUriHelper.MIMETYPE_AUDIO_MP4 : FileUriHelper.MIMETYPE_MP4);
         if (TextUtils.isEmpty(request.getDescription())) {
@@ -347,7 +345,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
      * on a stop or an error with an index, FINISHED. For a {@code singleFile}
      * of unknown duration its bytes are the progress: against
      * {@code fileLength} when the answer stated one, else with no total
-     * (the row shows no percentage, as FFmpeg's path reported it).
+     * (the row shows no percentage).
      */
     private void transfer(HlsDownloader d, File file, boolean live, boolean singleFile, long fileLength, Run run,
                           DownloadRequest request, DownloadContext context, DownloadCallback callback)
@@ -403,7 +401,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
                 // The file was closed with its index and plays up to here. A
                 // Stop or Finish that surfaced as an error keeps it as the
                 // download; a server or network end keeps it under the ERROR
-                // row (as FFmpeg leaves it), and a Retry starts over.
+                // row (it plays up to there), and a Retry starts over.
                 callback.onImgResolved(file.getAbsolutePath());
                 callback.onFileSizeKnown(file.length());
             } else {

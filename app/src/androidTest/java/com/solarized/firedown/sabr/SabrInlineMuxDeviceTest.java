@@ -19,11 +19,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.solarized.firedown.StoragePaths;
-import com.solarized.firedown.ffmpegutils.FFmpegDownloader;
 import com.solarized.firedown.media.StreamEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegListener;
+import com.solarized.firedown.hls.TrackMerger;
 import com.solarized.firedown.media.MediaInfo;
-import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
+import com.solarized.firedown.media.JavaMetadataReader;
 import com.solarized.firedown.media.StreamInfo;
 
 import org.junit.After;
@@ -37,6 +36,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * The inline fMP4 muxer on a DEVICE, with REAL encoded media: the JVM harness
  * proves the boxes are laid out to the spec, this proves Android's own media
- * stack and the app's bundled FFmpeg read what it writes — the two things no
+ * stack and the app's probe read what it writes — the two things no
  * JVM can answer (seeking on the written {@code sidx} in particular).
  *
  * <p>The fixtures under {@code assets/sabr/} are an 8 s H.264 test pattern
@@ -128,27 +128,14 @@ public class SabrInlineMuxDeviceTest {
         assertPlayerPlays(file, writtenMs, 1_500);
     }
 
-    /** The probe-failed recovery: the bundled FFmpeg stream-copies the inline file into a classic MP4 beside it, which probes and replaces it. */
+    /** The probe-failed recovery: TrackMerger rewrites the inline file as a classic MP4 beside it, which probes and replaces it. */
     @Test
     public void remuxFallbackRewritesTheInlineFile() throws Exception {
         File file = mux("inline.mp4", VIDEO_SEGMENTS, AUDIO_SEGMENTS, FULL_MS);
         File tmp = StoragePaths.sabrRemuxTempFor(file);
         assertEquals("the remux temp sits beside the file", file.getParentFile(), tmp.getParentFile());
 
-        FFmpegDownloader ffmpeg = new FFmpegDownloader();
-        ffmpeg.addListener(new FFmpegListener() {
-            @Override public void onProgress(long downloadedLength, long totalLength) { }
-            @Override public void onStarted() { }
-            @Override public void onFinished() { }
-        });
-        int rc;
-        try {
-            rc = ffmpeg.start(new String[]{ file.getAbsolutePath() }, (Map<String, String>) null,
-                    null, tmp.getAbsolutePath(), file.length());
-        } finally {
-            ffmpeg.free();
-        }
-        assertTrue("ffmpeg stream copy failed rc=" + rc, rc >= 0);
+        remux(file, tmp, null);
         assertTrue("remux output missing", tmp.exists() && tmp.length() > 0);
         assertNear("remuxed probe (us)", FULL_MS * 1000, probeDurationUs(tmp), TOLERANCE_MS * 1000);
         assertExtractorReads(tmp, FULL_MS, 5_000);
@@ -190,9 +177,8 @@ public class SabrInlineMuxDeviceTest {
         assertPlayerPlays(file, FULL_MS, 5_000);
     }
 
-    /** The output's tags (MediaTags → downloader.c): a title with emoji and
-     *  styled letters reaches the file as itself (standard UTF-8, not JNI's
-     *  modified form), with the artist. */
+    /** The output's tags (MediaTags): a title with emoji and
+     *  styled letters reaches the file as itself, with the artist. */
     @Test
     public void remuxWritesTheTitleAndArtistTags() throws Exception {
         File file = mux("tags-src.mp4", VIDEO_SEGMENTS, AUDIO_SEGMENTS, FULL_MS);
@@ -201,8 +187,7 @@ public class SabrInlineMuxDeviceTest {
         Map<String, String> tags = new java.util.HashMap<>();
         tags.put("title", title);
         tags.put("artist", "@channel");
-        int rc = remux(file, out, tags);
-        assertTrue("ffmpeg failed rc=" + rc, rc >= 0);
+        remux(file, out, tags);
         assertTrue("the title's UTF-8 bytes are in the file",
                 indexOf(java.nio.file.Files.readAllBytes(out.toPath()),
                         title.getBytes(java.nio.charset.StandardCharsets.UTF_8)) >= 0);
@@ -222,38 +207,16 @@ public class SabrInlineMuxDeviceTest {
         assertExtractorReads(out, FULL_MS, 5_000);
     }
 
-    /** A tag never costs the download: MPEG-TS (whose title becomes a
-     *  255-byte service name) and a title Java can only spell badly (a lone
-     *  surrogate) still finish, playable. */
+    /** A tag never costs the download: a title Java can only spell badly (a
+     *  lone surrogate) still finishes, playable. */
     @Test
-    public void tagsThatCannotBeWrittenNeverFailTheOutput() throws Exception {
+    public void aTitleThatCannotBeSpelledNeverFailsTheOutput() throws Exception {
         File file = mux("tags-src2.mp4", VIDEO_SEGMENTS, AUDIO_SEGMENTS, FULL_MS);
-        StringBuilder longTitle = new StringBuilder();
-        for (int i = 0; i < 300; i++) longTitle.append('x');
         Map<String, String> tags = new java.util.HashMap<>();
-        tags.put("title", longTitle.toString());
-        File ts = new File(mDir, "tags.ts");
-        int rc = remux(file, ts, tags);
-        assertTrue("ts with a 300-byte title failed rc=" + rc, rc >= 0 && ts.length() > 0);
-
         tags.put("title", "broken \uD83D half");
         File mp4 = new File(mDir, "tags-surrogate.mp4");
-        rc = remux(file, mp4, tags);
-        assertTrue("a lone surrogate failed the output rc=" + rc, rc >= 0);
+        remux(file, mp4, tags);
         assertExtractorReads(mp4, FULL_MS, 5_000);
-    }
-
-    /** A header the output cannot take (WAV holds exactly one audio
-     *  stream; this file has video + audio) is reported to Java as
-     *  HEADER_ERROR (-11), apart from a read error: the code the strategies
-     *  retry on without tags. */
-    @Test
-    public void aHeaderFailureIsReportedAsHeaderError() throws Exception {
-        File file = mux("hdr-src.mp4", VIDEO_SEGMENTS, AUDIO_SEGMENTS, FULL_MS);
-        Map<String, String> tags = new java.util.HashMap<>();
-        tags.put("title", "Title");
-        int rc = remux(file, new File(mDir, "hdr.wav"), tags);
-        assertEquals(com.solarized.firedown.ffmpegutils.FFmpegErrors.HEADER_ERROR, rc);
     }
 
     private static int indexOf(byte[] hay, byte[] needle) {
@@ -265,19 +228,10 @@ public class SabrInlineMuxDeviceTest {
         return -1;
     }
 
-    private static int remux(File in, File out, Map<String, String> tags) {
-        FFmpegDownloader ffmpeg = new FFmpegDownloader();
-        ffmpeg.addListener(new FFmpegListener() {
-            @Override public void onProgress(long downloadedLength, long totalLength) { }
-            @Override public void onStarted() { }
-            @Override public void onFinished() { }
-        });
-        try {
-            return ffmpeg.start(new String[]{ in.getAbsolutePath() }, (Map<String, String>) null,
-                    tags, out.getAbsolutePath(), in.length());
-        } finally {
-            ffmpeg.free();
-        }
+    private static void remux(File in, File out, Map<String, String> tags) throws IOException {
+        TrackMerger merger = new TrackMerger(null, Collections.emptyMap());
+        merger.setTags(tags);
+        merger.remuxFile(in, out, null);
     }
 
     /* ---------------------------------------------------------------------- */
@@ -483,7 +437,7 @@ public class SabrInlineMuxDeviceTest {
 
     /** The app's own probe, exactly what SabrStrategy runs before it finalizes: a duration AND a video stream. */
     private long probeDurationUs(File file) throws IOException {
-        FFmpegMetaDataReader reader = new FFmpegMetaDataReader();
+        JavaMetadataReader reader = new JavaMetadataReader();
         try {
             MediaInfo meta = reader.getStreamInfo(file.getAbsolutePath(), null, false);
             assertNotNull("probe metadata", meta);

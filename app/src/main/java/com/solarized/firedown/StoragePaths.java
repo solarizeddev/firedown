@@ -64,10 +64,7 @@ public final class StoragePaths {
 
 
     /** Name suffix of the file a SABR download's inline fMP4 is remuxed into
-     *  (beside the download, as a dot-file) before it is moved over the original.
-     *  Ends in {@code .mp4} because FFmpeg picks the output container from the
-     *  file's extension: a suffix of its own gave it no muxer to pick, and the
-     *  remux failed before it wrote a byte. */
+     *  (beside the download, as a dot-file) before it is moved over the original. */
     public static final String SABR_REMUX_SUFFIX = ".sabr-remux.mp4";
 
     /** The remux temp for {@code output}: in the SAME directory, so the final

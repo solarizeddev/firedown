@@ -14,8 +14,6 @@
 .DS_Store
 /build
 /captures
-.externalNativeBuild
-.cxx
 local.properties
 .idea
 .misc
@@ -71,10 +69,6 @@ fabric.properties
 # modules.xml
 
 *.kate-swp
-
-# Prebuilt FFmpeg artifacts (fetched from GitHub Releases at build time)
-/external/ffmpeg/*
-!/external/ffmpeg/.gitkeep
 
 # Python bytecode (from running the scripts/ diagnostics)
 __pycache__/

@@ -11,7 +11,6 @@ import com.solarized.firedown.hls.HlsDownloader;
 import com.solarized.firedown.hls.HlsMediaPlaylist;
 import com.solarized.firedown.hls.HlsUnsupportedException;
 import com.solarized.firedown.hls.TrackMerger;
-import com.solarized.firedown.media.MediaEngine;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.MediaTags;
 import com.solarized.firedown.utils.MessageHelper;
@@ -24,13 +23,12 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * EXPERIMENTAL: a separate video and audio track merged with no FFmpeg (see
+ * A separate video and audio track merged (see
  * {@link TrackMerger}): two whole-track files (MP4, fragmented MP4, WebM), or
  * two HLS media playlists ({@link HlsDownloader#downloadPair}: Vimeo, Pluto
  * TV), VOD or live; a pair named as HLS and served as files is merged as
  * files. Anything not read here is an error.
  *
- * <p>Used while {@link MediaEngine#JAVA}.
  */
 public class JavaMergeStrategy implements DownloadStrategy {
 
@@ -72,7 +70,7 @@ public class JavaMergeStrategy implements DownloadStrategy {
         file = new File(file.getParent(), FileUriHelper.baseNameOf(file.getName()) + ".mp4");
         file = new File(callback.onFilePathResolved(file.getAbsolutePath()));
         // The capture's title and author as the file's tags (MediaTags), as
-        // the FFmpeg strategies write them.
+        // the other strategies write them.
         m.setTags(MediaTags.of(request.getTitle(), request.getDescription(), file.getAbsolutePath()));
         if (userStopped(context)) {
             return;
@@ -250,7 +248,7 @@ public class JavaMergeStrategy implements DownloadStrategy {
         file = new File(file.getParent(), FileUriHelper.baseNameOf(file.getName()) + ".mp4");
         file = new File(callback.onFilePathResolved(file.getAbsolutePath()));
         // The capture's title and author as the file's tags (MediaTags), as
-        // the FFmpeg strategies write them.
+        // the other strategies write them.
         d.setTags(MediaTags.of(request.getTitle(), request.getDescription(), file.getAbsolutePath()));
         // The caption chosen with the video, inside the MP4 too (DownloadRequest.withMuxedCaption).
         d.setSubtitle(request.getSubtitleUrl(), request.getSubtitleLanguage());
@@ -340,7 +338,7 @@ public class JavaMergeStrategy implements DownloadStrategy {
     /**
      * An error, or a stop that surfaced as one. A file with its index plays up
      * to there and is kept: after a stop as the download, after an error under
-     * an ERROR row, which Retry starts over (as FFmpeg leaves it).
+     * an ERROR row, which Retry starts over.
      */
     private void failed(Throwable e, boolean indexWritten, File file, DownloadContext context,
                         DownloadCallback callback) {

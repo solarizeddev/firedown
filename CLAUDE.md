@@ -615,7 +615,7 @@ read **only** from the page world. This is handled by the **generic page-state
 bridge** (see below), not a per-site script: the bridge finds
 `player.playUrl.dash.{video,audio}` and emits the two whole-track `.m4s` baseUrls
 (DASH SegmentBase — each baseUrl is one complete track byte-range-fetched, *not*
-a segment list) as video+audio variants, which `FFmpegMergeStrategy` muxes
+a segment list) as video+audio variants, which `JavaMergeStrategy` muxes
 natively (no ffmpeg.wasm).
 
 ### Page-world state — the generic `wrappedJSObject` bridge (no per-site scripts)
@@ -755,7 +755,7 @@ see the HLS-master path below), covers every such site:
   carries no Referer/Origin/Cookie), so those are omitted — but some
   progressive CDNs still gate on the headers a real `<video>` fetch *always*
   carries: a `/play/video/<token>` streaming host **404s a bare GET** (and a
-  UA-only ffmpeg probe), while the **byte-identical** url+token plays
+  UA-only probe), while the **byte-identical** url+token plays
   in-browser as a **206** — the difference is `Accept: video/*` +
   `Sec-Fetch-Dest: video` + `User-Agent` + `Accept-Language`. So
   `handlePageStateProgressive` sends exactly that set (UA/Accept-Language from
@@ -846,8 +846,8 @@ cardinal rule as any parser.
 
   Note one thing that is **NOT** a URL rule in either file: **ts-in-png** (MPEG-TS
   video disguised as `image/png` — an ad-CDN trick). It's
-  caught **content-side on the native probe**, not by URL: `TSInterceptor` strips
-  the fake PNG header and `MediaInfo.isValidMedia` drops it on
+  caught **content-side on the native probe**, not by URL: `SegmentBytes.coversTs`
+  sees the packets behind the cover and `MediaInfo.isValidMedia` drops it on
   `format == "mpegts"`. That's CDN- and extension-independent, so don't re-add a
   `.image`/`tiktokcdn` URL rule — it would just be cat-and-mouse. (Inspect bytes
   where they're already read: a captured segment is re-fetched+probed by the
@@ -872,7 +872,7 @@ exception, built to miss a file rather than list a piece. All must hold:
 - **The probe says 60 s or more and a frame size** (`TransportStreams`). An
   unknown length (an endless stream) is refused.
 
-`requests.js` then sends `wholeFile`, and only `GeckoInspectTask.processFFmpeg`
+`requests.js` then sends `wholeFile`, and only `GeckoInspectTask.probe`
 reads it. The capture is `UrlType.MEDIA`, so the download is muxed into an MP4;
 copied, it was raw TS under an `.mp4` name. A `.ts` becomes type `media` AFTER
 the redirect rules (a reported hop goes out without the sign and is refused; its
@@ -1394,8 +1394,7 @@ fixes are too (2026-12, reviewed with Fable; real page, A53):
   that SAME emit goes out once more with its URL and headers
   (`claimed-master:credentialed`). Same page + clip uid natively, so one that
   had worked bare absorbs it. Never let the catcher emit the wire copy
-  instead: a `media` capture probes the MASTER, and downloading two spliced
-  playlists through one FFmpeg input leaves holes of a minute.
+  instead: the bridge's emit is what carries the clip's name and id.
 - **A CORS preflight is not a capture** (`reject:preflight`): that header
   makes one, its empty 200 for the master's URL was captured, and the bridge
   stood down for "the catcher's copy": no tile at all.
@@ -1409,8 +1408,8 @@ fixes are too (2026-12, reviewed with Fable; real page, A53):
   opening one fetches its key, and niconico's are single-use. The exception
   to "capture never opens a segment", with one residual: an unknown site with
   single-use keys, no RESOLUTION and no parser would lose a key to it.
-- **An FFmpeg input's `Authorization` goes to its own host only**
-  (`CredentialHeaders.bind` / `apply` in `FFmpegOkhttp`): the token reached
+- **A stream's `Authorization` goes to its own host only**
+  (`CredentialHeaders.bind` / `apply`): the token reached
   the playlist host and none of 772 segment requests. Cookies still go with
   every request (open).
 
@@ -1481,7 +1480,7 @@ read passively (GET only; its CORS preflight is skipped).
   (`GlideHelper.buildGlideUrl` + `CredentialHeaders`): the thumbnail is on
   `lh3.googleusercontent.com` and used to get the session with every render
   of the Captured sheet. Open (pre-existing, every cookie-carrying parser):
-  OkHttp and ffmpeg keep a hand-set `Cookie` across a cross-host redirect.
+  OkHttp keeps a hand-set `Cookie` across a cross-host redirect.
 - **Dedup**: origin = `https://drive.google.com/file/d/<id>/view`, per tab.
 - **Cardinal rule**: `parser-blocklist.js` `drive` =
   `\.c\.(?:drive|docs)\.google\.com\/videoplayback`; smoke pins it and
@@ -1507,7 +1506,7 @@ captured CDN URL alone is undownloadable (the wire serves ciphertext), but WITH
 the `SNG_ID` the bytes decrypt with nothing else — exactly Mega's model (a
 capture that carries side-channel key material + a dedicated Java strategy that
 resolves the real URL and decrypts). Modelled on `MegaStrategy`/`MegaCrypto`;
-pure JDK crypto, no ffmpeg, no native, no GeckoView patch.
+pure JDK crypto, no native, no GeckoView patch.
 
 - **Capture (`js/parsers/deezer.js`).** `filterResponseData`s the gw-light
   gateway (`www.deezer.com/ajax/gw-light.php` — `deezer.pageTrack` /
@@ -1550,7 +1549,7 @@ pure JDK crypto, no ffmpeg, no native, no GeckoView patch.
   download decrypts to garbage; it is the FIRST suspect for a Deezer regression,
   not the transport. Verify with the crypto harness + parser replay above.
 
-### HLS-master sites — Java enumeration, no ffmpeg probe
+### HLS-master sites — Java enumeration, no probe
 
 niconico, Twitch, Kick and Bluesky emit `type:"hls-master"` from the parser
 (`enumerateMasterNative` in `background.js`). (Bluesky reads the HLS master URL
@@ -1583,7 +1582,7 @@ fetches the master with native OkHttp (`WebUtils.getString` — can set
 Origin/Referer/Cookie, unlike a page `fetch()`), enumerates qualities with
 `M3U8Parser.parseMaster` (text only — never opens a segment), and runs them
 through `VariantProcessor` with `skipProbe=true`. So capture neither runs the
-ffmpeg `metadatareader` probe nor decrypts anything — which for niconico avoids
+probe nor decrypts anything — which for niconico avoids
 burning the single-use AES key at capture time (see Niconico below). Routed via
 `UrlType.HLS_MASTER`; still needs a `parser-blocklist.js` block rule like any parser; and
 the capture is **deduped on the page origin** (a fresh signed master URL per
@@ -1612,16 +1611,9 @@ BEFORE `isOwnRequest`: the own-request marks match by prefix, and our pending
 `/channels/<slug>` mark would swallow the page's `/channels/<slug>/playback-url`.
 Pinned by `parsers-replay.mjs` (`kick home:`; the order mutant fails two).
 
-**A master of the generic catcher is read as text too, and FFmpeg
-is never asked**
-(`GeckoInspectTask.processMaster`). FFmpeg opens every rendition a master
-names and gives the whole master up when one fails; ours has no `webvtt`
-demuxer, so a master with a SUBTITLES rendition was dropped (Dec 2026, Fox News:
-Brightcove's masters; two test masters that differ only in that line: a tile
-without it, nothing with it). What stayed on the sheet were the renditions the
-player fetches one by one, so the "video" tile downloaded without its sound.
-Now the renditions are offered as video + audio playlist pairs, as for the
-parsers' masters. Before that the first one's playlist is read
+**A master of the generic catcher is read as text too**
+(`GeckoInspectTask.processMaster`), never opened rendition by rendition. The
+renditions are offered as video + audio playlist pairs, as for the parsers' masters. Before that the first one's playlist is read
 (`HlsPlaylistFacts`: it lists segments, no part of it needs a DRM key, its
 length); a segment is not opened, so a stream blocked at its segments gets a
 tile that fails at download. A master the page-state bridge read from a player
@@ -1632,8 +1624,8 @@ also under another token: Fox News' CDN signs the addresses anew each time it
 serves the master, so ours never equal the player's (`CaptureRenditions.isPart`:
 host and path, same visit, matching length). A name the page gives the sound or
 the subtitles ("en (Main)") is never the clip's (`isTrackOf`).
-A master that states no sizes gets bitrates as labels (measuring one takes
-FFmpeg). Media playlists and files are still probed by FFmpeg.
+A master that states no sizes gets bitrates as labels. Media playlists and files are
+probed.
 **A page that names its master over http with one token while the player asks
 over https with another is one tile** (`CaptureRenditions.sameRenditions`: same
 visit and length, same rendition hosts and paths; not the same page: a player in
@@ -1649,11 +1641,10 @@ serves several files (told apart by the query), and all stay.
 **A group's audio** is its DEFAULT rendition, else its first, an audio
 description last (`M3U8Parser`; it used to be the last in the text); a DEFAULT
 without a URI is the sound inside the video, and no other language replaces it.
-In Java neither is open any more: a master INSIDE a variant list is probed
+A master INSIDE a variant list is probed
 through the rendition a download with no quality picked takes, its audio
 playlist included (`MediaProbe.probeMaster`), and a download whose URL is a
-master is resolved by `HlsMasterResolver`. On the FFmpeg path (release builds
-until the switch) both still fail on a subtitle rendition. Pinned by `HlsPlaylistFactsTest`,
+master is resolved by `HlsMasterResolver`. Pinned by `HlsPlaylistFactsTest`,
 `M3U8ParserTest` and the capture harness's `text master:`, `same renditions:`
 and `parts:` checks.
 
@@ -1688,8 +1679,7 @@ capture harness's `own captions:` checks and the smoke's `hls-captions` /
 **Rumble's qualities are playlists inside a .tar** (Dec 2026:
 `…/kjIaB.haa.tar?r_file=chunklist.m3u8&r_type=…&r_range=<from>-<to>`; the pieces
 are addressed the same way). `WebUtils.deParameterize` dropped `r_range`, and
-the server then sent the whole archive for the playlist: FFmpeg's TS demuxer
-read through the tar headers, so the download worked, as one 328 MB stream. It
+the server then sent the whole archive for the playlist. It
 now stays beside `r_file`. The files of the archive are block-listed (each piece
 was probed). A video is named by its title, not its channel (`nameOf`).
 
@@ -1874,8 +1864,8 @@ text is in no response either. Found on a HAR (2026-11); replayed with
 
 ### Skip the capture probe when the parser already has the metadata
 
-A parser that supplies url + resolution + duration does **not** need the ffmpeg
-`metadatareader` probe — the only extra it yields is codecs, which are read
+A parser that supplies url + resolution + duration does **not** need the
+probe — the only extra it yields is codecs, which are read
 nowhere downstream (`getVideoCodec`/`getAudioCodec` live only inside
 `VariantProcessor`). Don't add a probe just for codecs. How each shape skips:
 
@@ -1891,7 +1881,7 @@ nowhere downstream (`getVideoCodec`/`getAudioCodec` live only inside
   misclassified).
 
 `VariantProcessor`'s skipProbe branch sets the entity **type**: default **FILE**
-(raw byte-exact `HttpDownloadStrategy`), **MEDIA** (ffmpeg) for a separate-audio
+(raw byte-exact `HttpDownloadStrategy`), **MEDIA** (muxed) for a separate-audio
 pair or a **declared** manifest — see "Manifest vs progressive — declared, never
 URL-sniffed" under Downloading. Default is progressive so tokenized URLs (TikTok)
 carry no `.mp4` and aren't needlessly remuxed.
@@ -1921,7 +1911,7 @@ and re-stamps the secondary metadatum the Downloads UI shows:
   `BrowserFragment` — a bare `DownloadRequest` that never went through the
   parser/`VariantProcessor`); an image can't be "shorter" than captured, a
   truncated one just fails to decode. Reuses
-  `FFmpegMetaDataReader.getStreams()` so the `"WxH"` / SVG-encoded-size
+  `MetadataReader.getStreams()` so the `"WxH"` / SVG-encoded-size
   formatting matches the parser path exactly.
 - **The refresh probe is de-duplicated and watchdog-bounded — keep both.** A
   strategy that ALREADY probed the finished output file hands the duration over
@@ -2213,8 +2203,8 @@ each failing on the old code. The finalization after a stop: a Finish
 interrupts the thread as well as stopping it, so `SabrStrategy` clears the
 interrupt flag before it (it cut the "Finishing…" hold to nothing and would
 fail any interruptible IO there); a DELETE during the finalization stops its
-FFmpeg work (the probe and the stream-copy remux are kept in fields under
-`ffmpegLock`, never stopped after being freed), a Finish or the system
+work (the probe and the remux are kept in fields under
+`readerLock`, never stopped after being released), a Finish or the system
 timeout leaves it running. **The system timeout (Android's 6 h dataSync
 limit) seals a LIVE recording FINISHED**, as a user Finish: sealing it
 ERROR/SYSTEM_TIMEOUT put a good recording behind an error row whose Retry
@@ -2229,24 +2219,9 @@ path (engine harness `8c`/`8d`, which failed on main; found by Fable with
 prints: the pool queue emptied after the third active stop).
 **Every download type was measured on a device (2026-12, SM-A536B), Delete
 → row gone**: SABR 1-4 ms; a plain file (`HttpDownloadStrategy`) 147 ms; HLS
-(`FFmpegMuxStrategy`) 0.3-1.6 s → 36-72 ms; a two-track merge
-(`FFmpegMergeStrategy`) 421 ms; a direct file the browser hands over
+0.3-1.6 s → 36-72 ms; a two-track merge 421 ms; a direct file the browser hands over
 (`GeckoStreamStrategy`) ~0.9 s. Finish keeps a playable file on HLS (3:40)
-and on a merge (1:20, video + audio). **A Delete DISCARDS an FFmpeg
-download** (`FFmpegDownloader.discard()` → native `discardDownloader()`:
-`discard` set, then the same stop): the mux thread skips `av_write_trailer`,
-which with `movflags=faststart` rewrote the whole partial file to move its
-index to the front, for a file the engine deletes right after; a Finish (and
-the timeout, `cancelAll`) still stops with the trailer. The mux and merge
-strategies, and SABR's remux, use it when `context.isDeleted()`; both
-FFmpeg strategies keep the downloader under `ffmpegLock` across `free()`
-(stop()/discard() from the engine thread must never reach a native object
-being freed: the native side reads the pointer, then dereferences it).
-`FFmpegMergeStrategy` had no stop flag: a Stop before its downloader existed
-was lost and the merge ran to the end (now `stopped`, checked before and
-after the downloader is created). A merge was tested by injecting a
-page-state DASH global on example.com (the generic `findDash` reader) with
-one progressive mp4 as both tracks. **`GeckoStreamStrategy` is bounded by
+and on a merge (1:20, video + audio). **`GeckoStreamStrategy` is bounded by
 GeckoView**: `GeckoInputStream.read` waits in `while (!mEOF && no buffers)
 wait()`, swallows the interrupt, and `close()` neither notifies nor is
 checked by that loop, so a blocked read wakes only on the next buffer or
@@ -2376,7 +2351,7 @@ both `trak`s renumbered 1/2, a `sidx` slot after it, each fragment's `tfhd`
 rewritten, `styp` and per-segment `sidx` dropped, then at `close()` the
 whole-file `sidx` and the real durations patched in). Until this switch the
 downloader ALSO wrote the raw per-track streams to a `.sabr_<ts>/` directory
-beside the output as the FFmpeg fallback's input: every download was written
+beside the output as a fallback's input: every download was written
 twice, needed twice its size free while it ran, and a process death left the
 folder behind in `Download/Firedown` and in the vault. Rules, each pinned by
 `sh scripts/sabr-harness/run.sh` (the real muxer over real ISO-BMFF
@@ -2394,15 +2369,14 @@ one reference per fragment whatever the count):
   `reference_count` is 16-bit) or a full slot, one reference covers several
   fragments; a length past 32 bits (13 h at 90 kHz) is written as all ones
   and readers take it from the `sidx`. The
-  probe (`probePlayableDuration`) is the bundled FFmpeg at demux level, so
+  probe (`probePlayableDuration`) is the Java probe, which decodes nothing, so
   a codec the phone cannot decode passes it exactly as before, and the
   codec bytes are identical whichever muxer wrote them.
 - **The `sidx` slot is sized from the clip's declared length**
   (`Fmp4Muxer.reserveFor`: one 12-byte reference per SECOND of media, a
   128 KB floor, a 16 MB cap; ~518 KB on a 12 h upload). The fixed 128 KB
   slot held ~10 900 references, which a long clip with short fragments
-  overflowed into the FFmpeg fallback; there is no fallback to overflow
-  into now, so the slot cannot run out on a real clip (YouTube cuts video
+  overflowed; the slot cannot run out on a real clip (YouTube cuts video
   fragments at ~5 s).
 - **A failed probe REMUXES THE INLINE FILE ITSELF, in Java** (`SabrStrategy.
   remuxInline` → `TrackMerger.remuxFile`): when the muxer gave up after its
@@ -2422,11 +2396,10 @@ one reference per fragment whatever the count):
   Finish and for the system timeout, which both want the file, and Media3's
   extractor input throws InterruptedIOException on an interrupted thread,
   which read as a broken file (the download deleted) or as a cut (a short
-  file kept as FINISHED). FFmpeg's native copy ignored interrupts. Local
+  file kept as FINISHED). Local
   paths are read through a RandomAccessFile (`LocalBytes`), since an
   interrupt also closes a FileChannel.
-  FFmpeg stream-copied it until 2027-01, the last FFmpeg use in the YouTube
-  path. The source's audio edit is kept (`keepGapless` in `TrackMerger`, for
+  The source's audio edit is kept (`keepGapless` in `TrackMerger`, for
   every merge): the inline file skips AAC's 1024 priming samples with an edit
   list, and without it the sound ran 21 ms late. Verified by `HLS_ONLY=sabr
   sh scripts/hls-harness/run.sh`: the real `Fmp4Muxer` fed FFmpeg-made DASH
@@ -2444,22 +2417,22 @@ one reference per fragment whatever the count):
   `StoragePaths.cleanupSabrLeftovers` (boot, both folders) sweeps a remux
   temp a process death left, and still the `.sabr_*` dirs of older builds.
 - **What the user gives up is container shape, nothing else.** The inline
-  output is a fragmented MP4 with a `sidx`; the old FFmpeg path wrote a
-  classic faststart MP4 with a sample table. ExoPlayer, Android's MediaPlayer and
+  output is a fragmented MP4 with a `sidx`; a remux writes a
+  classic MP4 with a sample table. ExoPlayer, Android's MediaPlayer and
   MediaMetadataRetriever, Google Photos, VLC and mpv play fMP4; some older
-  smart-TV / USB-stick players and the odd editor want an `stbl`. The
-  FFmpeg path's AAC Main→LC relabel (`downloader.c`) does not run inline,
-  which is moot here: YouTube ships `mp4a.40.2`/`40.5`, never Main.
+  smart-TV / USB-stick players and the odd editor want an `stbl`. The AAC Main→LC relabel (`fixAacMain`) does not run inline, which is moot
+  here: YouTube ships `mp4a.40.2`/`40.5`, never Main.
 - Progress bytes are the output file's length; `SabrDownloader.Result`
   carries segment and byte counts per track, no files. **The device half
   is `SabrInlineMuxDeviceTest`** (androidTest, `sabr/`): real H.264+AAC
   fragments (`assets/sabr/`, made with ffmpeg; the command is in the
   test's javadoc) through the real muxer, then the platform extractor,
-  MediaMetadataRetriever, the app's FFmpeg probe and the app's media3
+  MediaMetadataRetriever, the app's probe and the app's media3
   player read the file — seekable (the player says so only when it found
   the `sidx`), a seek that lands, playback to the end — for a whole
   write, for the user-Finish shape (three fragments then close), and
-  through the FFmpeg stream-copy the remux fallback runs. The harness
+  through the remux
+  (`TrackMerger.remuxFile`). The harness
   checks the boxes; this checks the readers. **Each fragment is handed its
   OWN duration, read from its `trun`** (as the stream's media header names
   it): the muxer sums what it is handed into the patched track durations,
@@ -2574,9 +2547,7 @@ playback past YouTube's idle prompt.
 `buildAdaptiveVariants` and `buildSabrOnlyVariants` sort with an avc-first
 tie-break before bitrate). AV1's higher-bitrate rendition used to win every
 rung, and AV1 files can't produce thumbnails on phones whose
-MediaMetadataRetriever fails AV1 frame extraction (a42xq confirmed); since
-the FFmpeg thumbnail fallback was removed (see "Thumbnails") such a file
-shows the video glyph. AV1 still fills the >1080p rungs (1440p/4K), where
+MediaMetadataRetriever fails AV1 frame extraction (a42xq confirmed); such a file now goes through the other decoders (see "Thumbnails"). AV1 still fills the >1080p rungs (1440p/4K), where
 YouTube serves no H264. The H264-over-AV1 tie-break stays: H264
 hardware-decodes everywhere.
 
@@ -2614,8 +2585,7 @@ radio section in `BrowserOptionVariantsFragment` (between Quality and
 Captions, `BrowserOptionAudioTrackAdapter` — self-contained clicks, NOT the
 quality adapter's fragment round-trip: both lists reuse the same row layout
 id, so a shared listener couldn't tell them apart). Selecting a non-default
-track overlays the built request via `toBuilder()`: `audioUrl` (the
-FFmpegMergeStrategy path) + the SABR audio FormatId/track id (SabrStrategy).
+track overlays the built request via `toBuilder()`: `audioUrl` (the merge path) + the SABR audio FormatId/track id (SabrStrategy).
 The default (position 0 = original) applies no override, so the no-pick path
 is byte-identical to the pre-picker behavior. The picker strings
 (`audio_track_*`) are deliberately base-locale-only, matching the whole
@@ -3920,8 +3890,8 @@ nearest text sibling — each fails at least one):**
 
 The **thumbnail** half of the same report is Java: `GlideHelper.load(Browser
 DownloadEntity…)` loads the poster the page named, and a poster that fails
-(or a video or audio capture with none) is the type's glyph: no frame is
-decoded from the stream since the FFmpeg decoders went (see "Thumbnails").
+(or a video or audio capture with none) is the type's glyph; a frame of the
+clip is read then (see "Thumbnails").
 `fallbackListener` logs the failed model + root causes, and which model a
 picture came from — in debug builds and in the diagnostic release build
 (`-Pfiredown.diagnostic=true`, see "Logging discipline"): `adb logcat -s
@@ -4768,25 +4738,16 @@ background tab's backlog back to base priority.
 
 ### Bounding a wedged capture probe (live HLS/DASH)
 
-A **live** HLS/DASH whose every segment fails to open (e.g. all 403) spins
-ffmpeg's reload loop forever: the live edge keeps advancing so vanilla's
-`max_reload`/`m3u8_hold_counters` never trip, and `find_stream_info` never
-returns. Two independent layers bound it:
+A probe reads a bounded number of bytes, seeks and seconds (`MediaProbe`: 5 to
+10 MB, 12 seeks, a 30 s deadline every read checks), so a stream whose every
+segment is refused cannot hold a pool thread. Closing the tab ends it at once:
+`cancelTab` → `GeckoInspectTask.cancel()` → `MetadataReader.stop()`, which only
+sets a flag and cancels the request (safe under the monitor); `release()` runs on
+the worker. A per-task lock orders unregister-before-release, so `cancel()` never
+stops a released reader.
 
-- **Demuxer** (firedown-ffmpeg, hls.c patch `0005`): bail after N *consecutive*
-  segment-open failures (reset on any success) → propagate the error. Self-bounds
-  the probe **and** the downloader, regardless of tab state.
-- **App** (this executor): closing the tab → `cancelTab` →
-  `GeckoInspectTask.cancel()` → `FFmpegMetaDataReader.stop()`, which sets the
-  native AVIO interrupt flag (same path as a user Stop) so the probe unwinds at
-  once. `stop()` only sets a flag (non-blocking, safe under the monitor);
-  `release()` (closes contexts, can block) runs on the worker, never under the
-  monitor. A per-task lock orders unregister-before-release so `cancel()` can't
-  `stop()` a freed reader.
-
-**Timer vs. failure-count — pick by what you're bounding.** A wall-clock timeout
-was *rejected* for the probe loop: it can't tell "slow" from "broken", and the
-real failure (a run of open failures) is **countable** — so count it. A timer is
+**Timer vs. failure-count — pick by what you're bounding.** A wall-clock timeout can't tell "slow" from "broken"; a failure that is
+**countable** (a run of refused segments) is counted. A timer is
 the *right* tool only for an inherently-unbounded **external wait that has a
 correct fallback** and no better signal. (Historical example: when the parser
 was a separate extension, `handlePageStateHls` time-boxed a cross-extension
@@ -4998,7 +4959,7 @@ and on dash-eligible clips the "progressive" URL is a SILENT video-only
 file.** Meta's MPD is the Bilibili model: SegmentBase, each Representation
 one whole-track fbcdn `.mp4` BaseURL (XML-escaped — `decodeHtmlEntities`),
 so a rendition downloads as a video+audio URL pair merged by
-`FFmpegMergeStrategy` — no manifest is handed to ffmpeg, no `manifest` flag.
+`JavaMergeStrategy` — no `manifest` flag.
 HAR-verified: the reel's `video_versions` URL has the IDENTICAL PATH to the
 MPD's 720p avc1 Representation BaseURL (844-byte single-track init), and the
 live player range-fetches that very URL as its video track while pulling
@@ -5823,8 +5784,7 @@ Design points that are easy to undo:
   pull the file with `GET /v1/mapping/<versionCode>` and use
   `$ANDROID_HOME/cmdline-tools/latest/bin/retrace <mapping> <trace>`. Release builds
   are `minifyEnabled true` with no `-dontobfuscate` — the targeted
-  `-keep class` rules in `proguard-rules.pro` (Gecko, Rhino, a few
-  ffmpegutils classes) keep *those* classes, not everything, so a report
+  `-keep class` rules in `proguard-rules.pro` (Gecko, Rhino) keep *those* classes, not everything, so a report
   arrives as `o71.d(...)` and is undecodable without the matching mapping.
   Match a report to its build by the `versionCode`/`versionName` the report
   already carries. `-keepattributes SourceFile,LineNumberTable` IS set, so
@@ -6627,12 +6587,10 @@ Every bullet ships verbatim as the in-app "What's new" (`releaseStatus` →
   Dailymotion, Kick and Spotify were collapsed into three general ones
   before 1.2.3 shipped.
 - **An engine update is the FIRST bullet**, in the fixed form "Updated the
-  GeckoView browser engine to <version>" (plus "and FFmpeg to <version>"
-  when both moved). The maintainer lands a bump on `main` as a bare
+  GeckoView browser engine to <version>". The maintainer lands a bump on `main` as a bare
   `- Bump to <version>` commit that touches only `gradle.properties` (and
   the Gradle wrapper), with no changelog line, so the release pass has to
-  find it: diff `firedown.geckoviewVersion` and `firedown.ffmpegRelease`
-  against the previous release tag and write the bullet. A wrapper or
+  find it: diff `firedown.geckoviewVersion` against the previous release tag and write the bullet. A wrapper or
   dependency bump alone gets none.
 - **Before a release, the entry is REWRITTEN from `git log v<previous>..main`**,
   commit by commit (the bullets `bumpVersion` opened were written as each
@@ -6673,16 +6631,6 @@ flag. No unconditional logging ships.**
   builds before this.
 - **Java:** wrap log calls in `if (BuildConfig.DEBUG) { … }` (or an equivalent
   guarded helper). Do not leave bare `Log.d/​i/​w/​e` on hot paths in release.
-- **Native (`app/src/main/cpp/`):** the `LOGI/LOGE/LOGW(level, …)` macros expand
-  to `if (level <= LOG_LEVEL) { __android_log_print(…); }`, so the variadic args
-  are evaluated *only* when the level passes — an inline `LOGE(1, "…%s", av_err2str(ret))`
-  costs nothing at `LOG_LEVEL 0`. But a **dedicated logging helper FUNCTION** does
-  NOT get that for free: calling it always marshals its args and runs its body
-  (an internal `if (LOG_LEVEL < 1) return;` still paid the call + arg eval every
-  time). On a per-tick/per-packet hot path, gate the **call site and the
-  definition** with `#if LOG_LEVEL >= N` (as `downloader_log_progress` and the
-  `av_dump_format` calls do) so it vanishes entirely at the default level — don't
-  rely on a runtime early-return inside an unconditionally-called helper.
 - Rationale: this is a privacy/no-telemetry app — logs can contain URLs, titles,
   cookies-adjacent data. Release builds must be silent.
 - **The one sanctioned exception is a build nobody ships:** the DIAGNOSTIC
@@ -9314,14 +9262,10 @@ either: everything is plain REST through the app's OkHttp.
   `decodeVideoFrameNative`/`sampleSize`) because each caps the decode
   independently. **Existing sidecars are not re-encoded** — a "still looks
   bad" report must first check the entry is NEW.
-- **`VaultThumbnail` MUST keep its native-FFmpeg fallback.** MMR alone
-  silently stored NO preview for a codec the device lacks (AV1): the
-  backing-up phone never noticed (its row falls back to the local file),
-  and a SECOND phone on the same folder showed the mime glyph. That is the
-  diagnostic signature: **a thumbnail that appears on the phone that backed
-  up and not on another phone sharing the folder means the STORED thumb is
-  null.** `streamPos = frameUs > 0 ? frameUs : -1` (-1 = no mandate; 0 would
-  pin the black head frame).
+- **`VaultThumbnail` decodes through `ClipFrame` when the retriever fails**, as
+  the Downloads list does. The sign of a missing decoder: **a thumbnail that
+  appears on the phone that backed up and not on another phone sharing the folder
+  means the STORED thumb is null.**
 - **The stored preview is the Downloads list's EXACT frame**
   (`GlideHelper.thumbnailFrameUs(entity)` → `KEY_FRAME_US`,
   `OPTION_NEXT_SYNC`), never a guessed fixed offset.
@@ -11569,14 +11513,14 @@ not invent a Referer; Referer must come from the capture/emit layer).
 shared client, and on the DoH bootstrap client) gives a request with NO
 User-Agent the app's Firefox one, `BrowserHeaders.getDefaultUserAgentString()`
 (desktop shape, version from the bundled GeckoView). It only fills a missing
-header: a captured page UA, ffmpeg's, SABR's YouTube client UA and every
+header: a captured page UA, SABR's YouTube client UA and every
 explicit header keep theirs. Clients derived with `newBuilder()` inherit it;
 `WebDavClient`, which drops the app's interceptors, keeps this one alone. Before
 it, Glide posters, raw downloads whose capture cached no UA
 (`DownloadContext.getUserAgent()` was never called), the native master fetch,
 Deezer/Mega, P2P, crash/feedback and DoH all sent OkHttp's default. The known
 risk: a bot-scoring CDN that compares the UA with the TLS handshake sees a
-Firefox UA over OkHttp's TLS, the same pairing every ffmpeg download already
+Firefox UA over OkHttp's TLS, the pairing every download already
 sends. Don't add per-call User-Agent code for the default case; set one only
 where a request must claim a DIFFERENT client.
 
@@ -11686,30 +11630,13 @@ stress test then passed 10/10.
 only for a page/parser title that is not just the page's generic title,
 capped at 2000 — and `artist` = the description when it reads as an author,
 one line ≤ 80 chars; never the page URL; nothing for `.ts`). Written by
-FFmpeg (`FFmpegMuxStrategy`, `FFmpegMergeStrategy`: the output's metadata
-dictionary) and by the SABR muxer itself (`Fmp4Muxer.tagsBox`: `udta → meta
-→ hdlr 'mdir' + ilst → ©nam/©ART → data`, built into the moov BEFORE
-`locateDurationFields`, so nothing patched later moves). Plain HTTP copies,
-the SABR FFmpeg-remux fallback and the `.aac` extraction (ADTS ignores tags
-without `write_id3v2`) carry none. **A tag never costs a download** (the
-owner's rule): the tag dictionary is read as standard UTF-8
-(`utils_read_metadata_dictionary`; JNI's GetStringUTFChars gives MODIFIED
-UTF-8, where an emoji is two surrogate halves — header/option dictionaries
-stay on it, they round-trip through libavformat's okhttp protocol);
-`utils_sanitize_output_metadata` drops a tag that is not valid UTF-8 and all
-tags for mpegts (its title becomes a ≤ 255-byte service name, longer fails
-the muxer's init); a header that still fails sets `header_failed`,
-`jni_downloader_start` returns `-ERROR_COULD_NOT_WRITE_HEADER`
-(`FFmpegErrors.HEADER_ERROR`, -11; not `MUX_HEADER_ERROR`, which is -25 =
-COULD_NOT_OPEN_STREAM) and the strategy runs a FRESH downloader without
-tags (a second `avformat_write_header` on a failed context is not safe to
-assume); `Fmp4Muxer.tagsBox` returns nothing on any error. An early EOF
-after a muxer failure no longer ends as a clean finish
-(`downloader_push_end_of_stream`'s MUX_ERROR is an error). Checked:
-`SabrInlineMuxDeviceTest` (FFmpeg remux and the SABR muxer: the title's
-UTF-8 bytes in the file, title/artist read back, `.ts` with a 300-byte
-title and a lone surrogate still finish, the tagged SABR file plays and
-seeks); on the A53 a YouTube download's file reads `title=Me at the zoo`,
+`Mp4FileWriter.setTags` (HLS, DASH, merges), by the SABR muxer itself
+(`Fmp4Muxer.tagsBox`, built into the moov BEFORE `locateDurationFields`, so
+nothing patched later moves; both use `hls/Mp4Tags`) and by the audio extraction.
+Plain HTTP copies carry none. **A tag never costs a download** (the owner's
+rule): on any error the tag is left out. Checked:
+`SabrInlineMuxDeviceTest` (the remux and the SABR muxer: the title's UTF-8
+bytes in the file, title/artist read back, the tagged SABR file plays and seeks); on the A53 a YouTube download's file reads `title=Me at the zoo`,
 `artist=jawed` in ffprobe. Note: this A53's MediaMetadataRetriever returns
 '?' for every non-ASCII byte of a tag although the file's UTF-8 is right
 (ffprobe reads it) — compare tag text by its bytes, not through the
@@ -11984,7 +11911,7 @@ PNG in MediaStore (skipped where the download folder is not shared storage).
   - a server that answers in pieces is asked for the next at once; one that
     ignores Range (200) is read through to the place; **one that refuses every
     Range (416 mid-file) is asked without it and read through too**
-    (`FFmpegOkhttp` did that for FFmpeg), unless its `bytes */N` says the file
+    unless its `bytes */N` says the file
     ends before the place;
   - no stated length and a drop: the rest only from a server that answers a
     206. ICY: a drop is its end. A full disk asks the server nothing.
@@ -12002,7 +11929,7 @@ PNG in MediaStore (skipped where the download folder is not shared storage).
   FINISHED. Every request for a whole resource with a capture's headers is
   built with it; a fresh 206 that starts past 0 is refused.
 - **Range, for every Java request of media: `hls/RangeRules`** (design agreed
-  with Fable, 2027-01; the two retries `FFmpegOkhttp` made). One per download
+  with Fable, 2027-01; each way retried once, never in a loop). One per download
   or probe, keyed by server (host and port), so a question is asked once, not
   per segment. Not an OkHttp interceptor: an answer without the Range starts
   at another byte, which only the reader that asked can put right.
@@ -12019,158 +11946,12 @@ PNG in MediaStore (skipped where the download folder is not shared storage).
   - What ends a retry: `Patience` (3 minutes without a byte), 64 answers in a
     row under 64 KB, 8 whole re-reads after drops, a file shorter than the
     place, a compressed rest. 425 is asked again after 250 ms or more.
-- **Streams (HLS/DASH/segments) — ffmpeg via `FFmpegOkhttp`.** ffmpeg's HTTP is
-  **not** native `http.c`; it's bridged to our OkHttp client by `FFmpegOkhttp`
-  (a custom AVIO handler). It does Range/206 properly: accepts 206 as success,
-  parses `Content-Range`, honours ffmpeg `offset`/`end_offset`, and **resumes
-  from `mReadPosition` on an early clean EOF** (the twin of
-  `HttpDownloadStrategy`'s resume, so the stream path is covered against the
-  same mid-stream truncation).
-  - **The range-REQUIRED retry fires on 403/404/416, NOT 416 alone — keep it in
-    lockstep with `HttpDownloadStrategy`.** A server that only serves ranged
-    requests refuses the bare GET with whatever code its front end picks:
-    one streaming host **404**s it, IIS anti-leech 416s it, others 403.
-    Both paths meet the same endpoints — the `HttpDownloadStrategy` content
-    backstop can hand a URL straight to `FFmpegMuxStrategy` — so a rule that
-    holds on one and not the other is just a latent gap (the bridge was
-    416-only until this was noticed). The cost on a genuine 403/404 is one
-    extra request, one-shot per URLContext. The **opposite** branch (we sent a
-    Range and it was refused) stays **416-only**: a 403/404 on a ranged request
-    is an authorization or missing-resource answer, not a statement about
-    ranges.
-  - **The bridge is split CONFIG vs LEARNED STATE — keep it that way.**
-    `DemuxerRequest` is what the demuxer asked (`seekable`, `offset`/
-    `end_offset`), parsed **once** from ffmpeg's option map and then immutable;
-    `RangeSupport` (`UNKNOWN`/`ACCEPTED`/`REQUIRED`/`REFUSED`) is what we have
-    learned about the server, and is the only thing that moves. That split is
-    load-bearing, not tidiness: the map arrives again on every re-open the 416
-    branches make, so while these shared mutable fields a re-parse silently
-    RESURRECTED the demuxer's values on top of state we had moved — clearing
-    `seekable` to stop a branch re-firing did nothing, and it recursed one HTTP
-    request per stack frame until `catch (Throwable)` caught the StackOverflow.
-    Each `RangeSupport` transition is guarded on the current state, so it is
-    one-shot by construction with no separate "already tried" flag to fall out
-    of step. Don't reintroduce parallel booleans (`seekable`,
-    `serverAcceptsRanges`, `demuxerRange`, `rangeRejected`, `forceFullRange`
-    were five, and every bug in this file was two of them disagreeing), and
-    don't re-read the option map after the first open.
-  - **Every successful seek returns through `seekReached(targetPos)`**, which
-    fails rather than report a position we are not actually at. The avio
-    contract above is un-checkable at the call site and was rediscovered three
-    times as three separate bugs; the helper is what stops a fourth.
-  - **`seekable` is TRI-state and only `"0"` means no** — ffmpeg's AVOption is
-    `0` disable / `1` enable / `-1` **auto** (the default). `setOptions` must
-    read it that way. It once read `!"-1".equals(seek)`, which inverted exactly
-    the two values that occur: hls.c passes its `http_seekable` default of `-1`
-    (so every HLS segment was marked un-seekable and a long seek reopened with
-    no Range while the position counter claimed the target offset), while
-    dashdec.c passes `"0"` for live streams *specifically to suppress the Range
-    header* — and that was read as "do send one". hls.c's own comment states
-    the intent: "Some HLS servers don't like being sent the range header … set
-    http_seekable = 0 to disable the range header."
-  - **A DEMUXER-supplied Range makes the body a SLICE — deliver it verbatim.**
-    `offset`/`end_offset` (hls.c:1403 for `#EXT-X-BYTERANGE`, dashdec.c:1738 for
-    a DASH SegmentBase track — the Bilibili.tv whole-track `.m4s` path) mean the
-    bridge's own two numbers stop describing the body: `mReadPosition` counts
-    from the start of the SLICE (ffmpeg says so at hls.c:1444 — avio's
-    "bookkeeping of file offset … is out-of-sync with the actual offset when
-    'offset' AVOption is used"), and `mStreamLength` comes from Content-Range's
-    TOTAL, i.e. the whole resource. So on such a connection (`demuxerRange`) the
-    bridge invents no Range, never resumes — a slice read to completion is
-    SHORTER than mStreamLength and would otherwise look truncated — and treats a
-    416 as a real error instead of falling back to a Range-less GET, which would
-    hand the demuxer the entire resource where it asked for one slice.
-  - **The 416 fallback must be ONE-SHOT via its own flag, not via `seekable`.**
-    Clearing `seekable` cannot guard it: the recursive re-open re-runs
-    `setOptions` over the same options map, which sets `seekable` straight back
-    to true, so a still-416ing Range re-enters the branch every time — one HTTP
-    request per stack frame until the frame's own `catch (Throwable)` catches the
-    StackOverflow. Hence `rangeRejected`. (This is only reachable once `seekable`
-    is parsed correctly, so it shipped and was fixed in the same session as the
-    parse fix; verified with a state-machine simulation of the three
-    configurations — old parse: 1 request, new parse + old guard: unbounded, new
-    parse + new guard: 1 request.)
-  - **A seek CANNOT report its position — only success or failure — so reaching
-    the target is on us.** `avio_seek` reads just the SIGN of the protocol
-    seek's return, then sets its own `s->pos` to the offset it ASKED for
-    (aviobuf.c: `if ((res = s->seek(...)) < 0) return res; … s->pos = offset;`).
-    So after a Range-less reopen, returning 0 does **not** tell ffmpeg we are at
-    0 — it records targetPos and reads bytes that start at 0. Every
-    non-negative return must therefore mean the stream really is at targetPos;
-    only a NEGATIVE return says "I could not".
-  - **On a 416 we reopen Range-less and WALK to the target — ffmpeg will not do
-    it for us.** Vanilla `http_seek_internal` restores the previous connection
-    and returns the error on a failed reopen; it never retries without the
-    Range. So the bridge owns that recovery, and per the rule above a bare
-    reopen is not enough: `performSeek` reopens at byte 0 and then discards
-    forward to targetPos (`skipForward`). That is ffmpeg's own technique — the
-    `uint8_t discard[4096]` drain loop in `http_seek_internal`, and avio's
-    `while (s->pos < offset) fill_buffer(s)` short-seek branch. Bounded by
-    `MAX_NO_RANGE_SKIP_SIZE` (8 MiB) because a demuxer seeks repeatedly and each
-    backward seek restarts the walk from 0; past the bound, and for a
-    `demuxerRange` slice (whose offsets a reopen drops, hls.c:1448 declining the
-    same seek), it returns `FFMPEG_AVERROR_ENOSYS` → `AVERROR(ENOSYS)`, the same
-    "not seekable" the SEEK_END-without-length case already uses. Forward seeks
-    walk on the LIVE connection first, so they never re-download. Don't replace
-    the walk with a bare reopen "because the 416 branch already resets
-    mReadPosition" — that reset is exactly the thing avio_seek ignores.
-  - **There is NO range chunking, and it should not come back.** The bridge
-    used to reopen every >2 MB body in bounded 10 MB `bytes=a-b` windows. It
-    never did anything useful: it can only arm when `seekable`, which under the
-    parse bug meant never for HLS and *inverted* for live DASH; the 2 MB
-    threshold sat below the 10 MB window, so every body in between paid one
-    extra reopen to fetch what one request already would have; and it made the
-    connection pool churn on the one path (`FFmpegMuxStrategy`) that reopens the
-    same host hundreds of times. Its one real function was accidental — the
-    early-EOF resume was gated on the chunking flag, so truncation recovery
-    silently didn't exist for anything chunking declined to arm for. That gate
-    is now the resume's own precondition (declared length not yet reached +
-    `seekable` + observed server range support + one attempt, with the reopen's
-    206 verified), which is what it should always have been.
+- **Streams (HLS, DASH, separate tracks)** are read over the same OkHttp client by
+  `JavaHlsStrategy` and `JavaMergeStrategy`: see "HLS, DASH and MP4 in Java".
 
 Headers (incl. any backfilled `Referer`) flow from the capture layer
 (`webrequests/requests.js` for the generic catcher, or a parser's
 `requestHeaders`) into both paths via `context.getHeaders()`.
-
-### DASH manifests are parsed in Java (`FFmpegXml`) — the fork has no libxml2
-
-FFmpeg's DASH demuxer (`dashdec.c`) reads an MPD as a small DOM, and in the
-fork that tree comes from `ffmpegutils/FFmpegXml.parse(ByteBuffer)`, not from
-libxml2: the fork's `libavformat/fdxml.c` gives `dashdec.c` libxml2's names
-and makes ONE JNI call per manifest — on the probe, the download, and every
-live `refresh_manifest`. Native hands the manifest (already fetched through
-`FFmpegOkhttp`) as a direct ByteBuffer over its own memory; `parse()` reads it
-with `Xml.newPullParser()` (KXmlParser) and returns the tree as one `byte[]`
-in the `FDX1` wire format its javadoc documents, which `fdxml.c` rebuilds.
-Why, the libxml2 semantics it reproduces, and the build side are in
-firedown-ffmpeg's CLAUDE.md ("DASH manifests: XML from Java (fdxml)"). The
-app-side rules:
-
-- **Called only from native, by name** — `proguard-rules.pro` keeps the class
-  and `parse(ByteBuffer)`. A rename or a dropped keep rule fails no build: R8
-  strips it, `FindClass` fails in `fdxml.c`, and every DASH manifest is
-  refused (`fdxml: jfields init failed` in a debug log).
-- **It never throws back into native code.** Any failure, an
-  `OutOfMemoryError` included, is a `null` return, which `dashdec.c` reports
-  as invalid data (as it did when libxml2 failed): a pending exception on
-  those attached threads is a CheckJNI abort, the `http.c` rule.
-- **The wire format and the name rule are shared with `fdxml.c`** — change
-  one side, change the other, and run firedown-ffmpeg's
-  `sh scripts/dashxml-harness/run.sh` (it compiles THIS file into its JVM side
-  and diffs `dashdec.c`'s parse results against libxml2 over ~120 manifests).
-  Prefixes are resolved here, with the parser's namespace processing OFF,
-  because KXmlParser's namespace mode rejects a whole manifest over an
-  undeclared prefix (PlayReady `mspr:pro`) that libxml2 only warns about.
-  A DOCTYPE is refused on purpose.
-- **Release ordering:** an FFmpeg `.so` built with fdxml needs this class; an
-  app carrying it works with either `.so`. Ship the app side first or with
-  the `.so` — never a `firedown.ffmpegRelease` pin ahead of it.
-- **What exercises it on a device:** the generic catcher's DASH captures
-  (`.mpd` URLs and `<MPD` body sniffs, then `FFmpegMuxStrategy`) and RTVE (the
-  `rtveCdn` rewrite in `requests.js`). The big sites never reach `dashdec.c`
-  — YouTube is SABR, Instagram reads its own MPD, Bilibili emits track pairs,
-  Vimeo/Twitch/Kick are HLS — so a DASH regression shows on the long tail
-  first.
 
 ### Cancel must evict idle pooled connections — the HTTP/2 discard loop
 
@@ -12194,20 +11975,15 @@ be stopped by it; its worst case is one fresh TLS handshake on its *next*
 request) is called on every **user-cancel** path, *after* the cancelled
 connection has been released (it must be idle to be evictable):
 
-- `FFmpegOkhttp.interruptedReturn()` + `okhttpClose()` (gated on the thread
-  interrupt flag) — the Java-interrupt cancels.
-- `FFmpegMuxStrategy`/`FFmpegMergeStrategy` after `downloader.start()` returns,
-  gated on `stopped`/`context.isInterrupted()` — **required** because
-  `RunnableManager.cancelAll()` signals ffmpeg through the **native** interrupt
-  flag and never sets the worker's Java interrupt status, so the `FFmpegOkhttp`
-  gates can't see that cancel.
+- `JavaHlsStrategy` and `JavaMergeStrategy`, once the download returned after a
+  stop or an interrupt.
 - `HttpDownloadStrategy`'s `finally`, same gate — a cancelled progressive
   download of a large file has the same exposure.
-- `GeckoInspectTask.cleanupFFmpeg()` gated on `isCancelled()` — a tab close
+- `GeckoInspectTask.releaseReader()` gated on `isCancelled()` — a tab close
   interrupting a capture probe (`cancelTab` → `GeckoInspectTask.cancel()`).
 
 Rules: keep it **host-agnostic** (no `kick.com` conditions — any HTTP/2 server
-that keeps sending reproduces it; same transport rule as `FFmpegOkhttp`), and
+that keeps sending reproduces it), and
 **cancel-only** — never evict on normal completion, seeks, or resume
 reopens (the warm pool is the common-case win; an HLS download reopens the
 same host hundreds of times). The call is idempotent and cheap; multiple call
@@ -12671,8 +12447,7 @@ thumbnail** (video only, a group of their own under the file rows, Delete on
 a card of its own; canvas "Download options without the media tools", the
 row order Fable's). The GIF maker, Save frame, zip Compress / Extract and the
 FFmpeg thumbnail fallbacks were REMOVED (owner's call, "less is more",
-Fable's review): a GIF is a format the big platforms replaced with MP4 and
-the largest job left on the way off FFmpeg; Save frame is a screenshot in
+Fable's review): a GIF is a format the big platforms replaced with MP4 and a large job; Save frame is a screenshot in
 the player; zip is a file manager's job (the system Files app opens zips,
 the share sheet sends several files); see "Thumbnails" for the decoders.
 Deleted with them: `gifmaker.c`, `thumbnailer.c`, their JNI classes, the
@@ -12681,11 +12456,10 @@ sub-page, the Compress multi-select action, and the gifmaker, filmstrip and
 thumbnailer harnesses. Don't bring one back as a convenience: each was a
 screen, a task, native code and a harness to keep for a rarely used tool.
 
-### Extract audio — a stream copy in Java, no FFmpeg (`hls/AudioExtractor`)
+### Extract audio — a stream copy in Java (`hls/AudioExtractor`)
 
 Extract audio copies a video's sound out as its own file, with no
-re-encoding (it was an FFmpeg AAC re-encode: `FFmpegEncoder` and
-`encoder.c` are deleted). Design agreed with Fable (2026-12):
+re-encoding. Design agreed with Fable (2026-12):
 - **Read**: `TrackFileSource` in its local mode over `LocalBytes` (a
   `FileChannel` from `RestoredFileAccess.openReadOnly`, read by position;
   the staging copy is gone). Local mode sniffs MP4, fMP4, Matroska/WebM,
@@ -12810,7 +12584,7 @@ it. How each is obtained (current architecture):
   `HEAD`-probe backfill there.
 
 The captured header set + cookie are reused for the whole stream — for HLS/DASH,
-ffmpeg propagates them to every sub-request (master/playlist/segment/key); see
+`HlsDownloader` sends them with every request (master/playlist/segment/key); see
 "Per-site request quirks" below.
 
 **The cookie is PERSISTED inside `file_headers` for resume/retry, and it goes
@@ -12931,7 +12705,7 @@ trusts the MIME, so neither can we). The only ground truth is the bytes.
   never write-through'd just to read its head.
 - **On a hit** it re-enters the normal emit via `processResponse(…, type:'media',
   skipClassify=true)` — header/cookie recovery, tab/meta, native dedup all apply;
-  download is muxed by ffmpeg (and `HttpDownloadStrategy`'s `#EXTM3U`/`<MPD>`
+  download is muxed by `JavaHlsStrategy` (and `HttpDownloadStrategy`'s `#EXTM3U`/`<MPD>`
   content backstop covers it even on the raw path). No new native plumbing — it's
   an ordinary media capture whose *only* novelty was being found by content.
 
@@ -13115,7 +12889,7 @@ the player's own config" above.
 ### Manifest vs progressive — declared, never URL-sniffed
 
 `DownloadTask.selectStrategy` routes from the entity: separate `audioUrl` →
-`FFmpegMergeStrategy`; `UrlType.MEDIA`/`TS` (`usesFFmpeg()`) → `FFmpegMuxStrategy`
+`JavaMergeStrategy`; `UrlType.MEDIA`/`TS` (`isStream()`) → `JavaHlsStrategy`
 (HLS/DASH); else → `HttpDownloadStrategy` (raw). The MEDIA-vs-FILE decision for
 skip-probe variants must **not** be guessed from the URL extension — obfuscated/
 tokenized manifests carry no `.m3u8`/`.mpd`, and signed URLs append a `#fragment`
@@ -13130,7 +12904,7 @@ tokenized manifests carry no `.m3u8`/`.mpd`, and signed URLs append a `#fragment
   the default so a tokenized extensionless mp4 (TikTok) isn't needlessly remuxed.
 - **Content backstop (ground truth).** `HttpDownloadStrategy` peeks the response
   before writing — `#EXTM3U` (HLS), an `<MPD>` XML (DASH), or a manifest
-  Content-Type → hand off to `FFmpegMuxStrategy` instead of saving the playlist
+  Content-Type → hand off to `JavaHlsStrategy` instead of saving the playlist
   text as the file. Catches anything misclassified onto the raw path, **esp. the
   generic catcher's obfuscated manifests** (no parser to declare them). `stop()`
   forwards to the delegate; checked only on a fresh (non-resume) request.
@@ -13139,128 +12913,10 @@ Don't reintroduce extension-only manifest detection as the load-bearing test —
 it's a fallback at best. (`UrlStringUtils`' SVG/ICO/ADAPTATIVE patterns were also
 `?`-only and missed `#fragment`s; now `[?#]`.)
 
-### Progress reporting (`downloader_mux`)
-
-Mode is decided once for the whole download: **TIME** (muxed position vs.
-duration — the normal path, incl. HLS/DASH VOD), **SIZE** (bytes vs.
-Content-Length, progressive only), or **NONE** (indeterminate). For TIME the
-reported position is the **minimum** of the per-stream accumulators: with split
-audio+video the two advance at different rates, so reporting the current
-packet's stream made the bar jump backward — the min is monotonic and is the
-position every track has reached. SIZE is never used for HLS/DASH because their
-probe `Content-Length` is the *playlist* size, not the media.
-
-The TIME position is clamped on **both** ends. The lower clamp (non-regress, in
-`downloader_muxed_position`) keeps the bar from stepping backward when a stream
-flips between stalled and advancing. The **upper** clamp (in the
-`PROGRESS_TIME` branch) keeps it from exceeding the total: the denominator is
-ffmpeg's *probe-estimated* duration (`input_format_ctx->duration`, fixed once),
-but on a **discontinuity-spliced VOD (Twitch/Kick ad-stitching)** the MPEG-TS
-PTS **resets** at every `EXT-X-DISCONTINUITY`, so `find_stream_info`'s pts-span
-estimate **underestimates** the true length while `current_recording_time`
-accumulates the real summed `pkt->duration` and grows **past** it — the
-on-device symptom was progress reported at **165 %+ and climbing** on a Kick
-m3u8 (both V and A accumulators agreed and overshot together, so it was the
-denominator that was short, not the min/stall logic). The accumulator is the
-better measure of muxed output, but it's capped at the total so the bar
-saturates at 100 % (matching the `recording_time, recording_time` completion
-callback) rather than showing a nonsensical >100 %. Don't "fix" it by switching
-these to SIZE (playlist bytes) or NONE (indeterminate) — both are worse UX than
-a saturated TIME bar. **The cap is 99 % of the total, not 100 %, until the
-closing callback** (2026-12): a probe that underestimates reaches its total
-long before the file ends — a playlist understating its EXTINF sat at "100 %"
-from 3 s of a 14 s download on a device — and "100 %" while still downloading
-reads as done and stuck. The closing callback reports the whole total.
-
-**One continuous timeline across a discontinuity** (`downloader_continue_timeline`,
-in the READER thread before a packet is queued, 2026-12). The muxer used to
-subtract one probed start time and CLAMP every backward dts to the last + 1,
-so a splice wrote each new segment over the first, and a FORWARD clock jump
-was kept as a hole. Measured on real Twitch live content (every channel
-serves an anonymous viewer a 30 s CMAF stitched preroll ad, then
-`EXT-X-DISCONTINUITY` + a new `EXT-X-MAP`; the ad's clock ~60 s, the
-stream's ~4082 s): a 60 s recording came out as a **1,914 s** file (A53,
-the old code) and **60.24 s** with the fix (A42, the same channel at the
-same time); a 56 s snapshot replayed: 4,048 s and 908 decodable frames
-before, 56.19 s and 1,686 frames after — identical to `ffmpeg -c copy`. A
-host stitched playlist (clock restarting per segment): 10.06 s with dts
-running backwards before, 40.03 s after. The rule is the ffmpeg tool's
-(`ts_discontinuity_detect`: inputs with `AVFMT_TS_DISCONT` — hls, mpegts;
-a jump is > 10 s from where the slot's next packet was expected, or > 0.1 s
-behind its last), one offset per INPUT that its streams share, judged per
-capture slot — plus **epochs**, because MPEG-TS releases a stream's last PES
-only when its next one starts: the old segment's final audio frame arrives
-AFTER the new segment's first video packet has moved a single shared offset,
-was shifted by the splice, and the real new audio then read as a second
-splice (the offset doubled, a 2 s hole; harness "pidswap", the Kick preroll
-shape — whose audio also decoded to 0 s before the fix). A returning stream
-is placed by the input's POSITION (how far its output has got on any
-stream), **never by where that stream itself stopped**: the first version
-did the latter, and Pluto TV's 30 s ads carry NO audio stream, so the sound
-came back 25 s early and stayed out of sync for the rest of the film (found
-on a device two days after it shipped: picture 3029 s, sound 3005 s). The
-rules, in order: in the newest epoch, stay while self-continuous or, after a
-silence, near the position; a straggler of the old segment (0.2 s from its
-own expectation, position under 2 s past it) keeps its epoch; join the
-newest epoch when the packet lands between where that epoch BEGAN and the
-position; else an older remembered epoch that puts it AT the position
-(`downloader_discont_partner`); else a new epoch at the position. The last
-two exist for one real sequence: the demuxer keeps a bumper's last video PES
-while the ad plays on another PID and releases it AFTER the ad, a stale
-frame that opens an epoch of its own between the next part's first sound and
-first picture. Pinned by harness silentad / silentshort / silentpid /
-silentfirst. Limits, shared with the ffmpeg tool: a FORWARD jump under 10 s
-at a splice is not told from a real pause and stays as one (Pluto: a 4 s
-still picture as each ad starts, sync kept); separate
-renditions are separate inputs, each absorbing its own end-of-segment
-difference at every splice (harness "separate": +31 ms per splice with
-separately encoded audio segments, the worst case). Kick VODs as the parser
-captures them (`stream.kick.com` IVS masters) carry no discontinuity; 12
-real segments on a device: 120.02 s, every frame, clean. **Verify with
-`sh scripts/downloader-harness/run.sh`**: the REAL `downloader.c` (with
-`queue.c`, `utils.c`, `helpers.c`) driven through its JNI entry points by
-`driver.c` with a stub JNIEnv/JavaVM, on a host FFmpeg of the pinned
-version built with the HLS/MPEG-TS/MP4 pieces (cached, a few minutes once);
-cases continuous, stitched, preroll, overlap, pidswap, gap, short,
-separate, live, late, silentad, silentshort, silentpid, silentfirst; checks duration, frame count, dts never backwards, A/V starting
-and ending together, the audio decoding to its whole length, progress never
-over its total and at 100 % only at the close (the harness copy reports
-progress on every packet); mutants with no continuation and the cap at 100 %
-each fail it. On a device, `LiveProgressDeviceTest#anHlsDownloadNeverReportsOver100`
-with `-e hlsUrl` (a host playlist through `adb reverse`, or a live usher URL
-with `-e finishAfterSeconds N`). Real MPEG-TS stitching: Pluto TV (13
-splices a film; check a slice FROM ITS START, since FFmpeg's 33-bit wrap
-correction makes a mid-film slice's clocks read differently).
-
-**The output starts where its first written packet does, not where the
-probe started** (`downloader_hold_for_start`, 2026-12, reviewed with Fable).
-`start_time` used to be only the PROBED start (`downloader_init_offset`),
-and a live HLS input is probed from the playlist's FIRST segment while the
-download starts at the live edge (`live_start_index` -3): every live
-recording began that far into its own timeline, written as an empty edit (a
-blank or frozen start) — 8.0 s on Twitch on both the old and the fixed
-builds, 34 s on a 20-segment host playlist. Now the reader holds packets
-(after the timeline continuation) until every capture slot has delivered
-one, or `START_HOLD_MAX` (512) are held, and sets `start_time` to the
-EARLIEST first PTS among them (PTS like the probe's `start_time`, so a VOD
-starts exactly as before — the harness's VOD cases kept their start times;
-the minimum across slots, so neither stream goes below zero). A slot the
-hold ended without counts by its probed start when that is within a second
-(an ordinary file), and is ignored further away (a live probe seconds off,
-or a stream that really starts later and keeps its place). The held packets
-then go to the muxer in order (`downloader_flush_held`); the EOF path
-flushes first, a stop drops them, a clone that fails flushes what is held
-before the packet. The queueing itself is one helper,
-`downloader_queue_packet`, with `downloader_read`'s lock contract (STOP /
-MUX_ERROR return with `mutex_queue` held). Pinned by the harness's `live`
-case (a playlist with no ENDLIST at a 1000 s clock, stopped after 3 s like a
-Finish: starts at 0) and `late` (an MP4 whose audio starts at 21 s, past the
-hold: video at 0, audio keeps its place); the `probed-start` mutant fails
-them. On a device: a Twitch live recording starts at 0.000 s (was 8.0 s),
-audio 7 ms after video; the Kick and Pluto VOD slices are unchanged.
+### Live streams: the preroll, and playlists asked for by a player
 
 **A live recording waits a stitched preroll out** (`PrerollWait`,
-`StitchedAds`, called from `FFmpegMuxStrategy` right after the live check,
+`StitchedAds`, called from `JavaHlsStrategy` before a recording starts,
 2026-12, reviewed with Fable). Twitch serves every anonymous viewer a
 stitched preroll (30 s on every channel checked): the session's media
 playlist STARTS on it — `#EXT-X-DATERANGE:...CLASS="twitch-stitched-ad",
@@ -13269,14 +12925,13 @@ START-DATE,DURATION=30.235`, segments titled `Amazon|<id>` — then an
 grows from there. A recording that started on it began with 30 s of ad in
 the ad's own resolution (256x144 beside a 284x160 rendition), the output
 track taking the ad's codec parameters, and the stream decoded with errors
-after the switch. Now, before FFmpeg opens a LIVE MEDIA playlist, the
-segments it would start on (FFmpeg's `live_start_index` -3: the last 3)
+after the switch. Now, before a LIVE MEDIA playlist is recorded, the segments
+it would start on (the last 3)
 are checked; while any is an ad, the same URL is re-read every target
 duration until they are the stream. A segment is an ad by its
 `PROGRAM-DATE-TIME` (carried forward) inside a `twitch-stitched-ad` or
 `SCTE35-OUT` DATERANGE window, between `#EXT-X-CUE-OUT` and `CUE-IN`, or
-(Twitch window present, no dates) by a title other than `live`. It is the
-same session FFmpeg opens next, its preroll already played; a MASTER is
+(Twitch window present, no dates) by a title other than `live`. It is the same session the recording opens next, its preroll already played; a MASTER is
 never waited on (its renditions would open a new session with a new
 preroll — the app downloads Twitch through a rendition URL,
 `GeckoInspectTask.processHlsMaster`). Fails OPEN: no marker, a failed
@@ -13301,257 +12956,37 @@ recording waited 31 s (A42) / 36 s (A53), then 0 decode errors and only the
 stream's frames; a Kick live stream (no marker), a Twitch VOD, a Pluto film
 with stitched ads and a Kick VOD start at once, clean.
 
-**A live HLS/DASH input is NONE, never TIME — its duration is not what
-will be downloaded** (`utils_input_is_live`, shared with the capture probe's
-`metadata_get_max_duration`). The pinned FFmpeg (9.0.2) gives an unfinished
-EVENT playlist a duration (the segments listed so far) and the hls demuxer
-rewrites it on every reload, while the download starts at the live edge: a
-live audio room reached 100% and kept going, the upper clamp pinning the
-bar. Three cases: a playlist neither finished nor EVENT sets
-`AVFMTCTX_UNSEEKABLE` (live at once); a duration estimated from the bit rate
-(`AVFMT_DURATION_FROM_BITRATE`, the PLAYLIST file's size over the stream's
-bit rate) is never a media length; and an EVENT playlist whose
-`ctx->duration` changes after the start is live (`watched_duration`, checked
-each tick; the demuxer writes it only while the playlist is unfinished).
-NONE reports AV_NOPTS_VALUE, which `DownloadTask.onProgress` turns into the
-live flag. VOD playlists report `AVFMT_DURATION_FROM_STREAM` and keep TIME.
-Verified on a host build of 9.0.2 against VOD, live, sliding and growing
-EVENT playlists served over HTTP.
-
 **A captured playlist never carries Low-Latency HLS request directives**
 (`_HLS_msn`, `_HLS_part`, `_HLS_skip`, `_HLS_push`, `_HLS_report`):
 `requests.js` `stripHlsDirectives` removes them from `data.url` before
 `decideCapture` decides anything, and `WebUtils.RANGE_PARAMS` removes them
 before the capture probe and the download. A player appends them to the URL
 the master lists; `_HLS_skip=YES` asks for a DELTA playlist that lists only
-the newest segments behind `#EXT-X-SKIP:SKIPPED-SEGMENTS=N`, which FFmpeg
-does not read: it numbers the listed segments from the stated media
-sequence, finds the same numbers on every reload and waits forever, and the
-stated length never grows, so the live check never fires either. Found on an
+the newest segments behind `#EXT-X-SKIP:SKIPPED-SEGMENTS=N`, which no
+reader here follows. Found on an
 X live broadcast (its `dynamic_delta.m3u8?type=live&_HLS_skip=YES`, 9
 segments, stalled after 3 s; the same URL without the directive is the full
 EVENT playlist). The extra parameter also hid the delta from the master's
 child list, so it was captured as a tile of its own. Pinned by the smoke's
 `decide:` delta checks.
 
-**Live is also said from the playlist text, before FFmpeg opens it**
-(`FFmpegMuxStrategy.isLivePlaylist` → `manager/PlaylistLiveness`, pure,
-`PlaylistLivenessTest`): the probe response the strategy already makes is
-read through an okio PEEK (nothing consumed; only when its first bytes are a
-playlist; HLS scanned line by line, `PlaylistLiveness.Scan`, at most 8 MB, a
-DASH manifest's first 64 KB, comments skipped), and a media playlist with
-segments and no
-`#EXT-X-ENDLIST` (and not `PLAYLIST-TYPE:VOD`), or an MPD
-`type="dynamic"`, calls `onLiveStream(true)` (the sticky live flag, an
-indeterminate bar). A MASTER is answered by its first rendition, fetched once
-with the same headers (10 s call timeout), since every rendition of a stream
-is live or finished together; the rendition is resolved against the URL that
-ANSWERED (a redirected master). The probe is closed before FFmpeg starts (it
-held the buffered playlist for the whole download), and a Stop or Delete that
-landed during the probe or this read returns before FFmpeg starts: `stop()`
-only flags until a downloader exists, and an interrupted read answers false
-here (Fable's review of this change). Why the native growth check is not enough:
-hls.c recomputes `ctx->duration` from the master's FIRST variant only
-(`variants[0]->playlists[0]`, end of `parse_playlist`), and the downloader
-discards every stream it did not select, so a live EVENT stream downloaded
-through its master at another quality may never see that length move (Fable's
-review of the first fix). It also removes the percentage the native check
-showed until the first reload. Any failure answers false and leaves the
-native check as the backstop. Residuals: only `input[0]` is watched natively
-for growth, and the capture tile of a live EVENT playlist still shows its
-length so far.
+### HLS, DASH and MP4 in Java (`hls/`) — there is no FFmpeg
 
-### HLS master stream selection — pair audio to the video's PROGRAM
+**Firedown contains no FFmpeg and no native code of its own** (the maintainer's
+decision; removed 2027-01 in one commit, so its text and code are in the history).
+Don't add it back, or another native media library, for one format. What
+Firedown meets on the web is a small set of formats: containers are read and
+written here, decoding is the platform's (MediaMetadataRetriever, MediaCodec,
+Gecko for AVIF and JPEG XL). FFmpeg is used by the harnesses only, to make
+fixtures and as the reference ("as FFmpeg does" below).
 
-When the **generic catcher** captures a multi-variant HLS **master** (no
-dedicated parser — e.g. a live-replay `master_dynamic_*.m3u8`),
-the qualities are enumerated by ffmpeg-probing the master, and each quality is a
-`(videoStreamNumber, audioStreamNumber)` pair fed to the native downloader, which
-opens the master and captures those two stream indices. The audio index is paired
-in `FFmpegMetaDataReader.getRelatedAudioNumber` **by bitrate equality** — and a
-muxed master reports per-stream `bit_rate = 0` for every stream, so the match
-collapses to the **first** audio stream. Every quality but the lowest then gets an
-audio stream from a **different variant program** than its video (e.g. 2160p video
-+ 480p audio). Two un-discarded streams in two different child playlists → ffmpeg
-keeps **both** playlists live and demuxes them at once → `downloader_read`'s
-type-match remap flip-flops between the two same-type streams and muxes two PTS
-epochs into one track → unplayable file (the on-device tell: a flood of
-`re-bind … (discontinuity remap)` **and** `clamping dts` alternating between two
-timestamp ranges).
-
-The fix is **not** in the read-loop remap (that faithfully muxes whatever streams
-it's told to take) — it's in `downloader_find_streams`, made **program-aware the
-way ffmpeg's own CLI is**: an HLS master puts each variant's streams in their own
-`AVProgram`, and `av_find_best_stream(ctx, AUDIO, /*wanted*/-1, /*related*/<video>)`
-scopes the search to the video's program (`av_find_program_from_stream`) and
-returns the audio muxed with that rung. So when the Java-recommended audio index
-lands in a **different program** than the selected video (a genuine `nb_programs
-> 1` master, same input), we discard it and let `av_find_best_stream(related=video)`
-pick the program-paired audio. Both selected streams then live in **one** program
-→ only that child playlist is downloaded → clean single-rendition mux. Scoped so a
-single-rendition child (Twitch/Kick via `processHlsMaster`, one program) and
-separate-audio inputs (DASH/YouTube, different input) are untouched, and it falls
-back to the recommended index if the video's program genuinely has no audio.
-
-Two layers, defense in depth. The **enumeration** is fixed at the source too:
-`FFmpegMetaDataReader.getRelatedAudioNumber`/`getRelatedAudioCodec` only trust the
-bitrate pairing when the video's bitrate is **> 0**; on a muxed master (all
-per-stream `bit_rate = 0`) they now return `UNKNOWN_STREAM` (**-1 = "auto"**, the
-`FFmpegDownloader` contract) instead of confidently emitting the first audio. So
-the quality list no longer carries a wrong audio index — native auto-selects the
-program-paired audio. The native cross-program override above remains as a
-backstop for any caller that still passes a non-`-1` audio index that crosses
-programs. Don't reinstate the unconditional `bitrate == getBitRate()` match — the
-0==0 collapse is exactly the bug.
-
-**This did NOT make the `downloader_read` type-match remap redundant — keep
-it.** It's tempting to think the Kick/Twitch remap and this cross-program
-corruption were one bug (both fire the same `re-bind (discontinuity remap)`
-log), but they're distinct root causes and the remap fixes one the audio
-selection can't touch:
-- The remap follows **MPEG-TS AVStream index renumbering/reuse across an
-  `EXT-X-DISCONTINUITY` WITHIN a single rendition** (a Kick preroll ad on pid
-  0x101, then main content reusing index 1 for *video* → a frozen index map
-  feeds H264 into the audio slot → `aac_adtstoasc` abort). Stream
-  **selection** picks indices once at find time; it fundamentally **cannot**
-  follow an index that gets reused mid-download — only matching by codec
-  **type** + re-bind can.
-- Twitch/Kick go through `processHlsMaster` (skipProbe) and download a **single
-  child rendition = one program**, so they **never run** `getRelatedAudioNumber`
-  and never had the cross-program audio bug. Their need for the remap is the
-  within-rendition discontinuity above, unchanged by this fix.
-- The cross-program case only *looked* like the Kick bug: the remap was the
-  victim, fed **two concurrent programs** by the mis-paired audio. Fixing
-  selection removes the second program from its input; the remap then
-  (correctly) follows only genuine within-rendition discontinuities in the
-  selected rendition. So both the audio-selection fix AND the remap are
-  load-bearing, for different scenarios.
-
-**The remap itself is program-gated for a multi-program master input — the
-green-pixel bug.** The remap's own assumption ("a multi-resolution ABR master
-is never one input here, each rendition is its own playlist and we download
-one") is **false** when the generic catcher captures the HLS **master** of a
-parser-less site: the download input is then the whole ABR ladder in ONE
-`AVFormatContext`, N renditions each in its own `AVProgram`. ffmpeg delivers
-packets from MORE playlists than the one we discarded down to (a video-only
-CMAF master = 6 programs `Stream #0:0..#0:5`, 1080→220, no audio), and a bare
-codec-**type** remap re-binds the single video capture slot to **every**
-rendition in turn (`re-bind 0->1->2->3->4->5->0…`), muxing six resolutions
-into one track → `Invalid NAL unit size` / `missing picture` / `Packet
-corrupt` / a `clamping dts` storm → an **unplayable green file**. Fix
-(`downloader_read`, mirrors the audio program-affinity above): when
-`fmt_ctx->nb_programs > 1`, accept a packet only if its stream shares the
-`AVProgram` of the stream we actually selected
-(`av_find_program_from_stream`); a packet from another program is a different
-rendition we discarded — drop it. Scoped to `nb_programs > 1`, so a single
-child rendition (Twitch/Kick via `processHlsMaster`), a separate-audio
-DASH/YouTube input, and progressive files are untouched and keep following the
-**within-rendition** TS renumber above (the two are distinct and both
-load-bearing). Known remaining limit: ffmpeg still *reads* the discarded
-sibling playlists (the per-stream `AVDISCARD_ALL` isn't fully honored by the
-hls demuxer for this master shape), so the download fetches the other
-renditions' bytes too — wasteful but harmless now that their packets are
-dropped instead of muxed; a future hls.c discard fix in the fork could avoid
-the extra fetches. The proper long-term cure is a site **parser** that emits
-one chosen rendition (a single child playlist = one program), which sidesteps
-the master-as-input entirely — same reasoning as every other parser-owned
-site.
-**A DASH manifest had the same mix, and the program guard can't see it**
-(2027-01): one input, all Representations in ONE program. `find_stream_info`
-queues each one's first frames before `AVDISCARD_ALL` is set, `av_read_frame`
-hands those out first, and the re-bind took them all: a 2160p download began
-with 41 frames of all ten qualities (369 extra packets, 1.3 s of broken
-picture). For an input whose `iformat` is `dash` only the bound stream counts;
-that demuxer creates its streams once and never renumbers. Not for HLS: there a
-discontinuity may put the wanted type on a stream discarded at the start (Kick).
-Checked on an A42 with a release build: 19029 frames for 634.3 s, as the source.
-Not checked: an HLS master with several sound languages, where the same could
-happen in the first second of sound.
-
-### AAC "Main" mislabel — the muxer relabels the config as LC (Android can't decode Main)
-
-A downloaded MP4 that every desktop player opens but that the app's player
-refuses with "This device can't decode this video's format" — error code
-`ERROR_CODE_DECODING_FAILED`, cause `Decoder failed: c2.android.aac.decoder`
-+ a bare `CodecException 0x80000000`, audio format `mp4a.40.1` — is the
-**AAC Main profile mislabel**. Some streaming encoders write the ADTS
-`profile` field as 0 (= AudioObjectType 1, "Main") for a plain LC / HE-AAC
-stream; `aac_adtstoasc` copies it faithfully into the AudioSpecificConfig
-(`0b88` = Main, 22050 Hz, mono on the Pixel-10 case; LC would be `1388`), so
-the mp4 declares a profile Android's AAC decoder (FDK) does NOT implement,
-and it fails the first frame. FFmpeg decodes Main (a superset it implements,
-SBR/PS sniffed from the frames), which is why the capture probe, the
-thumbnail and ffprobe on a PC all look fine — ffprobe even reports "HE-AAC"
-and only hints at it with "Parametric Stereo signaled to be not-present but
-was found in the bitstream". Real AAC Main streams have not been produced in
-~two decades; every one seen is a mislabelled LC, so `downloader.c` relabels
-UNCONDITIONALLY, changing only the five object-type bits (sample-rate index,
-channel config and any PCE stay as derived, which keeps implicit SBR/PS
-signalling intact). Two entry points, because the config has two sources:
-
-- **Container-sourced** (fMP4 / DASH / MP4 input carries its own ASC):
-  `downloader_aac_fix_codecpar` on the output stream right after
-  `avcodec_parameters_copy` in `downloader_init_output_streams`.
-- **ADTS-sourced** (MPEG-TS / HLS / raw `.aac`, the common case): the config
-  does not exist until `aac_adtstoasc` derives it from the first ADTS
-  header, and when the mp4 muxer auto-inserts that filter the config travels
-  filter→muxer as `AV_PKT_DATA_NEW_EXTRADATA` side data the app never sees.
-  So the mux thread runs the filter ITSELF (`downloader_aac_filter_packet`,
-  per capture slot, decided on the first packet by the ADTS sync word; the
-  packets then reach movenc already raw, so it inserts nothing) and patches
-  the config in BOTH places movenc can read it from — the first packet's
-  side data (what becomes the `esds`) and the filter's `par_out`. Any setup
-  failure falls back to the muxer's own filter, i.e. today's behaviour.
-  Verified on a host ffmpeg: an ADTS stream with its profile bits relabelled
-  to Main remuxes to exactly the `0b88` config from the device report, and
-  the FFmpeg 8.0 source confirms the filter emits the config as first-packet
-  side data (`object_type = profile + 1`) and movenc adopts that side data
-  when the track had no config at init.
-
-The **Copy** action on the player's error snackbar (`PlaybackDebugInfo`) is
-what surfaced this — the hex init data is the AudioSpecificConfig, and its
-first five bits name the profile on sight. Files downloaded BEFORE the fix
-keep their Main config (nothing rewrites finished files); re-download, or
-patch the one byte on a PC.
-
-### EXPERIMENTAL: HLS without FFmpeg (`hls/`, branch `claude/java-hls-experiment`)
-
-**Direction of this branch (off-topic rule, the maintainer's, 2026-12): its
-final form is Firedown with no FFmpeg.** Work on the branch replaces a use of
-FFmpeg; it never adds one. The HLS reader and MP4 writer are the first
-pieces. The next is a **metadata reader in Java over OkHttp**, in place of
-`FFmpegMetaDataReader` for captures. FFmpeg is a far broader tool than
-Firedown needs: on the internet it meets a small set of formats, and a
-probe only reads headers, as each FFmpeg demuxer's `read_probe` does when it
-scores how likely the bytes are its format. The Java reader follows that
-model:
-- Identify the format from the first bytes (magic numbers, box and element
-  types, sync patterns), scored the way FFmpeg's probes are.
-- Read duration, frame size and codecs from the container headers alone:
-  - an MP4 `moov` (Range requests for one at the end);
-  - WebM/Matroska EBML;
-  - MPEG-TS PAT/PMT and the first PES of each stream;
-  - ADTS, MP3, FLAC, Ogg;
-  - HLS and DASH text.
-- Never decode a frame to probe.
-Decoding (thumbnails, frame grabs) is the platform's job
-(MediaMetadataRetriever, MediaCodec), not a reason to keep FFmpeg.
-
-A finished (VOD) HLS media playlist can be downloaded with no FFmpeg at all:
-`manager/JavaHlsStrategy` (picked in `DownloadTask.selectStrategy` for every
-`usesFFmpeg()` type while `MediaEngine.JAVA`: one switch for the probe and
-the downloads, on in debug builds, in a release build with
-`-Pfiredown.javaMedia=true`; `ProbeEngineSwitch --es probe java|ffmpeg` changes
-it in a debug build) → `hls/HlsDownloader` (playlist and
+An HLS download: `manager/JavaHlsStrategy` (picked in
+`DownloadTask.selectStrategy` for every `UrlType.isStream()` type) → `hls/HlsDownloader` (playlist and
 segments over the app's OkHttp client with the capture's headers, AES-128 by
 javax.crypto, retries) → `hls/HlsRemuxer` (each segment read by Media3's own
 `TsExtractor` / `FragmentedMp4Extractor`, the way ExoPlayer reads it, every
-sample written by `hls/Mp4FileWriter`, below). **No HLS stream goes to
-FFmpeg** (2026-12), and no path of `JavaHlsStrategy` or
-`JavaMergeStrategy` reaches it any more (2027-01): xlink DASH Periods are
-fetched in Java (see "DASH in Java"), a master's rendition pair whose URLs
-serve files is merged as files (`JavaMergeStrategy.mergeFiles`), and the
-`NOT_HLS` that is left (a non-http URL, a playlist over 16 MB, a body that
+sample written by `hls/Mp4FileWriter`, below). A master's rendition pair whose URLs serve files is merged as
+files (`JavaMergeStrategy.mergeFiles`), and the `NOT_HLS` that is left (a non-http URL, a playlist over 16 MB, a body that
 starts `#EXTM3U` and does not parse) is `STREAM_UNSUPPORTED`. A URL that
 serves no playlist at all is routed by its bytes (next bullet). `DRM` (a key system's
 KEYFORMAT, an `skd:` URI) is the row's `DRM_PROTECTED` error ("This video
@@ -13559,8 +12994,7 @@ uses DRM and can't be downloaded."), `UNSUPPORTED` (a codec nothing writes, a
 segment that is neither TS, fMP4 nor packed audio, a master with no variant)
 is `STREAM_UNSUPPORTED` ("This stream's format isn't supported."), both in
 the 18 maintained locales; a playlist that cannot be fetched is the error of
-its status, and a spent single-use key is `STREAM_REFUSED` ("Link expired").
-FFmpeg could not read any of these either. A download that fails before its
+its status, and a spent single-use key is `STREAM_REFUSED` ("Link expired"). A download that fails before its
 first sample leaves no file. Check a site with `adb logcat -s JavaHls:*
 JavaMerge:*`: `refused:` and `playlist failed:` lines are errors, `not a
 playlist:` names a single file's route. The rules, each pinned by `sh scripts/hls-harness/run.sh`:
@@ -13598,7 +13032,7 @@ playlist:` names a single file's route. The rules, each pinned by `sh scripts/hl
     mime (AAC behind the tag, not MP3).
   - **An HTML/XML/JSON answer** (an error page, a login wall) is
     `STREAM_UNSUPPORTED`; an ICY stream goes raw (HttpDownloadStrategy
-    records it live); a **DASH manifest** goes to FFmpeg.
+    records it live); a **DASH manifest** goes to the DASH reader.
   - **A streamed TS that stopped before its end gets no end-of-stream
     flush** (`Lane.cutShort`: a stop, an error, or the input ending inside
     a packet, `ConcatReader.endedInsidePacket`; decided by the segment fed
@@ -13643,9 +13077,7 @@ playlist:` names a single file's route. The rules, each pinned by `sh scripts/hl
 - **Content decides, never names.** The playlist is parsed whatever its URL
   or type says (`stream.txt` works); a segment is TS or fMP4 by its bytes,
   whatever it is called. `hls/SegmentBytes` unwraps obfuscation first: a whole
-  PNG before the stream is skipped chunk by chunk (also when `TSInterceptor`
-  already cut its 8-byte signature, which is all it cuts, and only for an
-  `image/png` answer), and any other prefix before TS is dropped at the first
+  PNG before the stream is skipped chunk by chunk, and any other prefix before TS is dropped at the first
   three sync bytes 188 apart (Media3 gives up in HLS mode after two packets
   without sync).
 - **One extractor per discontinuity sequence, anchored by content, not by
@@ -13655,7 +13087,7 @@ playlist:` names a single file's route. The rules, each pinned by `sh scripts/hl
   written so far ends. No jump, gap or overlap at an ad splice, every track
   keeps its offset inside the sequence. Holding the first segment also means
   no sample is written before every track's codec is known writable, which is
-  what keeps the FFmpeg fallback possible (an MP3 track is seen first in the
+  what makes a refusal leave no file (an MP3 track is seen first in the
   first segment).
 - **The last frame is completed by a synthetic packet** (`hls/TsTail`): in
   `MODE_HLS` Media3 writes an H.264/H.265 frame only when the next access unit
@@ -13666,13 +13098,11 @@ playlist:` names a single file's route. The rules, each pinned by `sh scripts/hl
   `FLAG_WORKAROUND_IGNORE_EDIT_LISTS`): Media3 applies only single-entry lists,
   FFmpeg writes two (an empty edit, then the media start), and ignoring them
   put audio 57 ms early.
-- **AAC Main is relabelled LC** in the track format (`fixAacMain`), as
-  `downloader.c` does; Media3's ADTS reader already does it for TS, so this is
+- **AAC Main is relabelled LC** in the track format (`fixAacMain`); Media3's ADTS reader already does it for TS, so this is
   for fMP4 init sections.
 - **The AES key of a URI is fetched once per download**, so a single-use key
-  (niconico) needs no cache patch within the download. When the capture's
-  FFmpeg probe asked for it first, this path gets the decoy: `FFmpegOkhttp`
-  copies every 16-byte body it opens at offset 0 into `hls/KeyCache` (by
+  (niconico) needs no cache patch within the download. When the page's player or a probe asked for it first, this path gets the decoy: the
+  key that one got is in `hls/KeyCache` (by
   URL, first copy wins, 128 URLs, a peek: nothing consumed), and a segment
   whose padding fails, or that decrypts to bytes no reader recognizes, is
   tried once with that copy (`useRecordedKey`, once per key URI). The cache
@@ -13704,7 +13134,7 @@ playlist:` names a single file's route. The rules, each pinned by `sh scripts/hl
   `MAX_START_WAIT_SEGMENTS` (8) segments with everything held, then starts
   at the keyframe with the sound from before it cut; none at all by the end
   is written from the first frame (FFmpeg's result), video that never
-  brings its SPS leaves the file sound only. No FFmpeg handover.
+  brings its SPS leaves the file sound only.
 - **A splice with no EXT-X-DISCONTINUITY** is a segment whose EVERY track
   starts more than 0.5 s before, or 30 s after, where that track ends: it is
   anchored afresh, like a sequence. One track resuming late (video back
@@ -13767,15 +13197,14 @@ playlist:` names a single file's route. The rules, each pinned by `sh scripts/hl
   (`carryOver`). A synthetic AUD at every segment end was tried and gave an
   HEVC stream with no AUDs a keyframe with no timestamp.
 
-The file carries the capture's title and author (`MediaTags`, as the
-FFmpeg strategies write them): `Mp4FileWriter.setTags` puts a `udta`
+The file carries the capture's title and author (`MediaTags`): `Mp4FileWriter.setTags` puts a `udta`
 (`©nam`/`©ART`) in the moov, built by `hls/Mp4Tags`, which the SABR
 muxer's `tagsBox` also calls, so both write the same bytes. The
 strategies hand the tags to `HlsDownloader` / `TrackMerger`; all three
 paths (HLS, pair, two files) go through those two writer lines.
 
 Output is classic, not fragmented MP4, so a process death mid-download
-leaves no playable file (FFmpeg's path is the same).
+leaves no playable file (a live recording's index checkpoints are below).
 
 **Every section's fixtures and FFmpeg references are FFmpeg 9.1**
 (2027-01, the user's call): run.sh builds a GPL 9.1 with the fixtures'
@@ -13812,11 +13241,11 @@ fix has a mutant that must fail it. ~15 min with mutants (`MUTANTS=0`:
 mutants it names); KEEP=1 keeps the files. Never edit a
 source or `run.sh` while a mutant run is going: each mutant copies the
 current sources, and bash reads the script as it runs. Not covered: live,
-real CDNs, DASH manifests (still FFmpeg), niconico itself.
+real CDNs, niconico itself.
 
 **Separate video and audio TRACK FILES are merged in Java too**
 (`manager/JavaMergeStrategy` → `hls/TrackMerger`, picked for every
-`hasAudioUrl` download while `MediaEngine.JAVA`): the Bilibili /
+`hasAudioUrl` download): the Bilibili /
 Instagram / Drive / YouTube-pair shape, each track one whole file. Each
 file is read by `hls/TrackFileSource` (Media3's `MatroskaExtractor` with
 `FLAG_DISABLE_SEEK_FOR_CUES`, `FragmentedMp4Extractor` with the edit-list
@@ -13869,7 +13298,7 @@ MP4):
 - **Laced audio** (Matroska lacing gives several frames one timestamp) is
   spread by the codec's own frame (Opus 960, AAC 1024 samples) until a real
   step is known; a clamped time never becomes the step.
-- **No FFmpeg for two track files**: `TrackFileSource` reads every
+- **Two track files**: `TrackFileSource` reads every
   container a page serves over HTTP as on the phone (MP4, fMP4, MKV/WebM,
   MPEG-TS, FLV, Ogg, FLAC, MP3, ADTS; a TS track's duration read costs a few
   ranged requests), and a pair it cannot read is `STREAM_UNSUPPORTED`. Any
@@ -13882,8 +13311,7 @@ MP4):
   (`JavaMergeStrategy.mergeHls`, log "done: HLS pair"). ONE `HlsRemuxer` with
   two `Lane`s, an extractor each, writes one file. Sequences are paired by
   ORDER, never by EXT-X-DISCONTINUITY-SEQUENCE's number; a different count,
-  lengths more than 10 s and 2 % apart, or first samples more than 10 s apart
-  go to FFmpeg before anything is written. The lanes share a sequence's
+  lengths more than 10 s and 2 % apart, or first samples more than 10 s apart are paired by time instead (below). The lanes share a sequence's
   `TimestampAdjuster` (base 60 s: the second lane may start earlier), and the
   sequence is anchored when the first segment of BOTH is in, on the earliest
   sample of either; anchored by the first lane alone, an ad whose sound leads
@@ -13947,8 +13375,7 @@ MP4):
 - **A live media playlist is RECORDED** (`HlsDownloader.record`, with
   `setRecordLive`; design agreed with Fable, 2026-12). The strategy says
   `onLiveStream(true)` first (`DownloadTask.isLive` decides how the 6 h
-  timeout seals the row), runs the same `PrerollWait` as the FFmpeg path,
-  loads the playlist again and records from its last 3 segments (FFmpeg's
+  timeout seals the row), runs `PrerollWait`, loads the playlist again and records from its last 3 segments (FFmpeg's
   `live_start_index -3`; an EVENT playlist too, from its edge). Rules, each
   a harness case and most a mutant (`-- live`, a simulated server whose
   window slides with the clock):
@@ -14136,7 +13563,7 @@ MP4):
   own `Mp4FileWriter` + the `FiredownBoxes` bridge + `ExtraSampleEntries`,
   its TS reader through the payload-reader factory we already wrap
   (`SampleAesStreamTypes`). Patching Media3's sources would be a fork per
-  release, the FFmpeg-patch cost again. The codecs this adds, each checked
+  release. The codecs this adds, each checked
   by `-- exotic codecs` (`ExoticCodecs.java`) on Media3's own test streams:
   our output, read back by Media3's MP4 extractor, has the source's samples
   byte for byte, at its times, under its MIME type (Media3's extractor
@@ -14216,7 +13643,7 @@ MP4):
     Media3 itself guesses 2 channels). Both are covered in fMP4, the shape
     streaming services use.
 - **A pair whose renditions do not splice alike is paired by time, not
-  handed to FFmpeg** (`HlsRemuxer.setPairByTime`, chosen in
+  refused** (`HlsRemuxer.setPairByTime`, chosen in
   `downloadPair` when `checkPair` finds another number of
   discontinuities or lengths apart; `Result.pairByTime` says why). Both
   lanes start together on one clock; after that a lane's new sequence, or
@@ -14677,29 +14104,22 @@ mutants):
   static download is checked against 9.1's own reading of the manifest.
   Reviewed by Fable. Not run on a device.
 
-### The metadata probe without FFmpeg (`hls/MediaProbe`, `ffmpegutils/JavaMetadataReader`)
+### The metadata probe (`hls/MediaProbe`, `media/JavaMetadataReader`)
 
-Every probe the app made with FFmpeg's native reader can be made in Java:
-the capture probe (`GeckoInspectTask.processFFmpeg`), a variant or a pair
+One reader for every probe: the capture probe
+(`GeckoInspectTask.probe`), a variant or a pair
 (`VariantProcessor`), a rendition's size (`measureUnsized`), the finished
 file's duration (`DownloadTask` refresh, `SabrStrategy`, Regenerate) and the
 player's aspect check. Design agreed with Fable (2026-12). The rules:
 
-- **One door, FFmpeg's vocabulary.** Callers get a `MetadataReader` from
-  `MetadataReaders.create(site)`: `JavaMetadataReader` while
-  `MediaEngine.JAVA` (the one switch, for the downloads too),
-  else `FFmpegMetaDataReader`. The Java reader fills the same
-  `MediaInfo` the native callbacks fill: FFmpeg's demuxer names
+- **One door, FFmpeg's vocabulary.** `JavaMetadataReader` fills
+  `MediaInfo` with the names the capture code was written for: FFmpeg's demuxer names
   (`mov,mp4,m4a,3gp,3g2,mj2`, `mpegts`, `png_pipe`, `hls`...), its codec
   names (`CodecNames`), `major_brand`, the dHash. What the capture code
   makes of them is ONE class, `MetadataFacts` (the mime type and the quality
-  list, moved verbatim out of `FFmpegMetaDataReader`), so the two readers
-  cannot disagree past the facts. Stream numbers are always -1: Media3's
-  track ids are not FFmpeg's indices, and a release build can still download
-  through FFmpeg. So a stream number says nothing about presence here:
+  list). Stream numbers are always -1, so a stream number says nothing about presence here:
   `StreamEntity.isAudioOnly()` takes a VIDEO row with a frame size for video
-  whatever its number (every Java-probed video row read as "audio" in the
-  picker, CaptureChoice and DownloadRequest), and `isVideoOnly()` is never
+  whatever its number (else every video row reads as "audio" in the picker, CaptureChoice and DownloadRequest), and `isVideoOnly()` is never
   said of an unnumbered row.
 - **What it reads.** The head is sniffed: a playlist (a master is handed
   back as text; a media playlist's duration is its EXTINF sum, 0 when live,
@@ -14790,18 +14210,7 @@ player's aspect check. Design agreed with Fable (2026-12). The rules:
   from the picture's own size (`inJustDecodeBounds`), never over 1 MP;
   a picture over 8 MB, or one Android cannot decode, gets none (0: not
   folded).
-- **Shadow mode** (debug, opt-in per run): `am broadcast -n
-  com.solarized.firedown/.probeengine.ProbeEngineSwitch --es probe shadow`.
-  FFmpeg answers, the Java probe reads the same input after it, and each
-  probe logs one line under `ProbeShadow`: the site, a verdict (`SAME`,
-  `DIFF:<fields>`, `JAVA_HTTP:<exception>`, `JAVA_PARSE:<exception>` for a
-  file the parser refused or crashed on, `FF_ONLY`, `JAVA_ONLY`), both
-  sides' facts (valid, type, mime, audio, image, duration, size, codecs,
-  streams), the Hamming distance for pictures, and the Java side's bytes and
-  requests. `--es probe dump` logs the counts by site and verdict with p50/p95
-  bytes. Every probe's requests are made twice in this mode (a single-use URL
-  fails the second time): never leave it on. `--es probe ffmpeg|java`
-  switches the answering reader. Logs of the Java reader alone: `JavaProbe`.
+- **Log**: `adb logcat -s JavaProbe:*` (debug builds), one line per probe.
 - **Not built:** a TS stream type's codec for a PID that never carries data
   (FFmpeg names it, Java says `none`); DTS in TS beyond Media3's HDMV flag;
   LATM is named `aac`; IMA ADPCM WAV is decoded to PCM by Media3 and named
@@ -14827,69 +14236,30 @@ player's aspect check. Design agreed with Fable (2026-12). The rules:
 
 ### Per-site request quirks live in the parser, never the transport
 
-`FFmpegOkhttp` / the fork's `http.c` (the ffmpeg↔OkHttp bridge) is **generic**
-and must carry **no host-specific conditions**. Any header a site needs is
-expressed as *data* in that site's parser `requestHeaders` (the `sendNative`
-emit). ffmpeg then propagates those headers to **every** sub-request of the
-download — master, media playlist, segment, **and the AES key** (hls.c fetches
-the key via `open_url(..., &c->avio_opts, ...)`, and `avio_opts` is copied from
-the master's options). So a header a site needs *only* on its key fetch still
-belongs in the parser emit, not in a transport `if (url.contains(host))`.
+`hls/` and `HttpReader` are **generic** and carry **no host-specific
+conditions**. Any header a site needs is *data* in that site's parser
+`requestHeaders` (the `sendNative` emit); `HlsDownloader` sends those headers
+with every request of the download: master, media playlist, segment and the
+AES key. So a header a site needs only on its key fetch still belongs in the
+parser emit, not in an `if (url.contains(host))`. (`Authorization` goes to its
+own host only, `CredentialHeaders`.)
 
-The bridge also never needs host logic to keep a key fetch clean: it only adds a
-`Range` for a resume (`pos>0`) or when the demuxer itself asked for one
-(`offset`/`end_offset`), so a 16-byte, offset-0 AES key is never ranged for
-**any** site.
+#### Niconico's AES key is SINGLE-USE per session
 
-#### Niconico domand AES key — the "endless probing / 720p hangs" bug
-**Root cause: the domand AES key is SINGLE-USE per session.** The key endpoint
-(`…/keys/<rendition>.key`, per-session signed URL) returns the real 16-byte key
-only on the **first** fetch; every later fetch of the *same URL* returns a
-different **garbage decoy** (HTTP 200, no error). Firedown opens the stream
-**twice** per session — `metadatareader` probes it (burns the real key), then
-`downloader` opens it again and gets a decoy. Wrong key → AES-CBC garbage (no
-integrity check) → the `mov` demuxer reads a phantom multi-hundred-MB box and
-`avio_skip`s it across the whole track → `find_stream_info` walks every segment
-to EOF → the hang. It scales with rendition size, so tiny renditions tolerate
-it while 480p/720p hang. Within one `avformat_open_input` the key is fetched
-once and cached by URL, so the duplication is across the two separate opens.
-
-**Fix (SHIPPED, in the fork — not an app-flow tweak):** a process-global AES-key
-cache in `libavformat/hls.c` `read_key`, keyed by the **full signed key URL**,
-first-writer-wins, FIFO-16, `AVMutex`-guarded — the probe's real key is reused
-by the downloader instead of fetching a decoy. See `firedown-ffmpeg/CLAUDE.md`
-and `firedown/patches/0004-hls-c-single-use-key-cache.patch` (generator +
-`apply-firedown-patches.sh`, marker `FIREDOWN-HLS-KEYCACHE`); needs a `.so`
-rebuild + `scripts/sync-ffmpeg.sh`. Confirmed on device.
-
-**Keep it unconditional** — do not gate behind an AVOption. `metadatareader`
-(open #1) is always the first key consumer, so it always gets the real key and
-the item always shows in Capture *regardless of any option*; only `downloader`
-(open #2) needs the cache. A gated cache not set on both opens gives the worst
-UX — "shows in Capture, then hangs on download". It's URL-keyed (no cross-content
-collision) and for a normal VOD the cached bytes equal a re-fetch, so reuse is
-transparent. (If a site ever misbehaves, prefer opt-**out** over opt-in.)
-
-**Rotating keys:** a new key URL per `#EXT-X-KEY` is fully handled (each URL is
-its own entry). Same-URL/changing-bytes rotation is NOT (that's live HLS;
-Firedown downloads VOD) — recovery there is app-level (re-run the parser to mint
-a fresh session), not in hls.c. *Refresh-on-garbage* is DEFERRED: a blind
-re-fetch returns a decoy and hls.c can't re-mint a session; it would need a
-mov→hls feedback channel that doesn't exist yet.
-
-**Diagnostic discipline (this bug ate ~10 rounds on confounds):**
-- A clean test = a FRESH session where ffmpeg is the FIRST thing to touch the
-  key. Any run that is the 2nd+ consumer gets a decoy and walks — it looks
-  identical to the bug but proves nothing. (Most throwaway scripts self-poisoned
-  by fetching/decrypting the key before ffmpeg ran.)
-- Confounds tested and DISPROVEN — do **not** revisit: `X-Frontend-Id`, cookies,
-  `Range`, seekability/`is_streamed`. (The `http.c` `is_streamed = (total<=0)`
-  fix is a *separate* read_header-walk bug; it does not affect this
-  find_stream_info key-walk.)
-- The walk is ffmpeg's reaction to an undecryptable stream, not a demuxer bug:
-  `probesize`/`analyzeduration` don't bound it (garbage produces no packets).
-  Stock `ffmpeg -i <master>` on a PC reproduces it (no `X-Frontend-Id`) — same
-  wrong-key cause, not a transport bug.
+The key endpoint (`…/keys/<rendition>.key`, a signed URL per session) returns
+the real 16 bytes only on the **first** fetch; every later fetch of the *same
+URL* returns a different **garbage decoy** (HTTP 200, no error), and what it
+decrypts is noise. So nothing fetches a key it does not need, and what anyone
+did fetch is kept:
+- Capture enumerates the master as text and asks for no key.
+- `hls/KeyCache` (by full key URL, first copy wins, 128, memory only) keeps every
+  key the page's own player fetched and every key a probe fetched; a download
+  fetches its key first and turns to the cache when that one opens nothing
+  (`useRecordedKey`), or the row is `STREAM_REFUSED` ("Link expired").
+- A test is clean only in a FRESH session where the code under test is the first
+  to touch the key. Fetching the key by hand to look at it spoils the run, and the
+  result looks exactly like the bug. `X-Frontend-Id`, cookies and `Range` were
+  tested and have no part in it.
 
 ## Built-in translator — Gecko's Firefox Translations, wired, not built
 
@@ -17255,14 +16625,11 @@ now, a tick reaching the screen in ~21 ms instead of ~80). The rules:
   Don't add a per-tick `repository.add` or `onFileSizeKnown` back (SABR's
   `reportProgress` had one).
 - A download's progress cadence has ONE owner: `DownloadTask.onProgress`.
-  Strategies report RAW (no pacing code, no special cases): native
-  `downloader.c` calls Java at most every 50 ms on `av_gettime_relative`
-  (transport; its stall exclusion counts those ticks — leave it), the Java
-  loops per read buffer. `onProgress` clamps the percentage (0..100; an
+  Strategies report RAW (no pacing code, no special cases): the loops
+  report per read buffer. `onProgress` clamps the percentage (0..100; an
   overshoot is 99) as a BACKSTOP — 101 is the "Finishing…" sentinel a
   checkpoint would freeze the row on. No strategy is known to exceed 100:
-  native `downloader.c` has clamped TIME progress to the total since
-  `b2e1e0de` (an ad-stitched VOD probes short; it showed 165 % before), and
+  
   `LiveProgressDeviceTest#anHlsDownloadNeverReportsOver100` (`-e hlsUrl`,
   a playlist served through `adb reverse`) measured both shapes on the A42:
   never over 100. The cost of that clamp: a playlist whose EXTINF
@@ -17364,21 +16731,15 @@ past the end, `Invalid` on a deleted row, `Error` on a throwing query). On the A
 fling to the bottom ~0.3 s, warm/disk ~1 ms, the Video/Audio/Images chips
 clean, Regenerate 0.27 s idle / 0.38 s after a fling.
 
-## Thumbnails — the platform's decoders only, no FFmpeg (2026-12)
+## Thumbnails — the platform's decoders, then our own
 
 Every thumbnail is decoded by Android: `VideoFrameDecoder` (MediaMetadataRetriever,
 Glide's own read on one retriever) for a video download's frame, `AudioArtDecoder`
 (MMR `getEmbeddedPicture`) for an audio download's cover art, both reading a
 `MediaFile` (see the one-open rule below), Glide's image decoders, AndroidSVG
-for SVG, `PdfDecoder`. The FFmpeg fallbacks (`FFmpegPfdDecoder`,
-`FFmpegUriDecoder`, `FFmpegGlideUrlDecoder`, `FFmpegThumbnailer`, the
-`DownloadEntity → Uri` loader that only fed them,
-`thumbnailer.c`, the `LENGTH`/`HEADERS` options and `streamPosition`) were
-removed with the GIF maker, Save frame and the zip tools (owner's call, Fable's
-review: a codec the phone cannot decode is one its own player cannot play
-either). Consequences, accepted:
+for SVG, `PdfDecoder`. Rules:
 - **TIFF is decoded in Java** (`glide/TiffImage`, 2027-01; the owner wants it in
-  Glide): neither Android nor Gecko reads it, FFmpeg's decoder did. It answers
+  Glide): neither Android nor Gecko reads it, so it is ours. It answers
   through `GeckoImageFallback`, so behind Android's decoder (camera raws start
   with the same bytes) and for captures, Downloads and the probe's hash alike.
   Strips and tiles, LZW / Deflate / PackBits, JPEG strips (YCbCr or grey), grey to
@@ -17463,15 +16824,13 @@ either). Consequences, accepted:
     A download labelled audio with no cover art gets a frame from the same
     retriever (an mp4 holding video). The backup preview skips only a
     MARKED file: a struck one may be collateral of another file's crash.
-- **An audio file's cover art is not a video**: FFmpeg reports an MP4
+- **An audio file's cover art is not a video**: a reader can report an MP4
   `covr` or an ID3 picture as a one-frame video stream, and the capture
   probe took an m4a with a cover for a 600p VIDEO saved as .mp4 (found on
-  the A42). `metadatareader.c` reports a stream with
-  `AV_DISPOSITION_ATTACHED_PIC` as an attachment (no size, no frame rate),
-  so the file stays audio. On-device unverified at write time.
+  the A42). Media3 hands such a picture over as
+  metadata, never as a track, so the file stays audio.
 - **A captured video shows a picture, on any site: a frame of its own when the
-  page's poster is missing or does not load** (branch
-  `claude/java-hls-experiment`, with the Java probe; designed and reviewed with
+  page's poster is missing or does not load** (designed and reviewed with
   Fable, 2026-12). The first 8 of a page are read when captured. The rest, and
   a poster that failed or a frame gone from memory, are read when the TILE ends
   on its glyph on screen (`BrowserOptionAdapter.bindTile`'s fallback callback →
@@ -17532,10 +16891,6 @@ either). Consequences, accepted:
     (debug builds). CaptureFrame logs one line per tile (the JPEG, or the
     reason); JavaProbe's line says `frame=... (own read|free)` or
     `frame=none: <reason>` (`ProbeResult.keyframeMiss`).
-  - Release builds (FFmpeg probe, `MediaEngine.JAVA` false): no frame
-    is free there, each is a separate read at capture time (a TS playlist:
-    the playlist again and a segment), bounded by the 8 and
-    by the tiles that ask.
   - **Encrypted streams get a frame too** (the user's rule: no thumbnail, always
     decode one; reviewed by Fable). Only DRM, and a DASH ClearKey track whose key
     is at a license server, stay bare. Where the key comes from, in order:
@@ -17607,8 +16962,7 @@ either). Consequences, accepted:
   by the probe before it names a picture): eight MPEG-TS packets in a row
   inside the head, whatever the cover (PNG, JPEG, GIF), is `mpegts`, which the
   capture drops. The packet headers must differ among themselves: a flat
-  uncompressed picture lines up too. It is what makes `TSInterceptor`
-  unnecessary once FFmpeg goes.
+  uncompressed picture lines up too. 
 - **An AVIF past 4:2:0 goes to Gecko FIRST where Android has no dav1d codec**
   (`GeckoImageFallback.preferred`, the same decoders prepended, and the
   probe's hash in `BitmapPixels`; the chroma is
@@ -17671,8 +17025,7 @@ either). Consequences, accepted:
     JPEG XL and HEIC files, and a compile against stubs. On-device
     unverified at write time (the image-format page,
     `scripts/image-format-page/make.sh`, has AVIF and JPEG XL files).
-- **The backup preview** (`VaultThumbnail`) has no FFmpeg either: a clip MMR
-  cannot open is stored with no preview.
+- **The backup preview** (`VaultThumbnail`) asks `ClipFrame` for a clip MMR cannot open.
 
 The list's frame: `GlideHelper` requests a small ~2 s offset
 (`effectiveThumbnailFrame`) with `VideoDecoder.FRAME_OPTION = OPTION_NEXT_SYNC`
@@ -17689,8 +17042,7 @@ read of the frame unless it is flat, then asks `FrameSearch.unflat`: the EXACT f
 started after 2 s. When Glide has NO frame (no keyframe at or after the
 position: a short clip of one GOP, a Regenerate position past the last
 keyframe, where Glide's decoder throws) it searches too and then takes the
-keyframe before the position, flat or not; the removed FFmpeg fallback used to
-cover that case, and without it the row was marked thumbnail-unavailable for
+keyframe before the position, flat or not; without it the row was marked thumbnail-unavailable for
 good (Fable's review). Its reads ask for twice the target box: MMR's scaled
 read fits INSIDE the box, so a portrait clip came back a third of a landscape
 tile's width and was stretched by `centerCrop`. Every read is `OPTION_CLOSEST` on purpose: in a file SPLICED
@@ -18087,65 +17439,40 @@ JDK, 42 checks incl. five years of Not now = asks on days 21, 111, 476,
 841, 1206, 1571, the sheet then cards; fourteen mutants each fail it).
 Reviewed with Fable (2026-11). On-device unverified at write time.
 
-## Prebuilt native dependencies — GitHub Releases, pinned, fetched at sync
+## The prebuilt GeckoView — a GitHub Release, pinned, fetched at sync
 
-The app links two things it does not build: the FFmpeg `.so` set
-(firedown-ffmpeg, `external/ffmpeg/`) and the patched GeckoView AAR
-(firedown-geckoview, `~/.m2` via the `exclusiveContent { mavenLocal() }` pin
-in `settings.gradle`). Both are compiled on ONE box (hours; Docker for Gecko)
-and used to exist nowhere else — a second machine could not build the app at
-all. Now they travel as **GitHub Release assets of their own repos**, pinned
-here and fetched on demand; the whole scheme is one script per side plus two
-lines of `gradle.properties`. `docs/NEW-MACHINE.md` is the checklist.
+The app links one thing it does not build: the patched GeckoView AAR
+(firedown-geckoview, in `~/.m2` via the `exclusiveContent { mavenLocal() }` pin in
+`settings.gradle`). It is compiled on ONE box (hours, in Docker) and travels as
+a **GitHub Release asset** of its repo, pinned here and fetched on demand.
+`docs/NEW-MACHINE.md` is the checklist.
 
-- **Pins live in `gradle.properties`, nowhere else:** `firedown.ffmpegRelease`
-  (a firedown-ffmpeg tag, `v<ffmpeg-version>-<n>`) and
-  `firedown.geckoviewVersion` (the Maven version, which is ALSO the
-  firedown-geckoview release tag `geckoview-<version>` and its
-  `config/build.env` `GECKOVIEW_VERSION`). `app/build.gradle` reads
-  `geckoviewVersion` from the property — don't put the literal back.
+- **The pin is `firedown.geckoviewVersion` in `gradle.properties`, nowhere
+  else**: the Maven version, which is ALSO the release tag
+  `geckoview-<version>` and its `config/build.env` `GECKOVIEW_VERSION`.
+  `app/build.gradle` reads the property; don't put the literal back.
 - **`settings.gradle` runs `scripts/fetch-prebuilts.sh ensure` at settings
-  time, on every sync.** Settings time on purpose: GeckoView must be in
-  mavenLocal BEFORE the first dependency resolution (an IDE sync resolves at
-  once; a task hook is too late and fails with "package org.mozilla.geckoview
-  does not exist"), and CMake's configure can run during sync too. Its output
-  is relayed through `println`, NOT `inheritIO()` — under the daemon that goes
-  to the daemon log and a download reads as a hang. `-Pfiredown.fetchPrebuilts=false`
-  skips it.
-- **The script is a no-op in the steady state and NEVER clobbers a local
-  build.** FFmpeg: `external/ffmpeg/lib` present → done; if `version.txt`
-  names something other than the pin (a `scripts/sync-ffmpeg.sh` copy of a
-  box-local build under test) it is left alone with a warning, `--force`
-  replaces. GeckoView: `~/.m2/…/geckoview/*/<version>/*.aar` present → done —
-  a local `./build.sh build` lands in the same place under the same version,
-  so a box that builds Gecko never fetches it. Assets are sha256-verified
-  against the `.sha256` the publish scripts upload beside them; a mismatch
-  refuses and keeps whatever was there.
-- **Transport is `gh`** (the repos are private; `gh auth login` once per
-  machine is the only credential), with a `GITHUB_TOKEN` REST fallback for a
-  box without the CLI. Releases over LFS/Packages/committing: the AAR is
-  ~165 MB and only changes on a rebuild — LFS keeps every revision in every
-  clone and meters bandwidth on a private repo, Packages' free private tier
-  holds ~3 AARs, a Release asset is free, unmetered and 2 GB.
-- **Publishing is the library repo's job**: firedown-ffmpeg
-  `scripts/publish-release.sh v9.0.2-<n>` (tags HEAD, packages `output/` —
-  `lib/<abi>/`, `include/` from arm64-v8a exactly as `sync-ffmpeg.sh` always
-  did, `version.txt` — refuses a dirty tree, a tag whose FFmpeg version is
-  not `SOURCE_VALUE`, or an ABI missing one of the six libs CMake imports) and
-  firedown-geckoview `./build.sh publish` (tars the `~/.m2` GAV dir for the
-  pinned version relative to `org/mozilla/geckoview`, refuses the half-installed
-  states 04-build.sh documents — no `.aar`, `<packaging>pom</packaging>` — and
-  refuses to re-publish an existing coordinate: bump `GECKOVIEW_BUILD_DATE`
-  instead, a version is published once). Then bump the pin here and commit.
-- **Bumping is three steps** (rebuild → publish → change the pin). A machine
-  holding an older copy is not silently switched: FFmpeg warns (version.txt
-  mismatch), GeckoView just gains the new version dir beside the old one.
-- What git still does NOT carry, and the doc lists for copying by hand: the
-  release signing key, `~/.gradle/gradle.properties`'s
-  `firedown.mappingUploadToken`, and the `gh` login. The Gecko source /
-  toolchain caches and FFmpeg's `build/`/`sources/` are deliberately NOT part
-  of the migration — `./build.sh docker` recreates them, and an app-only
-  machine never needs them.
+  time, on every sync**: GeckoView must be in mavenLocal BEFORE the first
+  dependency resolution (an IDE sync resolves at once; a task hook is too late and
+  fails with "package org.mozilla.geckoview does not exist"). Its output is relayed
+  through `println`, NOT `inheritIO()` — under the daemon that goes to the daemon
+  log and a download reads as a hang. `-Pfiredown.fetchPrebuilts=false` skips it.
+- **A no-op in the steady state that NEVER clobbers a local build**:
+  `~/.m2/…/geckoview/*/<version>/*.aar` present → done, and a local
+  `./build.sh build` lands in the same place under the same version. The asset is
+  sha256-verified; a mismatch refuses and keeps what was there.
+- **Transport is `gh`** (`gh auth login` once per machine is the only credential),
+  with a `GITHUB_TOKEN` REST fallback. Releases over LFS/Packages/committing: the
+  AAR is ~165 MB — LFS keeps every revision in every clone and meters bandwidth on
+  a private repo, Packages' free private tier holds ~3 AARs, a Release asset is
+  free, unmetered and 2 GB.
+- **Publishing is the library repo's job**: `./build.sh publish` there refuses a
+  half-installed build and an existing coordinate (bump `GECKOVIEW_BUILD_DATE`; a
+  version is published once). Then bump the pin here and commit. Other machines
+  fetch it at their next sync, beside the old version's dir.
+- What git does NOT carry, listed in the doc for copying by hand: the release
+  signing key, `~/.gradle/gradle.properties`'s `firedown.mappingUploadToken`, and
+  the `gh` login.
 
 ## Conventions
 
@@ -18245,25 +17572,3 @@ lines of `gradle.properties`. `docs/NEW-MACHINE.md` is the checklist.
     rename) — and even then, qualify only the loser, only at its use sites
     (e.g. `android.provider.Settings` vs a local `Settings`). Reach for the
     rename first.
-- **C style (all native sources under `app/src/main/cpp/`): write standard,
-  explicit, readable C.** This is a general rule for every `.c`/`.h` here, not
-  about any one line. In particular:
-  - One operation per statement: no assignments inside `if`/`while` conditions,
-    no multiple side effects per line.
-  - Don't chain an interrupt/error check, an assignment, and control flow
-    (`goto`/`return`) together on a single line.
-  - Always brace blocks; put the body on its own line(s).
-  - Check return values explicitly: assign to a variable, then test it.
-  - **Declare a function's working variables in the declaration block at the
-    top of the function** (as the existing sources do — see `downloader_mux`),
-    not interleaved with statements mid-function. A `for (int i = …)` counter
-    or a temporary at the **start of a nested block** is fine; a fresh
-    declaration after executable statements in the function body is not. If a
-    block needs several locals, that's a sign it should be its own helper
-    (e.g. `downloader_log_progress`).
-
-  Parts of the existing code use a terser, condition-with-side-effects form
-  (e.g. `if (x->interrupt || (err = f()) < 0) goto error;`). That is **not** the
-  style to follow — do not propagate it. Write the explicit equivalent
-  (`if (x->interrupt) goto error;` then `err = f(); if (err < 0) goto error;`)
-  for anything you add or modify.

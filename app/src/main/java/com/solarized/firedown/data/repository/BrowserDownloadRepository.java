@@ -574,7 +574,7 @@ public class BrowserDownloadRepository {
     }
 
     /** Resolution WxH pattern in a probed image stream's info string
-     *  (FFmpegMetaDataReader formats "1024x768"; SVG carries a prefix). */
+     *  (the probe formats "1024x768"; SVG carries a prefix). */
     private static final Pattern RESOLUTION_RE = Pattern.compile("(\\d{1,5})\\s*x\\s*(\\d{1,5})");
 
     /**

@@ -25,11 +25,5 @@
             android:name="com.solarized.firedown.leakcheck.HiddenPlayersLeakCheck"
             android:exported="true"
             android:permission="android.permission.DUMP" />
-        <!-- Which engine reads and writes media, and the probe's shadow mode (see
-             ProbeEngineSwitch). Shell (DUMP) senders only. -->
-        <receiver
-            android:name="com.solarized.firedown.probeengine.ProbeEngineSwitch"
-            android:exported="true"
-            android:permission="android.permission.DUMP" />
     </application>
 </manifest>

@@ -17,10 +17,6 @@ plugins {
 def diagnosticBuild = ['firedown.diagnostic', 'firedown.geckoNetLog'].any {
     (project.findProperty(it) ?: 'false').toString() == 'true'
 }
-// Which engine reads and writes media in a RELEASE build (MediaEngine): FFmpeg
-// until the switch, the app's own Java with -Pfiredown.javaMedia=true. Debug
-// builds always start on Java (the debug build type below).
-def javaMedia = (project.findProperty('firedown.javaMedia') ?: 'false').toString() == 'true'
 if (diagnosticBuild) {
     logger.warn('firedown.diagnostic=true: this build writes every URL to a log file on the phone ' +
             'and keeps its logcat lines. The mapping upload and status.json are skipped. Never publish this APK.')
@@ -29,22 +25,6 @@ if (diagnosticBuild) {
 android {
 
     defaultConfig {
-
-//        packagingOptions {
-//            doNotStrip '**.so'     // ADD THIS! #1
-//        }
-//
-//        externalNativeBuild.cmake {
-//            cppFlags "-Wl,--build-id -g"
-//        }
-
-        externalNativeBuild {
-            // For ndk-build, instead use the ndkBuild block.
-            cmake {
-                // Passes optional arguments to CMake.
-                arguments "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
-            }
-        }
 
         javaCompileOptions {
             annotationProcessorOptions {
@@ -56,7 +36,6 @@ android {
 
         applicationId "com.solarized.firedown"
         buildConfigField "boolean", "DIAGNOSTIC", "${diagnosticBuild}"
-        buildConfigField "boolean", "JAVA_MEDIA", "${javaMedia}"
         minSdkVersion 26
         targetSdkVersion 36
         // compileSdk 37 (Android 17): compile against the newer SDK so the AndroidX
@@ -82,9 +61,6 @@ android {
     }
 
     buildTypes {
-        debug {
-            buildConfigField "boolean", "JAVA_MEDIA", "true"
-        }
         release {
             debuggable false
             minifyEnabled true
@@ -117,12 +93,6 @@ android {
 
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
-    }
-    externalNativeBuild {
-        cmake {
-            path file('src/main/cpp/CMakeLists.txt')
-            version '3.22.1'
-        }
     }
     namespace 'com.solarized.firedown'
     buildFeatures {

@@ -10,7 +10,7 @@ import androidx.annotation.NonNull;
  * (auto-dubbing). Emitted by the youtube extension's
  * {@code buildAudioTrackOptions} — one entry per distinct track, each
  * carrying that track's best AAC rendition so a selection can swap the
- * download's audio wholesale: {@code url} for the FFmpegMergeStrategy
+ * download's audio wholesale: {@code url} for the JavaMergeStrategy
  * direct-URL path (empty on SABR-only captures), and
  * {@code itag}/{@code lastModified}/{@code xtags}/{@code id} forming the
  * SABR audio FormatId + AbrState track id for SabrStrategy.

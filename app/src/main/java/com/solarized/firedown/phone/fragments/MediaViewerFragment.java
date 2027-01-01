@@ -106,7 +106,7 @@ import com.solarized.firedown.data.RestoredFileAccess;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.media.MediaInfo;
 import com.solarized.firedown.media.MetadataReader;
-import com.solarized.firedown.media.MetadataReaders;
+import com.solarized.firedown.media.JavaMetadataReader;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.Keys;
 import com.solarized.firedown.utils.FragmentArgs;
@@ -301,7 +301,7 @@ public class MediaViewerFragment extends Fragment implements SubtitleSheetDialog
             // Runtime backstop for the first-frame stretch. When the
             // synchronous preset can't resolve the size — a RESTORED
             // content:// clip that MMR can't read and that has no stored
-            // resolution (ffmpeg can't open its foreign-owned path) — the
+            // resolution (or nothing could read its size) — the
             // content frame is left MATCH_PARENT and the first frame paints
             // fitXY-stretched. The decoder ALWAYS reports the true size
             // here (e.g. 498x334), so correct the content frame the instant
@@ -2338,7 +2338,7 @@ public class MediaViewerFragment extends Fragment implements SubtitleSheetDialog
      *   2. MediaMetadataRetriever — rotation-aware, covers most owned
      *      files; returns nothing for the odd container (498x334,
      *      timescale-100) and pays disk I/O over a content:// grant.
-     *   3. the app's native ffmpeg reader over a ParcelFileDescriptor —
+     *   3. the app's probe over a ParcelFileDescriptor —
      *      parses files the platform extractors reject, and (unlike a
      *      path open) works for a foreign-owned restored file via the
      *      SAF grant, the same fd path Glide's decoders use.
@@ -2347,8 +2347,7 @@ public class MediaViewerFragment extends Fragment implements SubtitleSheetDialog
      * They used to run synchronously in onViewCreated, and on a
      * resolution-less entity they froze the tap-to-open for seconds: the
      * StrictMode log showed ~2.2 s of main-thread disk I/O (143 skipped
-     * frames) on a SABR-downloaded AV1 clip — ffmpeg's find_stream_info
-     * grinds long on a codec the build can't decode, and FUSE storage
+     * frames) on a SABR-downloaded AV1 clip: FUSE storage
      * makes every read expensive. The user read it as "the video doesn't
      * open". The async result is applied only if the DECODER hasn't
      * reported first — onVideoSizeChanged's value is PAR-corrected and
@@ -2410,7 +2409,7 @@ public class MediaViewerFragment extends Fragment implements SubtitleSheetDialog
     }
 
     /**
-     * File-probing aspect tiers (MMR, then native ffmpeg over a PFD) —
+     * File-probing aspect tiers (MMR, then the app's probe over a PFD) —
      * BLOCKING, called from the worker thread in
      * {@link #presetVideoAspectRatio} only. Static + parameterized on
      * purpose: it must not touch fragment fields (mActivity can be nulled
@@ -2455,10 +2454,10 @@ public class MediaViewerFragment extends Fragment implements SubtitleSheetDialog
             try { retriever.release(); } catch (Exception ignored) {}
         }
 
-        // 2. Native ffmpeg over a ParcelFileDescriptor — the reliable backstop
+        // 2. The app's probe over a ParcelFileDescriptor — the reliable backstop
         //    for files the platform extractors reject, INCLUDING a restored
-        //    content:// clip. The native reader can't open a foreign-owned
-        //    *path* (EACCES), but it reads fine from a file DESCRIPTOR:
+        //    content:// clip. A foreign-owned
+        //    *path* does not open (EACCES), a file DESCRIPTOR does:
         //    RestoredFileAccess.openReadOnly() returns a PFD for both an owned
         //    file and, via the persisted SAF tree grant, a foreign-owned one —
         //    the very same fd path Glide's decoders use to thumbnail these
@@ -2467,7 +2466,7 @@ public class MediaViewerFragment extends Fragment implements SubtitleSheetDialog
         //    (the caller's stored-resolution tier only covers stamped files).
         ParcelFileDescriptor pfd = RestoredFileAccess.openReadOnly(context, filePath);
         if (pfd != null) {
-            MetadataReader reader = MetadataReaders.create("viewer");
+            MetadataReader reader = new JavaMetadataReader();
             try (InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(pfd)) {
                 MediaInfo meta = reader.getStreamInfo(
                         in, filePath, pfd.getStatSize(), false);
@@ -2479,7 +2478,7 @@ public class MediaViewerFragment extends Fragment implements SubtitleSheetDialog
                     }
                 }
             } catch (Exception e) {
-                Log.w(TAG, "readVideoAspectRatio: ffmpeg PFD failed", e);
+                Log.w(TAG, "readVideoAspectRatio: probe over the PFD failed", e);
             } finally {
                 reader.stop();
                 reader.release();

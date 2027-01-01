@@ -40,7 +40,7 @@ public class GeckoInspectEntity {
     // AES-HLS here decrypts a segment and would burn a single-use key the
     // downloader needs. See CLAUDE.md "Niconico domand AES key".
     private boolean skipProbe;
-    // Parser declares these variants are HLS/DASH manifests (ffmpeg muxes them).
+    // Parser declares these variants are HLS/DASH manifests (to be muxed).
     private boolean manifest;
     // One clip of several on the emitting page (an HLS master from the
     // page-state bridge); part of the capture's identity beside the origin.

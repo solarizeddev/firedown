@@ -30,7 +30,8 @@ public enum UrlType {
         return value;
     }
 
-    public boolean usesFFmpeg() {
+    /** HLS, DASH or a raw transport stream: read and written again, not copied (JavaHlsStrategy). */
+    public boolean isStream() {
         return this == MEDIA || this == TS;
     }
 

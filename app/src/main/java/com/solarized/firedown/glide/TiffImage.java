@@ -10,7 +10,7 @@ import java.util.zip.Inflater;
 
 /**
  * The first picture of a TIFF file as ARGB pixels. Neither Android nor Gecko
- * reads TIFF; the FFmpeg decoder that did is gone. Plain Java, no Android
+ * reads TIFF. Plain Java, no Android
  * class, so the unit test runs it.
  *
  * <p>Reads what TIFFs on the web are: strips or tiles, uncompressed, LZW,

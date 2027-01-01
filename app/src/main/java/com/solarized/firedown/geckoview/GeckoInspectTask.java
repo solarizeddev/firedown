@@ -21,9 +21,8 @@ import androidx.annotation.Nullable;
 
 import com.solarized.firedown.media.StreamEntity;
 import com.solarized.firedown.media.MediaInfo;
-import com.solarized.firedown.media.JavaMetadataReader;
 import com.solarized.firedown.media.MetadataReader;
-import com.solarized.firedown.media.MetadataReaders;
+import com.solarized.firedown.media.JavaMetadataReader;
 import com.solarized.firedown.glide.ClipFrame;
 import com.solarized.firedown.glide.FlatFrame;
 import com.solarized.firedown.hls.Keyframe;
@@ -69,7 +68,7 @@ import java.util.stream.Collectors;
  * Processes intercepted media URLs from WebExtensions.
  * Handles three paths:
  * - Variants (progressive, YouTube adaptive): pre-parsed streams, probed individually
- * - FFmpeg (HLS, DASH, direct media): single URL probed by FFmpegMetaDataReader
+ * - Probe (HLS, DASH, direct media): a single URL read by JavaMetadataReader
  * - Special types (SVG, timed text): custom handling
  */
 public class GeckoInspectTask implements Runnable, ProbeRegistry {
@@ -92,7 +91,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             // bytes=4068494-4358829). If we forwarded that into a download
             // we'd only get the slice the player was streaming, hit EOF at
             // the slice boundary, and report success. Strip it here so
-            // every downstream consumer (HTTP/Gecko strategies, FFmpeg
+            // every downstream consumer (HTTP/Gecko strategies, the
             // probes) starts from a clean header set.
             BrowserHeaders.RANGES
     );
@@ -156,7 +155,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     private final String mLanguage;
     private final boolean mIncognito;
     private final boolean mSkipProbe;
-    // Parser-declared: the variants are HLS/DASH manifests (ffmpeg must mux).
+    // Parser-declared: the variants are HLS/DASH manifests (not copied as files).
     private final boolean mManifest;
     // One clip of several on the page (see prepareEntity's uid).
     private final String mClipId;
@@ -175,7 +174,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
 
     private final String mCookieHeader;
     private final long mFileLength;
-    private MetadataReader mFFmpegMetaDataReader;
+    private MetadataReader mReader;
     /** At most this many languages of one video are offered. */
     private static final int MAX_SUBTITLES = 24;
     /** The subtitles the capture's master lists: captures of their own, once it is listed. */
@@ -186,11 +185,9 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
      * {@link #cancel()} when this task's tab is closed). Both guarded by
      * {@link #mReaderLock}:
      *   - {@code mCancelled}    — once set, the run won't emit a (partial) entity.
-     *   - {@code mActiveReader} — the reader currently inside a blocking native
-     *     probe ({@code avformat_open_input}/{@code find_stream_info}), or null.
-     *     {@link FFmpegMetaDataReader#stop()} flips the native interrupt flag the
-     *     AVIO interrupt callback honors, so calling it mid-probe unwinds a wedged
-     *     HLS/DASH reload loop at once — the same mechanism a user Stop uses,
+     *   - {@code mActiveReader} — the reader currently inside a blocking probe, or null.
+     *     {@link JavaMetadataReader#stop()} ends the request in flight, so calling it
+     *     mid-probe unwinds it at once — the same mechanism a user Stop uses,
      *     here driven by tab-close rather than waiting out the hls.c
      *     consecutive-failure bail.
      */
@@ -295,7 +292,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         } catch (Exception e) {
             Log.e(TAG, "Processing failed for: " + mUrl, e);
         } finally {
-            cleanupFFmpeg();
+            releaseReader();
         }
     }
 
@@ -463,18 +460,18 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
 
         } else {
             Boolean master = processMaster(entity);
-            return master != null ? master : processFFmpeg(entity, mUrl);
+            return master != null ? master : probe(entity, mUrl);
         }
     }
 
     // ========================================================================
-    // FFmpeg probe — single URL (HLS, DASH, direct media)
+    // Probe — single URL (HLS, DASH, direct media)
     // ========================================================================
 
-    private boolean processFFmpeg(BrowserDownloadEntity entity, String url) throws IOException {
-        Log.d(TAG, "processFFmpeg: " + url);
-        mFFmpegMetaDataReader = MetadataReaders.create("capture");
-        setActiveReader(mFFmpegMetaDataReader);
+    private boolean probe(BrowserDownloadEntity entity, String url) throws IOException {
+        Log.d(TAG, "probe: " + url);
+        mReader = new JavaMetadataReader();
+        setActiveReader(mReader);
         boolean frameClaimed = false;
         if (TextUtils.isEmpty(mImg)) {
             // No poster: the Java probe brings a keyframe from the bytes it
@@ -485,13 +482,13 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             // probe that turns out free can refuse another capture meanwhile:
             // accepted.
             frameClaimed = claimFrame(mTabId, mVisitId);
-            mFFmpegMetaDataReader.wantKeyframe(FRAME_BYTES, frameClaimed);
+            mReader.wantKeyframe(FRAME_BYTES, frameClaimed);
         }
         MediaInfo metadata;
         try {
-            metadata = mFFmpegMetaDataReader.getStreamInfo(url, mRequestHeaders, false);
+            metadata = mReader.getStreamInfo(url, mRequestHeaders, false);
         } finally {
-            if (frameClaimed && !mFFmpegMetaDataReader.keyframeCostExtra()) {
+            if (frameClaimed && !mReader.keyframeCostExtra()) {
                 releaseFrame(mTabId, mVisitId);
             }
         }
@@ -501,7 +498,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         boolean wholeTs = metadata != null && mWholeFile && TransportStreams.isWholeVideo(
                 metadata.getFormatName(), metadata.getDuration(), metadata.getWidth(), metadata.getHeight());
         if (metadata == null || !(wholeTs || metadata.isValidMedia())) {
-            Log.w(TAG, "processFFmpeg error");
+            Log.w(TAG, "probe error");
             return false;
         }
 
@@ -509,10 +506,10 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         // Muxed into the MP4 its name says, not copied: raw TS plays in few players.
         if (wholeTs) entity.setType(UrlType.MEDIA.getValue());
         if (!metadata.isImage()) {
-            if (mFFmpegMetaDataReader.readKeyframe()) {
+            if (mReader.readKeyframe()) {
                 // Read already (or none there): no second probe.
-                mProbeKeyframe = mFFmpegMetaDataReader.keyframe();
-                mFrameMiss = mFFmpegMetaDataReader.keyframeMiss();
+                mProbeKeyframe = mReader.keyframe();
+                mFrameMiss = mReader.keyframeMiss();
                 // Without a share the probe did not look: the tile's to ask for.
                 mFrameRead = mProbeKeyframe != null || frameClaimed;
             }
@@ -992,12 +989,9 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     }
 
     /**
-     * A master playlist the catcher found, read as text: no FFmpeg. FFmpeg
-     * opens every rendition a master names and gives the whole master up when
-     * one of them fails: ours has no WebVTT demuxer, so a master with a
-     * subtitle rendition (Brightcove's, for one) was dropped, and what was left
-     * on the sheet were the renditions the player fetched one by one, a video
-     * without its sound among them.
+     * A master playlist the catcher found, read as text: no
+     * rendition is opened, so one that fails (a subtitle one, for instance)
+     * cannot cost the master its tile.
      *
      * <p>The renditions are offered as {@link #processHlsMaster} offers a
      * parser's, each video with its audio playlist. The first one's playlist is
@@ -1115,8 +1109,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
      * Deezer full track — a decrypt-on-download capture (see {@link UrlType#DEEZER}
      * / {@link com.solarized.firedown.manager.DeezerStrategy}). The parser already
      * supplied title/artist/cover/duration and the session cookie, and the stream
-     * MUST NOT be probed — the wire serves Blowfish-striped ciphertext, unopenable
-     * by ffmpeg — so this only stamps the audio entity from the format declared in
+     * MUST NOT be probed — the wire serves Blowfish-striped ciphertext, unreadable
+     * — so this only stamps the audio entity from the format declared in
      * the synthetic URL (?fmt=). No network, no probe; the real CDN URL and the
      * decryption happen later in DeezerStrategy.
      */
@@ -1144,8 +1138,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             // and the Captured sheet would show it as the capture's size.
             entity.setFileLength(0);
         }
-        ArrayList<StreamEntity> streams = mFFmpegMetaDataReader.getStreams();
-        String mime = mFFmpegMetaDataReader.getMimeType(entity.getMimeType());
+        ArrayList<StreamEntity> streams = mReader.getStreams();
+        String mime = mReader.getMimeType(entity.getMimeType());
 
         entity.setAudio(metadata.isAudio());
         entity.setStreams(streams);
@@ -1230,25 +1224,25 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
      * text only, never opening a segment, so a single-use AES key is never burned
      * at capture. A tile left without a picture reads one segment's head later
      * ({@link #frameFromSmallest}), with a key only as {@link DeferredFrames#withKey} says. The parsed variants run through {@link VariantProcessor} with
-     * {@code skipProbe} (no ffmpeg). On any failure (fetch error / not a master)
-     * we fall back to the ffmpeg probe of the master URL.
+     * {@code skipProbe}. On any failure (fetch error / not a master)
+     * the master URL is probed.
      */
     private boolean processHlsMaster(BrowserDownloadEntity entity) throws Exception {
         String master = null;
         try {
             master = WebUtils.getString(mUrl, mRequestHeaders);
         } catch (Exception e) {
-            Log.w(TAG, "HLS master fetch failed, ffmpeg fallback: " + mUrl, e);
+            Log.w(TAG, "HLS master fetch failed, probed instead: " + mUrl, e);
         }
         if (TextUtils.isEmpty(master)) {
-            return processFFmpeg(entity, mUrl);
+            return probe(entity, mUrl);
         }
 
         JSONArray arr = M3U8Parser.parseMaster(master, mUrl);
         ArrayList<StreamEntity> variants = JsonHelper.parseVariants(arr, null);
         if (variants == null || variants.isEmpty()) {
-            Log.w(TAG, "HLS master had no variants, ffmpeg fallback: " + mUrl);
-            return processFFmpeg(entity, mUrl);
+            Log.w(TAG, "HLS master had no variants, probed instead: " + mUrl);
+            return probe(entity, mUrl);
         }
 
         boolean live = false;
@@ -1775,17 +1769,17 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     // Cleanup & utilities
     // ========================================================================
 
-    private void cleanupFFmpeg() {
+    private void releaseReader() {
         // Drop the registration (under the lock) before releasing, so an
         // in-flight cancel() can't call stop() on a reader we then free.
         setActiveReader(null);
-        if (mFFmpegMetaDataReader != null) {
-            mFFmpegMetaDataReader.stop();
-            mFFmpegMetaDataReader.release();
-            mFFmpegMetaDataReader = null;
+        if (mReader != null) {
+            mReader.stop();
+            mReader.release();
+            mReader = null;
         }
         // Cancelled probe (tab closed mid-probe): release() above closed the
-        // probe's FFmpegOkhttp responses, but on HTTP/2 that only RSTs the
+        // probe's responses, but on HTTP/2 that only RSTs the
         // *streams* — the pooled *connection* survives, and a live-stream CDN
         // that keeps pushing segments for the dead stream spins OkHttp's
         // DATA→RST_STREAM discard loop until the pool's 5-minute idle
@@ -1801,9 +1795,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
      * Interrupt a probe in flight. Called by the executor when this task's tab
      * is closed (see {@code PriorityTaskThreadPoolExecutor.cancelTab}). Safe to
      * call from any thread and at any time — if no probe is running it just sets
-     * the no-emit flag; if one is, {@code stop()} flips the native interrupt flag
-     * so {@code find_stream_info} returns promptly instead of spinning a dead
-     * live HLS/DASH reload loop. Idempotent ({@code stop()} just re-sets a flag).
+     * the no-emit flag; if one is, {@code stop()} ends its request, so
+     * it returns promptly. Idempotent.
      */
     public void cancel() {
         synchronized (mReaderLock) {

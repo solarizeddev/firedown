@@ -167,8 +167,7 @@ public final class HlsDownloader {
     static final long MAX_PAIR_APART_US = 10_000_000;
     /**
      * A segment is held in memory whole (and copied once or twice on the way):
-     * past this it is not an HLS segment this path should hold. Before the
-     * first sample is written such a stream goes to FFmpeg, which streams.
+     * past this it is read as a stream instead.
      * Mutable for the harness.
      */
     static long maxSegmentBytes = defaultMaxSegmentBytes();

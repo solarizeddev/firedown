@@ -21,7 +21,7 @@ import com.solarized.firedown.hls.Uninterruptible;
 import com.solarized.firedown.media.StreamEntity;
 import com.solarized.firedown.media.MediaInfo;
 import com.solarized.firedown.media.MetadataReader;
-import com.solarized.firedown.media.MetadataReaders;
+import com.solarized.firedown.media.JavaMetadataReader;
 import com.solarized.firedown.media.StreamInfo;
 import com.solarized.firedown.sabr.Fmp4Muxer;
 import com.solarized.firedown.sabr.HiddenPlayerPool;
@@ -45,15 +45,15 @@ import java.io.IOException;
  * Downloads video and audio segments via YouTube's SABR protocol using
  * MWEB client identity with BotGuard PO token for attestation, interleaving
  * them into ONE fragmented MP4 as they arrive ({@link Fmp4Muxer}). That file
- * is the download: no raw per-track copy is kept, FFmpeg only ever
+ * is the download: no raw per-track copy is kept, nothing ever
  * stream-copies the inline file itself when its probe refuses it.
  */
 public class SabrStrategy implements DownloadStrategy {
 
     private static final String TAG = SabrStrategy.class.getSimpleName();
 
-    // The download phase fills the whole 0–100% bar; the subsequent FFmpeg
-    // mux is shown as an indeterminate "Finishing…" state, not a determinate
+    // The download phase fills the whole 0–100% bar; the check
+    // after it is shown as an indeterminate "Finishing…" state, not a determinate
     // slice, so it no longer needs a reserved weight.
     private static final int DOWNLOAD_WEIGHT = 100;
     /** A live recording ends with this much room left (or half of what there was). */
@@ -67,8 +67,8 @@ public class SabrStrategy implements DownloadStrategy {
     /** Written by the download thread, read by stop() on the engine thread. */
     private volatile SabrDownloader sabrDownloader;
     /** The finalization's work (probe, remux), so a Delete can stop it;
-     *  guarded by {@link #ffmpegLock} (never stop a freed object). */
-    private final Object ffmpegLock = new Object();
+     *  guarded by {@link #readerLock} (never stop a freed object). */
+    private final Object readerLock = new Object();
     private MetadataReader activeReader;
     private TrackMerger activeRemux;
     /** The capture's tags, written again by the remux. */
@@ -467,12 +467,12 @@ public class SabrStrategy implements DownloadStrategy {
         if (d != null) {
             d.abort();
         }
-        // A Delete also stops the finalization's FFmpeg work (a probe, or the
+        // A Delete also stops the finalization's work (a probe, or the
         // stream-copy remux of a large file, which could otherwise hold the
         // row on "Finishing…" after the "deleted" snackbar). A Finish or the
         // system timeout leaves it alone: they want the file.
         if (isDeleted()) {
-            synchronized (ffmpegLock) {
+            synchronized (readerLock) {
                 if (activeReader != null) activeReader.stop();
                 if (activeRemux != null) activeRemux.stop();
             }
@@ -529,8 +529,8 @@ public class SabrStrategy implements DownloadStrategy {
      *         post-download refresh doesn't probe the same file a second time.
      */
     private long probePlayableDuration(File file) {
-        MetadataReader reader = MetadataReaders.create("sabr");
-        synchronized (ffmpegLock) {
+        MetadataReader reader = new JavaMetadataReader();
+        synchronized (readerLock) {
             activeReader = reader;
         }
         try {
@@ -553,7 +553,7 @@ public class SabrStrategy implements DownloadStrategy {
         } catch (Exception e) {
             return 0;
         } finally {
-            synchronized (ffmpegLock) {
+            synchronized (readerLock) {
                 activeReader = null;
                 reader.stop();
                 reader.release();
@@ -582,7 +582,7 @@ public class SabrStrategy implements DownloadStrategy {
         }
         TrackMerger merger = new TrackMerger(null, Collections.emptyMap());
         merger.setTags(tags);
-        synchronized (ffmpegLock) {
+        synchronized (readerLock) {
             activeRemux = merger;
         }
         String outcome;
@@ -596,7 +596,7 @@ public class SabrStrategy implements DownloadStrategy {
             // A file cut inside a fragment: what came before is indexed.
             outcome = (merger.indexWritten() ? "cut, kept what was read: " : "failed: ") + e.getMessage();
         } finally {
-            synchronized (ffmpegLock) {
+            synchronized (readerLock) {
                 activeRemux = null;
             }
         }

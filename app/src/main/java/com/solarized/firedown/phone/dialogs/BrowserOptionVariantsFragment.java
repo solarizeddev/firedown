@@ -216,7 +216,7 @@ public class BrowserOptionVariantsFragment extends BaseFocusFragment implements 
         // Apply a non-default audio track choice on top. Every variant carries
         // the ORIGINAL track's audio (background.js selectDefaultAudio), so
         // only a deliberate switch needs an override — swap the direct audio
-        // URL (FFmpegMergeStrategy path) and the SABR audio FormatId + track
+        // URL (JavaMergeStrategy path) and the SABR audio FormatId + track
         // id (SabrStrategy path) for the chosen track's rendition.
         if (mAudioTrackAdapter != null && mAudioTrackAdapter.isNonDefaultSelected()) {
             AudioTrackEntity track = mAudioTrackAdapter.getSelectedTrack();

@@ -10,7 +10,6 @@ import java.io.IOException;
 /**
  * Unified download runnable — delegates to a DownloadStrategy.
  * All boilerplate (thread setup, interrupt checks, state management) lives here.
- * Replaces BasicRunnable, FFmpegRunnable, BrowserRunnable, TimedTextRunnable.
  */
 public class DownloadRunnable implements Runnable {
 

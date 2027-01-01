@@ -47,7 +47,7 @@ public final class CredentialHeaders {
         return ha != null && ha.equals(hb);
     }
 
-    /** Internal, never sent: the host FFmpeg's {@code Authorization} belongs to. */
+    /** Internal, never sent: the host a stream's {@code Authorization} belongs to. */
     private static final String BOUND_TO = "X-Firedown-Authorization-Host";
 
     private static boolean isAuthorization(@Nullable String name) {
@@ -55,9 +55,9 @@ public final class CredentialHeaders {
     }
 
     /**
-     * The headers for one FFmpeg input, noting which host its
+     * The headers for one stream, noting which host its
      * {@code Authorization} is for ({@code owner}, the URL it was captured
-     * with). FFmpeg hands one header set to every request an input makes: a
+     * with). One header set goes with every request of a stream: a
      * playlist's segments, keys and stitched ads live on other hosts, and a
      * browser sends the header only where the page set it. The same map when
      * there is nothing to bind (none carried, or no owner given); an owner

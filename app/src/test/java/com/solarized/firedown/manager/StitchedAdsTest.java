@@ -38,7 +38,7 @@ public class StitchedAdsTest {
 
     @Test
     public void twitch_twoStreamSegments_theEdgeStillStartsOnTheAd() throws IOException {
-        // FFmpeg starts 3 from the end: one of those is still the ad's.
+        // A recording starts 3 from the end: one of those is still the ad's.
         StitchedAds.Edge e = StitchedAds.atLiveEdge(fixture("twitch-ad-then-2-live.m3u8"));
         assertTrue(e.ad);
         assertEquals(18, e.segments);

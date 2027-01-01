@@ -10,9 +10,7 @@ import java.util.Arrays;
  *
  * <ul>
  *   <li>A whole PNG image in front of the stream (signature, IHDR ... IEND):
- *   skipped chunk by chunk. Also when the app's {@code TSInterceptor} has
- *   already removed the 8-byte signature (it does that, and only that, for an
- *   {@code image/png} answer), leaving the chunks.</li>
+ *   skipped chunk by chunk.</li>
  *   <li>Any other prefix before MPEG-TS: the stream starts at the first
  *   offset where three sync bytes line up 188 bytes apart. Media3's reader
  *   gives up in HLS mode after two packets of bytes without sync, so the
@@ -127,13 +125,11 @@ final class SegmentBytes {
         return p > b.length;
     }
 
-    /** The offset just after a leading PNG (with or without its signature), or -1. */
+    /** The offset just after a leading PNG, or -1. */
     static int afterPng(byte[] b) {
         int p;
         if (b.length >= 8 && Arrays.equals(Arrays.copyOf(b, 8), PNG_SIGNATURE)) {
             p = 8;
-        } else if (b.length >= 8 && new String(b, 4, 4, StandardCharsets.ISO_8859_1).equals("IHDR")) {
-            p = 0;
         } else {
             return -1;
         }

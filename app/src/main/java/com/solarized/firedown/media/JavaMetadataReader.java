@@ -22,9 +22,9 @@ import java.util.Map;
 import okhttp3.OkHttpClient;
 
 /**
- * The metadata probe without FFmpeg ({@link MediaProbe}), behind FFmpeg's
- * reader's surface: the facts land in an {@link MediaInfo} in FFmpeg's
- * vocabulary, so everything after the probe reads them as it always did.
+ * The metadata probe ({@link MediaProbe}): its facts land in a
+ * {@link MediaInfo} in FFmpeg's names for formats and codecs, which the
+ * capture code was written for.
  *
  * <p>Stream numbers are never given here: the downloader picks its own.
  */
@@ -252,8 +252,7 @@ public final class JavaMetadataReader implements MetadataReader {
         MediaProbe p = new MediaProbe(client, headers != null ? headers : new HashMap<>());
         p.setPixelDecoder(new BitmapPixels());
         if (keyframeBytes > 0) {
-            // The capture's own probe: its facts may fetch a key (as FFmpeg
-            // would), and the keyframe comes from the same bytes.
+            // The capture's own probe: its facts may fetch a key, and the keyframe comes from the same bytes.
             p.setWantKeyframe(keyframeBytes);
             p.setKeyframeExtraReads(keyframeExtraReads);
         }
@@ -264,7 +263,7 @@ public final class JavaMetadataReader implements MetadataReader {
         return p;
     }
 
-    /** The probe's result as FFmpeg's reader would have reported it; null when not media. */
+    /** The probe's result as the capture code reads it; null when not media. */
     @Nullable
     private MediaInfo facts() {
         ProbeResult r = result;
@@ -275,7 +274,7 @@ public final class JavaMetadataReader implements MetadataReader {
         return meta;
     }
 
-    /** The native reader's callbacks, from a probe result. */
+    /** What the capture code reads, from a probe result. */
     static MediaInfo toMetaData(ProbeResult r) {
         MediaInfo m = new MediaInfo();
         m.setInputFormatName(r.formatName);
@@ -298,7 +297,7 @@ public final class JavaMetadataReader implements MetadataReader {
             info.setEncodedHeight(s.height);
             info.setSamplingRate(s.sampleRate);
             info.setBitRate(s.bitRate);
-            // "Pick it yourself" to the native downloader: these are not FFmpeg's indices.
+            // The downloader picks its own streams.
             info.setStreamNumber(MetadataFacts.UNKNOWN_STREAM);
             if (s.language != null) {
                 Map<String, String> tags = new HashMap<>();

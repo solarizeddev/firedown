@@ -1,58 +1,46 @@
 #!/usr/bin/env bash
-# scripts/fetch-prebuilts.sh — get the two compiled dependencies this app links
-# but does NOT build: the FFmpeg .so set (firedown-ffmpeg) and the patched
-# GeckoView AAR (firedown-geckoview). Both are built on one machine, published
-# as GitHub Release assets of their own repos, PINNED in gradle.properties and
-# fetched here, so a fresh clone on any machine builds without either toolchain.
+# scripts/fetch-prebuilts.sh — get the compiled dependency this app links but
+# does NOT build: the patched GeckoView AAR (firedown-geckoview). It is built on
+# one machine, published as a GitHub Release asset of its own repo, PINNED in
+# gradle.properties and fetched here, so a fresh clone on any machine builds
+# without that toolchain.
 #
-#   scripts/fetch-prebuilts.sh            # = ensure: fetch whatever is missing (what
+#   scripts/fetch-prebuilts.sh            # = ensure: fetch it when missing (what
 #                                         #   settings.gradle runs on every sync)
-#   scripts/fetch-prebuilts.sh ffmpeg     # just FFmpeg   → external/ffmpeg/
-#   scripts/fetch-prebuilts.sh geckoview  # just GeckoView → ~/.m2/repository/org/mozilla/geckoview/
-#   scripts/fetch-prebuilts.sh all --force   # re-download, replacing what is there
+#   scripts/fetch-prebuilts.sh --force    # re-download, replacing what is there
 #
-# Pins (gradle.properties; settings.gradle hands them in via the env):
-#   firedown.ffmpegRelease     = tag of a firedown-ffmpeg release     (v9.0.2-1)
+# Pin (gradle.properties; settings.gradle hands it in via the env):
 #   firedown.geckoviewVersion  = GeckoView Maven version = release tag geckoview-<it>
 #
-# Gates — the script is a no-op when the artifact is in place, so the gradle
-# hook costs nothing in the steady state, and it NEVER clobbers a local build:
-#   FFmpeg:    external/ffmpeg/lib exists → done. If its version.txt names a
-#              different release (or a local scripts/sync-ffmpeg.sh copy), it is
-#              LEFT ALONE with a warning: that is a developer's own build under
-#              test. --force replaces it.
-#   GeckoView: ~/.m2/…/geckoview/*/<version>/*.aar exists → done (a local
-#              ./build.sh build lands in the exact same place under the same
-#              version, so a machine that builds GeckoView never fetches it).
+# Gate: ~/.m2/…/geckoview/*/<version>/*.aar exists → done (a local
+# ./build.sh build lands in the exact same place under the same version, so a
+# machine that builds GeckoView never fetches it). The gradle hook then costs
+# nothing, and a local build is never clobbered.
 #
-# Transport: `gh release download` (the repos are private; gh carries the login
+# Transport: `gh release download` (the repo is private; gh carries the login
 # — `gh auth login` once per machine), falling back to the REST API with
-# GITHUB_TOKEN when gh is absent (CI). Every asset is sha256-verified against
-# the .sha256 the publish scripts upload beside it.
+# GITHUB_TOKEN when gh is absent (CI). The asset is sha256-verified against
+# the .sha256 the publish script uploads beside it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OWNER="${FIREDOWN_GITHUB_OWNER:-solarizeddev}"
-FFMPEG_REPO="firedown-ffmpeg"
 GECKO_REPO="firedown-geckoview"
 M2_GV="${HOME}/.m2/repository/org/mozilla/geckoview"
 
-MODE="ensure"
 FORCE=0
 for arg in "$@"; do
   case "$arg" in
-    ensure|ffmpeg|geckoview|all) MODE="$arg" ;;
+    ensure|geckoview|all) ;;
     --force) FORCE=1 ;;
-    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     *) echo "ERROR: unknown argument '$arg' (see --help)" >&2; exit 2 ;;
   esac
 done
 
-# Pins: from the environment (settings.gradle) else gradle.properties.
+# The pin: from the environment (settings.gradle) else gradle.properties.
 prop() { sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ROOT/gradle.properties" | head -1 | tr -d '[:space:]'; }
-FFMPEG_TAG="${FIREDOWN_FFMPEG_RELEASE:-$(prop firedown.ffmpegRelease)}"
 GECKO_VER="${FIREDOWN_GECKOVIEW_VERSION:-$(prop firedown.geckoviewVersion)}"
-[[ -n "$FFMPEG_TAG" ]] || { echo "ERROR: firedown.ffmpegRelease is not set in gradle.properties" >&2; exit 1; }
 [[ -n "$GECKO_VER" ]]  || { echo "ERROR: firedown.geckoviewVersion is not set in gradle.properties" >&2; exit 1; }
 
 log() { echo "[prebuilts] $*"; }
@@ -107,34 +95,6 @@ for a in json.load(sys.stdin).get("assets", []):
   log "verified sha256 $have"
 }
 
-fetch_ffmpeg() {
-  local dest="$ROOT/external/ffmpeg"
-  local asset="firedown-ffmpeg-$FFMPEG_TAG-android.tar.gz"
-  if [[ -d "$dest/lib" && $FORCE -eq 0 ]]; then
-    if grep -qs "^firedown-ffmpeg release $FFMPEG_TAG " "$dest/version.txt"; then
-      return 0   # pinned release in place — the steady state, silent
-    fi
-    log "WARNING: external/ffmpeg holds '$(head -1 "$dest/version.txt" 2>/dev/null || echo "an unversioned copy")'"
-    log "         but gradle.properties pins firedown.ffmpegRelease=$FFMPEG_TAG."
-    log "         Leaving it (a local sync-ffmpeg.sh build under test?). To replace it:"
-    log "           scripts/fetch-prebuilts.sh ffmpeg --force"
-    return 0
-  fi
-  local tmp
-  tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' RETURN
-  download "$FFMPEG_REPO" "$FFMPEG_TAG" "$asset" "$tmp"
-  # Replace atomically-enough: unpack beside, then swap, so a failed extract
-  # can't leave a half-populated lib/ that CMake would link against.
-  rm -rf "$dest.new"
-  mkdir -p "$dest.new"
-  tar -xzf "$tmp/$asset" -C "$dest.new"
-  [[ -d "$dest.new/lib" && -d "$dest.new/include" ]] || { echo "ERROR: $asset has no lib/ + include/" >&2; rm -rf "$dest.new"; return 1; }
-  rm -rf "$dest"
-  mv "$dest.new" "$dest"
-  log "installed FFmpeg $FFMPEG_TAG → external/ffmpeg ($(ls "$dest/lib" | tr '\n' ' '))"
-}
-
 fetch_geckoview() {
   local asset="geckoview-$GECKO_VER-m2.tar.gz"
   if [[ $FORCE -eq 0 ]] && compgen -G "$M2_GV/*/$GECKO_VER/*-$GECKO_VER.aar" >/dev/null; then
@@ -159,8 +119,4 @@ fetch_geckoview() {
   log "installed GeckoView $GECKO_VER → $aar"
 }
 
-case "$MODE" in
-  ffmpeg)    fetch_ffmpeg ;;
-  geckoview) fetch_geckoview ;;
-  ensure|all) fetch_ffmpeg; fetch_geckoview ;;
-esac
+fetch_geckoview

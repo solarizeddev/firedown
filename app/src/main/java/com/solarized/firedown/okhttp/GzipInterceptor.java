@@ -28,9 +28,8 @@ public class GzipInterceptor implements Interceptor {
         Request original = chain.request();
 
         // Respect an explicit `Accept-Encoding: identity` from the caller.
-        // FFmpegOkhttp.sanitizeHeaders deliberately preserves `identity` for
-        // video streams where we want raw bytes; blindly replacing it with
-        // `gzip` here silently defeats that contract. For normal (video) CDN
+        // The media readers ask for it: their offsets are the file's own
+        // bytes. For normal (video) CDN
         // responses this is academic — servers don't gzip video/* — but for
         // any text/JSON sidecar (subtitle tracks, DASH manifests) the caller's
         // preference must win.

@@ -1064,7 +1064,7 @@ public class DownloadEngine {
 				}
 				task.sealWithStatus(Download.FINISHED);
 				// Don't updateRepository() — the download thread is still running
-				// (muxing for SABR/FFmpeg). onRunComplete will do the final DB write
+				// (closing the file). onRunComplete will do the final DB write
 				// after mux completes with correct size and thumbnail.
 				// If the app crashes mid-mux, the DB still shows PROGRESS —
 				// the user can delete or retry on reopen.

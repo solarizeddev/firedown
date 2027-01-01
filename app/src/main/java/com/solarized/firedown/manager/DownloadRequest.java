@@ -453,10 +453,6 @@ public class DownloadRequest implements Parcelable {
                 && sabrVideoItag > 0 && sabrAudioItag > 0;
     }
 
-    public StreamSelection toStreamSelection() {
-        return new StreamSelection(videoNumber, audioNumber, audioUrl);
-    }
-
     // ========================================================================
     // Builder
     // ========================================================================

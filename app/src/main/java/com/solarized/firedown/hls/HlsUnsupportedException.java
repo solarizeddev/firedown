@@ -3,15 +3,14 @@ package com.solarized.firedown.hls;
 /**
  * A stream this path does not download, thrown before anything is committed.
  * {@link Kind#NOT_HLS}: not an HLS playlist at all (a DASH manifest, a
- * progressive file, two files that are not MP4 or WebM), which the caller
- * hands to FFmpeg. Anything else is an error: an HLS stream nothing here can
- * read is one FFmpeg cannot read either.
+ * progressive file), which the caller routes by its bytes. Anything else is an
+ * error.
  */
 public class HlsUnsupportedException extends Exception {
 
     /** Why the stream is not downloaded. */
     public enum Kind {
-        /** Not HLS: FFmpeg's input. */
+        /** Not HLS: read another way, or refused. */
         NOT_HLS,
         /** A key system's key (FairPlay, Widevine, PlayReady): DRM. */
         DRM,

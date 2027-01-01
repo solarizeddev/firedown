@@ -7,8 +7,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Says from a LIVE HLS media playlist's text whether the segments FFmpeg
- * would start on are a stitched ad, so a live recording can wait a preroll
+ * Says from a LIVE HLS media playlist's text whether the segments a
+ * recording would start on are a stitched ad, so a live recording can wait a preroll
  * out instead of starting with it ({@link PrerollWait}).
  *
  * <p>Why: Twitch serves every anonymous viewer a stitched preroll (30 s on
@@ -32,16 +32,15 @@ import java.util.List;
  *   <li>with a Twitch ad window present but no date on the segment, its
  *       title is not {@code live}.</li>
  * </ul>
- * The edge is the last {@link #LIVE_EDGE_SEGMENTS} segments: FFmpeg's hls
- * demuxer starts a live playlist there ({@code live_start_index} -3, which
- * the app does not change). A playlist with no marker is never an ad, so
+ * The edge is the last {@link #LIVE_EDGE_SEGMENTS} segments, where a
+ * recording starts. A playlist with no marker is never an ad, so
  * anything unrecognised records as served.
  *
  * <p>Pure Java, no Android types: the JVM tests feed it real playlists.
  */
 public final class StitchedAds {
 
-    /** Where FFmpeg's hls demuxer starts a live playlist: 3 from the end. */
+    /** Where a live recording starts: 3 from the end. */
     public static final int LIVE_EDGE_SEGMENTS = 3;
 
     private static final String TWITCH_AD_CLASS = "twitch-stitched-ad";
@@ -49,7 +48,7 @@ public final class StitchedAds {
 
     /** What the live edge is. */
     public static final class Edge {
-        /** Whether any segment FFmpeg would start on is an ad. */
+        /** Whether any segment the recording would start on is an ad. */
         public final boolean ad;
         /** How long until the ad window ends, from the newest segment's
          *  date; -1 when no window says (a cue with no duration). */

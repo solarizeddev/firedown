@@ -15,8 +15,7 @@ import java.util.function.LongSupplier;
  * {@code now - lastUpdated > 1500}: a wall-clock jump BACKWARDS (a network
  * time correction, a time-zone fix, the user setting the time) froze every
  * report for as long as the jump while the download went on — the row, now
- * the live progress (LiveProgressStore) and its checkpoint. downloader.c's
- * own 50 ms tick already uses a monotonic clock (av_gettime_relative).
+ * the live progress (LiveProgressStore) and its checkpoint.
  */
 public final class ProgressThrottle {
 

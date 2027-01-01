@@ -71,7 +71,7 @@ public class CredentialHeadersTest {
     }
 
     @Test
-    public void ffmpegsAuthorizationStaysOnItsOwnHost() {
+    public void aStreamsAuthorizationStaysOnItsOwnHost() {
         Map<String, String> captured = new HashMap<>();
         captured.put("authorization", "Bearer t");
         captured.put("Cookie", "a=1");

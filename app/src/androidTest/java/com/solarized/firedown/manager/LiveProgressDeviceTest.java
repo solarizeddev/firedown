@@ -377,7 +377,7 @@ public class LiveProgressDeviceTest {
     }
 
     /**
-     * An HLS download (FFmpegMuxStrategy, native downloader.c TIME progress)
+     * An HLS download (JavaHlsStrategy)
      * never reports over 100 %, never shows "Finishing…" early, and records
      * how long it sat at 100 % while still downloading. Needs a reachable
      * playlist: {@code -e hlsUrl http://127.0.0.1:8765/a/short.m3u8} (served

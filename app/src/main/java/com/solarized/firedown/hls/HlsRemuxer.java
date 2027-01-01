@@ -75,9 +75,8 @@ import java.util.UUID;
  *
  * <p><b>Tracks.</b> At most one video and one audio track, matched across
  * sequences by type; captions, ID3 and other metadata tracks are dropped. A
- * codec the muxer cannot write (MP3, AC-3, E-AC-3, DTS in TS) throws
- * {@link HlsUnsupportedException} before any of its samples is written, so the
- * caller can hand the whole stream to FFmpeg.
+ * codec the muxer cannot write throws {@link HlsUnsupportedException} before
+ * any of its samples is written, so a refusal leaves no file.
  *
  * <p>The AAC "Main" mislabel some encoders write into ADTS headers is
  * relabelled LC in the track format, for the same reason the native muxer does

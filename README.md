@@ -42,11 +42,10 @@ Requires JDK 17 and the Android SDK 37 platform (compile-only; the app targets
 SDK 36 and runs on Android 8.0+). Resulting APK in
 `app/build/outputs/apk/release/` is unsigned.
 
-The patched GeckoView AAR and the custom FFmpeg libraries are not built here —
-they are fetched on the first Gradle sync from the pinned GitHub Releases of
-[firedown-geckoview](https://github.com/solarizeddev/firedown-geckoview) and
-[firedown-ffmpeg](https://github.com/solarizeddev/firedown-ffmpeg) (private, so
-run `gh auth login` once). See `docs/NEW-MACHINE.md`.
+The patched GeckoView AAR is not built here — it is fetched on the first Gradle
+sync from the pinned GitHub Release of
+[firedown-geckoview](https://github.com/solarizeddev/firedown-geckoview) (private,
+so run `gh auth login` once). See `docs/NEW-MACHINE.md`.
 
 ## License
 
@@ -56,7 +55,6 @@ Bundled or linked third-party components:
 
 - [GeckoView](https://mozilla.github.io/geckoview/) — MPL-2.0
 - [uBlock Origin](https://github.com/gorhill/uBlock) — GPL-3.0
-- [FFmpeg](https://ffmpeg.org/) — LGPL-2.1+, custom build at [firedown-ffmpeg](https://github.com/solarizeddev/firedown-ffmpeg)
 
 The combined APK is effectively GPL-3.0 due to bundled uBlock Origin. See [NOTICE](NOTICE).
 

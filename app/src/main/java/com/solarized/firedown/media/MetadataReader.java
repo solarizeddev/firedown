@@ -1,6 +1,5 @@
 package com.solarized.firedown.media;
 
-import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
 import androidx.annotation.Nullable;
 
 import com.solarized.firedown.hls.Keyframe;
@@ -11,10 +10,9 @@ import java.util.ArrayList;
 import java.util.Map;
 
 /**
- * A probe of a media file: FFmpeg's native one ({@link FFmpegMetaDataReader})
- * or the Java one ({@link JavaMetadataReader}). Both report the same facts in
- * FFmpeg's vocabulary ({@link MediaInfo}); {@link MetadataFacts} turns
- * them into a mime type and a quality list.
+ * A probe of a media file ({@link JavaMetadataReader}): its facts in
+ * {@link MediaInfo}, which {@link MetadataFacts} turns into a mime type and a
+ * quality list.
  *
  * <p>One probe per reader. {@link #stop()} may come from another thread and
  * makes a blocked probe return; {@link #release()} after the probe returned.
@@ -41,8 +39,7 @@ public interface MetadataReader {
      * picture), at most {@code maxBytes} of a segment. With
      * {@code extraReads} false only from the bytes the probe reads anyway (a
      * TS playlist's segment); true, it may also read for it alone (an fMP4
-     * segment head, an MP4's sample tables). Only the Java reader can;
-     * FFmpeg's ignores it.
+     * segment head, an MP4's sample tables).
      */
     default void wantKeyframe(int maxBytes, boolean extraReads) {
     }

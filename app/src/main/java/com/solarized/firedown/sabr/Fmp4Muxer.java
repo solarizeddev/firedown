@@ -20,7 +20,7 @@ import java.util.List;
  * fragmented MP4s: each is an init segment ({@code ftyp}+{@code moov}) followed
  * by media fragments ({@code moof}+{@code mdat}). This class interleaves the two
  * into ONE fragmented MP4 <b>as the segments arrive</b>, so the final file is
- * complete the instant the download ends — no second FFmpeg mux pass.
+ * complete the instant the download ends — no second mux pass.
  *
  * <p><b>How:</b> buffer the two init segments; once both are in, build a single
  * {@code moov} carrying both tracks (video=1, audio=2, with a combined
@@ -52,7 +52,7 @@ import java.util.List;
  * of the download (no raw per-track streams are kept), so the caller
  * ({@code SabrStrategy}) probe-validates it at the end; a file the muxer gave
  * up on after its header ({@link #hasHeader()}) is still ISO-BMFF up to that
- * point and is stream-copied by FFmpeg into a classic MP4, and anything else
+ * point and is rewritten by TrackMerger as a classic MP4, and anything else
  * is an ERROR row. The sidx slot is sized from the clip's declared length so
  * the index cannot run out of room on a real clip. (The probe can't detect a
  * SEEK-specific bug — a malformed sidx would still play but mis-seek — so a
@@ -183,7 +183,7 @@ public final class Fmp4Muxer implements SabrDownloader.SegmentSink, Closeable {
 
     /** True once {@code ftyp}+{@code moov} were written, whether or not the
      *  muxer gave up later: the file is ISO-BMFF up to the failure point, which
-     *  FFmpeg can stream-copy into a classic MP4. */
+     *  TrackMerger can rewrite as a classic MP4. */
     public boolean hasHeader() {
         return headerWritten;
     }
@@ -225,7 +225,7 @@ public final class Fmp4Muxer implements SabrDownloader.SegmentSink, Closeable {
                 onMedia(isAudio, durationMs, data);
             }
         } catch (Throwable t) {
-            // ANY problem → give up cleanly; caller falls back to FFmpeg.
+            // ANY problem → give up cleanly; the caller rewrites the file (TrackMerger).
             fail("onSegment", t);
         }
     }
