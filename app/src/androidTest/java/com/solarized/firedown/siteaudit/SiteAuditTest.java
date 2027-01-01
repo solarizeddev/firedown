@@ -146,6 +146,8 @@ public class SiteAuditTest {
     /** Every capture message, stamped, for the site being audited. */
     private final List<JSONObject> mEmits = new ArrayList<>();
     private volatile long mSiteStart;
+    /** False with -e consent off: consent walls are left for the user. */
+    private boolean consentClicks = true;
 
     @Test
     public void audit() throws Exception {
@@ -159,6 +161,7 @@ public class SiteAuditTest {
         // The shadow probe (FFmpeg answers, the Java probe reads the same
         // input after it, ProbeShadow logs what differs). A broadcast does not
         // survive the restart am instrument makes, so it is an argument here.
+        consentClicks = !"off".equals(args.getString("consent"));
         String probe = args.getString("probe");
         if ("shadow".equals(probe)) {
             MetadataReaders.SHADOW = true;
@@ -182,6 +185,7 @@ public class SiteAuditTest {
         run.put("device", Build.MANUFACTURER + " " + Build.MODEL + " (Android " + Build.VERSION.RELEASE + ")");
         run.put("app", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")");
         run.put("waitMs", waitMs);
+        run.put("consentClicks", consentClicks);
         run.put("probe", (MetadataReaders.JAVA ? "java" : "ffmpeg") + (MetadataReaders.SHADOW ? " shadow" : ""));
         run.put("sites", new JSONArray(sites));
         write(new File(outDir, "run.json"), run.toString(2));
@@ -298,8 +302,9 @@ public class SiteAuditTest {
 
             // Consent: every frame, up to three rounds while something was
             // clicked (a second layer, or a wall in a frame that came late).
+            // --no-consent: nothing is clicked for the user; a wall stays up.
             JSONArray clicks = new JSONArray();
-            for (int round = 0; round < 3; round++) {
+            for (int round = 0; consentClicks && round < 3; round++) {
                 JSONArray results = runOp(tabId, "consent", new JSONObject(), false, 10_000);
                 boolean clicked = false;
                 for (int i = 0; results != null && i < results.length(); i++) {
@@ -319,7 +324,7 @@ public class SiteAuditTest {
                 SystemClock.sleep(2_500);
             }
             site.put("consent", clicks);
-            step(steps, t0, "consent", clicks.length() + " click(s)");
+            step(steps, t0, "consent", consentClicks ? clicks.length() + " click(s)" : "skipped");
             status(activity, progress + "\nwaiting");
             SystemClock.sleep(waitMs / 2);
 
