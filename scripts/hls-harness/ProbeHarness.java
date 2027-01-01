@@ -455,10 +455,13 @@ final class ProbeHarness {
         r = probe.probeUrl(HlsHarness.base + "probe/gen/av/h264_aac_faststart.mp4");
         HlsHarness.check("an MP4's ftyp brand: " + (r != null ? r.majorBrand : null),
                 r != null && "isom".equals(r.majorBrand));
-        HlsHarness.check("an HTML page is not media",
-                probe.probeUrl(HlsHarness.base + "probe/text/page.html") == null);
-        HlsHarness.check("a JSON answer is not media",
-                probe.probeUrl(HlsHarness.base + "probe/text/error.json") == null);
+        // Refused as text at once, not by every extractor failing to sniff it.
+        boolean html = probe.probeUrl(HlsHarness.base + "probe/text/page.html") == null;
+        HlsHarness.check("an HTML page is not media (" + probe.stopReason() + ")",
+                html && "text".equals(probe.stopReason()));
+        boolean json = probe.probeUrl(HlsHarness.base + "probe/text/error.json") == null;
+        HlsHarness.check("a JSON answer is not media (" + probe.stopReason() + ")",
+                json && "text".equals(probe.stopReason()));
     }
 
     static String streamCodecs(ProbeResult r) {
@@ -515,9 +518,14 @@ final class ProbeHarness {
             MediaProbe.maxRangeSkip = 1L << 20;
             try {
                 MediaProbe capped = new MediaProbe(client, new HashMap<>());
+                String path = "/probe/gen/av/long_moov_end.mp4";
+                int before = HlsHarness.hits.getOrDefault(path, new AtomicInteger()).get();
                 capped.probeUrl(HlsHarness.base + "probe/gen/av/long_moov_end.mp4");
-                HlsHarness.check("Range ignored: a far seek is not read through (" + capped.stopReason() + ")",
-                        "range ignored".equals(capped.stopReason()));
+                int asked = HlsHarness.hits.getOrDefault(path, new AtomicInteger()).get() - before;
+                // The head, then one refused seek: never retried as an outage.
+                HlsHarness.check("Range ignored: a far seek is not read through, nor asked again ("
+                                + capped.stopReason() + ", " + asked + " requests)",
+                        "range ignored".equals(capped.stopReason()) && asked <= 2);
             } finally {
                 MediaProbe.maxRangeSkip = cap;
             }
