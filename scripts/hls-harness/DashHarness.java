@@ -75,6 +75,8 @@ final class DashHarness {
         refusals();
         baseUrls();
         trickPlay();
+        patterns();
+        urlParams();
         if (!"0".equals(System.getenv("DASH_LIVE"))) {
             liveUnits();
             live();
@@ -664,6 +666,94 @@ final class DashHarness {
                 + rep("main", "avc1.42c01e", 800000, 640, 360) + "</AdaptationSet></Period></MPD>";
         check(DashResolver.resolve(parse(mpd), null, null).video.get(0).id.equals("main"),
                 "trick play: not chosen, nor images, nor an unknown essential property");
+    }
+
+    /**
+     * SegmentTimeline duration patterns (urn:mpeg:dash:pattern:2024, the
+     * livesim2 shape): AAC frames of 1024 at 48 kHz do not divide a 2 s
+     * video segment, so the sound's segments follow a cycle.
+     */
+    static void patterns() throws Exception {
+        long[] pat = {96256, 96256, 95232};
+        String set = "<AdaptationSet contentType=\"audio\" mimeType=\"audio/mp4\" lang=\"en\">"
+                + "<EssentialProperty schemeIdUri=\"urn:mpeg:dash:pattern:2024\"/>"
+                + "<SegmentTemplate timescale=\"48000\" startNumber=\"1\" media=\"a$Number$_$Time$.m4s\" initialization=\"ai.mp4\">"
+                + "<SegmentTimeline><Pattern id=\"1\"><P d=\"96256\" r=\"1\"/><P d=\"95232\"/></Pattern>";
+        String mpd = header("PT16S") + "<Period duration=\"PT16S\"><AdaptationSet contentType=\"video\" mimeType=\"video/mp4\">"
+                + "<SegmentTemplate timescale=\"1000\" duration=\"2000\" media=\"v$Number$.m4s\" initialization=\"vi.mp4\"/>"
+                + rep("v", "avc1.42c01e", 800000, 640, 360) + "</AdaptationSet>"
+                + set + "<S t=\"0\" r=\"7\" p=\"1\" pE=\"1\"/></SegmentTimeline></SegmentTemplate>"
+                + "<Representation id=\"a\" codecs=\"mp4a.40.2\" bandwidth=\"96000\"/></AdaptationSet></Period></MPD>";
+        DashResolver.Choice c = DashResolver.resolve(parse(mpd), null, "en");
+        check(c.audio != null && c.audio.get(0) != null, "pattern: the set is read, not skipped as unknown");
+        DashManifest.Addressing a = DashManifest.addressing(c.audio.get(0));
+        boolean ok = a.segments.size() == 8;
+        long t = 0;
+        for (int k = 0; ok && k < 8; k++) {
+            long d = pat[(1 + k) % 3];
+            DashManifest.Seg g = a.segments.get(k);
+            ok = g.url.endsWith("/a" + (k + 1) + "_" + t + ".m4s") && Math.abs(g.durationUs - d * 1_000_000 / 48000) <= 1;
+            t += d;
+        }
+        check(ok, "pattern: each segment lasts its pattern entry from pE, numbered and timed (" + a.segments.size() + ")");
+        // r = -1 to the Period's end: the segments that start before it.
+        String open = mpd.replace("<S t=\"0\" r=\"7\" p=\"1\" pE=\"1\"/>", "<S t=\"0\" r=\"-1\" p=\"1\"/>");
+        DashManifest.Addressing b = DashManifest.addressing(DashResolver.resolve(parse(open), null, "en").audio.get(0));
+        long end = 0;
+        for (DashManifest.Seg g : b.segments) {
+            end = Math.max(end, g.startUs);
+        }
+        check(b.segments.size() == 8 && end < 16_000_000, "pattern: an open S repeats to the Period's end ("
+                + b.segments.size() + ")");
+        // Live, an hour in: only the newest segments, still in phase.
+        String live = header("PT1S").replace("type=\"static\"", "type=\"dynamic\" availabilityStartTime=\"2020-01-01T00:00:00Z\"")
+                .replace(" mediaPresentationDuration=\"PT1S\"", "")
+                + "<Period id=\"p\" start=\"PT0S\">" + set + "<S t=\"0\" r=\"-1\" p=\"1\"/></SegmentTimeline></SegmentTemplate>"
+                + "<Representation id=\"a\" codecs=\"mp4a.40.2\" bandwidth=\"96000\"/></AdaptationSet></Period></MPD>";
+        DashManifest lm = parse(live);
+        DashManifest.Addressing l = DashManifest.addressing(lm.periods.get(0).sets.get(0).representations.get(0),
+                3601_000_000L, -1);
+        boolean phase = !l.segments.isEmpty();
+        long cycle = pat[0] + pat[1] + pat[2];
+        for (int k = 1; phase && k < l.segments.size(); k++) {
+            DashManifest.Seg prev = l.segments.get(k - 1);
+            DashManifest.Seg g = l.segments.get(k);
+            String u = g.url.substring(g.url.lastIndexOf("/a") + 2, g.url.length() - 4);
+            long n = Long.parseLong(u.substring(0, u.indexOf('_'))) - 1;
+            long time = Long.parseLong(u.substring(u.indexOf('_') + 1));
+            long expect = (n / 3) * cycle + (n % 3 >= 1 ? pat[0] : 0) + (n % 3 >= 2 ? pat[1] : 0);
+            phase = time == expect && Math.abs(g.startUs - prev.startUs - prev.durationUs) <= 1;
+        }
+        DashManifest.Seg last = l.segments.get(l.segments.size() - 1);
+        check(phase && l.segments.size() <= 120 && last.startUs + last.durationUs <= 3600_000_000L
+                        && last.startUs + last.durationUs > 3600_000_000L - 2_100_000,
+                "pattern: live, the newest segments up to now, in phase (" + l.segments.size() + ", ends "
+                        + (last.startUs + last.durationUs) + ")");
+        boolean unknownPattern = false;
+        try {
+            DashManifest.addressing(DashResolver.resolve(parse(mpd.replace("p=\"1\" pE", "p=\"9\" pE")), null, "en").audio.get(0));
+        } catch (IOException e) {
+            unknownPattern = true;
+        }
+        check(unknownPattern, "pattern: an S naming a Pattern that is not there is an error");
+    }
+
+    /** Annex I URL parameters: the manifest URL's query passed on to every segment (livesim2's annexI). */
+    static void urlParams() throws Exception {
+        String prop = "<EssentialProperty schemeIdUri=\"urn:mpeg:dash:urlparam:2014\" xmlns:up=\"urn:mpeg:dash:schema:urlparam:2014\">"
+                + "<up:UrlQueryInfo queryTemplate=\"$querypart$\" useMPDUrlQuery=\"true\"/></EssentialProperty>";
+        String mpd = header("PT4S") + "<Period duration=\"PT4S\"><AdaptationSet contentType=\"video\" mimeType=\"video/mp4\">" + prop
+                + "<SegmentTemplate timescale=\"1000\" duration=\"2000\" media=\"v$Number$.m4s?x=1\" initialization=\"vi.mp4\"/>"
+                + rep("v", "avc1.42c01e", 800000, 640, 360) + "</AdaptationSet></Period></MPD>";
+        DashManifest m = DashManifest.parse(mpd.getBytes(StandardCharsets.UTF_8),
+                HttpUrl.parse("http://x/live/m.mpd?token=abc&id=7"));
+        DashManifest.Addressing a = DashManifest.addressing(DashResolver.resolve(m, null, null).video.get(0));
+        check(a.initUrl.equals("http://x/live/vi.mp4?token=abc&id=7")
+                        && a.segments.get(0).url.equals("http://x/live/v1.m4s?x=1&token=abc&id=7"),
+                "urlparam: the manifest's query goes on every segment URL (" + a.initUrl + ", " + a.segments.get(0).url + ")");
+        String named = mpd.replace("queryTemplate=\"$querypart$\"", "queryTemplate=\"token=$query:token$\"");
+        check(refusedKind(named) == HlsUnsupportedException.Kind.UNSUPPORTED,
+                "urlparam: a template of named parameters stays unknown, refused");
     }
 
     // ---------------------------------------------------------------- helpers

@@ -3528,6 +3528,28 @@ function sweepShadowRoots(root, onRoot) {
   // wrapper, a button) is passed over. null when no element does.
   const CLIP_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
   const CLIP_SCAN_MAX = 20000;
+  // The texts of the inline JSON scripts carrying one data attribute, and
+  // the URL the document was LOADED from (an SPA may have moved
+  // location.href since): a parser whose document response went by before
+  // the extension was listening (a cold start by a link) reads the same
+  // data from the page. Top frame only; bounded.
+  const SCRIPT_TEXTS_MAX = 8 * 1024 * 1024;
+  browser.runtime.onMessage.addListener((msg) => {
+    if (!msg || msg.kind !== 'get-script-texts' || window !== window.top) return;
+    const attr = typeof msg.attr === 'string' && /^data-[a-z0-9-]{1,64}$/.test(msg.attr) ? msg.attr : null;
+    if (!attr) return Promise.resolve(null);
+    const nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+    const texts = [];
+    let total = 0;
+    for (const el of document.querySelectorAll('script[' + attr + ']')) {
+      const t = el.textContent || '';
+      if (total + t.length > SCRIPT_TEXTS_MAX) break;
+      total += t.length;
+      texts.push(t);
+    }
+    return Promise.resolve({ docUrl: (nav && nav.name) || document.URL, url: location.href, texts });
+  });
+
   browser.runtime.onMessage.addListener((msg) => {
     if (!msg || msg.kind !== 'describe-clip-element') return;
     const id = typeof msg.clipId === 'string' ? msg.clipId : '';
