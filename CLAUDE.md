@@ -13201,6 +13201,17 @@ the extra fetches. The proper long-term cure is a site **parser** that emits
 one chosen rendition (a single child playlist = one program), which sidesteps
 the master-as-input entirely — same reasoning as every other parser-owned
 site.
+**A DASH manifest had the same mix, and the program guard can't see it**
+(2027-01): one input, all Representations in ONE program. `find_stream_info`
+queues each one's first frames before `AVDISCARD_ALL` is set, `av_read_frame`
+hands those out first, and the re-bind took them all: a 2160p download began
+with 41 frames of all ten qualities (369 extra packets, 1.3 s of broken
+picture). For an input whose `iformat` is `dash` only the bound stream counts;
+that demuxer creates its streams once and never renumbers. Not for HLS: there a
+discontinuity may put the wanted type on a stream discarded at the start (Kick).
+Checked on an A42 with a release build: 19029 frames for 634.3 s, as the source.
+Not checked: an HLS master with several sound languages, where the same could
+happen in the first second of sound.
 
 ### AAC "Main" mislabel — the muxer relabels the config as LC (Android can't decode Main)
 
