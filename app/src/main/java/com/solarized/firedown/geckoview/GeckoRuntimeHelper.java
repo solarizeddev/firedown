@@ -422,6 +422,12 @@ public class GeckoRuntimeHelper {
         // registerBuiltIn alone leaves it failing NS_ERROR_FILE_NOT_FOUND
         // every boot until explicitly uninstalled.
         uninstallOrphanedExtension("nostr@solarized.dev");
+        // The device audit's debug-only extension (SiteAuditTest installs it
+        // and uninstalls it in a finally): a run that was killed leaves it
+        // registered, and it would start with every later boot. The audit
+        // boots the app before it installs its own fresh copy, so this never
+        // removes a copy in use.
+        uninstallOrphanedExtension("siteaudit@solarized.dev");
 
         // We use the MainExecutor for all delegate registrations to prevent threading crashes
         // The former parser@ extension has been merged into webrequests@

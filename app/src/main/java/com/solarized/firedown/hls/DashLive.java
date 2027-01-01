@@ -369,7 +369,7 @@ public final class DashLive implements HlsDownloader.LivePlaylists {
                 .cookieJar(CookieJar.NO_COOKIES)
                 .callTimeout(CLOCK_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                 .build();
-        Request.Builder rb = new Request.Builder().url(url);
+        Request.Builder rb = new Request.Builder().url(url).tag(EngineRequest.class, EngineRequest.INSTANCE);
         if (head) {
             rb.head();
         }

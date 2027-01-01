@@ -2449,7 +2449,8 @@ public final class HlsDownloader {
             if (job.halted()) {
                 throw new InterruptedIOException("stopped");
             }
-            Request.Builder rb = new Request.Builder().url(url).headers(SafeHeaders.of(headers));
+            Request.Builder rb = new Request.Builder().url(url).headers(SafeHeaders.of(headers))
+                    .tag(EngineRequest.class, EngineRequest.INSTANCE);
             if (offset >= 0) {
                 String end = length >= 0 ? String.valueOf(offset + length - 1) : "";
                 rb.header("Range", "bytes=" + offset + "-" + end);

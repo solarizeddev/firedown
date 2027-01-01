@@ -4,7 +4,9 @@ import android.util.Log;
 
 import androidx.annotation.NonNull;
 
+import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.ffmpegutils.FFmpegConstants;
+import com.solarized.firedown.hls.EngineRequest;
 
 import java.io.IOException;
 
@@ -24,6 +26,10 @@ public class RateLimitInterceptor implements Interceptor {
     @Override
     public Response intercept(@NonNull Interceptor.Chain chain) throws IOException {
 
+        // The Java engine answers a 429 itself, per server (EngineRequest).
+        if (chain.request().tag(EngineRequest.class) != null) {
+            return chain.proceed(chain.request());
+        }
         int tryCount = 1;
         Response response = chain.proceed(chain.request());
         int statusCode = response.code();
@@ -32,7 +38,7 @@ public class RateLimitInterceptor implements Interceptor {
                 && !response.isSuccessful()
                 && statusCode == FFmpegConstants.HTTP_RATE_LIMITING) {
 
-            Log.d(TAG, "Rate limited: " + response.message()
+            if (BuildConfig.DEBUG) Log.d(TAG, "Rate limited: " + response.message()
                     + " url: " + chain.request().url()
                     + " attempt: " + tryCount);
 
@@ -57,7 +63,7 @@ public class RateLimitInterceptor implements Interceptor {
                 // cancellation. Swallowing it silently breaks cooperative
                 // cancellation of downloads.
                 Thread.currentThread().interrupt();
-                Log.d(TAG, "Rate limiter interrupted; aborting retries");
+                if (BuildConfig.DEBUG) Log.d(TAG, "Rate limiter interrupted; aborting retries");
                 // Re-issue as an IOException so OkHttp treats this as a
                 // normal cancelled call rather than returning a closed body.
                 throw new IOException("Interrupted while waiting for rate-limit backoff", e);
