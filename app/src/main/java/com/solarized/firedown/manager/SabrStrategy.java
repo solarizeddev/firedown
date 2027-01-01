@@ -56,6 +56,8 @@ public class SabrStrategy implements DownloadStrategy {
     // mux is shown as an indeterminate "Finishing…" state, not a determinate
     // slice, so it no longer needs a reserved weight.
     private static final int DOWNLOAD_WEIGHT = 100;
+    /** A live recording ends with this much room left (or half of what there was). */
+    private static final long LIVE_SPACE_FLOOR_BYTES = 500L << 20;
 
     /** Minimum time the "Finishing…" state is held on screen. The mux can be
      *  sub-second (stream copy), too fast for the UI to ever render the state
