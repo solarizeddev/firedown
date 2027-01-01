@@ -1072,16 +1072,11 @@ is scrolled, so every clip read "X video". The marker
 path by `twitterBodyKind`. A start message and a script that does not
 parse are skipped (4 MB cap per script). Checked on the A53, signed in
 (2027-01): 6 bodies, 9 of 21 tweets with video, each titled.
-**Open: a cold start by a link loses the document.** Opened straight onto
-an x.com link after a force-stop, the page loads about 2 s before the
-built-in extensions report ready (A53: the session opened 0.3 s before
-EnsureBuiltIn, OnReady 1.7 s after it), so no document filter sees it and
-every clip reads "X video". Reading the JSON scripts back from the page
-was built and removed: X deletes them during hydration (0 scripts on the
-A53). It affects every parser that reads a document or an early response.
-Not decided: holding the first load until the extension is ready is a
-visible delay, the user's call; Gecko's persistent-listener priming
-(which holds such a request by design on desktop) is being checked first.
+**A cold start by a link reaches the document filter** since the first
+window waits for the extensions (see "The first browser window opens after
+the extensions started" under WebExtension loading). Reading the JSON
+scripts back from the page was built and removed: X deletes them during
+hydration.
 
 **Broadcasts and Spaces are named through their playlist**
 (`rememberLiveMeta`, `twitterLiveNamer`). A recorded broadcast plays from
