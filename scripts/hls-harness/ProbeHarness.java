@@ -611,6 +611,18 @@ final class ProbeHarness {
                 }
             }
         }
+        if (Files.exists(gen.resolve(".done-ogg"))) return;
+        // Theora: Media3's OggExtractor refuses the file whole, sound included.
+        Files.createDirectories(gen.resolve("ogg"));
+        String v = "-f lavfi -i testsrc2=size=640x360:rate=25";
+        String a = "-f lavfi -i sine=frequency=440:sample_rate=44100";
+        ff(gen, v + " " + a + " -t 6 -c:v libtheora -q:v 5 -c:a libvorbis ogg/theora_vorbis.ogv");
+        ff(gen, v + " -t 6 -c:v libtheora -q:v 5 ogg/theora.ogv");
+        ff(gen, "-f lavfi -i testsrc2=size=320x240:rate=30000/1001 -t 6 -c:v libtheora -q:v 5 ogg/theora_ntsc.ogv");
+        ff(gen, "-f lavfi -i testsrc2=size=322x182:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 30 "
+                + "-c:v libtheora -q:v 3 -g 250 -c:a libopus ogg/theora_opus_long.ogv");
+        ff(gen, a + " -t 6 -c:a flac -f ogg ogg/flac.oga");
+        Files.writeString(gen.resolve(".done-ogg"), "");
     }
 
     static void fixturesBase() throws Exception {

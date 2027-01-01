@@ -14103,7 +14103,12 @@ player's aspect check. Design agreed with Fable (2026-12). The rules:
   SOF, GIF, WebP canvas (an animated one as FFmpeg 9's `webp_anim`), BMP,
   ICO, TIFF, AVIF/HEIF's primary item, JPEG XL's size header, bare or in
   its container, as FFmpeg 9's `jpegxl_pipe` / `jpegxl_anim`); else one of
-  Media3's extractors.
+  Media3's extractors; an Ogg file whose streams Media3 refuses (a Theora
+  stream, or a first stream that is not Vorbis, Opus or FLAC: Media3 reads
+  the first stream only, so a `.ogv`'s Vorbis sound was lost with it) is
+  read by `OggHeaders`: the BOS pages name each stream, the granule of each
+  stream's last page in the file's last 128 KB says how long it runs, the
+  longest is the file's (unknown length or Range ignored: no duration).
   Text that is HTML/JSON/XML is not media. `bmp`/`tiff` formats get their
   image mime in `MetadataFacts` (they fell to `video/mp4` with FFmpeg too),
   and so does JPEG XL (`image/jxl`, tested before `jpeg`, which took it for a
