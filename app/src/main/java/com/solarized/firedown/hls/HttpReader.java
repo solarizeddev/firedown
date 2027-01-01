@@ -35,6 +35,8 @@ import okhttp3.ResponseBody;
 final class HttpReader implements TrackBytes {
 
     private final OkHttpClient client;
+    /** A drop ends the reading instead of being opened again. */
+    private boolean endOnDrop;
     private final Map<String, String> headers;
     private final String url;
 
@@ -68,6 +70,11 @@ final class HttpReader implements TrackBytes {
     @Override
     public void waitOutages() {
         waitOutages = true;
+    }
+
+    /** A live stream: opened again it would go on elsewhere, so a drop is its end. */
+    void endOnDrop() {
+        endOnDrop = true;
     }
 
     /** Opens at {@code offset}, retrying a failed connect with backoff. */
@@ -310,6 +317,9 @@ final class HttpReader implements TrackBytes {
                     throw new InterruptedIOException("stopped");
                 }
                 closeBody();
+                if (endOnDrop) {
+                    throw new IOException("live stream dropped: " + e.getMessage(), e);
+                }
                 patience.failed(e);
             }
         }

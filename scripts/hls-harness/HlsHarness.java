@@ -38,6 +38,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -120,7 +121,28 @@ public final class HlsHarness {
         System.exit(fail == 0 ? 0 : 1);
     }
 
+    static void boundsFixtures(String av, String gop1, String aac) throws Exception {
+        ff("lv", av + " -t 20 " + gop1 + " " + aac + " -f hls -hls_time 1 -hls_playlist_type vod -hls_segment_filename lv/s%d.ts lv/index.m3u8");
+        for (String d : new String[]{"lf", "lg"}) {
+            ff(d, (d.equals("lf") ? av : av.replace("testsrc2", "testsrc")) + " -t 8 " + gop1 + " " + aac
+                    + " -f hls -hls_time 1 -hls_playlist_type vod -hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 -hls_segment_filename "
+                    + d + "/s%d.m4s " + d + "/index.m3u8");
+        }
+    }
+
     static void run() throws Exception {
+        if ("bounds".equals(System.getenv("HLS_ONLY"))) {
+            // What ends a recording and what does not, with its own few fixtures.
+            section("live bounds");
+            if (!"0".equals(System.getenv("HLS_LONG"))) over4Gb();
+            if ("only".equals(System.getenv("HLS_LONG"))) return;
+            boundsFixtures("-f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440:sample_rate=44100",
+                    "-c:v libx264 -g 25 -keyint_min 25 -sc_threshold 0 -bf 2 -pix_fmt yuv420p -preset ultrafast", "-c:a aac -b:a 96k");
+            setStatic("liveEndMs", 1000);
+            setStatic("liveSegmentOutageMs", 500);
+            liveBounds();
+            return;
+        }
         if ("fetch".equals(System.getenv("HLS_ONLY"))) {
             section("fetch policy");
             fetchPolicy();
@@ -228,7 +250,7 @@ public final class HlsHarness {
         Files.writeString(work.resolve("master.m3u8"), "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000\nbasic/index.m3u8\n");
         // Live sources: 1 s segments, a keyframe at each, two programmes for a splice.
         String gop1 = "-c:v libx264 -g 25 -keyint_min 25 -sc_threshold 0 -bf 2 -pix_fmt yuv420p -preset ultrafast";
-        ff("lv", av + " -t 20 " + gop1 + " " + aac + " -f hls -hls_time 1 -hls_playlist_type vod -hls_segment_filename lv/s%d.ts lv/index.m3u8");
+        boundsFixtures(av, gop1, aac);
         ff("lp", "-f lavfi -i testsrc2=size=320x240:rate=25 -t 20 " + gop1 + " -an -muxdelay 0 -muxpreload 0 -output_ts_offset 10 -f hls -hls_time 1 -hls_playlist_type vod -hls_segment_filename lp/v%d.ts lp/v.m3u8");
         ff("lp", "-f lavfi -i sine=frequency=440:sample_rate=44100 -t 20 " + aac + " -muxdelay 0 -muxpreload 0 -output_ts_offset 10 -f hls -hls_time 2 -hls_playlist_type vod -hls_segment_filename lp/a%d.ts lp/a.m3u8");
         // A programme 12 s later on the clock: a jump the remuxer does not take for a splice by itself.
@@ -1273,6 +1295,10 @@ public final class HlsHarness {
         if (ClearKeyHarness.serve(ex, path)) {
             return;
         }
+        if (path.startsWith("/livefile/")) {
+            LiveFile.serve(ex, path);
+            return;
+        }
         if (path.startsWith("/dlive/") && DashHarness.serveLive(ex, path)) {
             return;
         }
@@ -1431,6 +1457,13 @@ public final class HlsHarness {
         /** From this request number on, the playlist answers this status. */
         int failFrom = -1;
         int failStatus = 500;
+        /** Segment ids answered with a byte every 50 ms, never at all, or (from this id on) 429. */
+        final Set<Integer> dripIds = new HashSet<>();
+        final Set<Integer> hangIds = new HashSet<>();
+        int busyFrom = Integer.MAX_VALUE;
+        /** Init sections by the content index they start at (fMP4), and how often the one of an index answers 404. */
+        final TreeMap<Integer, String> inits = new TreeMap<>();
+        final Map<Integer, Integer> initGone = new ConcurrentHashMap<>();
         long t0 = -1;
         int requests;
         final List<String> history = new ArrayList<>();
@@ -1445,6 +1478,14 @@ public final class HlsHarness {
 
         LiveSim add(String dir, String prefix, int count) {
             for (int i = 0; i < count; i++) files.add(dir + "/" + prefix + i + ".ts");
+            return this;
+        }
+
+        /** fMP4 segments with their init section, a splice when others came before. */
+        LiveSim addFmp4(String dir, int count) {
+            if (!files.isEmpty()) discBefore.add(files.size());
+            inits.put(files.size(), dir + "/init.mp4");
+            for (int i = 0; i < count; i++) files.add(dir + "/s" + i + ".m4s");
             return this;
         }
 
@@ -1487,6 +1528,10 @@ public final class HlsHarness {
             }
             for (int i = first; i < avail; i++) {
                 if (i > first && discBefore.contains(i)) sb.append("#EXT-X-DISCONTINUITY\n");
+                Map.Entry<Integer, String> init = inits.floorEntry(i);
+                if (init != null && (i == first || init.getKey() == i)) {
+                    sb.append("#EXT-X-MAP:URI=\"/lsseg/").append(name).append("/init").append(init.getKey()).append("\"\n");
+                }
                 if (dateBase >= 0 && i == first) {
                     sb.append("#EXT-X-PROGRAM-DATE-TIME:")
                             .append(java.time.Instant.ofEpochMilli(dateBase + (long) (i * segSec * 1000))).append('\n');
@@ -1534,7 +1579,42 @@ public final class HlsHarness {
         String[] parts = path.split("/");
         LiveSim sim = liveSims.get(parts[2]);
         if (sim == null) return false;
+        if (parts[3].startsWith("init")) {
+            int at = Integer.parseInt(parts[3].substring(4));
+            if (sim.initGone.merge(at, -1, Integer::sum) >= 0) {
+                ex.sendResponseHeaders(404, -1);
+            } else {
+                byte[] b = Files.readAllBytes(work.resolve(sim.inits.get(at)));
+                ex.sendResponseHeaders(200, b.length);
+                ex.getResponseBody().write(b);
+            }
+            ex.close();
+            return true;
+        }
         int id = Integer.parseInt(parts[3].replace(".ts", ""));
+        if (id >= sim.busyFrom) {
+            ex.sendResponseHeaders(429, -1);
+            ex.close();
+            return true;
+        }
+        if (sim.dripIds.contains(id) || sim.hangIds.contains(id)) {
+            try {
+                if (sim.hangIds.contains(id)) {
+                    Thread.sleep(8_000);
+                } else {
+                    ex.sendResponseHeaders(200, 100_000);
+                    for (int i = 0; i < 400; i++) {
+                        ex.getResponseBody().write(0x47);
+                        ex.getResponseBody().flush();
+                        Thread.sleep(50);
+                    }
+                }
+            } catch (IOException | InterruptedException ignored) {
+                // The client went away.
+            }
+            ex.close();
+            return true;
+        }
         int c;
         synchronized (sim) {
             c = sim.content(id);
@@ -2139,6 +2219,7 @@ public final class HlsHarness {
                 or.stopped && frames(op, "v") > 0 && decodeErrors(op).isEmpty());
 
         livePairs();
+        liveBounds();
 
         // A finished playlist through record(): a VOD.
         HlsDownloader vd = downloader();
@@ -2149,6 +2230,78 @@ public final class HlsHarness {
                 vr.liveEnd == null && frames(work.resolve("live_vod.mp4"), "v") == 300);
         setStatic("liveEndMs", 90_000);
         setStatic("liveSegmentOutageMs", 30_000);
+    }
+
+    /** What a server can do to a recording without ending it, and what must. */
+    static void liveBounds() throws Exception {
+        setStatic("liveStallMs", 400);
+        LiveSim drip = new LiveSim("drip").add("lv", 20);
+        drip.window = 20;
+        drip.dripIds.add(7);
+        long d0 = System.nanoTime();
+        HlsDownloader.Result dr = record(drip, "live_drip.mp4", downloader());
+        long dms = (System.nanoTime() - d0) / 1_000_000;
+        int df = frames(work.resolve("live_drip.mp4"), "v");
+        check("live: a segment that drips is left out, the rest recorded (" + dr.liveSkipped + ", " + df + " / 450, " + dr.liveEnd + ", " + dms + " ms)",
+                dms < 12_000 && dr.liveSkipped == 1 && df == 450 && "endlist".equals(dr.liveEnd));
+        setStatic("liveStallMs", 30_000);
+
+        // No answer at all: a timeout is not a stop, and two are enough.
+        LiveSim hang = new LiveSim("hang").add("lv", 20);
+        hang.window = 20;
+        hang.hangIds.add(7);
+        HlsDownloader.Result hr = record(hang, "live_hang.mp4", new HlsDownloader(
+                new OkHttpClient.Builder().readTimeout(1, TimeUnit.SECONDS).build(), new HashMap<>()));
+        int hf = frames(work.resolve("live_hang.mp4"), "v");
+        int hh = hits.get("/lsseg/hang/7.ts").get();
+        check("live: a segment never answered is left out after two tries (" + hr.liveSkipped + ", " + hf + " / 450, "
+                + hh + " tries, " + hr.liveEnd + ")", hr.liveSkipped == 1 && hf == 450 && hh == 2);
+
+        // The init section of what comes after an ad missing once: one segment, not the recording.
+        LiveSim init = new LiveSim("initgone").addFmp4("lf", 8).addFmp4("lg", 8);
+        init.window = 16;
+        init.initGone.put(8, 1);
+        HlsDownloader.Result ir = record(init, "live_init.mp4", downloader());
+        Path ip = work.resolve("live_init.mp4");
+        check("live: an init section missing once costs a segment (" + ir.liveSkipped + ", " + frames(ip, "v") + " / 350, "
+                + ir.liveEnd + ")", ir.liveSkipped == 1 && frames(ip, "v") == 350 && decodeErrors(ip).isEmpty());
+        LiveSim noInit = new LiveSim("initnever").addFmp4("lf", 8).addFmp4("lg", 8);
+        noInit.window = 16;
+        noInit.endList = false;
+        noInit.initGone.put(8, 1000);
+        HlsDownloader.Result nr = record(noInit, "live_noinit.mp4", downloader());
+        check("live: an init section never there ends it as recorded (" + nr.liveError + ", "
+                + frames(work.resolve("live_noinit.mp4"), "v") + " / 175)",
+                nr.liveError != null && !nr.stopped && frames(work.resolve("live_noinit.mp4"), "v") == 175);
+
+        // Every segment refused with 429: bounded, and the file is kept.
+        LiveSim busy = new LiveSim("busy").add("lv", 20);
+        busy.window = 20;
+        busy.endList = false;
+        busy.busyFrom = 6;
+        long b0 = System.nanoTime();
+        HlsDownloader.Result br = record(busy, "live_busy.mp4", downloader());
+        check("live: 429 on every segment ends it as recorded (" + br.liveError + ", "
+                + frames(work.resolve("live_busy.mp4"), "v") + " / 125, " + (System.nanoTime() - b0) / 1_000_000_000 + " s)",
+                br.liveError != null && !br.stopped && frames(work.resolve("live_busy.mp4"), "v") == 125);
+        Field hosts = Class.forName("com.solarized.firedown.hls.HostGate").getDeclaredField("HOSTS");
+        hosts.setAccessible(true);
+        ((Map<?, ?>) hosts.get(null)).clear();
+
+        // The disk filling up: finished while the index still fits.
+        Field fs = HlsDownloader.class.getDeclaredField("freeSpace");
+        fs.setAccessible(true);
+        Object real = fs.get(null);
+        AtomicInteger asks = new AtomicInteger();
+        java.util.function.ToLongFunction<File> filling = f -> (100L << 20) - asks.getAndIncrement() * (8L << 20);
+        fs.set(null, filling);
+        HlsDownloader.Result sr = record(new LiveSim("full").add("lv", 20), "live_full.mp4", downloader());
+        fs.set(null, real);
+        Path sp = work.resolve("live_full.mp4");
+        check("live: ends before the disk is full (" + sr.liveEnd + ", " + frames(sp, "v") + " frames)",
+                "storage low".equals(sr.liveEnd) && sr.liveError == null && frames(sp, "v") > 25
+                        && frames(sp, "v") < 475 && decodeErrors(sp).isEmpty());
+        LiveFile.run();
     }
 
     // ---- master ------------------------------------------------------------
@@ -4431,8 +4584,61 @@ public final class HlsHarness {
         }
     }
 
+    /** Past 4 GB chunk offsets take 64 bits: every sample is where the index says, checkpointed or not. */
+    static void over4Gb() throws Exception {
+        Class<?> w = Class.forName("com.solarized.firedown.hls.Mp4FileWriter");
+        Field min = w.getDeclaredField("CHECKPOINT_MIN_US");
+        min.setAccessible(true);
+        long was = min.getLong(null);
+        // A chunk starts after each checkpoint: some start past 4 GB.
+        min.setLong(null, 50_000_000L);
+        var make = w.getDeclaredConstructor(File.class, File.class, long.class);
+        make.setAccessible(true);
+        File out = work.resolve("over4gb.mp4").toFile();
+        try {
+            Object writer = make.newInstance(out, work.toFile(), 0L);
+            Method checkpoints = w.getDeclaredMethod("enableCheckpoints");
+            checkpoints.setAccessible(true);
+            checkpoints.invoke(writer);
+            Method add = w.getDeclaredMethod("addTrack", androidx.media3.common.Format.class);
+            add.setAccessible(true);
+            Object track = add.invoke(writer, new androidx.media3.common.Format.Builder().setSampleMimeType("audio/mp4a-latm")
+                    .setChannelCount(2).setSampleRate(44100).setInitializationData(List.of(new byte[]{0x12, 0x10})).build());
+            Method sample = w.getDeclaredMethod("writeSample", int.class, byte[].class, int.class, int.class, long.class, boolean.class);
+            sample.setAccessible(true);
+            Method segment = w.getDeclaredMethod("segmentWritten");
+            segment.setAccessible(true);
+            byte[] big = new byte[4 << 20];
+            int count = 1100;
+            for (int i = 0; i < count; i++) {
+                ByteBuffer.wrap(big).putInt(0, 0xF1DE0000 + i);
+                sample.invoke(writer, track, big, 0, big.length, i * 1_000_000L, true);
+                segment.invoke(writer);
+            }
+            Method close = w.getDeclaredMethod("close");
+            close.setAccessible(true);
+            close.invoke(writer);
+            String[] at = exec("ffprobe", "-v", "quiet", "-show_entries", "packet=pos,size", "-of", "csv=p=0",
+                    out.getPath()).trim().split("\\s+");
+            int right = 0;
+            try (RandomAccessFile f = new RandomAccessFile(out, "r")) {
+                for (int i = 0; i < at.length; i++) {
+                    String[] c = at[i].split(",");
+                    f.seek(Long.parseLong(c[1]));
+                    if (Integer.parseInt(c[0]) == big.length && f.readInt() == 0xF1DE0000 + i) right++;
+                }
+            }
+            check("a file of " + (out.length() >> 20) + " MB: every sample where its index says (" + right + " / " + count + ")",
+                    out.length() > 1L << 32 && at.length == count && right == count);
+        } finally {
+            min.setLong(null, was);
+            out.delete();
+        }
+    }
+
     static void outages() throws Exception {
         indexFailure();
+        if (!"0".equals(System.getenv("HLS_LONG"))) over4Gb();
         patience(4000);
         deadFor("/basic/s1.ts", 1500);
         Path out = download("basic/index.m3u8", "outage.mp4");

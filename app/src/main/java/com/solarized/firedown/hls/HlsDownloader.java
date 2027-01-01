@@ -7,6 +7,7 @@ import androidx.media3.common.DataReader;
 import androidx.media3.common.util.UnstableApi;
 
 import com.solarized.firedown.okhttp.SafeHeaders;
+import com.solarized.firedown.sync.StallGuard;
 
 import java.io.Closeable;
 import java.io.File;
@@ -39,6 +40,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
+import java.util.function.ToLongFunction;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
@@ -88,6 +90,10 @@ public final class HlsDownloader {
 
         /** Every segment is in; the index is being written (seconds on a long VOD). */
         default void onFinishing() {
+        }
+
+        /** A file of unknown length turned out to be a live stream ({@link #downloadFile}). */
+        default void onLive() {
         }
     }
 
@@ -203,6 +209,15 @@ public final class HlsDownloader {
     static final int MAX_GONE_IN_A_ROW = 3;
     /** Live segments that fail in a row, for any reason, before the recording ends. */
     static final int MAX_FAILED_IN_A_ROW = 10;
+    /** A body must bring 16 KB within this much waiting ({@link StallGuard}). Mutable for the harness. */
+    static long stallMs = 120_000;
+    /** The same while recording live, where a segment is soon gone. */
+    static long liveStallMs = 30_000;
+    /** A live recording ends while this much space is left. Mutable for the harness. */
+    static long spaceFloorBytes = 500L << 20;
+    static ToLongFunction<File> freeSpace = File::getUsableSpace;
+    /** How long a file of unknown length is timed before it is called live ({@link Pace}). */
+    static long paceWindowMs = 60_000;
     /** The longest a Retry-After is waited out. */
     static final long MAX_PAUSE_MS = 30_000;
     /** Backoff before retry n (1-based), ms. Mutable for the harness. */
@@ -212,6 +227,10 @@ public final class HlsDownloader {
     private final Map<String, String> headers;
     /** A sample has been written: an outage is waited out ({@link Patience}). */
     private volatile boolean committed;
+    /** The file being read turned out to be a live stream ({@link Pace}). */
+    private boolean fileLive;
+    /** The room left for a recording, null when none is being made. */
+    @Nullable private Space space;
     /** Times a server said to slow down (429, 503). */
     private final AtomicInteger slowed = new AtomicInteger();
 
@@ -235,7 +254,11 @@ public final class HlsDownloader {
     private final Set<Job> running = ConcurrentHashMap.newKeySet();
 
     public HlsDownloader(OkHttpClient client, Map<String, String> headers) {
-        this.client = client;
+        // A body that drips is as dead as one that stops: OkHttp's read
+        // timeout is per read.
+        this.client = client.newBuilder()
+                .addInterceptor(StallGuard.interceptor(() -> recordLive ? liveStallMs : stallMs))
+                .build();
         this.headers = headers;
     }
 
@@ -445,10 +468,11 @@ public final class HlsDownloader {
      * the remuxer does for a segment applies. {@code expectedDurationUs} is
      * the capture's length (0 when unknown): it sizes the index's reserve.
      */
-    public Result downloadFile(String url, long expectedDurationUs, File output, @Nullable Listener listener)
-            throws IOException, HlsUnsupportedException {
+    public Result downloadFile(String url, long expectedDurationUs, boolean openEnded, File output,
+                               @Nullable Listener listener) throws IOException, HlsUnsupportedException {
         Source s = new Source(HlsMediaPlaylist.singleFile(url, expectedDurationUs));
         s.wholeFile = true;
+        s.openEnded = openEnded;
         return run(new Source[] {s}, output, listener);
     }
 
@@ -649,6 +673,8 @@ public final class HlsDownloader {
         volatile boolean oddLengthStream;
         /** One media file, not a playlist ({@link #downloadFile}): its one segment is read as a stream. */
         boolean wholeFile;
+        /** {@link #wholeFile} with neither a length nor a duration: perhaps a live stream. */
+        boolean openEnded;
         /** The largest segment so far, to reckon with for the next ones. */
         volatile long largest;
 
@@ -1020,18 +1046,8 @@ public final class HlsDownloader {
         }
 
         void fetch() throws IOException {
-            if (segment.init != null && source.live()) {
-                try {
-                    init = initSection(this, segment.init);
-                } catch (InterruptedIOException e) {
-                    throw e;
-                } catch (IOException e) {
-                    // The segments after it need it: never skipped.
-                    throw new InitSectionException(e);
-                }
-            } else {
-                init = segment.init != null ? initSection(this, segment.init) : null;
-            }
+            // Live, a failure costs this segment; the next one asks again.
+            init = segment.init != null ? initSection(this, segment.init) : null;
             sampleAes = segment.isSampleAes() ? sampleAes(this, segment, init) : null;
             if (sampleAes == null && !pageKeys.isEmpty()
                     && (init != null ? !ClearKeys.inspect(init).schemes.isEmpty() : segment.dash)) {
@@ -1767,7 +1783,7 @@ public final class HlsDownloader {
         File scratch = scratchDir != null ? scratchDir : output.getAbsoluteFile().getParentFile();
         Mp4FileWriter writer = new Mp4FileWriter(output, scratch, durationUs);
         writer.setTags(tags, cover);
-        if (live) {
+        if (live || sources[0].openEnded) {
             // A kill loses the last checkpoint interval, not the recording.
             writer.enableCheckpoints();
             if (pair) {
@@ -1782,6 +1798,9 @@ public final class HlsDownloader {
         if (pair && live) {
             remuxer.setTrimLeadSound();
         }
+        if (sources[0].openEnded) {
+            remuxer.setOpenEnded();
+        }
         long bytes = 0;
         long doneUs = 0;
         long waitNs = 0;
@@ -1795,6 +1814,10 @@ public final class HlsDownloader {
         long skipped = 0;
         int goneInARow = 0;
         int failedInARow = 0;
+        File folder = output.getAbsoluteFile().getParentFile();
+        fileLive = false;
+        space = live || sources[0].openEnded ? new Space(folder) : null;
+        boolean storageLow = false;
         // Media missing in a row on the lane that misses the most (the clock
         // runs on while an encoder stalls), not wall time: each miss's own
         // wait would count too.
@@ -1814,6 +1837,10 @@ public final class HlsDownloader {
             while (!stopped) {
                 // From the first sample on, giving up costs the file.
                 committed = remuxer.samplesWritten() > 0;
+                if (live && committed && space.low(remuxer)) {
+                    storageLow = true;
+                    break;
+                }
                 Item item;
                 long t0 = System.nanoTime();
                 try {
@@ -1933,7 +1960,7 @@ public final class HlsDownloader {
                     fed = new IOException("MP4 writer: " + e, e);
                 }
                 if (fed != null) {
-                    if (live && endsRecording(remuxer, fed)) {
+                    if ((live || fileLive) && endsRecording(remuxer, fed)) {
                         liveError = fed;
                         break;
                     }
@@ -1969,7 +1996,7 @@ public final class HlsDownloader {
             if (listener != null) {
                 listener.onFinishing();
             }
-            if (stopped || live) {
+            if (stopped || live || fileLive) {
                 // One lane can be a segment ahead of the other when it stops.
                 remuxer.endTogether();
             }
@@ -1997,11 +2024,13 @@ public final class HlsDownloader {
             result.leadSoundTrimmed = remuxer.leadSoundTrimmed();
             result.videoStartUs = remuxer.videoStartUs() != C.TIME_UNSET ? remuxer.videoStartUs() : -1;
             result.audioStartUs = remuxer.audioStartUs() != C.TIME_UNSET ? remuxer.audioStartUs() : -1;
-            if (live) {
+            if (live || fileLive) {
                 Source s = sources[0];
+                storageLow |= space.wasLow;
                 result.liveError = liveError;
                 result.liveEnd = stopped ? "stopped"
                         : liveError != null ? liveError.getMessage()
+                        : storageLow ? "storage low"
                         : ahead.endReason() != null ? ahead.endReason()
                         : "ended";
                 result.liveSkipped = skipped;
@@ -2040,13 +2069,12 @@ public final class HlsDownloader {
 
     /**
      * A live segment that can be left out: the server dropped it (403, 404,
-     * 410) or it kept failing past its short patience. Not a reload, an
-     * init section the next segments need, or a stop.
+     * 410) or it kept failing past its short patience. Not a reload or a
+     * stop.
      */
     private static boolean skippable(IOException e) {
-        return !(e instanceof LiveReloadException) && !(e instanceof InitSectionException)
-                && !(e instanceof InterruptedIOException) && !(e instanceof TooLargeException)
-                && !(e instanceof DecryptException);
+        return !(e instanceof LiveReloadException) && !(e instanceof InterruptedIOException)
+                && !(e instanceof TooLargeException) && !(e instanceof DecryptException);
     }
 
     /**
@@ -2163,6 +2191,9 @@ public final class HlsDownloader {
             r.open(Math.max(0, seg.byteOffset));
             SegmentStream rest = new SegmentStream(r, cipher, seg.byteLength,
                     listener, seg, totalUs, bytesBefore);
+            if (item.source.openEnded && r.length() == C.LENGTH_UNSET) {
+                rest.pace = new Pace(remuxer);
+            }
             byte[] head = new byte[SegmentBytes.MAX_PREFIX];
             int n = 0;
             while (n < head.length) {
@@ -2197,8 +2228,12 @@ public final class HlsDownloader {
         private int plainPos;
         private boolean finished;
         private long lastProgressAt;
+        private long lastProgressNs;
+        private long lastSpaceNs;
         /** Raw bytes read off the network. */
         long raw;
+        /** A file that may be a live stream, else null. */
+        @Nullable Pace pace;
 
         SegmentStream(HttpReader reader, @Nullable Cipher cipher, long length, @Nullable Listener listener,
                       HlsMediaPlaylist.Segment seg, long totalUs, long bytesBefore) {
@@ -2229,6 +2264,25 @@ public final class HlsDownloader {
         }
 
         private void fill() throws IOException {
+            if (pace != null && !fileLive && pace.live()) {
+                // Its server sends it as it happens. From here on it is a
+                // recording: what ends it, a drop too, ends it as recorded.
+                fileLive = true;
+                reader.endOnDrop();
+                if (listener != null) {
+                    listener.onLive();
+                }
+            }
+            long now = System.nanoTime();
+            if (fileLive && now - lastSpaceNs >= 1_000_000_000L) {
+                lastSpaceNs = now;
+                if (space.low(pace.remuxer)) {
+                    finished = true;
+                    plain = new byte[0];
+                    plainPos = 0;
+                    return;
+                }
+            }
             int want = (int) Math.min(raw64.length, length >= 0 ? length - raw : Long.MAX_VALUE);
             int n = want > 0 ? reader.read(raw64, 0, want) : C.RESULT_END_OF_INPUT;
             plainPos = 0;
@@ -2252,8 +2306,10 @@ public final class HlsDownloader {
             } else {
                 plain = Arrays.copyOf(raw64, n);
             }
-            if (listener != null && raw - lastProgressAt >= 1 << 20) {
+            if (listener != null && (raw - lastProgressAt >= 1 << 20
+                    || (fileLive && now - lastProgressNs >= 1_000_000_000L))) {
                 lastProgressAt = raw;
+                lastProgressNs = now;
                 long size = length >= 0 ? length : reader.length();
                 long at = seg.startUs;
                 if (totalUs > 0 && size > 0) {
@@ -2263,6 +2319,74 @@ public final class HlsDownloader {
                 // duration), the bytes are the progress.
                 listener.onProgress(at, totalUs, bytesBefore + raw);
             }
+        }
+    }
+
+    /**
+     * The room a recording leaves on the volume it is written to. It ends
+     * while its index still fits (and a checkpoint writes a second copy before
+     * the first is let go): a full disk would lose it, and the phone's other
+     * apps need room too.
+     */
+    private static final class Space {
+        private final File folder;
+        private final long floor;
+        boolean wasLow;
+
+        Space(File folder) {
+            this.folder = folder;
+            // 0 when the system cannot say.
+            floor = Math.min(spaceFloorBytes, freeSpace.applyAsLong(folder) / 2);
+        }
+
+        boolean low(HlsRemuxer remuxer) {
+            if (floor > 0 && freeSpace.applyAsLong(folder) < Math.max(floor, 3 * remuxer.indexBytes())) {
+                wasLow = true;
+            }
+            return wasLow;
+        }
+    }
+
+    /**
+     * Whether a file with no stated length is a live stream, by how fast it
+     * comes: over {@link #paceWindowMs} the server sent about as much media as
+     * time passed. Nothing in the headers says it: a file made on the fly has
+     * no length either, but comes as fast as the line allows. The first
+     * seconds are left out (a live server sends what it has buffered).
+     */
+    private static final class Pace {
+        private final HlsRemuxer remuxer;
+        private final long openedNs = System.nanoTime();
+        private long fromNs;
+        private long fromUs;
+
+        Pace(HlsRemuxer remuxer) {
+            this.remuxer = remuxer;
+        }
+
+        boolean live() {
+            long now = System.nanoTime();
+            if (fromNs == 0) {
+                if ((now - openedNs) / 1_000_000 >= paceWindowMs / 6) {
+                    start(now);
+                }
+                return false;
+            }
+            long tookUs = (now - fromNs) / 1_000;
+            if (tookUs < paceWindowMs * 1_000) {
+                return false;
+            }
+            long mediaUs = remuxer.streamedUs() - fromUs;
+            if (mediaUs >= tookUs * 0.8 && mediaUs <= tookUs * 1.25) {
+                return true;
+            }
+            start(now);
+            return false;
+        }
+
+        private void start(long now) {
+            fromNs = now;
+            fromUs = remuxer.streamedUs();
         }
     }
 
@@ -2857,7 +2981,7 @@ public final class HlsDownloader {
             return new Fetched(slice(whole, offset, length), url);
         }
         Patience patience = job.outageMs >= 0
-                ? new Patience(committed, job.outageMs, job::halted)
+                ? Patience.live(committed, job.outageMs, job::halted)
                 : new Patience(committed, job::halted);
         // A server that answers, but not what was asked: waiting changes nothing.
         Patience wrongAnswer = new Patience(false, job::halted);
@@ -3100,13 +3224,6 @@ public final class HlsDownloader {
     static final class LiveReloadException extends IOException {
         LiveReloadException(String message, @Nullable Throwable cause) {
             super(message, cause);
-        }
-    }
-
-    /** A live segment's init section could not be had. */
-    static final class InitSectionException extends IOException {
-        InitSectionException(IOException cause) {
-            super("init section: " + cause.getMessage(), cause);
         }
     }
 

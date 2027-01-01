@@ -124,6 +124,8 @@ public final class HlsRemuxer implements Closeable {
     static final int MAX_SEEKS_PER_SEGMENT = 16;
     /** A streamed segment's held samples are written out past this many bytes. Mutable for the harness. */
     static long streamFlushBytes = 4 << 20;
+    /** And, with {@link #setOpenEnded}, every this much media. Mutable for the harness. */
+    static long streamFlushUs = 20_000_000;
 
     /** The lanes of a pair, for {@link #feed(int, byte[], byte[], int, SampleAes)}. */
     static final int VIDEO_LANE = 0;
@@ -156,6 +158,8 @@ public final class HlsRemuxer implements Closeable {
     private boolean anySequenceAnchored;
     /** A pair paired by time (see {@link #setPairByTime}). */
     private boolean pairByTime;
+    /** The one segment to come may never end ({@link #setOpenEnded}). */
+    private boolean openEnded;
     private int implicitSplices;
     private int pairJumps;
 
@@ -265,6 +269,11 @@ public final class HlsRemuxer implements Closeable {
         final List<Held> held = new ArrayList<>();
         /** The bytes in {@link #held}, roughly (a streamed segment writes them out past a limit). */
         long heldBytes;
+        /** The first and the latest sample time of the segment being read as a stream, on its own clock. */
+        long streamStartUs = C.TIME_UNSET;
+        long streamEndUs = C.TIME_UNSET;
+        /** The latest sample time written out of it. */
+        long streamFlushedUs = C.TIME_UNSET;
         /** The segment is read as a stream ({@link #feedStream}): its samples are written as they pass. */
         boolean streaming;
         /**
@@ -380,6 +389,26 @@ public final class HlsRemuxer implements Closeable {
     /** A pair's segments that jumped with no EXT-X-DISCONTINUITY, written where they say. */
     public int pairJumps() {
         return pairJumps;
+    }
+
+    /**
+     * The one file to come may never end: what is held is also written by its
+     * length, not only by its bytes (a radio stream brings 4 MB in minutes).
+     */
+    void setOpenEnded() {
+        openEnded = true;
+    }
+
+    /** How much media the segment being streamed has brought, written or held. */
+    long streamedUs() {
+        Lane l = lanes[0];
+        return l.streamStartUs == C.TIME_UNSET ? 0 : l.streamEndUs - l.streamStartUs;
+    }
+
+    /** About what the index would take now. */
+    long indexBytes() {
+        // stsz, stts, ctts, stss: 24 bytes at most; the chunk offsets are few.
+        return samplesWritten() * 24;
     }
 
     /** End of the media written so far, in microseconds (the later of the two tracks). */
@@ -579,6 +608,7 @@ public final class HlsRemuxer implements Closeable {
             run(l, data, base);
         } else {
             l.streaming = true;
+            l.streamStartUs = C.TIME_UNSET;
             ConcatReader reader = new ConcatReader(data, rest, container == CONTAINER_TS);
             boolean completed = false;
             try {
@@ -1767,7 +1797,19 @@ public final class HlsRemuxer implements Closeable {
             // streamed segment for the next few MB.
             lane.held.add(sample);
             lane.heldBytes += sample.data.length;
-            if (lane.streaming && lane.heldBytes >= streamFlushBytes && (!isPair() || lane.anchored)) {
+            boolean longEnough = false;
+            if (lane.streaming) {
+                if (lane.streamStartUs == C.TIME_UNSET) {
+                    lane.streamStartUs = timeUs;
+                    lane.streamEndUs = timeUs;
+                    lane.streamFlushedUs = timeUs;
+                }
+                lane.streamEndUs = Math.max(lane.streamEndUs, timeUs);
+                longEnough = openEnded && lane.streamEndUs - lane.streamFlushedUs >= streamFlushUs;
+            }
+            if (lane.streaming && (longEnough || lane.heldBytes >= streamFlushBytes)
+                    && (!isPair() || lane.anchored)) {
+                lane.streamFlushedUs = lane.streamEndUs;
                 try {
                     anchor(lane);
                 } catch (HlsUnsupportedException e) {
