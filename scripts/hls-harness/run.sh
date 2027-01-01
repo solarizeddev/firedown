@@ -875,7 +875,7 @@ PY
     mutate "probe: an ID3 tag counted as audio" MediaProbe.java \
         'res.durationUs = (res.length - output.firstDataPosition) * 8L' 'res.durationUs = (res.length) * 8L'
     mutate "probe: a second probe fetches the AES key again" MediaProbe.java \
-        'boolean fetched = k == null;' 'boolean fetched = true;'
+        'byte[] known = knownKey(key);' 'byte[] known = null;'
     mutate "probe: a TIFF's directory past the head not read" MediaProbe.java \
         '(isJpeg(head) || isTiff(head))' '(isJpeg(head))'
     mutate "probe: a master playlist read as media" MediaProbe.java \
@@ -931,9 +931,15 @@ PY
     mutate "probe: thumb: a frame cut at the end of the input taken" MediaProbe.java \
         'return t.keyframe != null ? t.keyframe : t.earlier;' 'return t.keyframe != null ? t.keyframe : t.earlier != null ? t.earlier : t.unconfirmed;'
     mutate "probe: thumb: the thumbnail fetches a key" MediaProbe.java \
-        'if (!fetchKeys && knownKey(key) == null) {' 'if (false) {'
+        'if (!mayFetch && knownKey(key) == null) {' 'mayFetch = true; if (false) {'
+    mutate "probe: thumb: a SAMPLE-AES key asked for at capture" MediaProbe.java \
+        'if (k == null && !fetchFrameKeys) {' 'if (k == null && !fetchKeys) {'
+    mutate "probe: thumb: the player's decoy taken for the key" MediaProbe.java \
+        'if (clear != null && opens(clear)) {' 'if (clear != null) {'
+    mutate "probe: thumb: a proven key does not replace a copy" KeyCache.java \
+        'if (PROVEN.add(url)) {' 'if (!KEYS.containsKey(url)) {'
     mutate "probe: thumb: a decoy kept as the key" MediaProbe.java \
-        'if (segmentReader(SegmentBytes.unwrap(clear), new ProbeTsReaders()) != null) {' 'if (true) {'
+        'if (other != null && opens(other)) {' 'if (other != null) {'
     mutate "frame: a Common Encryption sample left encrypted" MediaProbe.java \
         'return Arrays.copyOfRange(sample, from, sample.length);' 'return sample;'
     mutate "frame: a DASH track only the page's keys open not read" MediaProbe.java \

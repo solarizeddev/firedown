@@ -2,6 +2,7 @@ package com.solarized.firedown.geckoview;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.os.SystemClock;
 import android.net.Uri;
 import android.text.TextUtils;
 import android.util.Base64;
@@ -682,11 +683,14 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
 
         static final class Job {
             final BrowserDownloadEntity entity;
-            final String url;
-            final Map<String, String> headers;
+            /** Where the frame is read from; the rendition whose key was found, once one was. */
+            String url;
+            Map<String, String> headers;
             final int tabId;
             final int visitId;
             final BrowserDownloadRepository repository;
+            /** Its renditions were searched for a key ({@link #withKey}): once per capture. */
+            boolean keyTried;
             /** A master's video renditions, the smallest first, for a frame that wants a key. */
             List<StreamEntity> renditions = Collections.emptyList();
             /** The picture its tile failed to show (null: it had none). */
@@ -716,8 +720,20 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         private static final Map<String, Job> PARKED = new LinkedHashMap<>();
         /** Parked reads whose tile asked; the last one to ask is read first. */
         private static final ArrayDeque<Job> SHOWN = new ArrayDeque<>();
-        /** Tiles that asked before their read was parked (the sheet was open): the picture that failed. */
-        private static final Map<String, String> BARE = new LinkedHashMap<>();
+        /** Tiles that asked before their read was parked (the sheet was open). */
+        private static final Map<String, Asked> BARE = new LinkedHashMap<>();
+        /** How long such a tile counts as on screen: a capture's probe takes seconds. */
+        private static final long ASKED_MS = 30_000;
+
+        private static final class Asked {
+            /** The picture that failed. */
+            final @Nullable String failed;
+            final long atMs = SystemClock.elapsedRealtime();
+
+            Asked(@Nullable String failed) {
+                this.failed = failed;
+            }
+        }
 
         private DeferredFrames() {}
 
@@ -758,8 +774,9 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
 
         static synchronized void park(Job job) {
             String key = key(job.entity);
-            if (BARE.containsKey(key)) {
-                job.failed = BARE.remove(key);
+            Asked asked = BARE.remove(key);
+            if (asked != null && SystemClock.elapsedRealtime() - asked.atMs < ASKED_MS) {
+                job.failed = asked.failed;
                 readShown(job);
                 return;
             }
@@ -782,7 +799,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                 job.failed = entity.getFileThumbnail();
                 readShown(job);
             } else {
-                BARE.put(key, entity.getFileThumbnail());
+                BARE.put(key, new Asked(entity.getFileThumbnail()));
                 trim(BARE.keySet());
             }
         }
@@ -843,10 +860,12 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
          * smallest rendition: another rendition's, whose key the page's player
          * fetched, else with a key of our own, from the largest down: a key that
          * answers once is then the one the page's player needs least, and the
-         * download finds it in KeyCache.
+         * download finds it in KeyCache. Once per capture; the rendition that gave a frame is
+         * the one read from then on.
          */
         @Nullable
         private static Keyframe withKey(JavaMetadataReader reader, Job job, Map<String, String> pageKeys) {
+            job.keyTried = true;
             int looks = 0;
             for (StreamEntity v : job.renditions) {
                 if (v.getStreamUrl().equals(job.url)) {
@@ -857,6 +876,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                 }
                 Keyframe k = reader.keyframe(v.getStreamUrl(), headersFor(job, v), FRAME_BYTES, pageKeys, false);
                 if (k != null) {
+                    readFrom(job, v);
                     return k;
                 }
             }
@@ -869,10 +889,16 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                 fetches++;
                 Keyframe k = reader.keyframe(v.getStreamUrl(), headersFor(job, v), FRAME_BYTES, pageKeys, true);
                 if (k != null) {
+                    readFrom(job, v);
                     return k;
                 }
             }
             return fetches > 0 ? null : reader.keyframe(job.url, job.headers, FRAME_BYTES, pageKeys, true);
+        }
+
+        private static void readFrom(Job job, StreamEntity v) {
+            job.headers = headersFor(job, v);
+            job.url = v.getStreamUrl();
         }
 
         private static Map<String, String> headersFor(Job job, StreamEntity v) {
@@ -898,7 +924,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             try {
                 Map<String, String> pageKeys = PageClearKeys.forTab(job.tabId);
                 k = reader.keyframe(job.url, job.headers, FRAME_BYTES, pageKeys, false);
-                if (k == null && shown && reader.keyframeNeedsKey()) {
+                if (k == null && shown && !job.keyTried && reader.keyframeNeedsKey()) {
                     k = withKey(reader, job, pageKeys);
                 }
             } catch (RuntimeException e) {

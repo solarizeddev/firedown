@@ -295,7 +295,8 @@ public class BrowserDownloadRepository {
      * opened from a list that was already playing it, on a site that changes
      * page without a load. From the second time on, the listed capture belongs
      * to the page where it plays now (the first can be the last request of the
-     * page just left).
+     * page just left). A stream under a master is not seen here: a player asks
+     * for the master once, and the extension drops the playlists it lists.
      */
     public void seenAgain(BrowserDownloadEntity again) {
         if (again.getVisitId() <= 0 || again.getPendingLoadSeq() > 0 || !isManifest(again.getFileUrl())) {

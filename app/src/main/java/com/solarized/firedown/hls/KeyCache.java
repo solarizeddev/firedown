@@ -1,8 +1,10 @@
 package com.solarized.firedown.hls;
 
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The AES-128 keys other readers fetched, by their full URL: the first copy
@@ -19,9 +21,15 @@ public final class KeyCache {
     private static final Map<String, byte[]> KEYS = new LinkedHashMap<String, byte[]>(16, 0.75f, false) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, byte[]> eldest) {
-            return size() > MAX;
+            if (size() <= MAX) {
+                return false;
+            }
+            PROVEN.remove(eldest.getKey());
+            return true;
         }
     };
+    /** URLs whose key opened a segment here. */
+    private static final Set<String> PROVEN = new HashSet<>();
 
     private KeyCache() {
     }
@@ -33,6 +41,21 @@ public final class KeyCache {
         }
         synchronized (KEYS) {
             if (!KEYS.containsKey(url)) {
+                KEYS.put(url, key.clone());
+            }
+        }
+    }
+
+    /**
+     * A key that opened a segment: it takes the place of a copy no one tried
+     * (a player whose key was spent already was served a decoy).
+     */
+    static void recordProven(String url, byte[] key) {
+        if (url == null || key == null || key.length != 16) {
+            return;
+        }
+        synchronized (KEYS) {
+            if (PROVEN.add(url)) {
                 KEYS.put(url, key.clone());
             }
         }
@@ -63,6 +86,7 @@ public final class KeyCache {
     public static void clear() {
         synchronized (KEYS) {
             KEYS.clear();
+            PROVEN.clear();
         }
     }
 }

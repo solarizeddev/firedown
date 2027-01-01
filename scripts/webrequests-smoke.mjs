@@ -1957,6 +1957,9 @@ expect(!matchInParserBlocklist("https://e-cdns-images.dzcdn.net/images/cover/x/5
     expect(emitsOf(CHILD).length === n, "tabstate: the tab's own child rendition is dropped");
     closeTab(60);
     expect(ts.peekTabState(60) === undefined, "tabstate: closing the tab drops its state");
+    for (const fn of headersReceived) fn({ requestId: "late60", tabId: 60, frameId: 0, type: "xmlhttprequest", method: "GET", url: "https://cdn.example/late.bin",
+      statusCode: 200, timeStamp: Date.now(), responseHeaders: [{ name: "content-type", value: "application/octet-stream" }] });
+    expect(ts.peekTabState(60) === undefined, "tabstate: an answer that comes after the tab closed does not make its state again");
     n = emitsOf(CHILD).length;
     for (const fn of headersReceived) fn(req(60, "tc2", CHILD, "xmlhttprequest", { responseHeaders: ct("application/vnd.apple.mpegurl", 300) }));
     feed("tc2", "#EXTM3U\n#EXTINF:4,\nseg-1.ts\n#EXT-X-ENDLIST\n");

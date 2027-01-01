@@ -175,6 +175,8 @@ public final class MediaProbe {
     private int keyframeBytes;
     /** Whether an AES-128 key may be fetched; else only {@link KeyCache}'s. */
     private boolean fetchKeys = true;
+    /** As {@link #fetchKeys}, for a key only the keyframe needs: said by {@link #setFetchKeys} alone. */
+    private boolean fetchFrameKeys;
     private Map<String, byte[]> pageKeys = Collections.emptyMap();
     /** Whether bytes may be read for the keyframe alone (else only from what the facts read). */
     private boolean keyframeExtraReads = true;
@@ -229,6 +231,7 @@ public final class MediaProbe {
      */
     public void setFetchKeys(boolean fetch) {
         fetchKeys = fetch;
+        fetchFrameKeys = fetch;
     }
 
     /** ClearKey keys the page gave its player ({@link PageClearKeys#forTab}), for the frame. */
@@ -1199,7 +1202,7 @@ public final class MediaProbe {
         res.keyframeExtra = true;
         keyframeExtraSpent = true;
         if (a.singleFile()) {
-            byte[] data = fetchBytes(a.fileUrl, 0, -1, null, 0, keyframeBytes, res, url);
+            byte[] data = fetchBytes(a.fileUrl, 0, -1, null, 0, keyframeBytes, res, url, false);
             if (data == null || data.length == 0) {
                 res.keyframeMiss = "segment unreadable";
                 return;
@@ -1228,7 +1231,7 @@ public final class MediaProbe {
         }
         byte[] init = new byte[0];
         if (a.initUrl != null) {
-            init = fetchBytes(a.initUrl, a.initOffset, a.initLength, null, 0, keyframeBytes, res, url);
+            init = fetchBytes(a.initUrl, a.initOffset, a.initLength, null, 0, keyframeBytes, res, url, false);
             if (init == null || init.length == 0) {
                 res.keyframeMiss = "init section unreadable";
                 return;
@@ -1239,7 +1242,7 @@ public final class MediaProbe {
             res.keyframeMiss = "init section past the frame's bytes";
             return;
         }
-        byte[] head = fetchBytes(seg.url, seg.offset, seg.length, null, 0, want, res, url);
+        byte[] head = fetchBytes(seg.url, seg.offset, seg.length, null, 0, want, res, url, false);
         if (head == null || head.length == 0) {
             res.keyframeMiss = "segment unreadable";
             return;
@@ -1365,7 +1368,7 @@ public final class MediaProbe {
         boolean whole = false;
         if (first.init != null) {
             data = fetchBytes(first.init.uri, first.init.offset, first.init.length,
-                    first.init.key, first.init.sequence, segmentHeadBytes, res, asked);
+                    first.init.key, first.init.sequence, segmentHeadBytes, res, asked, fetchKeys);
             if (frame && data != null && data.length > 0 && !keyframeExtraReads) {
                 res.keyframeMiss = "an fMP4 segment needs a read of its own";
             } else if (frame && data != null && data.length > 0) {
@@ -1373,7 +1376,7 @@ public final class MediaProbe {
                 res.keyframeExtra = true;
                 keyframeExtraSpent = true;
                 byte[] head = fetchBytes(first.uri, first.byteOffset, first.byteLength,
-                        first.key, first.mediaSequence, want, res, asked);
+                        first.key, first.mediaSequence, want, res, asked, fetchFrameKeys);
                 if (head != null && head.length > 0) {
                     whole = head.length + 16 < want || (first.byteLength > 0 && first.byteLength <= want);
                     byte[] both = Arrays.copyOf(data, data.length + head.length);
@@ -1383,7 +1386,7 @@ public final class MediaProbe {
             }
         } else {
             data = fetchBytes(first.uri, first.byteOffset, first.byteLength,
-                    first.key, first.mediaSequence, want, res, asked);
+                    first.key, first.mediaSequence, want, res, asked, fetchKeys);
             whole = data != null && (data.length + 16 < want || (first.byteLength > 0 && first.byteLength <= want));
         }
         if (data == null || data.length == 0) {
@@ -1488,16 +1491,18 @@ public final class MediaProbe {
      * Up to {@code max} bytes of {@code [offset, offset + length)} of {@code uri}
      * (length -1: to the end), AES-128 decrypted. The key is the one already
      * fetched for this URI when there is one: a single-use key's second fetch
-     * is a decoy.
+     * is a decoy. {@code mayFetch}: else it may be asked for, and is when the
+     * copy at hand (the page's player's) does not open the segment either.
      */
     @Nullable
     private byte[] fetchBytes(String uri, long offset, long length, @Nullable HlsMediaPlaylist.Key key,
-                              long sequence, int max, ProbeResult res, String playlistUrl) throws IOException {
+                              long sequence, int max, ProbeResult res, String playlistUrl,
+                              boolean mayFetch) throws IOException {
         int want = length > 0 ? (int) Math.min(length, max) : max;
         boolean aes = key != null && HlsMediaPlaylist.METHOD_AES_128.equals(key.method) && key.uri != null;
         if (aes) {
             want -= want % 16;
-            if (!fetchKeys && knownKey(key) == null) {
+            if (!mayFetch && knownKey(key) == null) {
                 // No one has read the key: not even the segment is asked for.
                 res.keyframeMiss = "AES-128 key not read yet";
                 res.keyframeNeedsKey = true;
@@ -1519,31 +1524,42 @@ public final class MediaProbe {
         if (!aes) {
             return data;
         }
-        byte[] k = knownKey(key);
-        boolean fetched = k == null;
-        if (fetched) {
-            k = fetchKey(key, res, playlistUrl);
-            if (k == null) {
+        byte[] iv = key.iv != null ? key.iv : HlsDownloader.sequenceIv(sequence);
+        byte[] known = knownKey(key);
+        byte[] clear = known != null ? cbcDecrypted(data, known, iv) : null;
+        if (clear != null && opens(clear)) {
+            return clear;
+        }
+        if (mayFetch && ClearKeys.dataUri(key.uri) == null) {
+            byte[] k = fetchKey(key, res, playlistUrl);
+            if (k == null && known == null) {
                 return null;
             }
+            byte[] other = k != null ? cbcDecrypted(data, k, iv) : null;
+            if (other != null && opens(other)) {
+                // Kept for the download: a single-use key answers only once.
+                KeyCache.recordProven(key.uri, k);
+                return other;
+            }
+            clear = clear != null ? clear : other;
         }
-        byte[] iv = key.iv != null ? key.iv : HlsDownloader.sequenceIv(sequence);
-        int aligned = data.length - data.length % 16;
+        // A decoy (someone spent the key) must not take the real one's place.
+        res.keyframeMiss = "the key does not open the segment";
+        res.keyframeNeedsKey = true;
+        return clear;
+    }
+
+    private static boolean opens(byte[] clear) throws IOException {
+        return segmentReader(SegmentBytes.unwrap(clear), new ProbeTsReaders()) != null;
+    }
+
+    /** {@code data}'s whole blocks, or null for a key AES does not take. */
+    @Nullable
+    private static byte[] cbcDecrypted(byte[] data, byte[] k, byte[] iv) {
         try {
             Cipher cipher = Cipher.getInstance("AES/CBC/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(k, "AES"), new IvParameterSpec(iv));
-            byte[] clear = cipher.doFinal(data, 0, aligned);
-            if (fetched) {
-                if (segmentReader(SegmentBytes.unwrap(clear), new ProbeTsReaders()) != null) {
-                    // Kept for the download: a single-use key answers only once.
-                    KeyCache.record(key.uri, k);
-                } else {
-                    // A decoy (someone spent the key) must not take the real one's place.
-                    res.keyframeMiss = "the key does not open the segment";
-                    res.keyframeNeedsKey = true;
-                }
-            }
-            return clear;
+            return cipher.doFinal(data, 0, data.length - data.length % 16);
         } catch (GeneralSecurityException e) {
             return null;
         }
@@ -1613,7 +1629,7 @@ public final class MediaProbe {
             return null;
         }
         byte[] k = knownKey(key);
-        if (k == null && !fetchKeys) {
+        if (k == null && !fetchFrameKeys) {
             res.keyframeMiss = key.method + " key not read yet";
             res.keyframeNeedsKey = true;
             return null;
@@ -1624,7 +1640,8 @@ public final class MediaProbe {
                 res.keyframeMiss = key.method + " key unreadable";
                 return null;
             }
-            KeyCache.record(key.uri, k);
+            // Not kept: headers stay clear under SAMPLE-AES, so nothing here
+            // tells the key from a decoy.
         }
         return new SampleAes(k, key.iv != null ? key.iv : HlsDownloader.sequenceIv(segment.mediaSequence));
     }

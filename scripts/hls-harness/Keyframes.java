@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -244,6 +245,15 @@ final class Keyframes {
         if (r != null && r.keyframe != null) {
             checkClip("SAMPLE-AES playlist", r.keyframe, root.resolve("hls/sa/index.m3u8"));
         }
+        // The capture's own probe asks for no key the picture alone needs.
+        int sa0 = hits("/probe/hls/sa/key.bin");
+        MediaProbe capture = new MediaProbe(client, new HashMap<>());
+        capture.setWantKeyframe(1 << 20);
+        r = capture.probeUrl(HlsHarness.base + "probe/hls/sa/index.m3u8");
+        HlsHarness.check("SAMPLE-AES at capture: streams named, the key not asked for, none kept",
+                r != null && r.hasVideo() && r.keyframe == null && r.keyframeNeedsKey && sa0 > 0
+                        && hits("/probe/hls/sa/key.bin") == sa0
+                        && KeyCache.get(HlsHarness.base + "probe/hls/sa/key.bin") == null);
         // A tile left bare may fetch the key; what it fetched is there for the download.
         KeyCache.clear();
         r = probeUrl(client, "kf/aes/index.m3u8", 1 << 20, true);
@@ -262,6 +272,20 @@ final class Keyframes {
         r = probeUrl(client, "kf/aes/index.m3u8", 1 << 20, false);
         HlsHarness.check("AES-128, the page's own copy of a spent key: a keyframe", r != null && r.keyframe != null);
         Files.write(root.resolve("kf/aes/key.bin"), right);
+        // The page's player was served a decoy itself: its copy opens nothing.
+        KeyCache.clear();
+        KeyCache.record(HlsHarness.base + "probe/kf/aes/key.bin", "fedcba9876543210".getBytes());
+        int w0 = hits(key);
+        r = probeUrl(client, "kf/aes/index.m3u8", 1 << 20, false);
+        HlsHarness.check("AES-128, the page's copy is a decoy: no keyframe, no key request, and it says it wants the key",
+                r != null && r.keyframe == null && r.keyframeNeedsKey && hits(key) == w0);
+        r = probeUrl(client, "kf/aes/index.m3u8", 1 << 20, true);
+        HlsHarness.check("AES-128, the page's copy is a decoy, key allowed: a keyframe, and the real key takes its place",
+                r != null && r.keyframe != null
+                        && Arrays.equals(right, KeyCache.get(HlsHarness.base + "probe/kf/aes/key.bin")));
+        KeyCache.record(HlsHarness.base + "probe/kf/aes/key.bin", "fedcba9876543210".getBytes());
+        HlsHarness.check("a key that opened a segment is not replaced by a later copy",
+                Arrays.equals(right, KeyCache.get(HlsHarness.base + "probe/kf/aes/key.bin")));
         KeyCache.clear();
         r = probeUrl(client, "hls/audio/index.m3u8", 1 << 20, false);
         HlsHarness.check("a packed-audio playlist: no keyframe", r != null && r.keyframe == null);

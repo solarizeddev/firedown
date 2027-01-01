@@ -2491,7 +2491,8 @@ function parseHlsKeyUris(text, playlistUrl) {
 function isHlsKeyResponse(data) {
   const rec = requestRecords.get(data.requestId);
   const tab = typeof data.tabId === 'number' ? data.tabId : -1;
-  const url = tabState(tab).hlsKeys.has(urlKey(data.url)) ? data.url : rec?.keyUrl;
+  // peek: an answer that comes after its tab closed must not make the tab's state again.
+  const url = peekTabState(tab)?.hlsKeys.has(urlKey(data.url)) ? data.url : rec?.keyUrl;
   if (!url) return null;
   if (isRedirectStatus(data.statusCode)) {
     recordFor(data.requestId, data).keyUrl = url;

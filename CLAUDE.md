@@ -17477,8 +17477,13 @@ either). Consequences, accepted:
     3. For a tile on screen only (`DeferredFrames.withKey`): another rendition
        whose key is known, else a key of our own, from the largest rendition up to
        1080p down, two at most: a single-use key is then the one the page needs
-       least, and the download finds it in `KeyCache`. Kept only when what it
-       opens is a segment: a decoy never takes the real key's place.
+       least, and the download finds it in `KeyCache`. Once per capture
+       (`Job.keyTried`); the rendition that gave a frame is read from then on.
+       Kept only when what it opens is a segment (`recordProven`, which also
+       replaces a page's copy that opens nothing: its player got the decoy). A
+       SAMPLE-AES key is never kept: its headers are clear, so nothing tells
+       it from a decoy. The capture's own probe asks for no key only the
+       picture needs (`fetchFrameKeys`).
     SAMPLE-AES and CENC frames are decrypted by `SampleAes`, as the download's. A
     parser's master (`processHlsMaster`: X, Kick) is read only when its tile
     ends on the glyph, never at capture (`mFrameForTile`).
