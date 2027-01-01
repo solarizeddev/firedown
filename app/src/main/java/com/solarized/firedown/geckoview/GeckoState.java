@@ -1238,8 +1238,8 @@ public class GeckoState {
     /**
      * True when a capture made FOR the page {@code origin} belongs to the
      * page whose identity key is {@code pageKey} (a tab's
-     * {@link #getPageIdentityKey}): the same key, or one a query refinement
-     * of the other. The Captured sheet's second test for "this page", beside
+     * {@link #getPageIdentityKey}): the same key, one a query refinement
+     * of the other, or two spellings of one item ({@link #sameItem}). The Captured sheet's second test for "this page", beside
      * the visit id: a parser stamps each item with the URL of the item's own
      * page ({@code /p/<code>}, {@code /@user/video/<id>},
      * {@code /<user>/status/<id>}), and a feed or profile captures its
@@ -1254,7 +1254,87 @@ public class GeckoState {
         if (origin == null || origin.isEmpty() || pageKey == null) return false;
         String key = pageIdentityKey(origin);
         if (key == null) return false;
-        return key.equals(pageKey) || isQueryRefinement(key, pageKey);
+        return key.equals(pageKey) || isQueryRefinement(key, pageKey) || sameItem(key, pageKey);
+    }
+
+    /**
+     * True when a capture made for the page {@code origin} is ANOTHER item of
+     * the site shown under {@code pageKey}: same host, and both addresses
+     * carry an item id of the same form, and the ids differ. A swipe feed
+     * loads the next clip while this one plays, so the next one carries this
+     * page's visit: YouTube Shorts showed it as the page's one big video and
+     * the clip on screen behind "Earlier in this tab". Ids of different forms
+     * say nothing (a Facebook post's {@code pfbid…} against its video's
+     * number).
+     */
+    public static boolean originNamesOtherItem(@Nullable String origin, @Nullable String pageKey) {
+        if (origin == null || origin.isEmpty() || pageKey == null) return false;
+        String key = pageIdentityKey(origin);
+        if (key == null || !keyHost(key).equals(keyHost(pageKey))) return false;
+        String a = itemId(key);
+        String b = itemId(pageKey);
+        if (a == null || b == null || a.equals(b)) return false;
+        boolean digitsA = isDigits(a);
+        return digitsA == isDigits(b) && (digitsA || a.length() == b.length());
+    }
+
+    /** Two spellings of one item on one host: {@code /p/<code>} and
+     *  {@code /reels/<code>}, {@code /watch?v=<id>} and {@code /shorts/<id>}. */
+    private static boolean sameItem(String keyA, String keyB) {
+        String id = itemId(keyA);
+        return id != null && id.equals(itemId(keyB)) && keyHost(keyA).equals(keyHost(keyB));
+    }
+
+    /**
+     * The id of the item a page key names, or null: its {@code v} parameter,
+     * else its last path segment, when shaped like an id. That is 12 digits or
+     * more (a shorter number is a small site's database row, and a channel and
+     * a video can share one), or 8 characters or more that mix letters with
+     * digits or upper with lower case. Only the LAST segment: in
+     * {@code /user2024/reels} the id-like part is the user.
+     */
+    @Nullable
+    private static String itemId(String key) {
+        int q = key.indexOf('?');
+        if (q >= 0) {
+            String v = keyParams(key.substring(q + 1)).get("v");
+            if (isItemId(v)) return v;
+        }
+        String base = q < 0 ? key : key.substring(0, q);
+        int slash = base.lastIndexOf('/');
+        String last = slash < 0 ? null : base.substring(slash + 1);
+        return isItemId(last) ? last : null;
+    }
+
+    private static boolean isItemId(@Nullable String s) {
+        if (s == null || s.length() < 8) return false;
+        boolean digit = false;
+        boolean lower = false;
+        boolean upper = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= '0' && c <= '9') digit = true;
+            else if (c >= 'a' && c <= 'z') lower = true;
+            else if (c >= 'A' && c <= 'Z') upper = true;
+            else if (c != '-' && c != '_') return false;
+        }
+        if (!lower && !upper) return s.length() >= 12 && isDigits(s);
+        return digit || lower && upper;
+    }
+
+    private static boolean isDigits(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) < '0' || s.charAt(i) > '9') return false;
+        }
+        return true;
+    }
+
+    /** The host part of a page key. */
+    private static String keyHost(String key) {
+        for (int i = 0; i < key.length(); i++) {
+            if (key.charAt(i) == '/' || key.charAt(i) == '?') return key.substring(0, i);
+        }
+        return key;
     }
 
     /** Current navigation-visit id for this tab. See {@link #mVisitId}. */

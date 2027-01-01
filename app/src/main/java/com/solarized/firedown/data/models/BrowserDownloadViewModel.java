@@ -311,14 +311,14 @@ public class BrowserDownloadViewModel extends ViewModel {
             mEarlierOpen = true;
         }
         Map<Integer, CaptureMark> marks = CaptureSections.marksByUid(snapshot.shown, mMarksByUrl);
-        final Set<BrowserDownloadEntity> current = snapshot.current;
+        final PageMatch page = snapshot.page;
         CaptureSections.Earlier earlier = snapshot.earlierTotal == 0
                 ? CaptureSections.Earlier.NONE
                 : new CaptureSections.Earlier(snapshot.earlierTotal, isEarlierOpen(snapshot),
                         snapshot.currentTotal > 0, snapshot.earlierDomains,
                         snapshot.earlierPreview);
         mItems.setValue(CaptureSections.build(snapshot.shown,
-                current::contains,
+                page.current::contains, page::isOtherItem,
                 snapshot.currentImages, snapshot.earlierImages,
                 earlier, marks, choiceOf(snapshot)));
         updateBatchSummary();
@@ -385,7 +385,7 @@ public class BrowserDownloadViewModel extends ViewModel {
         // than by matching origin URL strings — which different extensions
         // spell inconsistently (m./www., feed vs deep-link). The origin is a
         // SECOND test on top, never the anchor: a capture whose own page is
-        // the page on screen counts too (currentPage, the feed-then-open
+        // the page on screen counts too (matchPage, the feed-then-open
         // case), compared by page identity key so m./www., a trailing slash
         // and tracking params can't tell them apart.
         // Step 2 surfaces the actual video + captions above the page's
@@ -396,10 +396,14 @@ public class BrowserDownloadViewModel extends ViewModel {
         List<BrowserDownloadEntity> tab = entities.stream()
                 .filter(entity -> entity != null && entity.getTabId() == currentTabId)
                 .collect(Collectors.toList());
-        final Set<BrowserDownloadEntity> current = currentPage(tab, currentVisitId, currentPageKey);
+        final PageMatch page = matchPage(tab, currentVisitId, currentPageKey);
+        final Set<BrowserDownloadEntity> current = page.current;
         Comparator<BrowserDownloadEntity> order = Comparator
                 .comparingInt((BrowserDownloadEntity e) -> current.contains(e) ? 0 : 1)
                 .thenComparingInt(CaptureSections::typeRank)
+                // After the type: the section builder needs each type in one
+                // run. The clip on screen leads the one a feed loaded ahead.
+                .thenComparingInt(page::rankOf)
                 .thenComparing(Comparator.reverseOrder());
         // A subtitle its page's one video already offers is not an item
         // (CaptureChoice.Captions.ridesWithVideo). Dropped before anything is
@@ -450,7 +454,7 @@ public class BrowserDownloadViewModel extends ViewModel {
                 : all;
         boolean incognito = !shown.isEmpty() && shown.get(0).isIncognito();
         logVisitTrace(currentTabId, currentVisitId, current, shown);
-        return new Snapshot(shown, current,
+        return new Snapshot(shown, page,
                 currentImages, earlierImages, all.size() - earlier.size(), earlier.size(),
                 new ArrayList<>(earlierDomains), CaptureSections.preview(earlier), incognito,
                 captions);
@@ -497,35 +501,57 @@ public class BrowserDownloadViewModel extends ViewModel {
      * recency. An identity set, so the sections, the counts and the fold all
      * read the same answer for the same snapshot.
      */
-    private static Set<BrowserDownloadEntity> currentPage(List<BrowserDownloadEntity> tab,
-                                                          int visitId,
-                                                          @Nullable String pageKey) {
-        Set<BrowserDownloadEntity> current = Collections.newSetFromMap(new IdentityHashMap<>());
+    private static PageMatch matchPage(List<BrowserDownloadEntity> tab, int visitId,
+                                       @Nullable String pageKey) {
+        PageMatch match = new PageMatch();
         if (visitId <= 0) {
-            return current;
+            return match;
         }
         // Parsed once per distinct origin: a page's captures share it, and
         // this runs on every emission.
-        Map<String, Boolean> named = new HashMap<>();
+        Map<String, Integer> ranks = new HashMap<>();
         for (BrowserDownloadEntity e : tab) {
-            if (e.getVisitId() == visitId) {
-                current.add(e);
-                continue;
-            }
             String origin = e.getFileOrigin();
-            if (pageKey == null || origin == null || origin.isEmpty()) {
-                continue;
+            int rank = PageMatch.UNKNOWN;
+            if (pageKey != null && origin != null && !origin.isEmpty()) {
+                Integer known = ranks.get(origin);
+                if (known == null) {
+                    known = GeckoState.originNamesPage(origin, pageKey) ? PageMatch.NAMED
+                            : GeckoState.originNamesOtherItem(origin, pageKey) ? PageMatch.OTHER
+                            : PageMatch.UNKNOWN;
+                    ranks.put(origin, known);
+                }
+                rank = known;
             }
-            Boolean hit = named.get(origin);
-            if (hit == null) {
-                hit = GeckoState.originNamesPage(origin, pageKey);
-                named.put(origin, hit);
-            }
-            if (hit) {
-                current.add(e);
+            if (e.getVisitId() == visitId || rank == PageMatch.NAMED) {
+                match.current.add(e);
+                match.rank.put(e, rank);
             }
         }
-        return current;
+        return match;
+    }
+
+    /** Which captures are "this page", and how sure their origin is of it. */
+    private static final class PageMatch {
+        /** The capture's own page is the one on screen. */
+        static final int NAMED = 0;
+        /** Captured here, and its origin says nothing either way. */
+        static final int UNKNOWN = 1;
+        /** Captured here, but it is another item: a feed's next clip, loaded
+         *  ahead. Behind the page's own, and never its one big video. */
+        static final int OTHER = 2;
+
+        final Set<BrowserDownloadEntity> current = Collections.newSetFromMap(new IdentityHashMap<>());
+        private final Map<BrowserDownloadEntity, Integer> rank = new IdentityHashMap<>();
+
+        int rankOf(BrowserDownloadEntity e) {
+            Integer r = rank.get(e);
+            return r == null ? UNKNOWN : r;
+        }
+
+        boolean isOtherItem(BrowserDownloadEntity e) {
+            return rankOf(e) == OTHER;
+        }
     }
 
     /**
@@ -571,8 +597,8 @@ public class BrowserDownloadViewModel extends ViewModel {
      *  builder needs to know about it, taken together so they can't disagree. */
     private static final class Snapshot {
         final List<BrowserDownloadEntity> shown;
-        /** The captures that are "this page" (see currentPage). */
-        final Set<BrowserDownloadEntity> current;
+        /** The captures that are "this page" (see matchPage). */
+        final PageMatch page;
         final int currentImages;
         final int earlierImages;
         final int currentTotal;
@@ -582,12 +608,12 @@ public class BrowserDownloadViewModel extends ViewModel {
         final boolean incognito;
         final CaptureChoice.Captions captions;
 
-        Snapshot(List<BrowserDownloadEntity> shown, Set<BrowserDownloadEntity> current,
+        Snapshot(List<BrowserDownloadEntity> shown, PageMatch page,
                  int currentImages, int earlierImages, int currentTotal, int earlierTotal,
                  List<String> earlierDomains, List<BrowserDownloadEntity> earlierPreview,
                  boolean incognito, CaptureChoice.Captions captions) {
             this.shown = shown;
-            this.current = current;
+            this.page = page;
             this.currentImages = currentImages;
             this.earlierImages = earlierImages;
             this.currentTotal = currentTotal;

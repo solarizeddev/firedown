@@ -6,13 +6,13 @@ Lifted verbatim (modulo `private` -> package-private on the signature line,
 and an optional mutation for teeth-checking): the NOISE_PARAMS,
 POSITION_PARAMS and MAP_CAMERA_SEGMENT constants and updateVisit,
 normalizedHost, pageKeyTail, withoutMapCamera, isQueryRefinement, refines,
-withoutPosition, pathSegments, keyParams, pageIdentityKey and
-originNamesPage. The fields updateVisit touches are declared here, and its
+withoutPosition, pathSegments, keyParams, pageIdentityKey,
+originNamesPage and originNamesOtherItem with their id helpers. The fields updateVisit touches are declared here, and its
 four collaborators (getTabId, pendingLoadSeq, setEntityTitle, setEntityIcon)
 are stubs that count the resets so a check can see them.
 
 usage: splice.py <repo-root> <out-dir>
-           [--mutate=noposition|noguard|noimgindex|nomapcamera|noorigin]
+           [--mutate=noposition|noguard|noimgindex|nomapcamera|noorigin|noitem|looseid|anyform]
 """
 import re
 import sys
@@ -69,6 +69,12 @@ methods = '\n\n'.join(extract_method(r) for r in [
     r'\s+private static Map<String, String> keyParams\(String',
     r'\s+private static String pageIdentityKey\(String',
     r'\s+public static boolean originNamesPage\(',
+    r'\s+public static boolean originNamesOtherItem\(',
+    r'\s+private static boolean sameItem\(',
+    r'\s+private static String itemId\(',
+    r'\s+private static boolean isItemId\(',
+    r'\s+private static boolean isDigits\(',
+    r'\s+private static String keyHost\(',
 ])
 
 def mutate_text(text, old, new, label):
@@ -94,8 +100,16 @@ elif mutate == 'nomapcamera':
                           'kept.add(seg);', mutate)
 elif mutate == 'noorigin':
     methods = mutate_text(methods,
-                          'return key.equals(pageKey) || isQueryRefinement(key, pageKey);',
+                          'return key.equals(pageKey) || isQueryRefinement(key, pageKey) || sameItem(key, pageKey);',
                           'return false;', mutate)
+elif mutate == 'noitem':
+    methods = mutate_text(methods, ' || sameItem(key, pageKey)', '', mutate)
+elif mutate == 'looseid':
+    methods = mutate_text(methods, 'return s.length() >= 12 && isDigits(s);', 'return true;', mutate)
+elif mutate == 'anyform':
+    methods = mutate_text(methods,
+                          'return digitsA == isDigits(b) && (digitsA || a.length() == b.length());',
+                          'return true;', mutate)
 elif mutate is not None:
     raise SystemExit(f'unknown mutation {mutate}')
 
@@ -145,6 +159,10 @@ public class VisitModel {{
 
     public static boolean belongs(String origin, String pageUrl) {{
         return originNamesPage(origin, pageIdentityKey(pageUrl));
+    }}
+
+    public static boolean other(String origin, String pageUrl) {{
+        return originNamesOtherItem(origin, pageIdentityKey(pageUrl));
     }}
 
 {methods}

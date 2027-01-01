@@ -4111,13 +4111,28 @@ params can't split them, parsed once per distinct origin per snapshot,
 and decided ONCE into an identity set the sections, counts and fold all
 read. Generic-catcher captures carry the page URL they were taken on,
 which re-anchoring already covers, so for them it changes nothing.
-Known residuals, deliberately not built: a page whose URL is an ALIAS of
-the item's canonical one (Instagram's `/reel/<code>/` and
-`/reels/<code>/` viewers against the `/p/<code>` origin, Facebook's
-`/reel/<id>` against `/watch/?v=<id>`) — swiping reels still files the
-prefetched next reels under the reel on screen; and X's photo viewer
-(`/status/<id>/photo/1`) is another page until Back re-anchors. Matching
-those would need per-site alias rules or a content id beside the origin.
+**An item has one id under several addresses** (`itemId`, 2027-01). A swipe
+viewer spells the item another way than the parser's origin: Instagram's
+`/reels/<code>/` against `/p/<code>`, a Short's `/shorts/<id>` against
+`/watch?v=<id>` (both seen on the A53); by the same rule, not yet seen on a
+phone, Facebook's `/reel/<id>` against `/watch/?v=<id>`.
+`originNamesPage` also matches when host and id are equal; the id is `v`, else
+the LAST path segment, shaped like an id (12 digits or more, or 8 characters or
+more that mix letters with digits or cases). No site list, nothing stamped beside the
+origin. **The feed's next clip is another item** (`originNamesOtherItem`): it is
+loaded while this one plays, so it carries this page's visit. On the A53 the
+next Short was the page's one big tile and the Short on screen sat behind
+"Earlier in this tab": a tap saved the wrong video. It stays on the page (calling
+it earlier would be false), but sorts behind within its type and is never the
+big tile, not even alone. Ids of different forms are not compared (a Facebook
+post's `pfbid…` against its video's number). The rank comes AFTER `typeRank`:
+the sections need each type in one run.
+Known residuals, deliberately not built: X's photo viewer
+(`/status/<id>/photo/1`) is another page until Back re-anchors; a feed
+whose address never changes (TikTok's `/foryou`) names no item; and a page with a
+numeric id whose own video has another numeric one (a Facebook group post against
+`/watch/?v=<number>`) shows that video as a normal tile, not the big one: no rule
+tells it from a clip loaded ahead, and there the mistake is a wrong download.
 Diagnose with `adb logcat -s VisitTrace:*` — the `stamp` line's
 `pendingLoad=`, the `visit new/re-anchor/alias` line, the
 `resolve … restamped=N` line, and the sheet dump, where `*` marks a

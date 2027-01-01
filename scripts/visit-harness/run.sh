@@ -14,9 +14,12 @@
 # v=A -> v=B change still move it, and the Instagram ?l=1 refinement still
 # keeps it. Then GeckoState.originNamesPage, the sheet's second test for "this
 # page": a capture made for the page on screen (a feed item, opened) belongs
-# to it. Five MUTANTS prove the checks bite: no position params, no img_index,
-# no "something still names the item" guard, no map-camera filter, and an
-# origin test that never matches must each fail.
+# to it, also when the page spells the item's address another way (a reel
+# swiped to, a YouTube Short), and the feed's next clip is another item. Eight
+# MUTANTS prove the checks bite: no position params, no img_index, no
+# "something still names the item" guard, no map-camera filter, an origin test
+# that never matches, no item id, any number as an id, and ids of different
+# forms compared must each fail.
 #
 # usage: sh scripts/visit-harness/run.sh [-v]
 set -e
@@ -43,7 +46,7 @@ echo "== real =="
 run_one real "$@"
 status=0
 
-for m in noposition noimgindex noguard nomapcamera noorigin; do
+for m in noposition noimgindex noguard nomapcamera noorigin noitem looseid anyform; do
     echo
     echo "== mutant: $m (must FAIL) =="
     if run_one "$m" > "$BUILD/$m.log" 2>&1; then

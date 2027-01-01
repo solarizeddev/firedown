@@ -98,7 +98,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
     private static final int VIEW_EARLIER_HEADING = 100;
     /** The tile that spans the row (see {@link #isWide}). A type of its own,
      *  so its larger caption is set once and no small tile inherits it. */
-    private static final int VIEW_WIDE_TILE = 101;
+    public static final int VIEW_WIDE_TILE = 101;
     /** The only tile count at which a page's only video spans the row (a
      *  phone in portrait). With three or more tile columns (landscape, a
      *  tablet) height is the short side and a full-width 16:10 tile would be
