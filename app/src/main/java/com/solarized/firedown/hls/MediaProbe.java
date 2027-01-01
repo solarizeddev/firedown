@@ -173,6 +173,7 @@ public final class MediaProbe {
     private boolean keepDeadline;
     /** Bytes a keyframe may cost (a segment head; four of it for a file); 0: none wanted. */
     private int keyframeBytes;
+    private static final List<String> FRAGMENT_BOXES = Arrays.asList("styp", "moof", "sidx", "emsg", "prft");
     /** Whether an AES-128 key may be fetched; else only {@link KeyCache}'s. */
     private boolean fetchKeys = true;
     /** As {@link #fetchKeys}, for a key only the keyframe needs: said by {@link #setFetchKeys} alone. */
@@ -1549,7 +1550,15 @@ public final class MediaProbe {
         return clear;
     }
 
+    /** Whether decrypted bytes are a stream's: a wrong key gives noise. */
     private static boolean opens(byte[] clear) throws IOException {
+        if (clear.length >= 8) {
+            // An fMP4 segment has no ftyp of its own, which the reader's sniff asks for.
+            String box = new String(clear, 4, 4, StandardCharsets.ISO_8859_1);
+            if (FRAGMENT_BOXES.contains(box)) {
+                return true;
+            }
+        }
         return segmentReader(SegmentBytes.unwrap(clear), new ProbeTsReaders()) != null;
     }
 
@@ -1640,8 +1649,9 @@ public final class MediaProbe {
                 res.keyframeMiss = key.method + " key unreadable";
                 return null;
             }
-            // Not kept: headers stay clear under SAMPLE-AES, so nothing here
-            // tells the key from a decoy.
+            // For the download and the tile's next read. Headers stay clear under
+            // SAMPLE-AES, so nothing proves it here; no one had asked before.
+            KeyCache.record(key.uri, k);
         }
         return new SampleAes(k, key.iv != null ? key.iv : HlsDownloader.sequenceIv(segment.mediaSequence));
     }

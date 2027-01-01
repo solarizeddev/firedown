@@ -936,6 +936,10 @@ PY
         'if (k == null && !fetchFrameKeys) {' 'if (k == null && !fetchKeys) {'
     mutate "probe: thumb: the player's decoy taken for the key" MediaProbe.java \
         'if (clear != null && opens(clear)) {' 'if (clear != null) {'
+    mutate "probe: thumb: an fMP4 segment's key not proven" MediaProbe.java \
+        'if (FRAGMENT_BOXES.contains(box)) {' 'if (false) {'
+    mutate "probe: thumb: a SAMPLE-AES key asked for twice" MediaProbe.java \
+        'KeyCache.record(key.uri, k);' ''
     mutate "probe: thumb: a proven key does not replace a copy" KeyCache.java \
         'if (PROVEN.add(url)) {' 'if (!KEYS.containsKey(url)) {'
     mutate "probe: thumb: a decoy kept as the key" MediaProbe.java \

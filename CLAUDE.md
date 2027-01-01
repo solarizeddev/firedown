@@ -3894,9 +3894,9 @@ nearest text sibling — each fails at least one):**
   author's name.
 - **A caption shown cut short has its whole text in its box's aria-label**
   (`wholeOfCutText`: no control, the label begins with the words the box
-  shows and goes on): a swipe viewer's reels, named "Like reel by <author>"
-  before it. It ranks with the captions, for the whole reach of the walk, so
-  a hint over the player ("Tap to unmute") does not win by being nearer. And
+  shows and goes on, and the box shows something after them, "… more"): a swipe viewer's reels, named "Like reel by <author>"
+  before it. It ranks with the captions, for the walk's reach up to the
+  first level with a title, so a hint over the player ("Tap to unmute") does not win by being nearer. And
   a button's label that repeats another control's short text after words of
   its own (`actsOnSomeone`: "Like … by <author>") names nothing. Pinned by
   `swipe.html`; each rule's mutant fails.
@@ -17481,8 +17481,7 @@ either). Consequences, accepted:
        (`Job.keyTried`); the rendition that gave a frame is read from then on.
        Kept only when what it opens is a segment (`recordProven`, which also
        replaces a page's copy that opens nothing: its player got the decoy). A
-       SAMPLE-AES key is never kept: its headers are clear, so nothing tells
-       it from a decoy. The capture's own probe asks for no key only the
+       SAMPLE-AES key is kept unproven (its headers are clear either way). The capture's own probe asks for no key only the
        picture needs (`fetchFrameKeys`).
     SAMPLE-AES and CENC frames are decrypted by `SampleAes`, as the download's. A
     parser's master (`processHlsMaster`: X, Kick) is read only when its tile

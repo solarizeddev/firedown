@@ -2404,22 +2404,26 @@ function sweepShadowRoots(root, onRoot) {
   // A text the page shows cut short ("The first words… more") keeps its whole
   // wording in the aria-label of its box, for screen readers: that label is
   // the card's caption. Told by the two texts alone: the box is no control
-  // and no picture, and its label begins with the words it shows and goes on.
+  // and no picture, its label begins with the words it shows and goes on, and
+  // the box shows something else after them ("… more"): an account's name
+  // with a longer label ("<name>, verified") shows nothing after it.
   const CUT_TEXT_MIN_CHARS = 12;
   const CUT_TEXT_MAX_CHARS = 1000;
-  const wholeOfCutText = (node) => {
+  const CUT_TEXT_MAX_ELEMENTS = 40;
+  const wholeOfCutText = (node, start) => {
     const boxes = node.querySelectorAll('[aria-label]');
     for (let i = 0; i < boxes.length && i < 60; i++) {
       const c = boxes[i];
       const label = c.getAttribute('aria-label').replace(/\s+/g, ' ').trim();
       if (label.length <= CUT_TEXT_MIN_CHARS || !cardCandidate(c) || playerRootOf(c)
-        || c.closest(CONTROL_SEL) || c.matches('img, [role="img"], video, audio, iframe')) continue;
+        || c.closest(CONTROL_SEL) || c.matches('img, [role="img"], video, audio, iframe')
+        || holdsAcrossShadow(c, start) || c.getElementsByTagName('*')[CUT_TEXT_MAX_ELEMENTS]) continue;
       const shown = (c.textContent || '').slice(0, 2 * CUT_TEXT_MAX_CHARS).replace(/\s+/g, '');
       const whole = label.replace(/\s+/g, '');
       let same = 0;
       while (same < shown.length && same < whole.length && shown[same] === whole[same]) same++;
-      // What follows the shared words is the cut's own ("… more").
-      if (same < CUT_TEXT_MIN_CHARS || same * 2 < shown.length || same >= whole.length) continue;
+      if (same < CUT_TEXT_MIN_CHARS || same === shown.length || same * 2 < shown.length
+        || same >= whole.length) continue;
       if (label.length <= CUT_TEXT_MAX_CHARS) return label;
       const end = label.lastIndexOf(' ', CUT_TEXT_MAX_CHARS);
       return label.slice(0, end > 0 ? end : CUT_TEXT_MAX_CHARS);
@@ -2430,6 +2434,7 @@ function sweepShadowRoots(root, onRoot) {
   // A button's label that says a short text another control of the card shows,
   // after words of its own ("Like the clip by <author>", the author being a
   // button beside it), is an action on that someone, not the clip's name.
+  const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
   const actsOnSomeone = (node, c, label, start) => {
     if (!c.matches(CONTROL_SEL) || holdsAcrossShadow(c, start)) return false;
     const said = foldLabel(label);
@@ -2438,7 +2443,13 @@ function sweepShadowRoots(root, onRoot) {
       const o = controls[i];
       if (o === c || o.contains(c) || c.contains(o)) continue;
       const t = foldLabel(o.textContent);
-      if (t.length >= 3 && t.length < said.length && wordsOf(t).length <= 4 && said.indexOf(t) > 0) return true;
+      const at = t.length >= 3 && t.length < said.length && wordsOf(t).length <= 4 ? said.indexOf(t) : -1;
+      if (at <= 0) continue;
+      const before = said[at - 1];
+      const after = said[at + t.length] || '';
+      if (WORD_CHAR_RE.test(before) || WORD_CHAR_RE.test(after)) continue;
+      // One word in the middle of a phrase is a word of the title ("News").
+      if (after !== ' ' || wordsOf(t).length > 1) return true;
     }
     return false;
   };
@@ -2716,13 +2727,18 @@ function sweepShadowRoots(root, onRoot) {
     let kicker = '';
     let show = null;
     const clip = el.tagName === 'VIDEO' || el.tagName === 'AUDIO';
+    const levels = new Map();
+    const levelOf = (node) => {
+      if (!levels.has(node)) levels.set(node, levelNames(node, start, !!wholeCard));
+      return levels.get(node);
+    };
     let cutText = null;
     const cutCaption = () => {
       if (cutText !== null) return cutText;
       cutText = '';
       for (const node of cardAncestors(start)) {
-        if (cutText || holdsOther(node)) break;
-        cutText = wholeOfCutText(node);
+        if (cutText || holdsOther(node) || levelOf(node).title) break;
+        cutText = wholeOfCutText(node, start);
       }
       return cutText;
     };
@@ -2740,7 +2756,7 @@ function sweepShadowRoots(root, onRoot) {
       }
       const named = notFeedLabel(labelledByText(node) || itemLabel(node) || heldControlName(node, start));
       if (named) return named;
-      const level = levelNames(node, start, !!wholeCard);
+      const level = levelOf(node);
       if (level.title) return level.title;
       const item = wholeCard ? playerItemBeside(node, start) : '';
       if (item) return item;

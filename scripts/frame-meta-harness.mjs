@@ -334,6 +334,16 @@ const SITE = {
   [`a.test/flatfeed2.html`]: html("Discover Popular Videos | Site", `<meta property="og:title" content="Discover Popular Videos | Site">`,
     flatFeed(false, false)),
 
+  // Cards the cut-caption rule must leave alone: a headline above a cut
+  // description, an account whose label says more than its name, and a title
+  // on a play control beside a one-word tag button.
+  [`a.test/cutnot.html`]: html("Wideo | Serwis", `<meta property="og:title" content="Wideo | Serwis">`,
+    `<div class="g"><div class="c1"><h3>Most zamknięty do wiosny</h3><div class="p1"><div><video src="/assets/clips/cn1.mp4"></video></div><p>Oglądaj od początku</p></div>`
+    + `<div aria-label="Kierowcy muszą korzystać z objazdu przez centrum, a autobusy pojadą inną trasą"><span>Kierowcy muszą korzystać z</span><span>… więcej</span></div></div>`
+    + `<div class="c2"><div><video src="/assets/clips/cn2.mp4"></video></div><a href="/u/2" aria-label="Kanał Podróżniczy, konto zweryfikowane od dawna">Kanał Podróżniczy</a>`
+    + `<p>Zachód słońca nad jeziorem w górach</p></div>`
+    + `<div class="c3"><div><video src="/assets/clips/cn3.mp4"></video></div><div role="button">Sport</div>`
+    + `<div role="button" aria-label="Odtwórz: Wielki sport wraca do miasta po latach"></div></div></div>`),
   [`a.test/swipe.html`]: html("Rolki | Serwis", `<meta property="og:title" content="Rolki | Serwis">`,
     `<div class="q0">` + swipeCard(1, "Teatr Mały", "Zespół ćwiczy scenę finałową przed sobotnią premierą, a publiczność czeka już w foyer.\nBilety w kasie #teatr", "Zespół ćwiczy scenę finałową prze")
     + swipeCard(2, "Kino Bałtyk", "Nowy projektor działa od piątku i widać różnicę już od pierwszych minut", "Nowy projektor działa od piątku i")
@@ -1631,6 +1641,19 @@ try {
     r = await o.ask(top, "sw3.mp4");
     expect(r.pick?.name && !/projektor|scenę|Zdjęcie|Polub|Skomentuj/.test(r.pick.name),
       "a clip with no caption takes no other clip's, and no button's wording", r.pick?.name);
+  }
+
+  {
+    const o = await open(`${a}/cutnot.html`);
+    const top = o.frame("/cutnot.html");
+    let r = await o.ask(top, "cn1.mp4");
+    expect(r.pick?.name !== "Kierowcy muszą korzystać z objazdu przez centrum, a autobusy pojadą inną trasą",
+      "a cut description does not outrank the card's headline", r.pick?.name);
+    r = await o.ask(top, "cn2.mp4");
+    expect(r.pick?.name === "Zachód słońca nad jeziorem w górach", "an account's longer label is no caption", r.pick?.name);
+    r = await o.ask(top, "cn3.mp4");
+    expect(r.pick?.name === "Odtwórz: Wielki sport wraca do miasta po latach",
+      "a tag button's word inside a title does not drop the title", r.pick?.name);
   }
 
   console.log("player config: a clip named by its player's data-* JSON");

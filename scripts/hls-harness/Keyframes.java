@@ -14,6 +14,10 @@ import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import javax.crypto.spec.SecretKeySpec;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.Cipher;
+import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -246,6 +250,7 @@ final class Keyframes {
             checkClip("SAMPLE-AES playlist", r.keyframe, root.resolve("hls/sa/index.m3u8"));
         }
         // The capture's own probe asks for no key the picture alone needs.
+        KeyCache.clear();
         int sa0 = hits("/probe/hls/sa/key.bin");
         MediaProbe capture = new MediaProbe(client, new HashMap<>());
         capture.setWantKeyframe(1 << 20);
@@ -254,6 +259,11 @@ final class Keyframes {
                 r != null && r.hasVideo() && r.keyframe == null && r.keyframeNeedsKey && sa0 > 0
                         && hits("/probe/hls/sa/key.bin") == sa0
                         && KeyCache.get(HlsHarness.base + "probe/hls/sa/key.bin") == null);
+        r = probeUrl(client, "hls/sa/index.m3u8", 1 << 20, true);
+        r = probeUrl(client, "hls/sa/index.m3u8", 1 << 20, false);
+        HlsHarness.check("SAMPLE-AES, its key fetched once for a tile: the next read needs no key request",
+                r != null && r.keyframe != null && hits("/probe/hls/sa/key.bin") == sa0 + 1);
+        KeyCache.clear();
         // A tile left bare may fetch the key; what it fetched is there for the download.
         KeyCache.clear();
         r = probeUrl(client, "kf/aes/index.m3u8", 1 << 20, true);
@@ -286,6 +296,22 @@ final class Keyframes {
         KeyCache.record(HlsHarness.base + "probe/kf/aes/key.bin", "fedcba9876543210".getBytes());
         HlsHarness.check("a key that opened a segment is not replaced by a later copy",
                 Arrays.equals(right, KeyCache.get(HlsHarness.base + "probe/kf/aes/key.bin")));
+        KeyCache.clear();
+        // AES-128 segments behind a clear init section: the key that opens one is
+        // proven by its first box, and kept for the download.
+        Path enc = Files.createDirectories(root.resolve("kf/aesfmp4"));
+        Files.copy(root.resolve("hls/fmp4/init.mp4"), enc.resolve("init.mp4"), StandardCopyOption.REPLACE_EXISTING);
+        Files.write(enc.resolve("key.bin"), right);
+        Cipher aes = Cipher.getInstance("AES/CBC/PKCS5Padding");
+        aes.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(right, "AES"), new IvParameterSpec(new byte[16]));
+        Files.write(enc.resolve("s0.m4s"), aes.doFinal(Files.readAllBytes(root.resolve("hls/fmp4/index0.m4s"))));
+        Files.write(enc.resolve("index.m3u8"), ("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:10\n"
+                + "#EXT-X-MAP:URI=\"init.mp4\"\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\",IV=0x" + "0".repeat(32)
+                + "\n#EXTINF:4,\ns0.m4s\n#EXT-X-ENDLIST\n").getBytes());
+        r = probeUrl(client, "kf/aesfmp4/index.m3u8", 1 << 20, true);
+        HlsHarness.check("AES-128 fMP4: a keyframe, its key kept and no other wanted",
+                r != null && r.keyframe != null && !r.keyframeNeedsKey
+                        && Arrays.equals(right, KeyCache.get(HlsHarness.base + "probe/kf/aesfmp4/key.bin")));
         KeyCache.clear();
         r = probeUrl(client, "hls/audio/index.m3u8", 1 << 20, false);
         HlsHarness.check("a packed-audio playlist: no keyframe", r != null && r.keyframe == null);
