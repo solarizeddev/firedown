@@ -32,6 +32,7 @@ import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.p2pshare.P2pShareController;
 import com.solarized.firedown.utils.DebugLog;
 import com.solarized.firedown.utils.JsonHelper;
+import com.solarized.firedown.hls.PageClearKeys;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -55,6 +56,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
+import java.util.Iterator;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -729,6 +731,7 @@ public class GeckoRuntimeHelper {
                 case "onRemoved" -> {
                     int removedTabId = json.getInt("id");
                     mBrowserDownloadRepository.trimTabs(removedTabId);
+                    PageClearKeys.dropTab(removedTabId);
                     // Drop the closed tab's queued inspect tasks so its backlog
                     // doesn't saturate the pool and starve the next tab.
                     mPriorityExecutor.cancelTab(removedTabId);
@@ -738,7 +741,27 @@ public class GeckoRuntimeHelper {
                     handleExtractionMessage(json);
                 }
                 case "blockedStats" -> handleBlockedStats(json);
+                case "pageClearKeys" -> handlePageClearKeys(json);
             }
+        }
+
+        /**
+         * ClearKey keys a page gave its player (page-state-bridge): kept in
+         * memory for the tab's downloads, which take a copy when queued.
+         */
+        private void handlePageClearKeys(JSONObject json) {
+            int tabId = json.optInt("tabId", -1);
+            JSONObject keys = json.optJSONObject("keys");
+            if (tabId < 0 || keys == null) {
+                return;
+            }
+            Map<String, String> map = new HashMap<>();
+            Iterator<String> it = keys.keys();
+            while (it.hasNext() && map.size() < 64) {
+                String kid = it.next();
+                map.put(kid, keys.optString(kid, ""));
+            }
+            PageClearKeys.put(tabId, json.optInt("frameId", 0) == 0, map);
         }
 
         /**

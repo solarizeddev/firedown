@@ -1033,6 +1033,15 @@ public final class HlsDownloader {
                 init = segment.init != null ? initSection(this, segment.init) : null;
             }
             sampleAes = segment.isSampleAes() ? sampleAes(this, segment, init) : null;
+            if (sampleAes == null && !pageKeys.isEmpty()
+                    && (init != null ? !ClearKeys.inspect(init).schemes.isEmpty() : segment.dash)) {
+                // No key named anywhere, but the page gave its player ClearKey
+                // keys: a sample's KID picks one; none for it is "no key". A
+                // DASH file that carries its own moov (no init) is fMP4 too;
+                // an HLS segment with no init is TS or packed audio, which a
+                // keyed decryptor must not touch.
+                sampleAes = new SampleAes(pageKeys, null);
+            }
             if (source.wholeFile || segment.byteLength > maxSegmentBytes) {
                 streamed = true;
                 return;
@@ -2329,6 +2338,18 @@ public final class HlsDownloader {
 
     /** ClearKey keys by KID (lowercase hex), for every lane of this download; "" = a raw key. */
     private final Map<String, byte[]> clearKeys = new HashMap<>();
+    /** ClearKey keys the capture's page gave its player (KID hex to key); none asked for. */
+    private volatile Map<String, byte[]> pageKeys = Collections.emptyMap();
+
+    /** The keys the capture's page gave its player ({@link PageClearKeys}), KID hex to key hex. */
+    public void setPageKeys(@Nullable Map<String, String> keys) {
+        pageKeys = PageClearKeys.bytes(keys);
+    }
+
+    /** The KIDs the page gave keys for. */
+    public Set<String> pageKids() {
+        return pageKeys.keySet();
+    }
     /** License requests made for KIDs met only in a sample (key rotation). */
     private int rotationFetches;
     /** The client for license requests: no redirects (a hop to another host is no answer). */
@@ -2348,9 +2369,21 @@ public final class HlsDownloader {
             return null; // a clear track: nothing to ask for
         }
         List<String> want = ClearKeys.union(key.kids, info.kids);
-        Map<String, byte[]> keys;
-        synchronized (clearKeys) {
-            keys = clearKeysLocked(job, key, want);
+        Map<String, byte[]> keys = new LinkedHashMap<>();
+        boolean allFromPage = !want.isEmpty();
+        for (String kid : want) {
+            byte[] k = pageKeys.get(kid);
+            if (k != null) {
+                keys.put(kid, k);
+            } else {
+                allFromPage = false;
+            }
+        }
+        if (!allFromPage) {
+            // The page gave none or not all: the license URL for the rest.
+            synchronized (clearKeys) {
+                keys.putAll(clearKeysLocked(job, key, want));
+            }
         }
         byte[] iv = key.iv != null ? key.iv : sequenceIv(seg.mediaSequence);
         byte[] raw = keys.get("");

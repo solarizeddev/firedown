@@ -711,6 +711,16 @@ PY
         '|| a.isSiteLocalAddress()' ''
     mutate "clearkey: an HLS ClearKey keyformat read as DRM" HlsMediaPlaylist.java \
         'if (format != null && isClearKeyFormat(format) && uri != null' 'if (false && format != null && uri != null'
+    mutate "page keys: not used for a track with no key line" HlsDownloader.java \
+        'if (sampleAes == null && !pageKeys.isEmpty()' 'if (false'
+    mutate "page keys: a Widevine-named track not opened by them" DashManifest.java \
+        'r.protectedContent = false;' ''
+    mutate "page keys: a license request made beside them" HlsDownloader.java \
+        'boolean allFromPage = !want.isEmpty();' 'boolean allFromPage = false;'
+    mutate "page keys: a sub-frame replaces the top frame's" PageClearKeys.java \
+        'if (was != null && was.topFrame && !topFrame) {' 'if (false) {'
+    mutate "page keys: a single file kept on the merge" DashLoader.java \
+        '(v.clearKeyUrl != null || v.pageKeyed)' 'v.clearKeyUrl != null'
     mutate "cover: the picture not written" Mp4Tags.java \
         'return 13;' 'return 0;'
     mutate "live: a pair's sound before its first picture kept" HlsRemuxer.java \

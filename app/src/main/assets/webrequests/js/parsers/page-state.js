@@ -453,6 +453,31 @@ async function handlePageStateHls(message, sender) {
     }
 }
 
+// ClearKey keys a page gave its player (page-state-bridge findClearKeys):
+// handed to native for this tab's downloads, which decrypt with them and ask
+// no license server. Validated again here (16-byte hex both sides, 64 pairs
+// at most); never logged.
+registerMessageHandler("page-clearkeys", (message, sender) => {
+    const tabId = sender.tab?.id;
+    const keys = message.keys;
+    if (typeof tabId !== "number" || tabId < 0 || !keys || typeof keys !== "object") return;
+    const clean = {};
+    let n = 0;
+    for (const kid of Object.keys(keys)) {
+        const key = keys[kid];
+        if (/^[0-9a-f]{32}$/.test(kid) && typeof key === "string" && /^[0-9a-f]{32}$/.test(key)) {
+            clean[kid] = key;
+            if (++n >= 64) break;
+        }
+    }
+    if (!n) return;
+    log("PAGE-STATE", "ClearKey keys from the page", { tabId, kids: n, frame: sender.frameId });
+    browser.runtime.sendNativeMessage("browser", {
+        listener: "pageClearKeys", tabId, frameId: sender.frameId ?? 0,
+        incognito: sender.tab?.incognito === true, keys: clean
+    }).catch(() => {});
+});
+
 // Mega.nz folder link (page-state-bridge extractMega). The folder share key is
 // in the URL fragment — invisible to the wire — so the bridge reads it page-world
 // and hands us the folder handle + master key. We forward both to native, which

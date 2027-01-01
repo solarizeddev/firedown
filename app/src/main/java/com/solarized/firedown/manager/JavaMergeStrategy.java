@@ -142,6 +142,7 @@ public class JavaMergeStrategy implements DownloadStrategy {
                           Map<String, String> masterVariables, DownloadContext context,
                           DownloadCallback callback) throws IOException {
         HlsDownloader d = new HlsDownloader(context.getOkHttpClient(), context.getHeaders());
+        d.setPageKeys(request.getPageClearKeys());
         d.setImportedVariables(masterVariables);
         if (context.getContext() != null) {
             d.setScratchDir(context.getContext().getCacheDir());

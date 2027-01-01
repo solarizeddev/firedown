@@ -14211,8 +14211,33 @@ MP4):
     (KEYID attribute as a stated KID). No license POST for HLS (no player
     does it). Identity keys also take `data:` URIs now.
   - A key missing for a KID is "encrypted, no key": no file, as before.
-    Keys a page passes to its player only in script (Axinom, angel-one)
-    are not read: that stays refused.
+  - **Keys a page gives its player in script are read too** (designed and
+    reviewed with Fable). The page-state bridge walks the page's globals
+    (`findClearKeys`, 20 000 nodes, depth 10) for an object or a Map under
+    a key named `clearKeys` (any case, `clear_keys`), whose entries are
+    16-byte KID -> 16-byte key pairs in hex or base64url (Shaka's
+    `drm.clearKeys`, dash.js's `"org.w3.clearkey".clearkeys`); it posts
+    `page-clearkeys` once per KID set, never logging a key. The background
+    checks them again and relays them to Java (`listener: "pageClearKeys"`),
+    where `hls/PageClearKeys` keeps them in memory by (tab, KID): a
+    sub-frame's key never replaces the top frame's, a tab's keys go when
+    it is removed, nothing is written anywhere. A download copies its
+    tab's keys when it is queued (`DownloadRequest.pageClearKeys`, from
+    `PageClearKeys.forTab(entity.getTabId())`), so a closed tab, a reused
+    tab id or another tab's KID cannot change what it decrypts with.
+    `HlsDownloader.setPageKeys`: a page key is used before any license
+    request (no request when the page gave every KID), and an encrypted
+    fMP4 track with no key named anywhere (a DASH mp4protection or common
+    pssh with no Laurl, an HLS playlist with no EXT-X-KEY) is decrypted
+    with them, a KID with no key being "no key". `DashManifest
+    .withPageKeys`: a DRM-named track the page's keys cover (all its
+    default_KIDs, or it states none) is not refused, and a single file of
+    such a track goes through the segment reader. Android's Gecko has no
+    ClearKey CDM, so reading `MediaKeySession.update` would never fire and
+    was not built. Limits: a Retry rebuilds the request from the row and
+    has no keys once the tab is gone, and a process death loses them (the
+    user reopens the page); players that keep the keys only in minified
+    private fields the walk does not reach are not covered.
   - The probe asks for no key: a ClearKey stream is listed as a normal
     tile, with no thumbnail frame.
   - Pinned by the cenc section's `clearkey` cases (`ClearKeyHarness`: a
@@ -14223,7 +14248,11 @@ MP4):
     a Widevine pssh in the init with and without a key, a data: JWK, a
     redirect, a single SegmentBase file, private addresses, rotation, the
     HLS key forms, open keys beside DRM tags in either order, a DRM tag
-    alone) and twelve `clearkey:` mutants.
+    alone; page keys for DASH cenc/cbcs with no Laurl, Widevine-only, a
+    key for another KID, beside a Laurl with no request, a SegmentBase
+    file, HLS with no key line, and the store per tab) with twelve
+    `clearkey:` and five `page keys:` mutants, and `bridge-dom-harness.mjs`
+    `clearkeys:` (hex, base64url, a Map; a Map-blind mutant fails it).
 - **The caption chosen with a video is also muxed into its MP4** (VOD
   only; `HlsDownloader.setSubtitle`, from `DownloadRequest.withMuxedCaption`
   when the caption is an `HLS_SUBTITLE` rendition; the `.vtt` is still saved

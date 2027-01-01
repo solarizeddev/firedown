@@ -194,7 +194,7 @@ public final class DashLive implements HlsDownloader.LivePlaylists {
         }
         DashManifest m;
         try {
-            m = DashManifest.parse(doc.bytes, doc.url);
+            m = DashManifest.parse(doc.bytes, doc.url).withPageKeys(downloader.pageKids());
         } catch (IOException e) {
             // An HTML or empty 200 from an edge: the last manifest, read by the clock.
             if (BuildConfig.DEBUG) {

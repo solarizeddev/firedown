@@ -332,6 +332,18 @@ const pages = {
     <script>window.wrappedJSObject = window;
       window.clipA = { videoUrl: location.origin + "/m/main_720p.mp4", title: "Main clip" };
       window.clipB = { videoUrl: location.origin + "/m/other_720p.mp4", title: "Other clip" };</script>`,
+  // ClearKey keys a player was configured with, in page state: Shaka's
+  // drm.clearKeys (hex, a plain object and a Map), dash.js's protection data
+  // (base64url), and a key of the wrong length, which is no key.
+  "/clearkeys": `<video controls src="/m/plain.mp4"></video>
+    <script>window.wrappedJSObject = window;
+      window.shakaLike = { player_: { config_: { drm: { clearKeys: {
+        "0123456789abcdef0123456789abcdef": "2b7e151628aed2a6abf7158809cf4f3c" } } } } };
+      window.mapLike = { cfg: { clearKeys: new Map([["00112233445566778899aabbccddeeff", "ffeeddccbbaa99887766554433221100"]]) } };
+      window.dashLike = { protData: { "org.w3.clearkey": { clearkeys: { "ASNFZ4mrze8BI0VniavN7w": "K34VFiiu0qar9xWICc9PPA" } } } };
+      window.badLike = { clearKeys: { "0123": "4567" } };</script>`,
+  "/noclearkeys": `<video controls src="/m/plain.mp4"></video>
+    <script>window.wrappedJSObject = window; window.cfg = { keys: { a: "2b7e151628aed2a6abf7158809cf4f3c" } };</script>`,
   "/ogone": `<meta property="og:image" content="/img/page.jpg">
     <script>window.wrappedJSObject = window;
       window.clipA = { videoUrl: location.origin + "/m/main_720p.mp4", title: "Main clip" };</script>`,
@@ -368,7 +380,7 @@ async function sentOn(path) {
   const sent = await page.evaluate(() => window.__sent);
   await page.close();
   return sent.filter((m) => m && (m.kind === "page-state-progressive" || m.kind === "page-state-hls"
-    || m.kind === "page-state-media"));
+    || m.kind === "page-state-media" || m.kind === "page-clearkeys"));
 }
 
 const paths = Object.keys(pages);
@@ -560,6 +572,19 @@ check("state: two player instances, each its element's id as `container`, are tw
     && epBy("ep2")[0]?.payload.title === "Fenómeno Yan Diomande | Minuto 116 Champions",
   JSON.stringify(results["/state"].filter((m) => /\/m\/ep[12]\//.test(JSON.stringify(m.payload)))
     .map((m) => [files(m), m.payload.title])));
+
+const ck = results["/clearkeys"].filter((m) => m.kind === "page-clearkeys");
+const ckKeys = Object.assign({}, ...ck.map((m) => m.keys));
+check("clearkeys: a player's keys in page state are found, hex and base64url, an object and a Map",
+  ckKeys["0123456789abcdef0123456789abcdef"] === "2b7e151628aed2a6abf7158809cf4f3c"
+    && ckKeys["00112233445566778899aabbccddeeff"] === "ffeeddccbbaa99887766554433221100"
+    && Object.keys(ckKeys).length === 2,
+  JSON.stringify(ck));
+check("clearkeys: one post for one set of keys, a key of the wrong length dropped",
+  ck.length === 1 && !("0123" in ckKeys) && Object.values(ckKeys).every((v) => /^[0-9a-f]{32}$/.test(v)),
+  JSON.stringify(ck));
+check("clearkeys: a page with no clearKeys posts none",
+  !results["/noclearkeys"].some((m) => m.kind === "page-clearkeys"), JSON.stringify(results["/noclearkeys"]));
 
 const strState = results["/strstate"];
 const strHls = strState.filter((m) => m.kind === "page-state-hls");

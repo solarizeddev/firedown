@@ -70,6 +70,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
             return;
         }
         HlsDownloader d = new HlsDownloader(context.getOkHttpClient(), context.getHeaders());
+        d.setPageKeys(request.getPageClearKeys());
         if (context.getContext() != null) {
             // The MP4 writer's sample index: scratch, never beside a public download.
             d.setScratchDir(context.getContext().getCacheDir());
@@ -536,7 +537,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
         HlsDownloader.Document doc;
         try {
             doc = d.fetchDocument(url);
-            m = DashManifest.parse(doc.bytes, doc.url);
+            m = DashManifest.parse(doc.bytes, doc.url).withPageKeys(d.pageKids());
         } catch (IOException e) {
             playlistFailed("DASH manifest: ", e, context, callback);
             return;

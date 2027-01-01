@@ -4,6 +4,7 @@ import com.solarized.firedown.hls.DashManifest;
 import com.solarized.firedown.hls.DashResolver;
 import com.solarized.firedown.hls.HlsDownloader;
 import com.solarized.firedown.hls.HlsUnsupportedException;
+import com.solarized.firedown.hls.PageClearKeys;
 import com.solarized.firedown.hls.SampleAes;
 import com.solarized.firedown.hls.TrackMerger;
 import com.sun.net.httpserver.HttpExchange;
@@ -149,7 +150,7 @@ final class ClearKeyHarness {
         Files.deleteIfExists(out);
         try {
             HlsDownloader.Document doc = d.fetchDocument(HlsHarness.base + manifest);
-            DashManifest m = DashManifest.parse(doc.bytes, doc.url);
+            DashManifest m = DashManifest.parse(doc.bytes, doc.url).withPageKeys(d.pageKids());
             DashResolver.Choice c = DashResolver.resolve(m, null, "en");
             DashLoader.Plan plan = new DashLoader(d).plan(m, c);
             if (plan.files()) {
@@ -403,6 +404,86 @@ final class ClearKeyHarness {
                 List.of(HexFormat.of().formatHex(HlsHarness.CENC_KID)));
         check("clearkey JWK: only the KID asked, padded base64url and hex read",
                 keys.size() == 1 && Arrays.equals(keys.get(HexFormat.of().formatHex(HlsHarness.CENC_KID)), HlsHarness.CENC_KEY));
+
+        // ---- Keys the page gave its player ----
+        String kidHex = HexFormat.of().formatHex(HlsHarness.CENC_KID);
+        String keyHex = HexFormat.of().formatHex(HlsHarness.CENC_KEY);
+        String marker = "<ContentProtection schemeIdUri=\"urn:mpeg:dash:mp4protection:2011\" value=\"cenc\""
+                + " cenc:default_KID=\"" + uuid(HlsHarness.CENC_KID) + "\"/>";
+        String commonPssh = "<ContentProtection schemeIdUri=\"urn:uuid:1077efec-c0b2-4d02-ace3-3c1e52e2fb4b\"/>";
+        int allHits = hitsOf("/ck/ok") + hitsOf("/ck/other") + hitsOf("/ck/drm");
+        for (String scheme : new String[]{"cenc", "cbcs"}) {
+            Files.writeString(w.resolve("cn_" + scheme + "/pk.mpd"), mpd(scheme, marker + commonPssh, "init.mp4"));
+            HlsDownloader pd = downloader(headers);
+            pd.setPageKeys(Map.of(kidHex, keyHex));
+            Path o = w.resolve("pk_" + scheme + ".mp4");
+            r = dash("cn_" + scheme + "/pk.mpd", o, pd);
+            check("page keys, DASH " + scheme + " with no license URL: every packet as in the clear stream (" + r + ")",
+                    r.equals("ok") && want.equals(hash(o)));
+        }
+        Files.writeString(w.resolve(cenc + "pk_wv.mpd"), mpd("cenc", marker + widevine, "init.mp4"));
+        HlsDownloader pw = downloader(headers);
+        pw.setPageKeys(Map.of(kidHex, keyHex));
+        Path pkwv = w.resolve("pk_wv.mp4");
+        r = dash(cenc + "pk_wv.mpd", pkwv, pw);
+        check("page keys, DASH Widevine-only with the KID's key from the page: decrypted (" + r + ")",
+                r.equals("ok") && want.equals(hash(pkwv)));
+        HlsDownloader po = downloader(headers);
+        po.setPageKeys(Map.of("00112233445566778899aabbccddeeff", keyHex));
+        Path pkOther = w.resolve("pk_other.mp4");
+        r = dash(cenc + "pk.mpd", pkOther, po);
+        check("page keys for another KID: encrypted, no file (" + r + ")", r.equals("encrypted") && !Files.exists(pkOther));
+        Path pkWvOther = w.resolve("pk_wv_other.mp4");
+        r = dash(cenc + "pk_wv.mpd", pkWvOther, po);
+        check("page keys for another KID, Widevine named: DRM (" + r + "), no file", r.equals("drm") && !Files.exists(pkWvOther));
+        // Keys from the page and a license URL: the page's, no request.
+        int okNow = hitsOf("/ck/ok");
+        HlsDownloader pLaurl = downloader(headers);
+        pLaurl.setPageKeys(Map.of(kidHex, keyHex));
+        Path pkL = w.resolve("pk_laurl.mp4");
+        r = dash(cenc + "ck.mpd", pkL, pLaurl);
+        check("page keys beside a license URL: the page's, no request (" + r + ")",
+                r.equals("ok") && want.equals(hash(pkL)) && hitsOf("/ck/ok") == okNow);
+        // One SegmentBase file: through the segment reader.
+        Files.writeString(w.resolve(cenc + "pk_single.mpd"), single.replace(clearKeyElements(base + "ck/ok"), marker));
+        HlsDownloader ps = downloader(headers);
+        ps.setPageKeys(Map.of(kidHex, keyHex));
+        Path pkS = w.resolve("pk_single.mp4");
+        r = dash(cenc + "pk_single.mpd", pkS, ps);
+        check("page keys, one SegmentBase file: downloaded (" + r + ")", r.equals("ok") && want.equals(hash(pkS)));
+        // HLS fMP4 whose playlist names no key.
+        StringBuilder noKeyLine = new StringBuilder();
+        for (String line : Files.readAllLines(w.resolve(cenc + "index.m3u8"))) {
+            if (!line.startsWith("#EXT-X-KEY")) {
+                noKeyLine.append(line).append('\n');
+            }
+        }
+        Files.writeString(w.resolve(cenc + "pk.m3u8"), noKeyLine.toString());
+        HlsDownloader ph = downloader(headers);
+        ph.setPageKeys(Map.of(kidHex, keyHex));
+        Path pkH = w.resolve("pk_hls.mp4");
+        r = hls(cenc + "pk.m3u8", pkH, ph);
+        check("page keys, HLS fMP4 with no key line: every packet as in the clear stream (" + r + ")",
+                r.equals("ok") && want.equals(hash(pkH)));
+        r = hls(cenc + "pk.m3u8", w.resolve("pk_hls_none.mp4"), downloader(headers));
+        check("no page keys, HLS fMP4 with no key line: encrypted (" + r + ")", r.equals("encrypted"));
+        check("page keys: no license request in any of them",
+                hitsOf("/ck/ok") + hitsOf("/ck/other") + hitsOf("/ck/drm") == allHits);
+        // The store: by tab, a copy at queue time, a sub-frame never over the top frame.
+        PageClearKeys.put(901, true, Map.of(kidHex, keyHex));
+        PageClearKeys.put(902, true, Map.of(kidHex, "ffffffffffffffffffffffffffffffff"));
+        Map<String, String> copy = PageClearKeys.forTab(901);
+        PageClearKeys.put(901, false, Map.of(kidHex, "00000000000000000000000000000000"));
+        check("page keys store: each tab its own key for one KID",
+                keyHex.equals(PageClearKeys.forTab(901).get(kidHex))
+                        && "ffffffffffffffffffffffffffffffff".equals(PageClearKeys.forTab(902).get(kidHex)));
+        check("page keys store: a sub-frame does not replace the top frame's key, a queued copy is its own",
+                keyHex.equals(PageClearKeys.forTab(901).get(kidHex)) && keyHex.equals(copy.get(kidHex)));
+        PageClearKeys.put(903, true, Map.of(kidHex, "0123"));
+        check("page keys store: a key that is not 16 bytes is ignored", PageClearKeys.forTab(903).isEmpty());
+        PageClearKeys.dropTab(901);
+        check("page keys store: a removed tab's keys are gone, the copy stays",
+                PageClearKeys.forTab(901).isEmpty() && keyHex.equals(copy.get(kidHex)));
 
         // ---- HLS ----
         List<String> lines = Files.readAllLines(w.resolve(cenc + "index.m3u8"));

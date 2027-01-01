@@ -69,7 +69,8 @@ public final class DashLoader {
             boolean aFile = a == null || DashManifest.addressing(a).singleFile();
             // A ClearKey track is decrypted by the segment reader: its
             // single file is split by its sidx, as for several Periods.
-            boolean clearKey = (v != null && v.clearKeyUrl != null) || (a != null && a.clearKeyUrl != null);
+            boolean clearKey = (v != null && (v.clearKeyUrl != null || v.pageKeyed))
+                    || (a != null && (a.clearKeyUrl != null || a.pageKeyed));
             if (vFile && aFile && !clearKey) {
                 return new Plan(v != null ? v.baseUrl : null, a != null ? a.baseUrl : null, null, null);
             }

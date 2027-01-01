@@ -11,10 +11,13 @@ import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.entity.FFmpegTagEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegUtils;
+import com.solarized.firedown.hls.PageClearKeys;
 import com.solarized.firedown.utils.FileUriHelper;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Immutable download request — carries only what the download pipeline needs.
@@ -76,6 +79,12 @@ public class DownloadRequest implements Parcelable {
      * as an audio-only file's cover art; null for none.
      */
     @Nullable private final String coverUrl;
+    /**
+     * ClearKey keys the capture's page gave its player (KID hex to key hex),
+     * copied from {@link PageClearKeys} when the download is queued: empty
+     * when it gave none. Memory only (parcelled within the process).
+     */
+    private final HashMap<String, String> pageClearKeys;
 
     private DownloadRequest(Builder builder) {
         this.url = builder.url;
@@ -116,6 +125,7 @@ public class DownloadRequest implements Parcelable {
         this.subtitleUrl = builder.subtitleUrl;
         this.subtitleLanguage = builder.subtitleLanguage;
         this.coverUrl = builder.coverUrl;
+        this.pageClearKeys = builder.pageClearKeys != null ? builder.pageClearKeys : new HashMap<>();
     }
 
     /**
@@ -205,7 +215,8 @@ public class DownloadRequest implements Parcelable {
                 .sabrClientVersion(entity.getSabrClientVersion())
                 .sabrVideoId(entity.getSabrVideoId())
                 .sabrVisitorData(entity.getSabrVisitorData())
-                .coverUrl(entity.getFileThumbnail());
+                .coverUrl(entity.getFileThumbnail())
+                .pageClearKeys(PageClearKeys.forTab(entity.getTabId()));
 
         // Apply best stream — sort by quality descending, pick first
         ArrayList<FFmpegEntity> streams = entity.getStreams();
@@ -262,7 +273,8 @@ public class DownloadRequest implements Parcelable {
                 .sabrClientVersion(entity.getSabrClientVersion())
                 .sabrVideoId(entity.getSabrVideoId())
                 .sabrVisitorData(entity.getSabrVisitorData())
-                .coverUrl(entity.getFileThumbnail());
+                .coverUrl(entity.getFileThumbnail())
+                .pageClearKeys(PageClearKeys.forTab(entity.getTabId()));
 
         if (selectedStream != null) {
             applySabrFields(builder, selectedStream);
@@ -382,7 +394,8 @@ public class DownloadRequest implements Parcelable {
                 .saveToVault(saveToVault)
                 .subtitleUrl(subtitleUrl)
                 .subtitleLanguage(subtitleLanguage)
-                .coverUrl(coverUrl);
+                .coverUrl(coverUrl)
+                .pageClearKeys(new HashMap<>(pageClearKeys));
     }
 
     // ========================================================================
@@ -412,6 +425,7 @@ public class DownloadRequest implements Parcelable {
     @Nullable public String getSubtitleUrl() { return subtitleUrl; }
     @Nullable public String getSubtitleLanguage() { return subtitleLanguage; }
     @Nullable public String getCoverUrl()       { return coverUrl; }
+    public HashMap<String, String> getPageClearKeys() { return pageClearKeys; }
 
     // SABR getters
     @Nullable public String getSabrUrl()                { return sabrUrl; }
@@ -486,6 +500,7 @@ public class DownloadRequest implements Parcelable {
         private String subtitleUrl;
         private String subtitleLanguage;
         private String coverUrl;
+        private HashMap<String, String> pageClearKeys;
 
         public Builder(String url) {
             this.url = url;
@@ -530,6 +545,7 @@ public class DownloadRequest implements Parcelable {
         public Builder subtitleUrl(String url) { this.subtitleUrl = url; return this; }
         public Builder subtitleLanguage(String language) { this.subtitleLanguage = language; return this; }
         public Builder coverUrl(String cover) { this.coverUrl = cover; return this; }
+        public Builder pageClearKeys(HashMap<String, String> keys) { this.pageClearKeys = keys; return this; }
 
         public DownloadRequest build() {
             return new DownloadRequest(this);
@@ -579,6 +595,11 @@ public class DownloadRequest implements Parcelable {
         subtitleUrl = in.readString();
         subtitleLanguage = in.readString();
         coverUrl = in.readString();
+        pageClearKeys = new HashMap<>();
+        int keys = in.readInt();
+        for (int i = 0; i < keys; i++) {
+            pageClearKeys.put(in.readString(), in.readString());
+        }
     }
 
     @Override
@@ -621,6 +642,11 @@ public class DownloadRequest implements Parcelable {
         dest.writeString(subtitleUrl);
         dest.writeString(subtitleLanguage);
         dest.writeString(coverUrl);
+        dest.writeInt(pageClearKeys.size());
+        for (Map.Entry<String, String> e : pageClearKeys.entrySet()) {
+            dest.writeString(e.getKey());
+            dest.writeString(e.getValue());
+        }
     }
 
     @Override

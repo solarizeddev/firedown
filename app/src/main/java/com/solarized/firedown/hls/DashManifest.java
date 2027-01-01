@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -134,7 +135,9 @@ public final class DashManifest {
          * segment AES does not: whether such a stream is encrypted is for its
          * init section to say.
          */
-        public final boolean protectedContent;
+        public boolean protectedContent;
+        /** The page gave its player ClearKey keys that open this track ({@link #withPageKeys}). */
+        public boolean pageKeyed;
         /** An enhancement layer (@dependencyId): not a picture of its own. */
         public final boolean dependent;
         /**
@@ -536,6 +539,32 @@ public final class DashManifest {
             }
         }
         return false;
+    }
+
+    /**
+     * The page gave its player ClearKey keys for {@code kids}: a track named
+     * DRM-protected with no ClearKey license URL is opened by them when they
+     * cover every KID it states, or when it states none (the init's tenc then
+     * decides, and a KID with no key is "no key").
+     */
+    public DashManifest withPageKeys(Set<String> kids) {
+        if (kids == null || kids.isEmpty()) {
+            return this;
+        }
+        for (Period p : periods) {
+            for (AdaptationSet set : p.sets) {
+                for (Representation r : set.representations) {
+                    // Only a track that says it is encrypted (a DRM system or a
+                    // stated KID): a clear WebM file keeps the two-file merge.
+                    boolean encrypted = r.protectedContent || !r.defaultKids.isEmpty();
+                    if (encrypted && (r.defaultKids.isEmpty() || kids.containsAll(r.defaultKids))) {
+                        r.pageKeyed = true;
+                        r.protectedContent = false;
+                    }
+                }
+            }
+        }
+        return this;
     }
 
     /** The ClearKey system id (DASH-IF, W3C EME). */

@@ -1931,7 +1931,118 @@
     // `final` = this is the LAST pass that will run for this page state, so an
     // unsettled title must no longer hold the emit back (t4000, and any SPA
     // re-read, which is debounced and schedules no further retry).
+    // ---- ClearKey keys the page gives its player ---------------------------
+    // A player configured with ClearKey keys in script (Shaka's
+    // drm.clearKeys, dash.js's protectionData "org.w3.clearkey".clearkeys)
+    // holds them in a page-world object; nothing on the wire or in the
+    // manifest names them. A bounded walk of the globals finds an object or
+    // a Map under a key named clearKeys (any case, an underscore allowed)
+    // whose entries are 16-byte KID -> 16-byte key pairs (hex or base64url),
+    // and hands them to the background for this tab's downloads. Keys are
+    // never logged.
+    const CLEARKEY_NAME_RE = /^clear_?keys$/i;
+    const CLEARKEY_NODE_BUDGET = 20000;
+    const CLEARKEY_DEPTH = 10;
+    const MAX_CLEARKEY_PAIRS = 64;
+    const sentClearKeys = new Set();
+
+    function bytes16(v) {
+        if (typeof v !== "string") return null;
+        const s = v.trim();
+        if (/^[0-9a-fA-F]{32}$/.test(s)) return s.toLowerCase();
+        const t = s.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+        if (!/^[A-Za-z0-9+/]{21,22}$/.test(t)) return null;
+        let bin;
+        try { bin = atob(t + "==".slice(0, (4 - t.length % 4) % 4)); } catch (_) { return null; }
+        if (bin.length !== 16) return null;
+        let h = "";
+        for (let i = 0; i < 16; i++) h += bin.charCodeAt(i).toString(16).padStart(2, "0");
+        return h;
+    }
+
+    function clearKeyPairs(o, out) {
+        // A Map: read through its iterator by hand (no callbacks across Xray).
+        try {
+            if (typeof o.entries === "function" && typeof o.size === "number") {
+                const it = o.entries();
+                for (let i = 0; i < MAX_CLEARKEY_PAIRS; i++) {
+                    const step = it.next();
+                    if (!step || step.done) break;
+                    const kid = bytes16(step.value[0]);
+                    const key = bytes16(step.value[1]);
+                    if (kid && key) out[kid] = key;
+                }
+                return;
+            }
+        } catch (_) {}
+        const keys = boundedKeys(o);
+        if (!keys) return;
+        for (let i = 0; i < keys.length && i < MAX_CLEARKEY_PAIRS; i++) {
+            let v;
+            try { v = o[keys[i]]; } catch (_) { continue; }
+            const kid = bytes16(keys[i]);
+            const key = bytes16(v);
+            if (kid && key) out[kid] = key;
+        }
+    }
+
+    function findClearKeys() {
+        let pw;
+        try { pw = window.wrappedJSObject; } catch (_) { pw = null; }
+        if (!pw) return null;
+        const out = {};
+        let budget = CLEARKEY_NODE_BUDGET;
+        const seen = new WeakSet();
+        const walk = (node, depth) => {
+            if (!node || typeof node !== "object" || depth > CLEARKEY_DEPTH || --budget < 0) return;
+            try {
+                if (seen.has(node)) return;
+                seen.add(node);
+            } catch (_) { return; }
+            const keys = boundedKeys(node);
+            if (!keys) return;
+            for (let i = 0; i < keys.length; i++) {
+                if (budget < 0) return;
+                const k = keys[i];
+                let v;
+                try { v = node[k]; } catch (_) { continue; }
+                if (!v || typeof v !== "object") continue;
+                if (CLEARKEY_NAME_RE.test(k)) {
+                    clearKeyPairs(v, out);
+                    continue;
+                }
+                walk(v, depth + 1);
+            }
+        };
+        let names;
+        try { names = Object.keys(pw); } catch (_) { return null; }
+        let scanned = 0;
+        for (let i = 0; i < names.length && scanned < MAX_GLOBALS_SCANNED * 2 && budget > 0; i++) {
+            const name = names[i];
+            if (GLOBAL_DENY.has(name) || /^(?:on|webkit)/.test(name)) continue;
+            let g;
+            try { g = pw[name]; } catch (_) { continue; }
+            if (!g || typeof g !== "object") continue;
+            scanned++;
+            walk(g, 0);
+        }
+        return Object.keys(out).length ? out : null;
+    }
+
+    function sendClearKeys() {
+        let found;
+        try { found = findClearKeys(); } catch (_) { found = null; }
+        if (!found) return;
+        const kids = Object.keys(found).sort();
+        const sig = kids.join(",");
+        if (sentClearKeys.has(sig)) return;
+        sentClearKeys.add(sig);
+        log("page ClearKey keys for", kids.length, "KID(s)");
+        browser.runtime.sendMessage({ kind: "page-clearkeys", keys: found }).then(() => {}, () => {});
+    }
+
     function extractAndSend(label, final) {
+        sendClearKeys();
         // One line per frame (after DEBUG resolves) so you can confirm the bridge
         // is actually running INSIDE the player iframe — i.e. all_frames took and
         // the version bump re-registered. If you never see the player iframe's
