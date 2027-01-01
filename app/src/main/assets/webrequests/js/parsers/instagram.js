@@ -1,7 +1,7 @@
 // Instagram parser — split verbatim out of the former parser-background.js.
 // Also exports sendInstagramItem + the media-item walk helpers for the
 // Threads parser (same backend, same item shape — see threads.js).
-import { log, tryParseJson, isOwnRequest, markOwnRequest, sendVariants, cacheTabUrl, ensureTabId, registerSpaHandler, readFilteredBody, decodeHtmlEntities, alreadySentUnder, tabClaims, tabOfDetails } from './common.js';
+import { log, tryParseJson, isOwnRequest, markOwnRequest, sendVariants, sendNative, cacheTabUrl, ensureTabId, registerSpaHandler, readFilteredBody, decodeHtmlEntities, alreadySentUnder, tabClaims, tabOfDetails } from './common.js';
 
 const QUEUE_MAX_LENGTH = 256;
 
@@ -317,6 +317,36 @@ function buildInstagramItemVariants(item) {
  * Returns the number of sendVariants emits (0 = the item carried no video),
  * so callers can decide whether a fallback extraction is still needed.
  */
+/** Whether the request belongs to the page of the post {@code code} (/p/, /reel/, /reels/, /tv/). */
+function pageIsPost(details, code) {
+    const page = details.type === "main_frame" ? details.url : (details.documentUrl || details.originUrl || "");
+    const m = /^https?:\/\/[^/]*instagram\.com\/(?:[^/?#]+\/)?(?:p|reels?|tv)\/([A-Za-z0-9_-]+)/.exec(page || "");
+    return !!m && m[1] === code;
+}
+
+/**
+ * A carousel's picture slide as an image capture: its largest candidate,
+ * named like the post's videos (the author, the caption). Once per (tab,
+ * slide). The page's own <img> of the same slide is a smaller copy the
+ * native picture hash folds into this one.
+ */
+function sendInstagramPicture(details, media, origin, author, caption) {
+    const url = getInstagramThumbnail(media);
+    if (!url || !/^https?:/.test(url)) return false;
+    const slide = media.pk || media.id || urlPath(url);
+    if (!igPictureClaims(tabOfDetails(details)).claim(slide)) return false;
+    const message = { url, type: "image", origin, tabId: tabOfDetails(details), request: details.requestId };
+    if (author) message.name = author;
+    if (caption) message.description = caption;
+    log("IG-ITEM", `Sending carousel picture`, { slide, url: url.slice(0, 80) });
+    sendNative(message);
+    return true;
+}
+
+function igPictureClaims(tabId) {
+    return tabClaims(tabId, "ig-picture", 10 * 60 * 1000, 512);
+}
+
 function sendInstagramItem(details, item, originOverride) {
     // Field fallbacks span the two item families: api-v1/mobile (caption.text,
     // user.username, code) and old web-GraphQL nodes (edge_media_to_caption,
@@ -367,9 +397,20 @@ function sendInstagramItem(details, item, originOverride) {
 
     if (item.carousel_media) {
         let carouselVideos = 0;
+        // A picture slide is listed only on the post's own page: a feed's
+        // carousels would put every slide of every post in the sheet. The page
+        // shows one slide at a time, so the rest were listed only once swiped to.
+        const pictures = !!code && pageIsPost(details, code);
+        let carouselPictures = 0;
         for (const media of item.carousel_media) {
             const cv = buildInstagramItemVariants(media);
-            if (cv.variants.length === 0) continue;
+            if (cv.variants.length === 0) {
+                if (pictures && sendInstagramPicture(details, media, origin, author, videoText)) {
+                    carouselPictures++;
+                    sent++;
+                }
+                continue;
+            }
             carouselVideos++;
             const mediaImg = getInstagramThumbnail(media) || img;
             const mediaDuration = Math.round((media.video_duration || 0) * 1000);
@@ -386,7 +427,7 @@ function sendInstagramItem(details, item, originOverride) {
             });
             sent++;
         }
-        log("IG-ITEM", `Carousel: ${carouselVideos} video(s) in ${item.carousel_media.length} slides`, { code });
+        log("IG-ITEM", `Carousel: ${carouselVideos} video(s), ${carouselPictures} picture(s) in ${item.carousel_media.length} slides`, { code });
     }
 
     if (sent === 0) {

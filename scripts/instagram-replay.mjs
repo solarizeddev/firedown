@@ -110,18 +110,19 @@ function listenersMatching(url, type) {
         && r.filter?.urls?.some(p => patternMatches(p, url)));
 }
 
-async function feed(url, type, tabId, requestId, body) {
+async function feed(url, type, tabId, requestId, body, documentUrl) {
     const matching = listenersMatching(url, type);
     if (matching.length !== 1) return { fed: false, matched: matching.length, emits: [] };
     const before = nativeSent.length;
-    matching[0].fn({ url, type, tabId, requestId });
+    matching[0].fn({ url, type, tabId, requestId, documentUrl });
     const f = filters.get(requestId);
     if (!f) return { fed: false, matched: 1, emits: [] };
     f.ondata({ data: new TextEncoder().encode(body).buffer });
     f.onstop();
     await new Promise(r => setTimeout(r, 40));
     const emits = nativeSent.slice(before).filter(s => s.msg?.variants?.length);
-    return { fed: true, matched: 1, emits };
+    const pictures = nativeSent.slice(before).filter(s => s.msg?.type === "image");
+    return { fed: true, matched: 1, emits, pictures };
 }
 const originsOf = (emits) => emits.map(s => s.msg.origin || s.msg.originUrl || "");
 
@@ -171,7 +172,7 @@ for (const url of [
     const body = readFileSync(join(fixtureDir, "feed-graphql.json"), "utf8");
     // a DIFFERENT prefix than the hardcoded "for (;;);" — the tolerant parse
     // must recover from any junk before the first JSON delimiter
-    const { fed, emits } = await feed("https://www.instagram.com/graphql/query",
+    const { fed, emits, pictures } = await feed("https://www.instagram.com/graphql/query",
         "xmlhttprequest", 21, "gqlFeed", "while(1);" + body);
     check("feed gql: filter fed", fed);
     const origins = originsOf(emits);
@@ -180,6 +181,27 @@ for (const url of [
     }
     const carousel = origins.filter(o => o.includes("DbzTzGEC"));
     check("feed gql: carousel emits BOTH video slides", carousel.length === 2, carousel.length);
+    check("feed gql: a feed lists no carousel pictures", pictures.length === 0, pictures.length);
+}
+
+// 3b. The same carousel seen from its own post page: its two picture slides
+// are listed too, each once, named like its videos; a second read adds nothing.
+{
+    const body = readFileSync(join(fixtureDir, "feed-graphql.json"), "utf8");
+    const code = "DbzTzGECqtltYxlYFXv2MBZIvI4wG-_yn-syFI0";
+    const page = `https://www.instagram.com/p/${code}/`;
+    const first = await feed("https://www.instagram.com/graphql/query", "xmlhttprequest", 31, "gqlPost", body, page);
+    check("post page: its carousel's two pictures listed", first.pictures.length === 2, first.pictures.length);
+    check("post page: pictures are distinct files",
+        new Set(first.pictures.map(p => p.msg.url)).size === first.pictures.length);
+    check("post page: pictures carry the post's origin",
+        first.pictures.every(p => (p.msg.origin || "").endsWith(`/p/${code}`)), JSON.stringify(first.pictures.map(p => p.msg.origin)));
+    check("post page: pictures named by the author", first.pictures.every(p => p.msg.name));
+    const again = await feed("https://www.instagram.com/graphql/query", "xmlhttprequest", 31, "gqlPost2", body, page);
+    check("post page: a second read lists no picture again", again.pictures.length === 0, again.pictures.length);
+    const other = await feed("https://www.instagram.com/graphql/query", "xmlhttprequest", 32, "gqlOther", body,
+        "https://www.instagram.com/p/SomeOtherPost/");
+    check("another post's page lists none of its pictures", other.pictures.length === 0, other.pictures.length);
 }
 
 // ---------------------------------------------------------------------------
