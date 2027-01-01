@@ -1102,7 +1102,8 @@ int metadata_report_info(JNIEnv *env, jobject thiz, struct MetadataReader *metad
 
 /* Restrict the (cheap) decode to still-image inputs, so a network video probe
  * never pays a forced frame decode. FFmpeg routes single images through the
- * image2 demuxer or a "<codec>_pipe" demuxer; gif/webp/jpeg have own names. */
+ * image2 demuxer or a "<codec>_pipe" demuxer; gif/webp/webp_anim/apng/jpeg have
+ * own names. */
 static int metadata_input_is_image(AVFormatContext *fmt_ctx) {
     if (fmt_ctx == NULL || fmt_ctx->iformat == NULL || fmt_ctx->iformat->name == NULL)
         return 0;
@@ -1111,6 +1112,11 @@ static int metadata_input_is_image(AVFormatContext *fmt_ctx) {
     if (strstr(n, "_pipe")  != NULL) return 1;   /* png_/webp_/jpeg_/bmp_/tiff_  */
     if (strcmp(n, "gif")  == 0) return 1;
     if (strcmp(n, "webp") == 0) return 1;
+    /* FFmpeg 9 reads an animated WebP with its own demuxer, and an APNG has
+     * its own too: without these a site's animated WebP (served beside the
+     * same GIF) got no hash and never folded with the GIF. */
+    if (strcmp(n, "webp_anim") == 0) return 1;
+    if (strcmp(n, "apng") == 0) return 1;
     if (strcmp(n, "jpeg") == 0 || strcmp(n, "mjpeg") == 0) return 1;
     return 0;
 }
