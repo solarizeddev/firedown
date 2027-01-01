@@ -84,7 +84,7 @@ public final class MetadataFacts {
             if (!hasVideo)
                 return FileUriHelper.MIMETYPE_AUDIO_MP4;
             return FileUriHelper.MIMETYPE_MP4;
-        } else if (formatName.contains("mpd")) {
+        } else if (formatName.contains("mpd") || formatName.equals("dash")) {
             if (!hasVideo)
                 return FileUriHelper.MIMETYPE_AUDIO_MP4;
             return FileUriHelper.MIMETYPE_MP4;

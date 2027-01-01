@@ -882,6 +882,14 @@ function decideCapture(data, listenerName, skipClassify = false) {
     return reject('hls-child-of-master');
   }
 
+  // The same for a DASH manifest: the init sections, whole-file tracks and
+  // segments its player fetches (a few hundred bytes of moov, or a silent
+  // video-only track), listed as tiles beside the manifest's own capture.
+  if (data.type === 'media' && isDashPieceOfSeenManifest(data)) {
+    if (interesting) dlog('reject:dash-piece-of-manifest', data.url);
+    return reject('dash-piece-of-manifest');
+  }
+
   // A whole file named .ts is a clip like any other: it takes the page's name.
   // After the redirect rules: a hop the content script reported was sent
   // without the whole-file sign, so the probe refuses it, and its target must
@@ -1572,6 +1580,10 @@ browser.webRequest.onHeadersReceived.addListener(
       armHlsMasterReader(data);
       return; // a real playlist never needs the obfuscated-manifest sniff
     }
+    if (isDashManifestResponse(data)) {
+      armDashManifestReader(data);
+      return;
+    }
     if (!isManifestSniffCandidate(data)) return;
     let filter;
     try {
@@ -1759,6 +1771,227 @@ function parseHlsMasterChildren(text, masterUrl) {
     }
   }
   return out;
+}
+
+function isDashManifestResponse(data) {
+  if (data.method && data.method !== 'GET') return false;
+  if (data.type !== 'xmlhttprequest' && data.type !== 'other' && data.type !== 'media') return false;
+  if (isRedirectStatus(data.statusCode)) return false;
+  const ct = (getHeader(data.responseHeaders, 'content-type') || '').toLowerCase();
+  const byUrl = /^https?:\/\/[^/]+\/[^?#]*\.mpd(?:[?#]|$)/i.test(data.url);
+  if (!byUrl && !ct.includes('dash+xml')) return false;
+  const declaredLen = parseInt(getHeader(data.responseHeaders, 'content-length') || '', 10);
+  if (Number.isFinite(declaredLen) && declaredLen > HLS_MASTER_MAX_BYTES) return false;
+  return true;
+}
+
+const DASH_MAX_PATTERNS = 64;
+
+function xmlAttrs(s) {
+  const out = {};
+  const re = /([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    const v = m[2] !== undefined ? m[2] : m[3];
+    out[m[1].replace(/^.*:/, '')] = v.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+  }
+  return out;
+}
+
+function regexEscape(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// A SegmentTemplate string with the Representation's own values put in; a
+// segment number or time becomes `numberToken`, or the result is null when
+// no token is given (the string names a segment, not the init section).
+const DASH_NUMBER_TOKEN = 'FDDASHNUMBERTOKEN';
+
+function fillDashTemplate(t, rep, numberToken) {
+  let out = '';
+  let i = 0;
+  const re = /\$(\w*)(?:%0\d+[diuxX])?\$/g;
+  let m;
+  while ((m = re.exec(t)) !== null) {
+    out += t.slice(i, m.index);
+    i = re.lastIndex;
+    const name = m[1];
+    if (name === '') {
+      out += '$';
+    } else if (name === 'RepresentationID') {
+      out += rep.id || '';
+    } else if (name === 'Bandwidth') {
+      out += rep.bandwidth || '';
+    } else if (name === 'Number' || name === 'Time' || name === 'SubNumber') {
+      if (!numberToken) return null;
+      out += numberToken;
+    } else {
+      return null;
+    }
+  }
+  return out + t.slice(i);
+}
+
+function resolveUrl(u, base) {
+  try {
+    return new URL(u.trim(), base).href;
+  } catch (e) {
+    return null;
+  }
+}
+
+// The files a DASH manifest makes its player fetch, so the catcher does not
+// list them beside the manifest's own capture (it offers every quality):
+// each Representation's init section and whole-file BaseURL (exact urls) and
+// its media template (a pattern). A tag-stack scan of the XML — BaseURL
+// nesting (MPD > Period > AdaptationSet > Representation) and SegmentTemplate
+// inheritance (AdaptationSet, then Representation) — no DOMParser.
+function parseDashPieces(text, mpdUrl) {
+  const urls = [];
+  const patterns = [];
+  if (!text || !/<MPD[\s>]/.test(text)) return { urls, patterns };
+  const clean = text.replace(/<!--[\s\S]*?-->/g, '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+  // Each open element: { name, base, template, list, segBase, attrs }
+  const stack = [{ name: '#doc', base: mpdUrl, template: null, baseSet: false }];
+  const top = () => stack[stack.length - 1];
+  const tagRe = /<(\/?)([\w:.-]+)((?:\s+[^>]*?)?)\s*(\/?)>|([^<]+)/g;
+  let m;
+  let pendingBase = null; // the BaseURL element being read
+  const reps = [];
+  while ((m = tagRe.exec(clean)) !== null) {
+    if (m[5] !== undefined) {
+      if (pendingBase !== null) pendingBase.text += m[5];
+      continue;
+    }
+    const closing = m[1] === '/';
+    const name = m[2].replace(/^.*:/, '');
+    const selfClose = m[4] === '/';
+    if (closing) {
+      if (name === 'BaseURL' && pendingBase) {
+        const parent = top();
+        const abs = resolveUrl(pendingBase.text, parent.base);
+        // The first BaseURL of an element is the one a player uses.
+        if (abs && !parent.baseSet) { parent.base = abs; parent.baseSet = true; }
+        pendingBase = null;
+        continue;
+      }
+      // Pop to the matching element.
+      for (let k = stack.length - 1; k > 0; k--) {
+        if (stack[k].name === name) {
+          const el = stack[k];
+          stack.length = k;
+          if (name === 'Representation') reps.push(el);
+          break;
+        }
+      }
+      continue;
+    }
+    if (name === 'BaseURL') {
+      if (!selfClose) pendingBase = { text: '' };
+      continue;
+    }
+    const attrs = xmlAttrs(m[3] || '');
+    const parent = top();
+    if (name === 'SegmentTemplate') {
+      // Inherited: the Representation's own attributes win over its set's.
+      parent.template = Object.assign({}, parent.template || {}, attrs);
+      if (!selfClose) stack.push({ name, base: parent.base, template: null, baseSet: true, attrs, holder: parent });
+      continue;
+    }
+    if (name === 'Initialization' && parent.name === 'SegmentBase' && attrs.sourceURL) {
+      const owner = parent.holder;
+      if (owner) owner.initSource = attrs.sourceURL;
+    } else if (name === 'Initialization' && parent.name === 'SegmentList' && attrs.sourceURL && parent.holder) {
+      parent.holder.initSource = attrs.sourceURL;
+    } else if (name === 'SegmentURL' && parent.name === 'SegmentList' && attrs.media && parent.holder) {
+      (parent.holder.listMedia ||= []).push(attrs.media);
+    }
+    const el = {
+      name,
+      base: parent.base,
+      baseSet: false,
+      template: parent.template ? Object.assign({}, parent.template) : null,
+      attrs,
+      holder: parent,
+    };
+    if (selfClose) {
+      if (name === 'Representation') reps.push(el);
+      continue;
+    }
+    stack.push(el);
+  }
+  const addUrl = (u) => { if (u) urls.push(urlKey(u)); };
+  for (const r of reps) {
+    if (urls.length > 400) break;
+    const rep = { id: r.attrs.id, bandwidth: r.attrs.bandwidth };
+    const t = r.template;
+    if (t && t.initialization) {
+      const init = fillDashTemplate(t.initialization, rep, null);
+      if (init !== null) addUrl(resolveUrl(init, r.base));
+    }
+    if (t && t.media && patterns.length < DASH_MAX_PATTERNS) {
+      const filled = fillDashTemplate(t.media, rep, DASH_NUMBER_TOKEN);
+      const abs = filled !== null ? resolveUrl(filled, r.base) : null;
+      const path = abs ? new URL(abs).pathname : '';
+      const file = path.slice(path.lastIndexOf('/') + 1).replace(/\.[^.]*$/, '').split(DASH_NUMBER_TOKEN).join('');
+      // Too generic to claim (a root-folder "$Number$.m4s" would take any
+      // numbered file of the host): no pattern; the init sections still are.
+      const generic = path.lastIndexOf('/') === 0 && !/[a-z]/i.test(file);
+      if (abs && !generic) {
+        const src = regexEscape(urlKey(abs)).split(DASH_NUMBER_TOKEN).join('\\d+');
+        patterns.push('^' + src + '(?:[?#&]|$)');
+      }
+    }
+    if (r.initSource) addUrl(resolveUrl(r.initSource, r.base));
+    if (r.listMedia) for (const lm of r.listMedia.slice(0, 64)) addUrl(resolveUrl(lm, r.base));
+    if (!t || !t.media) {
+      // SegmentBase, or a bare BaseURL: the Representation is one file (a
+      // BaseURL that names a folder names none).
+      const path = (r.base || '').split(/[?#]/)[0];
+      if (r.base && r.base !== mpdUrl && !path.endsWith('/')) addUrl(r.base);
+    }
+  }
+  return { urls, patterns };
+}
+
+// A file a DASH manifest this tab read names (see parseDashPieces): an exact
+// file (a listed one with parameters added is that file, the CMCD rule), or
+// a segment its media template matches. Same per-tab / -1 rules as the HLS
+// children.
+const dashRegexps = new Map(); // pattern source → RegExp (null: does not compile)
+
+function dashPattern(src) {
+  if (dashRegexps.has(src)) return dashRegexps.get(src);
+  let re = null;
+  try {
+    re = new RegExp(src);
+  } catch (e) {
+    // a pattern that does not compile matches nothing
+  }
+  if (dashRegexps.size >= 512) dashRegexps.delete(dashRegexps.keys().next().value);
+  dashRegexps.set(src, re);
+  return re;
+}
+
+function isDashPieceOfSeenManifest(data) {
+  const url = urlKey(data.url);
+  const states = (typeof data.tabId === 'number' && data.tabId >= 0)
+    ? [peekTabState(data.tabId), peekTabState(-1)].filter(Boolean)
+    : Array.from(allTabStates());
+  const bare = url.split(/[?#]/)[0];
+  for (const s of states) {
+    if (s.dashPieces.has('url:' + url)) return true;
+    for (const [key] of s.dashPieces) {
+      if (key.startsWith('url:')) {
+        const listed = key.slice(4);
+        if (listed.split(/[?#]/)[0] === bare && queryAddsTo(listed, url)) return true;
+        continue;
+      }
+      const re = dashPattern(key.slice(3));
+      if (re && re.test(url)) return true;
+    }
+  }
+  return false;
 }
 
 // The init segment a playlist names in #EXT-X-MAP:URI="…" (fMP4/CMAF HLS),
@@ -2262,6 +2495,50 @@ function armHlsMasterReader(data) {
   filter.onerror = () => { try { filter.close(); } catch (e) {} };
 }
 
+// The DASH twin of armHlsMasterReader: the manifest passes through
+// byte-exact, a copy (1 MB at most) is read for the files it names.
+function armDashManifestReader(data) {
+  let filter;
+  try {
+    filter = browser.webRequest.filterResponseData(data.requestId);
+  } catch (e) {
+    return; // cached / not interceptable — the pieces then capture as before
+  }
+  const chunks = [];
+  let total = 0;
+  let overflow = false;
+  filter.ondata = (event) => {
+    filter.write(event.data);
+    if (overflow) return;
+    total += event.data.byteLength;
+    if (total > HLS_MASTER_MAX_BYTES) {
+      overflow = true;
+      chunks.length = 0;
+      return;
+    }
+    chunks.push(new Uint8Array(event.data));
+  };
+  filter.onstop = () => {
+    try { filter.close(); } catch (e) { /* nothing more to flush */ }
+    if (overflow || chunks.length === 0) return;
+    try {
+      const buf = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) { buf.set(c, off); off += c.byteLength; }
+      const text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+      const { urls, patterns } = parseDashPieces(text, data.url);
+      const tab = typeof data.tabId === 'number' ? data.tabId : -1;
+      const pieces = tabState(tab).dashPieces;
+      for (const u of urls) pieces.set('url:' + u, data.url);
+      for (const p of patterns) pieces.set('re:' + p, data.url);
+      if (DEBUG) dlog('dash-manifest', data.url, `files=${urls.length} templates=${patterns.length} tab=${data.tabId}`);
+    } catch (e) {
+      if (DEBUG) dlog('dash-manifest:err', data.url, e && e.message);
+    }
+  };
+  filter.onerror = () => { try { filter.close(); } catch (e) {} };
+}
+
 // ---------------------------------------------------------------------------
 // WebVTT thumbnail-sprite detection (deferred subtitle verdict)
 //
@@ -2366,7 +2643,7 @@ browser.webRequest.onBeforeRequest.addListener(
   ['blocking']
 );
 
-export { parseHlsMasterChildren, parseHlsInitSegments, parseHlsCaptionDirs, parseHlsLongPieces, decideVtt, isRedirectStatus };
+export { parseDashPieces, parseHlsMasterChildren, parseHlsInitSegments, parseHlsCaptionDirs, parseHlsLongPieces, decideVtt, isRedirectStatus };
 
 // ---------------------------------------------------------------------------
 // Native port

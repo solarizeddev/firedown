@@ -495,7 +495,19 @@ public class FFmpegOkhttp {
             }
 
             if (!httpResponse.isSuccessful()) {
+                // 425 Too Early: a live DASH segment past the edge. FFmpeg's
+                // DASH reader asks for the next one at once, so without a
+                // pause a live manifest costs the server dozens of requests a
+                // second for as long as the probe or download runs.
+                long pauseMs = statusCode == HTTP_TOO_EARLY ? tooEarlyPauseMs(httpResponse.header("Retry-After")) : 0;
                 okhttpClose();
+                if (pauseMs > 0) {
+                    try {
+                        Thread.sleep(pauseMs);
+                    } catch (InterruptedException e) {
+                        return interruptedReturn();
+                    }
+                }
                 return mapErrorCode(statusCode);
             }
 
@@ -1121,6 +1133,26 @@ public class FFmpegOkhttp {
         } catch (IOException | RuntimeException ignored) {
             // The read itself reports what went wrong.
         }
+    }
+
+    private static final int HTTP_TOO_EARLY = 425;
+    /** The pause after a 425 with no Retry-After, and the longest one a Retry-After may ask for. */
+    private static final long TOO_EARLY_PAUSE_MS = 1000;
+    private static final long TOO_EARLY_MAX_PAUSE_MS = 5000;
+    /** A Retry-After of 0 still pauses this long: the next segment is not there either. */
+    private static final long TOO_EARLY_MIN_PAUSE_MS = 250;
+
+    /** How long to wait after a 425 before answering FFmpeg: Retry-After in seconds, else a second. */
+    static long tooEarlyPauseMs(String retryAfter) {
+        if (retryAfter != null) {
+            try {
+                long s = Long.parseLong(retryAfter.trim());
+                return Math.max(TOO_EARLY_MIN_PAUSE_MS, Math.min(TOO_EARLY_MAX_PAUSE_MS, s * 1000));
+            } catch (NumberFormatException e) {
+                // an HTTP date or junk: the default pause
+            }
+        }
+        return TOO_EARLY_PAUSE_MS;
     }
 
     private int mapErrorCode(int statusCode) {

@@ -77,6 +77,8 @@ public final class MetadataReaders {
         private final String site;
         private final FFmpegMetaDataReader ffmpeg = new FFmpegMetaDataReader();
         @Nullable private volatile JavaMetadataReader java;
+        /** The Java probe answered alone (a live DASH manifest). */
+        private volatile boolean useJava;
 
         Shadow(String site) {
             this.site = site;
@@ -85,6 +87,31 @@ public final class MetadataReaders {
         @Override
         public FFmpegMetaData getStreamInfo(String uri, Map<String, String> headers, boolean bitmap)
                 throws IOException {
+            if (isMpd(uri)) {
+                // A live DASH manifest is never given to FFmpeg's probe: its
+                // DASH reader asks for segments past the live edge without
+                // waiting, dozens a second. Java first; a live answer is the
+                // answer.
+                JavaMetadataReader j = new JavaMetadataReader();
+                java = j;
+                long t = System.currentTimeMillis();
+                FFmpegMetaData jf = null;
+                try {
+                    jf = j.getStreamInfo(uri, headers, bitmap);
+                } catch (IOException | RuntimeException e) {
+                    Log.w(TAG, "java threw", e);
+                }
+                ProbeResult r = j.result();
+                if (jf != null && r != null && r.live && "dash".equals(r.formatName)) {
+                    Log.i(TAG, site + " JAVA_ONLY live DASH, FFmpeg not asked | java " + facts(jf, j) + " "
+                            + (System.currentTimeMillis() - t) + "ms | " + uri);
+                    count(site, "JAVA_ONLY", r.bytesRead);
+                    useJava = true;
+                    return jf;
+                }
+                j.release();
+                java = null;
+            }
             long t0 = System.currentTimeMillis();
             FFmpegMetaData ff = ffmpeg.getStreamInfo(uri, headers, bitmap);
             long ffMs = System.currentTimeMillis() - t0;
@@ -131,12 +158,14 @@ public final class MetadataReaders {
 
         @Override
         public ArrayList<FFmpegEntity> getStreams() {
-            return ffmpeg.getStreams();
+            JavaMetadataReader j = java;
+            return useJava && j != null ? j.getStreams() : ffmpeg.getStreams();
         }
 
         @Override
         public String getMimeType(String contentType) {
-            return ffmpeg.getMimeType(contentType);
+            JavaMetadataReader j = java;
+            return useJava && j != null ? j.getMimeType(contentType) : ffmpeg.getMimeType(contentType);
         }
 
         @Override
@@ -186,6 +215,16 @@ public final class MetadataReaders {
                     + javaFacts + " " + javaMs + "ms" + network + (j.delegated() ? " delegated" : "")
                     + " | " + what);
         }
+    }
+
+    /** A DASH manifest by its name: the one shape tried in Java before FFmpeg in shadow mode. */
+    static boolean isMpd(String uri) {
+        int end = uri.length();
+        int q = uri.indexOf('?');
+        if (q >= 0) end = q;
+        int h = uri.indexOf('#');
+        if (h >= 0 && h < end) end = h;
+        return uri.regionMatches(true, end - 4, ".mpd", 0, 4);
     }
 
     /** What the capture code makes of a probe, field by field ("valid=.. type=.. mime=.."). */
