@@ -208,24 +208,22 @@ public final class ClipFrame {
      */
     @Nullable
     public static Bitmap fromFile(FileChannel channel, @Nullable File cacheDir, int maxWidth, long positionUs) {
-        Bitmap frame = fromFile(channel, cacheDir, maxWidth, positionUs, false);
-        if (frame != null && FlatFrame.is(frame)) {
-            frame.recycle();
-            frame = fromFile(channel, cacheDir, maxWidth, 0, true);
-            if (frame != null && FlatFrame.is(frame)) {
-                frame.recycle();
-                return null;
+        for (int step = 0; step <= MediaProbe.LAST_KEYFRAME_STEP; step++) {
+            Bitmap frame = fromFile(channel, cacheDir, maxWidth, step == 0 ? positionUs : 0, step);
+            if (frame == null || !FlatFrame.is(frame)) {
+                return frame;
             }
+            frame.recycle();
         }
-        return frame;
+        return null;
     }
 
     @Nullable
     private static Bitmap fromFile(FileChannel channel, @Nullable File cacheDir, int maxWidth, long positionUs,
-                                   boolean later) {
+                                   int step) {
         MediaProbe probe = new MediaProbe(NetworkModule.requireClient(), new HashMap<>());
         probe.setWantKeyframe(LOCAL_KEYFRAME_BYTES);
-        probe.setKeyframeLater(later);
+        probe.setKeyframeStep(step);
         if (positionUs > 0) {
             probe.setKeyframeAt(positionUs);
         }

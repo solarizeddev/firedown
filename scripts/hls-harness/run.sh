@@ -232,7 +232,9 @@ PY
     mutate "yuv: P010 read from its low bytes" YuvFrame.java \
         '(plane.get(at + 1) & 0xFF) + (plane.get(at) & 0xFF) / 256f' 'plane.get(at) & 0xFF'
     mutate "stills: a later frame not further in" MediaProbe.java \
-        'int k = keyframeLater ? LATER : 1;' 'int k = 1;'
+        'defaultUs * STEP_TIMES[keyframeStep]' 'defaultUs'
+    mutate "stills: the flat keyframe read again" MediaProbe.java \
+        'keyframeStep > 0 ? points.second : points.first' 'points.first'
     mutate "stills: MPEG-1 system streams not read" MediaProbe.java \
         'if (Mpeg1System.sniff(head, n)) {' 'if (false) {'
     mutate "stills: a MOV of an unknown codec not listed" MediaProbe.java \

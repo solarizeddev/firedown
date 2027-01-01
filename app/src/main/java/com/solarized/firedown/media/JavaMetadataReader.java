@@ -148,17 +148,17 @@ public final class JavaMetadataReader implements MetadataReader {
      * the page gave its player ({@code pageKeys}); {@code fetchKey}: else it is
      * fetched, and kept for the download. Null when there is none, or anything
      * failed; {@link #keyframeNeedsKey} when only the key was missing.
-     * {@code later}: further in than by default (that one was blank).
+     * {@code step}: 0 at the default place, above it further in (that one was blank).
      */
     @Nullable
     public Keyframe keyframe(String url, Map<String, String> headers, int maxBytes, Map<String, String> pageKeys,
                              boolean fetchKey) {
-        return keyframe(url, headers, maxBytes, pageKeys, fetchKey, false);
+        return keyframe(url, headers, maxBytes, pageKeys, fetchKey, 0);
     }
 
     @Nullable
     public Keyframe keyframe(String url, Map<String, String> headers, int maxBytes, Map<String, String> pageKeys,
-                             boolean fetchKey, boolean later) {
+                             boolean fetchKey, int step) {
         keyframeNeedsKey = false;
         result = null;
         MediaProbe p = newProbe(headers);
@@ -166,7 +166,7 @@ public final class JavaMetadataReader implements MetadataReader {
         p.setPixelDecoder(null);
         p.setWantKeyframe(maxBytes);
         p.setFetchKeys(fetchKey);
-        p.setKeyframeLater(later);
+        p.setKeyframeStep(step);
         try {
             ProbeResult r = p.probeUrl(url);
             // For keyframeMiss(): this reader is asked for nothing else.

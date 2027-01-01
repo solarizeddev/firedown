@@ -45,7 +45,7 @@ final class Stills {
                 "m2_hd.ts", "m1.mpg", "m1_cif.mpg", "m2_in_m1.mpg", "m2.vob", "m4.avi", "m4_aic.avi", "m4_mpegquant.avi",
                 "m4_interlaced.avi", "m4_interlaced_noaic.avi", "m4_packets.avi", "m4_coarse.mp4", "m4_rate.mkv",
                 "m4_adaptive.mkv",                 "xvid.avi"}) {
-            Keyframe k = keyframe(f, false, 0);
+            Keyframe k = keyframe(f, 0, 0);
             IntraPicture p = k != null ? IntraPicture.decode(k) : null;
             double db = p != null ? psnr(p, dir.resolve(f)) : 0;
             // Only the rounding of the colours apart.
@@ -58,7 +58,7 @@ final class Stills {
         for (String f : new String[] {"vp8.webm:webp", "mjpeg.avi:jpg", "mjpeg.mov:jpg", "av1.mp4:avif",
                 "av1_444_10.mkv:avif"}) {
             String name = f.substring(0, f.indexOf(':'));
-            Keyframe k = keyframe(name, false, 0);
+            Keyframe k = keyframe(name, 0, 0);
             byte[] still = k != null ? KeyframeStill.of(k) : null;
             boolean same = false;
             if (still != null) {
@@ -72,7 +72,7 @@ final class Stills {
                     + (still != null ? still.length : 0) + " bytes), one of the video's frames", same);
         }
         // AVI1 Motion JPEG: no Huffman tables of its own.
-        Keyframe k = keyframe("mjpeg.avi", false, 0);
+        Keyframe k = keyframe("mjpeg.avi", 0, 0);
         byte[] bare = without(k.data, 0xC4);
         byte[] whole = KeyframeStill.of(with(k, bare));
         Files.write(dir.resolve("bare.jpg"), bare);
@@ -85,7 +85,7 @@ final class Stills {
 
         // Facts of what no extractor reads, against ffprobe.
         for (String f : new String[] {"m1.mpg", "m2_in_m1.mpg", "mjpeg.mov", "prores.mov"}) {
-            ProbeResult r = probe(f, false, 0);
+            ProbeResult r = probe(f, 0, 0);
             String want = ProbeHarness.runCapture("ffprobe", "-v", "error", "-show_entries",
                     "stream=codec_name,width,height,sample_rate:format=duration", "-of", "csv=p=0",
                     dir.resolve(f).toString()).trim().replace('\n', ' ');
@@ -112,14 +112,14 @@ final class Stills {
         planes("p010le", "bt2020", true);
 
         // A broadcast stream's piece: its I pictures are no IDR.
-        k = keyframe("recovery.ts", false, 0);
+        k = keyframe("recovery.ts", 0, 0);
         HlsHarness.check("a TS whose I pictures are no IDR: one of them (" + k + ")", k != null);
         if (k != null) {
             Keyframes.checkClip("recovery.ts", k, dir.resolve("open.ts"));
         }
         HlsHarness.check("a TS refreshed a part at a time: no picture half of an earlier one",
-                keyframe("refresh.ts", false, 0) == null);
-        k = keyframe("open.ts", false, 0);
+                keyframe("refresh.ts", 0, 0) == null);
+        k = keyframe("open.ts", 0, 0);
         HlsHarness.check("a TS with an IDR as well: the IDR (" + k + ")", k != null && hasIdr(k.data));
 
         // Less than the frame: none, and told apart from a file with none.
@@ -135,10 +135,21 @@ final class Stills {
 
         // Black at the start: the next read is further in.
         for (String f : new String[] {"fade.mp4", "fade.mkv", "fade.ts"}) {
-            Keyframe first = keyframe(f, false, 0);
-            Keyframe later = keyframe(f, true, 0);
+            Keyframe first = keyframe(f, 0, 0);
+            Keyframe later = keyframe(f, 1, 0);
             HlsHarness.check(f + ": a later frame when asked (" + first + " / " + later + ")",
                     first != null && later != null && later.timeUs > first.timeUs + 5_000_000);
+        }
+        // Dark for most of a minute, keyframes far apart: each step further than
+        // the one before, never the same keyframe again.
+        for (String f : new String[] {"dark.mp4", "dark.mkv", "dark.ts"}) {
+            long[] at = new long[MediaProbe.LAST_KEYFRAME_STEP + 1];
+            for (int s = 0; s < at.length; s++) {
+                Keyframe d = keyframe(f, s, 0);
+                at[s] = d != null ? d.timeUs : -1;
+            }
+            HlsHarness.check(f + ": three places, the last a minute in (" + Arrays.toString(at) + ")",
+                    at[0] >= 0 && at[1] > at[0] && at[1] >= 11_900_000 && at[2] >= 59_900_000 && at[2] <= 95_000_000);
         }
     }
 
@@ -149,18 +160,18 @@ final class Stills {
         return false;
     }
 
-    private static ProbeResult probe(String f, boolean later, long atUs) throws Exception {
+    private static ProbeResult probe(String f, int step, long atUs) throws Exception {
         MediaProbe p = new MediaProbe(new OkHttpClient(), new HashMap<>());
         p.setWantKeyframe(4 << 20);
-        p.setKeyframeLater(later);
+        p.setKeyframeStep(step);
         p.setKeyframeAt(atUs);
         try (FileChannel c = FileChannel.open(dir.resolve(f), StandardOpenOption.READ)) {
             return p.probeFile(c);
         }
     }
 
-    private static Keyframe keyframe(String f, boolean later, long atUs) throws Exception {
-        ProbeResult r = probe(f, later, atUs);
+    private static Keyframe keyframe(String f, int step, long atUs) throws Exception {
+        ProbeResult r = probe(f, step, atUs);
         return r != null ? r.keyframe : null;
     }
 
@@ -202,7 +213,7 @@ final class Stills {
 
     /** Broken bytes: a picture or none, never an exception, never for long. */
     private static void damaged(String f) throws Exception {
-        Keyframe k = keyframe(f, false, 0);
+        Keyframe k = keyframe(f, 0, 0);
         Random random = new Random(3);
         ExecutorService one = Executors.newSingleThreadExecutor();
         String bad = null;
@@ -333,6 +344,11 @@ final class Stills {
         String fade = "-f lavfi -i color=c=black:size=320x180:rate=25:duration=5 "
                 + "-f lavfi -i testsrc2=size=320x180:rate=25:duration=55 -filter_complex concat=n=2:v=1 "
                 + "-c:v libx264 -preset ultrafast -g 25 -pix_fmt yuv420p ";
+        // Keyframes far apart, the second still in the dark (a film's opening).
+        String dark = "-f lavfi -i color=c=black:size=160x90:rate=10:duration=50 "
+                + "-f lavfi -i testsrc2=size=160x90:rate=10:duration=190 -filter_complex concat=n=2:v=1 "
+                + "-c:v libx264 -preset ultrafast -g 10000 -sc_threshold 0 -force_key_frames 0,3.1,20,70,120,200"
+                + " -pix_fmt yuv420p ";
         List<String> all = List.of(
                 sd + "-c:v mpeg2video -q:v 4 m2.ts",
                 sd + "-c:v mpeg2video -q:v 4 -qmax 28 -intra_vlc 1 -alternate_scan 1 -non_linear_quant 1 -dc 10 m2_options.ts",
@@ -365,7 +381,8 @@ final class Stills {
                 "-f lavfi -i testsrc2=size=1280x720:rate=25:duration=1,noise=alls=60:allf=t -c:v libx264 -crf 4"
                         + " -pix_fmt yuv420p big.mkv",
                 tone + "-c:a libmp3lame silent.mp3",
-                fade + "fade.mp4", fade + "fade.mkv", fade + "-f hls -hls_time 60 fade.m3u8");
+                fade + "fade.mp4", fade + "fade.mkv", fade + "-f hls -hls_time 60 fade.m3u8",
+                dark + "dark.mp4", dark + "dark.mkv", dark + "dark.ts");
         ExecutorService pool = Executors.newFixedThreadPool(4);
         List<Future<?>> jobs = new ArrayList<>();
         for (String a : all) {

@@ -18,6 +18,7 @@ import androidx.media3.extractor.ExtractorInput;
 import androidx.media3.extractor.ExtractorOutput;
 import androidx.media3.extractor.PositionHolder;
 import androidx.media3.extractor.SeekMap;
+import androidx.media3.extractor.SeekPoint;
 import androidx.media3.extractor.TrackOutput;
 import androidx.media3.extractor.amr.AmrExtractor;
 import androidx.media3.extractor.avi.AviExtractor;
@@ -186,9 +187,14 @@ public final class MediaProbe {
     private volatile boolean keyframeExtraSpent;
     /** Where a file's keyframe is wanted (a Regenerate's position); 0: the default. */
     private long keyframeAtUs;
-    /** The default place gave one flat colour (a fade from black, a slate): further in. */
-    private boolean keyframeLater;
-    private static final int LATER = 4;
+    /** How many places gave one flat colour (a slate, a film that opens dark): each step is further in. */
+    private int keyframeStep;
+    /** Times the default place, by step. */
+    private static final int[] STEP_TIMES = {1, 4, 20};
+    /** And at most this many tenths of a known length. */
+    private static final int[] STEP_TENTHS = {1, 4, 5};
+    /** The last step there is. */
+    public static final int LAST_KEYFRAME_STEP = 2;
     /** Why the last probe stopped reading: complete, budget, eof, deadline. */
     private String stopReason = "";
     private static final String BUDGET = "budget";
@@ -251,15 +257,15 @@ public final class MediaProbe {
         keyframeAtUs = Math.max(0, timeUs);
     }
 
-    /** The keyframe is wanted further in than by default. */
-    public void setKeyframeLater(boolean later) {
-        keyframeLater = later;
+    /** 0: the keyframe at the default place; up to {@link #LAST_KEYFRAME_STEP}: further in. */
+    public void setKeyframeStep(int step) {
+        keyframeStep = Math.max(0, Math.min(step, LAST_KEYFRAME_STEP));
     }
 
-    /** {@code defaultUs} in, at most a tenth of a length that is known (not 0); four times that for a later one. */
+    /** {@code defaultUs} in, at most a tenth of a length that is known (not 0); further in by the step. */
     private long frameTarget(long defaultUs, long durationUs) {
-        int k = keyframeLater ? LATER : 1;
-        return durationUs > 0 ? Math.min(defaultUs * k, durationUs * k / 10) : defaultUs * k;
+        long at = defaultUs * STEP_TIMES[keyframeStep];
+        return durationUs > 0 ? Math.min(at, durationUs * STEP_TENTHS[keyframeStep] / 10) : at;
     }
 
     /** Why the last probe stopped reading (for the shadow log). */
@@ -750,7 +756,7 @@ public final class MediaProbe {
             Output o = new Output();
             o.keyframeAfterUs = keyframeAtUs > 0 ? keyframeAtUs : frameTarget(FILE_FRAME_US, 0);
             o.keyframeAtTenth = keyframeAtUs <= 0;
-            o.tenths = keyframeLater ? LATER : 1;
+            o.tenths = STEP_TENTHS[keyframeStep];
             output = drive(extractor, reader, input, res.length, o, o.keyframeAfterUs, -1);
         } else {
             output = drive(extractor, reader, input, res.length);
@@ -869,7 +875,7 @@ public final class MediaProbe {
         if (moov == null || moov.length < 16) {
             return false;
         }
-        List<Mp4Tracks.Track> tracks = Mp4Tracks.video(moov, keyframeLater ? 0.4 : 0.1);
+        List<Mp4Tracks.Track> tracks = Mp4Tracks.video(moov, STEP_TENTHS[keyframeStep] / 10.0);
         for (Mp4Tracks.Track t : tracks) {
             ProbeResult.Stream s = new ProbeResult.Stream(ProbeResult.VIDEO, t.codecName);
             s.width = t.width;
@@ -1034,12 +1040,14 @@ public final class MediaProbe {
                         target = Math.min(target, d * output.tenths / 10);
                     }
                     SeekMap.SeekPoints points = output.seekMap.getSeekPoints(target);
-                    long to = points.first.position;
+                    // Further in, the one before can be the flat one again.
+                    SeekPoint point = keyframeStep > 0 ? points.second : points.first;
+                    long to = point.position;
                     if (++opens > maxOpens) {
                         stopReason = "opens";
                         break;
                     }
-                    extractor.seek(to, points.first.timeUs);
+                    extractor.seek(to, point.timeUs);
                     capSkip(reader, budget);
                     try {
                         reader.open(to);

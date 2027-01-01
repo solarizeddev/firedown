@@ -27,6 +27,7 @@ import com.solarized.firedown.media.MetadataReaders;
 import com.solarized.firedown.glide.ClipFrame;
 import com.solarized.firedown.glide.FlatFrame;
 import com.solarized.firedown.hls.Keyframe;
+import com.solarized.firedown.hls.MediaProbe;
 import com.solarized.firedown.hls.PageClearKeys;
 import com.solarized.firedown.manager.MegaCrypto;
 import com.solarized.firedown.manager.UrlType;
@@ -53,6 +54,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -634,8 +636,10 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         Bitmap frame = ClipFrame.decode(k, context.getCacheDir(), FRAME_WIDTH);
         if (frame == null || FlatFrame.is(frame)) {
             logFrame("none: " + (frame == null ? "it did not decode" : "one colour") + " (" + k + ") " + url);
-            job.later = frame != null;
             if (frame != null) {
+                job.step = 1;
+                job.flatAtUs = k.timeUs;
+                job.flatBytes = k.data.length;
                 frame.recycle();
             }
             DeferredFrames.park(job);
@@ -698,8 +702,11 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             final BrowserDownloadRepository repository;
             /** Its renditions were searched for a key ({@link #withKey}): once per capture. */
             boolean keyTried;
-            /** Its first frame was one flat colour: the next read takes one further in. */
-            boolean later;
+            /** How many of its frames were one flat colour: each next read takes one further in. */
+            int step;
+            /** The last such frame: the same one again means there is none further in. */
+            long flatAtUs = -1;
+            int flatBytes;
             /** A master's video renditions, the smallest first, for a frame that wants a key. */
             List<StreamEntity> renditions = Collections.emptyList();
             /** The picture its tile failed to show (null: it had none). */
@@ -883,7 +890,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                 if (++looks > MAX_KEY_LOOKS) {
                     break;
                 }
-                Keyframe k = reader.keyframe(v.getStreamUrl(), headersFor(job, v), FRAME_BYTES, pageKeys, false);
+                Keyframe k = reader.keyframe(v.getStreamUrl(), headersFor(job, v), FRAME_BYTES, pageKeys, false, job.step);
                 if (k != null) {
                     readFrom(job, v);
                     return k;
@@ -896,13 +903,14 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                     continue;
                 }
                 fetches++;
-                Keyframe k = reader.keyframe(v.getStreamUrl(), headersFor(job, v), FRAME_BYTES, pageKeys, true);
+                Keyframe k = reader.keyframe(v.getStreamUrl(), headersFor(job, v), FRAME_BYTES, pageKeys, true, job.step);
                 if (k != null) {
                     readFrom(job, v);
                     return k;
                 }
             }
-            return fetches > 0 ? null : reader.keyframe(job.url, job.headers, FRAME_BYTES, pageKeys, true);
+            return fetches > 0 ? null : reader.keyframe(job.url, job.headers, FRAME_BYTES,
+                    pageKeys, true, job.step);
         }
 
         private static void readFrom(Job job, StreamEntity v) {
@@ -932,11 +940,11 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             Keyframe k;
             try {
                 Map<String, String> pageKeys = PageClearKeys.forTab(job.tabId);
-                k = reader.keyframe(job.url, job.headers, FRAME_BYTES, pageKeys, false, job.later);
+                k = reader.keyframe(job.url, job.headers, FRAME_BYTES, pageKeys, false, job.step);
                 if (k == null && shown && !job.keyTried && reader.keyframeNeedsKey()) {
                     k = withKey(reader, job, pageKeys);
                 } else if (k == null && shown && reader.keyframeCut()) {
-                    k = reader.keyframe(job.url, job.headers, LARGE_FRAME_BYTES, pageKeys, false, job.later);
+                    k = reader.keyframe(job.url, job.headers, LARGE_FRAME_BYTES, pageKeys, false, job.step);
                 }
             } catch (RuntimeException e) {
                 k = null;
@@ -952,8 +960,14 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                 logFrame("one colour (" + k + ") " + job.url);
                 frame.recycle();
                 frame = null;
-                if (!job.later) {
-                    job.later = true;
+                boolean again = k.timeUs == job.flatAtUs && k.data.length == job.flatBytes;
+                if (job.step < MediaProbe.LAST_KEYFRAME_STEP && !again) {
+                    job.step++;
+                    job.flatAtUs = k.timeUs;
+                    job.flatBytes = k.data.length;
+                    // Bounded by the steps: a dark film keeps its reads for
+                    // when its frame is gone from memory.
+                    job.reads--;
                     if (shown) {
                         read(job, true);
                     }
@@ -1237,10 +1251,26 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             return processFFmpeg(entity, mUrl);
         }
 
-        if (mMeasure && needsDrm(master, variants.get(0).getStreamUrl())) {
-            Log.w(TAG, "HLS master of a DRM system's stream: " + mUrl);
-            return false;
+        boolean live = false;
+        if (mMeasure) {
+            HlsPlaylistFacts facts = firstRendition(variants.get(0).getStreamUrl());
+            if (HlsPlaylistFacts.of(master).drm || facts.drm) {
+                Log.w(TAG, "HLS master of a DRM system's stream: " + mUrl);
+                return false;
+            }
+            live = facts.live;
+            if (entity.getDurationTime() <= 0 && facts.durationUs > 0) {
+                entity.setFileDuration(facts.durationUs);
+            }
         }
+        // The player's own requests for the parts are this capture again, beside
+        // what the page's player listed with it.
+        Set<String> parts = new LinkedHashSet<>();
+        if (entity.getSiblingUrls() != null) {
+            parts.addAll(entity.getSiblingUrls());
+        }
+        parts.addAll(M3U8Parser.playlists(master, mUrl));
+        entity.setSiblingUrls(new ArrayList<>(parts));
 
         offerRenditions(entity, variants, mMeasure);
         // No segment is opened at capture: the frame is read only for a tile
@@ -1249,24 +1279,21 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         mFrameForTile = true;
         // A player's master the page-state bridge read. Not a parser's: Kick
         // lists ten languages with nothing in them.
-        if (mMeasure && entity.getDurationTime() > 0) mSubtitles = M3U8Parser.subtitles(master, mUrl);
+        if (mMeasure && !live && entity.getDurationTime() > 0) mSubtitles = M3U8Parser.subtitles(master, mUrl);
         return true;
     }
 
     /**
-     * A player's master the page-state bridge read says nothing of whether the
-     * stream can be had: its first rendition's keys do. One that cannot be read
-     * is offered, as before.
+     * The first rendition's playlist of a player's master the page-state bridge
+     * read: whether its keys need DRM and how long it is, neither of which the
+     * master says. One that cannot be read says nothing: offered, as before.
      */
-    private boolean needsDrm(String master, String rendition) {
-        if (HlsPlaylistFacts.of(master).drm) {
-            return true;
-        }
+    private HlsPlaylistFacts firstRendition(String rendition) {
         Map<String, String> headers = new HashMap<>(mRequestHeaders);
         if (!CredentialHeaders.sameHost(mUrl, rendition)) {
             CredentialHeaders.dropAuthorization(headers);
         }
-        return HlsPlaylistFacts.of(readText(rendition, headers)).drm;
+        return HlsPlaylistFacts.of(readText(rendition, headers));
     }
 
     /**

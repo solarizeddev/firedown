@@ -1625,7 +1625,7 @@ parsers' masters. Before that the first one's playlist is read
 (`HlsPlaylistFacts`: it lists segments, no part of it needs a DRM key, its
 length); a segment is not opened, so a stream blocked at its segments gets a
 tile that fails at download. A master the page-state bridge read from a player
-is asked the same for DRM (`needsDrm`): a FairPlay one got a tile whose
+is asked the same for DRM, and for its length when the page gave none (`firstRendition`): a FairPlay one got a tile whose
 download was refused. ClearKey's KEYFORMATs are no DRM. Every playlist the master names goes to
 `siblingUrls`, so the player's own requests for the parts fold into the tile,
 also under another token: Fox News' CDN signs the addresses anew each time it
@@ -17478,7 +17478,8 @@ either). Consequences, accepted:
   `GeckoInspectTask.onTileBare`). This lifts the first rule, "never at bind": the
   user's call (2027-01), "there is no point on showing a glyph on a captured
   image", and the same on mobile data as on Wi-Fi. A tile shown costs one read,
-  at most 3 per capture (`MAX_READS`). Rules:
+  at most 3 per capture (`MAX_READS`; a
+  read that only found one flat colour is not counted). Rules:
   - The probe (`MediaProbe.setWantKeyframe(bytes)`) keeps the first video
     keyframe it meets, and counts it only once it is proven WHOLE: the next
     sample of its track starts after it, or the input really ended (a whole
@@ -17579,8 +17580,10 @@ either). Consequences, accepted:
     first picture made of I slices alone; an IDR met first wins, and a picture
     only partly of I slices (a stream refreshed a part at a time) is never
     taken: half of it is an earlier picture's.
-  - **One flat colour is read again further in** (4 times the default place,
-    once), for captures and Downloads; flat again is the glyph.
+  - **One flat colour is read again further in** (`MediaProbe.setKeyframeStep`:
+    4, then 20 times the default place, at most half of the file), for captures
+    and Downloads; flat a third time is the glyph. A file is then read from the
+    keyframe AFTER the place: the one before it can be the flat one again.
   - **A keyframe cut by the 1 MB is read again with 4 MB, for a tile on screen
     only**, and only when the probe says it was cut (`ProbeResult.keyframeCut`),
     never for a file that has none.
