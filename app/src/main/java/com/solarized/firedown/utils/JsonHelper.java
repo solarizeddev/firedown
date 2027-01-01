@@ -6,9 +6,8 @@ import android.util.Log;
 import com.solarized.firedown.data.capture.CaptureFacts;
 import com.solarized.firedown.data.entity.AudioTrackEntity;
 import com.solarized.firedown.data.entity.GeckoInspectEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegConstants;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegStreamInfo;
+import com.solarized.firedown.media.StreamEntity;
+import com.solarized.firedown.media.StreamInfo;
 
 
 import org.json.JSONArray;
@@ -155,7 +154,7 @@ public class JsonHelper {
     }
 
     /**
-     * Parses a JSON array of stream variants into FFmpegEntity objects.
+     * Parses a JSON array of stream variants into StreamEntity objects.
      * When SABR data is available, each variant gets its SABR FormatId fields
      * populated so the SabrStrategy can download at the selected quality.
      *
@@ -186,7 +185,7 @@ public class JsonHelper {
         }
         return String.format(Locale.US, "%d kbps", Math.max(1, bitsPerSec / 1000));
     }
-    public static ArrayList<FFmpegEntity> parseVariants(JSONArray jsonArray, JSONObject sabr) {
+    public static ArrayList<StreamEntity> parseVariants(JSONArray jsonArray, JSONObject sabr) {
         if (jsonArray == null) return null;
 
         // Build SABR format lookup: itag → format JSON (for lastModified/xtags/audioTrackId)
@@ -204,7 +203,7 @@ public class JsonHelper {
             }
         }
 
-        ArrayList<FFmpegEntity> variants = new ArrayList<>();
+        ArrayList<StreamEntity> variants = new ArrayList<>();
         for (int i = 0; i < jsonArray.length(); i++) {
             try {
                 JSONObject v = jsonArray.getJSONObject(i);
@@ -213,14 +212,14 @@ public class JsonHelper {
                 int bitrate = v.optInt("bitrate", 0);
                 String label = v.optString("label", "");
 
-                FFmpegEntity stream = new FFmpegEntity();
+                StreamEntity stream = new StreamEntity();
                 stream.setStreamUrl(v.optString("url", ""));
                 stream.setStreamAudioUrl(v.optString("audioUrl", null));
-                stream.setCodecType(FFmpegStreamInfo.CodecType.VIDEO.getValue());
+                stream.setCodecType(StreamInfo.CodecType.VIDEO.getValue());
                 // Audio-only variant: no video stream, so isAudioOnly() is true
                 // and the UI labels it "audio".
                 boolean audioOnly = v.optBoolean("audioOnly", false);
-                stream.setVideoStreamNumber(audioOnly ? FFmpegConstants.UNKNOWN_STREAM : 0);
+                stream.setVideoStreamNumber(audioOnly ? StreamEntity.UNKNOWN_STREAM : 0);
                 stream.setAudioStreamNumber(0);
                 // What the Captured sheet and the quality picker show about a
                 // rendition besides its label: the frame size, and its size in

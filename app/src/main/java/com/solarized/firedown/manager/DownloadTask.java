@@ -10,12 +10,12 @@ import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
 import com.solarized.firedown.data.repository.LiveProgressStore;
 import com.solarized.firedown.donation.DonationPrompt;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
-import com.solarized.firedown.ffmpegutils.MetadataReader;
-import com.solarized.firedown.ffmpegutils.MetadataReaders;
-import com.solarized.firedown.ffmpegutils.FFmpegStreamInfo;
-import com.solarized.firedown.ffmpegutils.FFmpegUtils;
+import com.solarized.firedown.media.StreamEntity;
+import com.solarized.firedown.media.MediaInfo;
+import com.solarized.firedown.media.MetadataReader;
+import com.solarized.firedown.media.MetadataReaders;
+import com.solarized.firedown.media.StreamInfo;
+import com.solarized.firedown.media.MediaUtils;
 import com.solarized.firedown.geckoview.PoTokenGenerator;
 import com.solarized.firedown.utils.DataUris;
 import com.solarized.firedown.utils.FileUriHelper;
@@ -729,7 +729,7 @@ public class DownloadTask implements DownloadCallback {
             Log.d(TAG, "refreshMetadataFromFile: using strategy-probed duration "
                     + mProbedFileDuration);
             entity.setFileDuration(mProbedFileDuration);
-            entity.setFileDurationFormatted(FFmpegUtils.getFileDuration(mProbedFileDuration));
+            entity.setFileDurationFormatted(MediaUtils.getFileDuration(mProbedFileDuration));
             return;
         }
 
@@ -757,7 +757,7 @@ public class DownloadTask implements DownloadCallback {
             }
         }, PROBE_WATCHDOG_SECONDS, TimeUnit.SECONDS);
         try {
-            FFmpegMetaData meta = reader.getStreamInfo(path, null, false);
+            MediaInfo meta = reader.getStreamInfo(path, null, false);
             if (meta != null) {
                 duration = meta.getDuration();
                 if (needResolution) {
@@ -782,7 +782,7 @@ public class DownloadTask implements DownloadCallback {
         if (isAv) {
             if (duration > 0) {
                 entity.setFileDuration(duration);
-                entity.setFileDurationFormatted(FFmpegUtils.getFileDuration(duration));
+                entity.setFileDurationFormatted(MediaUtils.getFileDuration(duration));
             } else {
                 // Unreadable file — don't keep a capture-time duration the
                 // bytes on disk can't back up.
@@ -799,15 +799,15 @@ public class DownloadTask implements DownloadCallback {
      * SVG-encoded-size formatting stays in one place.
      */
     private static String readVideoStreamInfo(MetadataReader reader) {
-        ArrayList<FFmpegEntity> streams = reader.getStreams();
+        ArrayList<StreamEntity> streams = reader.getStreams();
         if (streams == null) {
             return null;
         }
-        for (FFmpegEntity stream : streams) {
+        for (StreamEntity stream : streams) {
             if (stream == null) {
                 continue;
             }
-            if (stream.getCodecType() == FFmpegStreamInfo.CodecType.VIDEO.getValue()
+            if (stream.getCodecType() == StreamInfo.CodecType.VIDEO.getValue()
                     && !TextUtils.isEmpty(stream.getInfo())) {
                 return stream.getInfo();
             }

@@ -847,7 +847,7 @@ cardinal rule as any parser.
   Note one thing that is **NOT** a URL rule in either file: **ts-in-png** (MPEG-TS
   video disguised as `image/png` — an ad-CDN trick). It's
   caught **content-side on the native probe**, not by URL: `TSInterceptor` strips
-  the fake PNG header and `FFmpegMetaData.isValidMedia` drops it on
+  the fake PNG header and `MediaInfo.isValidMedia` drops it on
   `format == "mpegts"`. That's CDN- and extension-independent, so don't re-add a
   `.image`/`tiktokcdn` URL rule — it would just be cat-and-mouse. (Inspect bytes
   where they're already read: a captured segment is re-fetched+probed by the
@@ -4521,14 +4521,14 @@ type, not a mode.
   copies of one video in two resolutions could only be told apart by
   downloading both. `data/capture/CaptureFacts` is the one rule (pure, in
   the capture harness): the quality is the default rendition's label (the
-  first in `FFmpegEntityComparator` order, i.e. what `DownloadRequest.from`
+  first in `StreamComparator` order, i.e. what `DownloadRequest.from`
   picks; a copy is sorted, never the entity's list) else the
   `TYPE_QUALITY` tag. **A rendition is named by its frame's SHORT side**
   (`CaptureFacts.qualityLabel`, called by JsonHelper, the probe and
-  `FFmpegStreamInfo`): a portrait 1080x1920 clip is "1080p", as YouTube
+  `StreamInfo`): a portrait 1080x1920 clip is "1080p", as YouTube
   names it; by height every TikTok, Reel and Short read "1920p". The size
   is, in order, the rendition's EXACT byte
-  size (`FFmpegEntity.size` — YouTube's video + audio `contentLength`,
+  size (`StreamEntity.size` — YouTube's video + audio `contentLength`,
   TikTok's `PlayAddr.DataSize`), the capture's own length (one file — the
   catcher's response), else an ESTIMATE, the rendition's bitrate (bits/s)
   × the capture's duration, shown with a `~` (`capture_size_estimate`).
@@ -4611,7 +4611,7 @@ type, not a mode.
     same frame shape, durations within 1% (0.25–1 s). Hash-named renditions
     with no declared ladder stay two captures — each tile states its
     quality and size, which is the floor. The fold COPIES (the listed
-    entity and its streams may be on screen; `FFmpegEntity` has a copy
+    entity and its streams may be on screen; `StreamEntity` has a copy
     constructor for it, keep it in step with the Parcel). Pinned by the
     capture harness's `renditions:`/`repo:` checks, which run the REAL
     repository against inert Handler/LiveData stand-ins; mutants: no fold,
@@ -14523,7 +14523,7 @@ player's aspect check. Design agreed with Fable (2026-12). The rules:
   `MetadataReaders.create(site)`: `JavaMetadataReader` while
   `MetadataReaders.JAVA` (`BuildConfig.DEBUG`, as `JavaHlsStrategy.ENABLED`),
   else `FFmpegMetaDataReader`. The Java reader fills the same
-  `FFmpegMetaData` the native callbacks fill: FFmpeg's demuxer names
+  `MediaInfo` the native callbacks fill: FFmpeg's demuxer names
   (`mov,mp4,m4a,3gp,3g2,mj2`, `mpegts`, `png_pipe`, `hls`...), its codec
   names (`CodecNames`), `major_brand`, the dHash. What the capture code
   makes of them is ONE class, `MetadataFacts` (the mime type and the quality
@@ -14531,7 +14531,7 @@ player's aspect check. Design agreed with Fable (2026-12). The rules:
   cannot disagree past the facts. Stream numbers are always -1: Media3's
   track ids are not FFmpeg's indices, and a release build can still download
   through FFmpeg. So a stream number says nothing about presence here:
-  `FFmpegEntity.isAudioOnly()` takes a VIDEO row with a frame size for video
+  `StreamEntity.isAudioOnly()` takes a VIDEO row with a frame size for video
   whatever its number (every Java-probed video row read as "audio" in the
   picker, CaptureChoice and DownloadRequest), and `isVideoOnly()` is never
   said of an unnumbered row.
@@ -15781,7 +15781,7 @@ here:
   `DownloadDiffCallback` compares and what the post-download metadata refresh
   rewrites. **It lives in `DateUtils`, shared, and must stay there** — the two
   surfaces read a duration from DIFFERENT sources (Downloads from the entity
-  field via `secondaryMetaLabel`, Captured from a persisted `FFmpegTagEntity`
+  field via `secondaryMetaLabel`, Captured from a persisted `MediaTagEntity`
   via `BrowserOptionAdapter.durationFact`), so a private copy in one adapter
   is exactly how they drifted apart the first time this shipped.
 - **A selected FILTER CHIP and a selected SEGMENT of a segmented toggle need

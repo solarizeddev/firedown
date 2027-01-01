@@ -1,5 +1,6 @@
-package com.solarized.firedown.ffmpegutils;
+package com.solarized.firedown.media;
 
+import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
 import android.graphics.Bitmap;
 import android.text.TextUtils;
 import android.util.Log;
@@ -9,9 +10,9 @@ import com.solarized.firedown.manager.UrlType;
 import java.nio.ByteBuffer;
 import java.util.Map;
 
-public class FFmpegMetaData {
+public class MediaInfo {
 
-    private static final String TAG = FFmpegMetaData.class.getName();
+    private static final String TAG = MediaInfo.class.getName();
 
     private String mFormatName;
 
@@ -24,12 +25,12 @@ public class FFmpegMetaData {
 
     private ByteBuffer mByteBuffer;
 
-    private FFmpegStreamInfo[] mFFmpegStreamInfo;
+    private StreamInfo[] mStreamInfos;
 
     private Map<String, String> mMetadata;
 
-    public void setStreamsInfo(FFmpegStreamInfo[] streamsInfo){
-        mFFmpegStreamInfo = streamsInfo;
+    public void setStreamsInfo(StreamInfo[] streamsInfo){
+        mStreamInfos = streamsInfo;
     }
 
     public void setPHash(long pHash){
@@ -76,17 +77,17 @@ public class FFmpegMetaData {
 
     public int getWidth() {
 
-        FFmpegStreamInfo[] fFmpegStreamInfos = getFFmpegStreamInfo();
+        StreamInfo[] streamInfos = getStreamInfos();
 
-        if (fFmpegStreamInfos != null) {
-            for (FFmpegStreamInfo info : fFmpegStreamInfos) {
+        if (streamInfos != null) {
+            for (StreamInfo info : streamInfos) {
 
                 if (info == null)
                     continue;
 
-                FFmpegStreamInfo.CodecType codecType = info.getMediaType();
+                StreamInfo.CodecType codecType = info.getMediaType();
 
-                if (codecType == FFmpegStreamInfo.CodecType.VIDEO) {
+                if (codecType == StreamInfo.CodecType.VIDEO) {
 
                     return info.getWidth();
                 }
@@ -99,17 +100,17 @@ public class FFmpegMetaData {
 
     public int getHeight() {
 
-        FFmpegStreamInfo[] FFmpegStreamInfos = getFFmpegStreamInfo();
+        StreamInfo[] streamInfos = getStreamInfos();
 
-        if (FFmpegStreamInfos != null) {
-            for (FFmpegStreamInfo info : FFmpegStreamInfos) {
+        if (streamInfos != null) {
+            for (StreamInfo info : streamInfos) {
 
                 if (info == null)
                     continue;
 
-                FFmpegStreamInfo.CodecType codecType = info.getMediaType();
+                StreamInfo.CodecType codecType = info.getMediaType();
 
-                if (codecType == FFmpegStreamInfo.CodecType.VIDEO) {
+                if (codecType == StreamInfo.CodecType.VIDEO) {
 
                     return info.getHeight();
                 }
@@ -149,12 +150,12 @@ public class FFmpegMetaData {
         return brand.isEmpty() ? null : brand;
     }
 
-    public FFmpegStreamInfo[] getFFmpegStreamInfo() {
-        return mFFmpegStreamInfo;
+    public StreamInfo[] getStreamInfos() {
+        return mStreamInfos;
     }
 
     public boolean isValidMedia() {
-        if (mFFmpegStreamInfo == null) {
+        if (mStreamInfos == null) {
             return false;
         }
 
@@ -178,27 +179,27 @@ public class FFmpegMetaData {
             }
         }
 
-        for (FFmpegStreamInfo info : mFFmpegStreamInfo) {
+        for (StreamInfo info : mStreamInfos) {
 
             if (info == null)
                 continue;
 
-            FFmpegStreamInfo.CodecType codecType = info.getMediaType();
+            StreamInfo.CodecType codecType = info.getMediaType();
 
 
 
 
-            if (codecType == FFmpegStreamInfo.CodecType.AUDIO) {
+            if (codecType == StreamInfo.CodecType.AUDIO) {
 //                Log.d(TAG, "Format Valid Audio Name: " + mFormatName + " codecType: " + codecType.name() + " pixelFormat:" + info);
                 return true;
             }
-            else if (codecType == FFmpegStreamInfo.CodecType.VIDEO) {
+            else if (codecType == StreamInfo.CodecType.VIDEO) {
                 Log.d(TAG, "Format Valid Video Name: " + mFormatName + " codecType: " + codecType.name() + " pixelFormat:" + info.getPixelFormat() + " codecName: " + info.getCodecName());
                 //Do not add videos whose pixel format is not recognized
                 //return info.getPixelFormat() >= 0;
                 return true;
             }
-            else if (codecType == FFmpegStreamInfo.CodecType.SUBTITLE) {
+            else if (codecType == StreamInfo.CodecType.SUBTITLE) {
                 return true;
             }
         }
@@ -207,7 +208,7 @@ public class FFmpegMetaData {
     }
 
     public boolean isProgressive(){
-        if (mFFmpegStreamInfo == null || TextUtils.isEmpty(mFormatName)) {
+        if (mStreamInfos == null || TextUtils.isEmpty(mFormatName)) {
             return false;
         }
         return mFormatName.equals("hls")
@@ -215,7 +216,7 @@ public class FFmpegMetaData {
     }
 
     public boolean isAudio() {
-        if (mFFmpegStreamInfo == null || TextUtils.isEmpty(mFormatName)) {
+        if (mStreamInfos == null || TextUtils.isEmpty(mFormatName)) {
             return false;
         }
 
@@ -224,13 +225,13 @@ public class FFmpegMetaData {
         boolean hasVideo = false;
         boolean hasAudio = false;
 
-        for (FFmpegStreamInfo info : getFFmpegStreamInfo()) {
+        for (StreamInfo info : getStreamInfos()) {
             if (info == null)
                 continue;
-            if (info.getMediaType() == FFmpegStreamInfo.CodecType.VIDEO) {
+            if (info.getMediaType() == StreamInfo.CodecType.VIDEO) {
                 hasVideo = true;
             }
-            if (info.getMediaType() == FFmpegStreamInfo.CodecType.AUDIO) {
+            if (info.getMediaType() == StreamInfo.CodecType.AUDIO) {
                 hasAudio = true;
             }
         }
@@ -253,7 +254,7 @@ public class FFmpegMetaData {
 
 
     public boolean isImage() {
-        if (mFFmpegStreamInfo == null || TextUtils.isEmpty(mFormatName)) {
+        if (mStreamInfos == null || TextUtils.isEmpty(mFormatName)) {
             return false;
         }
 
@@ -332,7 +333,7 @@ public class FFmpegMetaData {
     }
 
     public boolean isSubtitle() {
-        if (mFFmpegStreamInfo == null || TextUtils.isEmpty(mFormatName)) {
+        if (mStreamInfos == null || TextUtils.isEmpty(mFormatName)) {
             return false;
         }
 

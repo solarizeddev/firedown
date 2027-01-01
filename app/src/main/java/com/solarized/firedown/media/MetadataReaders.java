@@ -1,5 +1,6 @@
-package com.solarized.firedown.ffmpegutils;
+package com.solarized.firedown.media;
 
+import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
@@ -85,7 +86,7 @@ public final class MetadataReaders {
         }
 
         @Override
-        public FFmpegMetaData getStreamInfo(String uri, Map<String, String> headers, boolean bitmap)
+        public MediaInfo getStreamInfo(String uri, Map<String, String> headers, boolean bitmap)
                 throws IOException {
             if (isMpd(uri)) {
                 // A live DASH manifest is never given to FFmpeg's probe: its
@@ -95,7 +96,7 @@ public final class MetadataReaders {
                 JavaMetadataReader j = new JavaMetadataReader();
                 java = j;
                 long t = System.currentTimeMillis();
-                FFmpegMetaData jf = null;
+                MediaInfo jf = null;
                 try {
                     jf = j.getStreamInfo(uri, headers, bitmap);
                 } catch (IOException | RuntimeException e) {
@@ -113,13 +114,13 @@ public final class MetadataReaders {
                 java = null;
             }
             long t0 = System.currentTimeMillis();
-            FFmpegMetaData ff = ffmpeg.getStreamInfo(uri, headers, bitmap);
+            MediaInfo ff = ffmpeg.getStreamInfo(uri, headers, bitmap);
             long ffMs = System.currentTimeMillis() - t0;
             String ffFacts = facts(ff, ffmpeg);
             JavaMetadataReader j = new JavaMetadataReader();
             java = j;
             t0 = System.currentTimeMillis();
-            FFmpegMetaData jf = null;
+            MediaInfo jf = null;
             try {
                 jf = j.getStreamInfo(uri, headers, bitmap);
             } catch (IOException | RuntimeException e) {
@@ -130,16 +131,16 @@ public final class MetadataReaders {
         }
 
         @Override
-        public FFmpegMetaData getStreamInfo(String[] urls, Map<String, String> sharedHeaders, boolean bitmap)
+        public MediaInfo getStreamInfo(String[] urls, Map<String, String> sharedHeaders, boolean bitmap)
                 throws IOException {
             long t0 = System.currentTimeMillis();
-            FFmpegMetaData ff = ffmpeg.getStreamInfo(urls, sharedHeaders, bitmap);
+            MediaInfo ff = ffmpeg.getStreamInfo(urls, sharedHeaders, bitmap);
             long ffMs = System.currentTimeMillis() - t0;
             String ffFacts = facts(ff, ffmpeg);
             JavaMetadataReader j = new JavaMetadataReader();
             java = j;
             t0 = System.currentTimeMillis();
-            FFmpegMetaData jf = null;
+            MediaInfo jf = null;
             try {
                 jf = j.getStreamInfo(urls, sharedHeaders, bitmap);
             } catch (IOException | RuntimeException e) {
@@ -150,14 +151,14 @@ public final class MetadataReaders {
         }
 
         @Override
-        public FFmpegMetaData getStreamInfo(InputStream in, String name, long length, boolean bitmap)
+        public MediaInfo getStreamInfo(InputStream in, String name, long length, boolean bitmap)
                 throws IOException {
             // A stream can be read once: FFmpeg's answer alone.
             return ffmpeg.getStreamInfo(in, name, length, bitmap);
         }
 
         @Override
-        public ArrayList<FFmpegEntity> getStreams() {
+        public ArrayList<StreamEntity> getStreams() {
             JavaMetadataReader j = java;
             return useJava && j != null ? j.getStreams() : ffmpeg.getStreams();
         }
@@ -186,8 +187,8 @@ public final class MetadataReaders {
             }
         }
 
-        private void report(String what, @Nullable FFmpegMetaData ff, String ffFacts, long ffMs,
-                            JavaMetadataReader j, @Nullable FFmpegMetaData jf, long javaMs) {
+        private void report(String what, @Nullable MediaInfo ff, String ffFacts, long ffMs,
+                            JavaMetadataReader j, @Nullable MediaInfo jf, long javaMs) {
             String javaFacts = facts(jf, j);
             ProbeResult r = j.result();
             String verdict;
@@ -228,7 +229,7 @@ public final class MetadataReaders {
     }
 
     /** What the capture code makes of a probe, field by field ("valid=.. type=.. mime=.."). */
-    static String facts(@Nullable FFmpegMetaData m, MetadataReader reader) {
+    static String facts(@Nullable MediaInfo m, MetadataReader reader) {
         if (m == null) {
             return "none";
         }
@@ -248,10 +249,10 @@ public final class MetadataReaders {
         sb.append(" size=").append(m.getWidth()).append('x').append(m.getHeight());
         StringBuilder codecs = new StringBuilder();
         int n = 0;
-        FFmpegStreamInfo[] infos = m.getFFmpegStreamInfo();
+        StreamInfo[] infos = m.getStreamInfos();
         if (infos != null) {
-            for (FFmpegStreamInfo i : infos) {
-                if (i == null || i.getMediaType() == FFmpegStreamInfo.CodecType.ATTACHMENT) continue;
+            for (StreamInfo i : infos) {
+                if (i == null || i.getMediaType() == StreamInfo.CodecType.ATTACHMENT) continue;
                 n++;
                 if (codecs.length() > 0) codecs.append(',');
                 codecs.append(i.getCodecName());

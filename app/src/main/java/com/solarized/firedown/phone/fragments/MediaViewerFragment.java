@@ -104,9 +104,9 @@ import com.solarized.firedown.ui.AspectRatioImageView;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.RestoredFileAccess;
 import com.solarized.firedown.data.entity.DownloadEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
-import com.solarized.firedown.ffmpegutils.MetadataReader;
-import com.solarized.firedown.ffmpegutils.MetadataReaders;
+import com.solarized.firedown.media.MediaInfo;
+import com.solarized.firedown.media.MetadataReader;
+import com.solarized.firedown.media.MetadataReaders;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.Keys;
 import com.solarized.firedown.utils.FragmentArgs;
@@ -2469,7 +2469,7 @@ public class MediaViewerFragment extends Fragment implements SubtitleSheetDialog
         if (pfd != null) {
             MetadataReader reader = MetadataReaders.create("viewer");
             try (InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(pfd)) {
-                FFmpegMetaData meta = reader.getStreamInfo(
+                MediaInfo meta = reader.getStreamInfo(
                         in, filePath, pfd.getStatSize(), false);
                 if (meta != null) {
                     int w = meta.getWidth();

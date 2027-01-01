@@ -1,5 +1,6 @@
 package com.solarized.firedown.ffmpegutils;
 
+import com.solarized.firedown.media.MediaUtils;
 import static com.solarized.firedown.ffmpegutils.FFmpegConstants.FFMPEG_AVERROR_EINVAL;
 import static com.solarized.firedown.ffmpegutils.FFmpegConstants.FFMPEG_AVERROR_ENOSYS;
 import static com.solarized.firedown.ffmpegutils.FFmpegConstants.FFMPEG_AVERROR_EOF;
@@ -240,7 +241,7 @@ public class FFmpegOkhttp {
      * compression) to get raw bytes. If explicitly set to "identity", keep it.
      * Otherwise remove it — OkHttp/GzipInterceptor handles gzip transparently.
      *
-     * This replaces the header stripping previously done in FFmpegUtils.setHeaders()
+     * This replaces the header stripping previously done in MediaUtils.setHeaders()
      * for the native FFmpeg HTTP protocol, adapted for OkHttp's requirements.
      */
     private static void sanitizeHeaders(Map<String, String> headers) {
@@ -377,7 +378,7 @@ public class FFmpegOkhttp {
 
             if (BuildConfig.DEBUG) Log.d(TAG, "okhttpOpen : " + mUrl);
 
-            Map<String, String> headers = FFmpegUtils.stringToMap(mHeaders);
+            Map<String, String> headers = MediaUtils.stringToMap(mHeaders);
 
             // Strip headers that OkHttp manages internally to prevent
             // duplicates, wrong-host errors, and encoding conflicts.

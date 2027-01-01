@@ -1,5 +1,10 @@
 package com.solarized.firedown.ffmpegutils;
 
+import com.solarized.firedown.media.MediaInfo;
+import com.solarized.firedown.media.MetadataFacts;
+import com.solarized.firedown.media.MetadataReader;
+import com.solarized.firedown.media.StreamEntity;
+import com.solarized.firedown.media.StreamInfo;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -32,7 +37,7 @@ public class FFmpegMetaDataReader implements MetadataReader {
 
     private final long[] mLastReadEndPositions = new long[MAX_METADATA_STREAMS];
 
-    private FFmpegMetaData mFFmpegMetaData;
+    private MediaInfo mFFmpegMetaData;
 
     private static final boolean SUPPORTED = FFmpegLoader.ensureLoaded();
 
@@ -46,7 +51,7 @@ public class FFmpegMetaDataReader implements MetadataReader {
             if (result < 0) {
                 throw new RuntimeException("initMetadataReader failed with: " + result);
             }
-            mFFmpegMetaData = new FFmpegMetaData();
+            mFFmpegMetaData = new MediaInfo();
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "FFmpegMetaDataReader init failed", e);
             throw new RuntimeException("Native init failed", e);
@@ -57,7 +62,7 @@ public class FFmpegMetaDataReader implements MetadataReader {
     // Single-input entry points
     // ========================================================================
 
-    public FFmpegMetaData getStreamInfo(InputStream inputStream, String url, long length, boolean bitmap) throws IOException {
+    public MediaInfo getStreamInfo(InputStream inputStream, String url, long length, boolean bitmap) throws IOException {
         if (!SUPPORTED) {
             throw new IOException("ABI Not supported");
         }
@@ -80,7 +85,7 @@ public class FFmpegMetaDataReader implements MetadataReader {
         return mFFmpegMetaData;
     }
 
-    public FFmpegMetaData getStreamInfo(String uri, Map<String, String> headers, boolean bitmap) throws IOException {
+    public MediaInfo getStreamInfo(String uri, Map<String, String> headers, boolean bitmap) throws IOException {
         if (!SUPPORTED) {
             throw new IOException("ABI Not supported");
         }
@@ -90,7 +95,7 @@ public class FFmpegMetaDataReader implements MetadataReader {
             return null;
         }
 
-        Map<String, String> dict = FFmpegUtils.buildFFmpegOptions(headers, uri);
+        Map<String, String> dict = FFmpegOptions.build(headers, uri);
 
         @SuppressWarnings("unchecked")
         Map<String, String>[] dicts = new Map[]{dict};
@@ -114,9 +119,9 @@ public class FFmpegMetaDataReader implements MetadataReader {
      * @param urls     array of URLs (max 3)
      * @param headers  per-URL headers (nullable entries ok, array length must match urls)
      * @param bitmap   whether to extract a thumbnail
-     * @return merged FFmpegMetaData or null on error
+     * @return merged MediaInfo or null on error
      */
-    public FFmpegMetaData getStreamInfo(String[] urls, Map<String, String>[] headers, boolean bitmap) throws IOException {
+    public MediaInfo getStreamInfo(String[] urls, Map<String, String>[] headers, boolean bitmap) throws IOException {
         if (!SUPPORTED) {
             throw new IOException("ABI Not supported");
         }
@@ -136,7 +141,7 @@ public class FFmpegMetaDataReader implements MetadataReader {
 
         for (int i = 0; i < urls.length; i++) {
             if (headers != null && i < headers.length && headers[i] != null) {
-                dicts[i] = FFmpegUtils.buildFFmpegOptions(headers[i], urls[0]);
+                dicts[i] = FFmpegOptions.build(headers[i], urls[0]);
             }
         }
 
@@ -151,7 +156,7 @@ public class FFmpegMetaDataReader implements MetadataReader {
     /**
      * Convenience overload: multi-URL with shared headers.
      */
-    public FFmpegMetaData getStreamInfo(String[] urls, Map<String, String> sharedHeaders, boolean bitmap) throws IOException {
+    public MediaInfo getStreamInfo(String[] urls, Map<String, String> sharedHeaders, boolean bitmap) throws IOException {
         @SuppressWarnings("unchecked")
         Map<String, String>[] perUrlHeaders = new Map[urls.length];
         for (int i = 0; i < urls.length; i++) {
@@ -167,9 +172,9 @@ public class FFmpegMetaDataReader implements MetadataReader {
      * @param urls         per-stream filenames/URLs for format probing
      * @param lengths      per-stream content lengths (use -1 if unknown)
      * @param bitmap       whether to extract a thumbnail
-     * @return merged FFmpegMetaData or null on error
+     * @return merged MediaInfo or null on error
      */
-    public FFmpegMetaData getStreamInfo(InputStream[] inputStreams, String[] urls, long[] lengths, boolean bitmap) throws IOException {
+    public MediaInfo getStreamInfo(InputStream[] inputStreams, String[] urls, long[] lengths, boolean bitmap) throws IOException {
         if (!SUPPORTED) {
             throw new IOException("ABI Not supported");
         }
@@ -273,7 +278,7 @@ public class FFmpegMetaDataReader implements MetadataReader {
         return mFFmpegMetaData.bitmapInit(size, width, height);
     }
 
-    private void setStreamsInfo(FFmpegStreamInfo[] streamInfo) {
+    private void setStreamsInfo(StreamInfo[] streamInfo) {
         mFFmpegMetaData.setStreamsInfo(streamInfo);
     }
 
@@ -365,7 +370,7 @@ public class FFmpegMetaDataReader implements MetadataReader {
         return MetadataFacts.mimeType(mFFmpegMetaData, contentType);
     }
 
-    public ArrayList<FFmpegEntity> getStreams() {
+    public ArrayList<StreamEntity> getStreams() {
         return MetadataFacts.streams(mFFmpegMetaData);
     }
 
@@ -383,17 +388,17 @@ public class FFmpegMetaDataReader implements MetadataReader {
         }
         FFmpegMetaDataReader reader = new FFmpegMetaDataReader();
         try {
-            FFmpegMetaData meta = reader.getStreamInfo(path, null, false);
+            MediaInfo meta = reader.getStreamInfo(path, null, false);
             if (meta == null) {
                 return null;
             }
-            ArrayList<FFmpegEntity> streams = reader.getStreams();
+            ArrayList<StreamEntity> streams = reader.getStreams();
             if (streams == null) {
                 return null;
             }
-            for (FFmpegEntity stream : streams) {
+            for (StreamEntity stream : streams) {
                 if (stream != null
-                        && stream.getCodecType() == FFmpegStreamInfo.CodecType.VIDEO.getValue()
+                        && stream.getCodecType() == StreamInfo.CodecType.VIDEO.getValue()
                         && !TextUtils.isEmpty(stream.getInfo())) {
                     return stream.getInfo();
                 }

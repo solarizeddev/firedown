@@ -25,8 +25,8 @@ import com.solarized.firedown.data.repository.BrowserDownloadRepository;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
 import com.solarized.firedown.data.repository.GeckoStateDataRepository;
 import com.solarized.firedown.data.repository.LiveProgressStore;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegUtils;
+import com.solarized.firedown.media.StreamEntity;
+import com.solarized.firedown.media.MediaUtils;
 import com.solarized.firedown.geckoview.GeckoRuntimeHelper;
 import com.solarized.firedown.geckoview.GeckoState;
 import com.solarized.firedown.geckoview.PriorityTaskThreadPoolExecutor;
@@ -227,7 +227,7 @@ public class BrowserDownloadViewModel extends ViewModel {
         Set<String> urls = new HashSet<>();
         urls.add(capture.getFileUrl());
         if (capture.getStreams() != null) {
-            for (FFmpegEntity stream : capture.getStreams()) {
+            for (StreamEntity stream : capture.getStreams()) {
                 if (stream != null && stream.getStreamUrl() != null) urls.add(stream.getStreamUrl());
             }
         }
@@ -258,11 +258,11 @@ public class BrowserDownloadViewModel extends ViewModel {
     public static String qualityOf(@NonNull BrowserDownloadEntity capture, @NonNull DownloadRequest request) {
         String quality = CaptureFacts.qualityOfResolution(request.getResolution());
         if (quality != null || !CaptureSections.isVideo(capture)) return quality;
-        List<FFmpegEntity> streams = capture.getStreams();
+        List<StreamEntity> streams = capture.getStreams();
         if (streams == null || streams.size() < 2) {
-            return CaptureFacts.quality(capture, FFmpegUtils.FFmpegEntityComparator);
+            return CaptureFacts.quality(capture, MediaUtils.StreamComparator);
         }
-        for (FFmpegEntity stream : streams) {
+        for (StreamEntity stream : streams) {
             if (stream != null && request.getUrl().equals(stream.getStreamUrl())) {
                 return CaptureFacts.quality(capture, stream);
             }
@@ -327,7 +327,7 @@ public class BrowserDownloadViewModel extends ViewModel {
     @NonNull
     private java.util.function.Function<BrowserDownloadEntity, CaptureChoice> choiceOf(@NonNull Snapshot snapshot) {
         CaptureChoice.Setting setting = getSetting();
-        return e -> CaptureChoice.of(e, setting, snapshot.captions, FFmpegUtils.FFmpegEntityComparator);
+        return e -> CaptureChoice.of(e, setting, snapshot.captions, MediaUtils.StreamComparator);
     }
 
     private void updateBatchSummary() {
@@ -578,7 +578,7 @@ public class BrowserDownloadViewModel extends ViewModel {
         List<BrowserDownloadEntity> tab = entities.stream()
                 .filter(e -> e != null && e.getTabId() == currentTabId).collect(Collectors.toList());
         return CaptureChoice.of(video, getSetting(), CaptureChoice.Captions.of(tab),
-                FFmpegUtils.FFmpegEntityComparator).caption;
+                MediaUtils.StreamComparator).caption;
     }
 
     public void clearBrowserDownloads() {

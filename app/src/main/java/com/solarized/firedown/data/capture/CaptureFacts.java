@@ -4,8 +4,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
-import com.solarized.firedown.data.entity.FFmpegTagEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
+import com.solarized.firedown.data.entity.MediaTagEntity;
+import com.solarized.firedown.media.StreamEntity;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -48,14 +48,14 @@ public final class CaptureFacts {
      * is sorted here; the entity's list is left alone). Null with no streams.
      */
     @Nullable
-    public static FFmpegEntity defaultVariant(@NonNull BrowserDownloadEntity entity,
-                                              @NonNull Comparator<FFmpegEntity> order) {
-        List<FFmpegEntity> streams = entity.getStreams();
+    public static StreamEntity defaultVariant(@NonNull BrowserDownloadEntity entity,
+                                              @NonNull Comparator<StreamEntity> order) {
+        List<StreamEntity> streams = entity.getStreams();
         if (streams == null || streams.isEmpty()) {
             return null;
         }
-        List<FFmpegEntity> sorted = new ArrayList<>(streams.size());
-        for (FFmpegEntity stream : streams) {
+        List<StreamEntity> sorted = new ArrayList<>(streams.size());
+        for (StreamEntity stream : streams) {
             if (stream != null) {
                 sorted.add(stream);
             }
@@ -74,13 +74,13 @@ public final class CaptureFacts {
      */
     @Nullable
     public static String quality(@NonNull BrowserDownloadEntity entity,
-                                 @NonNull Comparator<FFmpegEntity> order) {
+                                 @NonNull Comparator<StreamEntity> order) {
         return quality(entity, defaultVariant(entity, order));
     }
 
     /** The quality of one rendition of the capture, the one a tap downloads. */
     @Nullable
-    public static String quality(@NonNull BrowserDownloadEntity entity, @Nullable FFmpegEntity variant) {
+    public static String quality(@NonNull BrowserDownloadEntity entity, @Nullable StreamEntity variant) {
         if (variant != null) {
             if (variant.isAudioOnly()) {
                 return null;
@@ -90,12 +90,12 @@ public final class CaptureFacts {
                 return info;
             }
         }
-        List<FFmpegTagEntity> tags = entity.getTags();
+        List<MediaTagEntity> tags = entity.getTags();
         if (tags == null) {
             return null;
         }
-        for (FFmpegTagEntity tag : tags) {
-            if (tag != null && tag.getType() == FFmpegTagEntity.TYPE_QUALITY) {
+        for (MediaTagEntity tag : tags) {
+            if (tag != null && tag.getType() == MediaTagEntity.TYPE_QUALITY) {
                 String text = tag.getText();
                 if (text != null && !text.isEmpty()) {
                     return text;
@@ -112,8 +112,8 @@ public final class CaptureFacts {
      */
     @Nullable
     public static Size size(@NonNull BrowserDownloadEntity entity,
-                            @NonNull Comparator<FFmpegEntity> order) {
-        FFmpegEntity variant = defaultVariant(entity, order);
+                            @NonNull Comparator<StreamEntity> order) {
+        StreamEntity variant = defaultVariant(entity, order);
         if (variant != null && variant.getByteSize() > 0) {
             return new Size(variant.getByteSize(), false);
         }
@@ -125,7 +125,7 @@ public final class CaptureFacts {
 
     /** One rendition's size in the quality picker: exact, else estimated. */
     @Nullable
-    public static Size variantSize(@Nullable FFmpegEntity variant, long durationUs) {
+    public static Size variantSize(@Nullable StreamEntity variant, long durationUs) {
         if (variant == null) {
             return null;
         }
@@ -137,7 +137,7 @@ public final class CaptureFacts {
 
     /** Bitrate (bits/s) × duration (µs), or null when either is unknown. */
     @Nullable
-    private static Size estimate(@NonNull FFmpegEntity variant, long durationUs) {
+    private static Size estimate(@NonNull StreamEntity variant, long durationUs) {
         int bitrate = variant.getBitrate();
         if (bitrate <= 0 || durationUs <= 0) {
             return null;
@@ -189,12 +189,12 @@ public final class CaptureFacts {
      * 1080p, AV1 above): then the codec tells two tiles apart and the picker
      * names it beside the size; one family everywhere is boilerplate.
      */
-    public static boolean mixedVideoCodecs(@Nullable List<FFmpegEntity> variants) {
+    public static boolean mixedVideoCodecs(@Nullable List<StreamEntity> variants) {
         if (variants == null) {
             return false;
         }
         String first = null;
-        for (FFmpegEntity variant : variants) {
+        for (StreamEntity variant : variants) {
             if (variant == null || variant.isAudioOnly()) {
                 continue;
             }

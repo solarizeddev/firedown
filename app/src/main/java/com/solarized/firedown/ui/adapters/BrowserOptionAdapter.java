@@ -42,9 +42,9 @@ import com.solarized.firedown.data.capture.CaptureItem;
 import com.solarized.firedown.data.capture.CaptureMark;
 import com.solarized.firedown.data.capture.CaptureSections;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
-import com.solarized.firedown.data.entity.FFmpegTagEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegUtils;
+import com.solarized.firedown.data.entity.MediaTagEntity;
+import com.solarized.firedown.media.StreamEntity;
+import com.solarized.firedown.media.MediaUtils;
 import com.solarized.firedown.ui.CheckerboardDrawable;
 import com.solarized.firedown.ui.CloudMark;
 import com.solarized.firedown.ui.FallbackInks;
@@ -569,11 +569,11 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
                 appendFact(facts, captionFact(context, item));
             }
         } else if (CaptureSections.isAudioCapture(entity)) {
-            appendFact(facts, sizeText(context, CaptureFacts.size(entity, FFmpegUtils.FFmpegEntityComparator)));
+            appendFact(facts, sizeText(context, CaptureFacts.size(entity, MediaUtils.StreamComparator)));
             appendFact(facts, durationFact(entity));
         } else {
             appendFact(facts, primaryFact(entity));
-            appendFact(facts, sizeText(context, CaptureFacts.size(entity, FFmpegUtils.FFmpegEntityComparator)));
+            appendFact(facts, sizeText(context, CaptureFacts.size(entity, MediaUtils.StreamComparator)));
         }
         if (item.showDomain) {
             appendFact(facts, domainOf(entity));
@@ -594,15 +594,15 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
     private static String downloadingFacts(@NonNull Context context, @NonNull CaptureMark mark,
                                            @NonNull BrowserDownloadEntity entity) {
         if (!CaptureSections.isVideo(entity)) {
-            return sizeText(context, CaptureFacts.size(entity, FFmpegUtils.FFmpegEntityComparator));
+            return sizeText(context, CaptureFacts.size(entity, MediaUtils.StreamComparator));
         }
-        FFmpegEntity picked = pickedVariant(entity, mark.resolution);
-        FFmpegEntity best = CaptureFacts.defaultVariant(entity, FFmpegUtils.FFmpegEntityComparator);
+        StreamEntity picked = pickedVariant(entity, mark.resolution);
+        StreamEntity best = CaptureFacts.defaultVariant(entity, MediaUtils.StreamComparator);
         if (picked != null && picked != best) {
             return picked.isAudioOnly() ? null : picked.getInfo();
         }
         if (picked != null || (mark.resolution == null && !hasChoice(entity))) {
-            return CaptureFacts.quality(entity, FFmpegUtils.FFmpegEntityComparator);
+            return CaptureFacts.quality(entity, MediaUtils.StreamComparator);
         }
         return CaptureFacts.qualityOfResolution(mark.resolution);
     }
@@ -658,11 +658,11 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
 
     /** The capture's rendition whose frame size is {@code resolution}. */
     @Nullable
-    private static FFmpegEntity pickedVariant(@NonNull BrowserDownloadEntity entity,
+    private static StreamEntity pickedVariant(@NonNull BrowserDownloadEntity entity,
                                               @Nullable String resolution) {
-        List<FFmpegEntity> streams = entity.getStreams();
+        List<StreamEntity> streams = entity.getStreams();
         if (resolution == null || streams == null) return null;
-        for (FFmpegEntity stream : streams) {
+        for (StreamEntity stream : streams) {
             if (stream != null && stream.getWidth() > 0 && stream.getHeight() > 0
                     && resolution.equals(stream.getWidth() + "x" + stream.getHeight())) {
                 return stream;
@@ -672,7 +672,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
     }
 
     private static boolean hasChoice(@NonNull BrowserDownloadEntity entity) {
-        List<FFmpegEntity> streams = entity.getStreams();
+        List<StreamEntity> streams = entity.getStreams();
         return streams != null && streams.size() > 1;
     }
 
@@ -1082,16 +1082,16 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
      */
     @Nullable
     private static String primaryFact(@NonNull BrowserDownloadEntity entity) {
-        List<FFmpegTagEntity> tags = entity.getTags();
+        List<MediaTagEntity> tags = entity.getTags();
         if (tags == null) return null;
         String primary = null;
         String untyped = null;
-        for (FFmpegTagEntity tag : tags) {
+        for (MediaTagEntity tag : tags) {
             if (tag == null || TextUtils.isEmpty(tag.getText())) continue;
             switch (tag.getType()) {
-                case FFmpegTagEntity.TYPE_QUALITY, FFmpegTagEntity.TYPE_RESOLUTION,
-                     FFmpegTagEntity.TYPE_LANGUAGE -> primary = tag.getText();
-                case FFmpegTagEntity.TYPE_DURATION -> { }
+                case MediaTagEntity.TYPE_QUALITY, MediaTagEntity.TYPE_RESOLUTION,
+                     MediaTagEntity.TYPE_LANGUAGE -> primary = tag.getText();
+                case MediaTagEntity.TYPE_DURATION -> { }
                 default -> {
                     if (untyped == null) untyped = tag.getText();
                 }
@@ -1103,10 +1103,10 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
     /** A subtitle track's language tag ("English (auto)"), or null. */
     @Nullable
     private static String languageFact(@NonNull BrowserDownloadEntity entity) {
-        List<FFmpegTagEntity> tags = entity.getTags();
+        List<MediaTagEntity> tags = entity.getTags();
         if (tags == null) return null;
-        for (FFmpegTagEntity tag : tags) {
-            if (tag != null && tag.getType() == FFmpegTagEntity.TYPE_LANGUAGE
+        for (MediaTagEntity tag : tags) {
+            if (tag != null && tag.getType() == MediaTagEntity.TYPE_LANGUAGE
                     && !TextUtils.isEmpty(tag.getText())) {
                 return tag.getText();
             }
@@ -1131,10 +1131,10 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
      *  (DateUtils.compactDuration: "00:00:11" → "0:11"). */
     @Nullable
     private static String durationFact(@NonNull BrowserDownloadEntity entity) {
-        List<FFmpegTagEntity> tags = entity.getTags();
+        List<MediaTagEntity> tags = entity.getTags();
         if (tags == null) return null;
-        for (FFmpegTagEntity tag : tags) {
-            if (tag != null && tag.getType() == FFmpegTagEntity.TYPE_DURATION
+        for (MediaTagEntity tag : tags) {
+            if (tag != null && tag.getType() == MediaTagEntity.TYPE_DURATION
                     && !TextUtils.isEmpty(tag.getText())) {
                 return DateUtils.compactDuration(tag.getText());
             }

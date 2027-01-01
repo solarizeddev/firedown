@@ -7,7 +7,7 @@ import androidx.annotation.Nullable;
 
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.entity.CaptureDownloadState;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
+import com.solarized.firedown.media.StreamEntity;
 import com.solarized.firedown.utils.FileUriHelper;
 
 import java.util.ArrayList;
@@ -372,9 +372,9 @@ public final class CaptureSections {
         for (BrowserDownloadEntity e : captures) {
             if (e == null) continue;
             CaptureMark mark = byUrl.get(e.getFileUrl());
-            List<FFmpegEntity> streams = e.getStreams();
+            List<StreamEntity> streams = e.getStreams();
             if (streams != null) {
-                for (FFmpegEntity stream : streams) {
+                for (StreamEntity stream : streams) {
                     String url = stream != null ? stream.getStreamUrl() : null;
                     if (!TextUtils.isEmpty(url)) {
                         mark = CaptureMark.stronger(mark, byUrl.get(url));

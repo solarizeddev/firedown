@@ -14,8 +14,8 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.capture.CaptureFacts;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegUtils;
+import com.solarized.firedown.media.StreamEntity;
+import com.solarized.firedown.media.MediaUtils;
 import com.solarized.firedown.ui.OnItemClickListener;
 import com.solarized.firedown.utils.Utils;
 
@@ -27,7 +27,7 @@ public class BrowserOptionVariantAdapter extends RecyclerView.Adapter<BrowserOpt
 
     private static final String PAYLOAD_SELECTION = "selection";
 
-    private final ArrayList<FFmpegEntity> mVariants;
+    private final ArrayList<StreamEntity> mVariants;
     private final OnItemClickListener mOnItemClickListener;
     /** The capture's duration (µs): with a rendition's bitrate, its size. */
     private final long mDurationUs;
@@ -36,10 +36,10 @@ public class BrowserOptionVariantAdapter extends RecyclerView.Adapter<BrowserOpt
     private int mSelectedPosition;
 
 
-    public BrowserOptionVariantAdapter(ArrayList<FFmpegEntity> variants, long durationUs,
+    public BrowserOptionVariantAdapter(ArrayList<StreamEntity> variants, long durationUs,
                                        OnItemClickListener onItemClickListener) {
         mOnItemClickListener = onItemClickListener;
-        variants.sort(FFmpegUtils.FFmpegEntityComparator);
+        variants.sort(MediaUtils.StreamComparator);
         mVariants = new ArrayList<>(variants);
         mDurationUs = durationUs;
         mMixedCodecs = CaptureFacts.mixedVideoCodecs(mVariants);
@@ -65,7 +65,7 @@ public class BrowserOptionVariantAdapter extends RecyclerView.Adapter<BrowserOpt
 
     @Override
     public void onBindViewHolder(@NonNull VariantHolder holder, int position) {
-        FFmpegEntity entity = mVariants.get(position);
+        StreamEntity entity = mVariants.get(position);
         boolean selected = mSelectedPosition == position;
 
         holder.bindTitle(entity);
@@ -92,12 +92,12 @@ public class BrowserOptionVariantAdapter extends RecyclerView.Adapter<BrowserOpt
     }
 
 
-    public FFmpegEntity getSelectedStream() {
+    public StreamEntity getSelectedStream() {
         return mVariants.get(mSelectedPosition);
     }
 
     /** The rendition ticked when the page opens: the one a tap would save. */
-    public void preselect(@Nullable FFmpegEntity stream) {
+    public void preselect(@Nullable StreamEntity stream) {
         int position = stream != null ? mVariants.indexOf(stream) : -1;
         if (position >= 0) mSelectedPosition = position;
     }
@@ -141,7 +141,7 @@ public class BrowserOptionVariantAdapter extends RecyclerView.Adapter<BrowserOpt
          * TalkBack loses nothing. A description with no parenthetical (a
          * generic capture's "1920 x 1080") shows as-is.
          */
-        void bindTitle(FFmpegEntity entity) {
+        void bindTitle(StreamEntity entity) {
             String description = entity.getStreamDescription();
             if ((description == null || description.isEmpty()) && entity.isAudioOnly()) {
                 description = itemView.getContext().getString(R.string.stream_audio_only_title);
@@ -172,7 +172,7 @@ public class BrowserOptionVariantAdapter extends RecyclerView.Adapter<BrowserOpt
          * decision-relevant deviation. Hidden entirely when there is nothing
          * to say.
          */
-        void bindMeta(FFmpegEntity entity) {
+        void bindMeta(StreamEntity entity) {
             Context context = itemView.getContext();
             String codec = entity.getCodecLabel();
             CaptureFacts.Size size = CaptureFacts.variantSize(entity, mAdapter.mDurationUs);

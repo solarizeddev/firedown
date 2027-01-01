@@ -6,12 +6,12 @@ import android.util.Log;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.capture.CaptureFacts;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
-import com.solarized.firedown.data.entity.FFmpegTagEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
-import com.solarized.firedown.ffmpegutils.MetadataReader;
-import com.solarized.firedown.ffmpegutils.MetadataReaders;
-import com.solarized.firedown.ffmpegutils.FFmpegStreamInfo;
+import com.solarized.firedown.data.entity.MediaTagEntity;
+import com.solarized.firedown.media.StreamEntity;
+import com.solarized.firedown.media.MediaInfo;
+import com.solarized.firedown.media.MetadataReader;
+import com.solarized.firedown.media.MetadataReaders;
+import com.solarized.firedown.media.StreamInfo;
 import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.utils.FileUriHelper;
 
@@ -98,9 +98,9 @@ public class VariantProcessor {
         return this;
     }
 
-    public void process(BrowserDownloadEntity entity, ArrayList<FFmpegEntity> variants) {
+    public void process(BrowserDownloadEntity entity, ArrayList<StreamEntity> variants) {
         if(BuildConfig.DEBUG){
-            for(FFmpegEntity fFmpegEntity : variants){
+            for(StreamEntity fFmpegEntity : variants){
                 Log.d(TAG, "processVariants: " + fFmpegEntity.getStreamUrl());
             }
         }
@@ -128,7 +128,7 @@ public class VariantProcessor {
             // as a best-effort fallback for any caller that didn't declare it.
             // Progressive is the default, so a tokenized extensionless mp4
             // isn't needlessly remuxed.
-            FFmpegEntity first = variants.get(0);
+            StreamEntity first = variants.get(0);
             boolean stream = mManifest
                     || !TextUtils.isEmpty(first.getStreamAudioUrl())
                     || isManifestUrl(first.getStreamUrl());
@@ -162,7 +162,7 @@ public class VariantProcessor {
             return;
         }
 
-        FFmpegEntity first = variants.get(0);
+        StreamEntity first = variants.get(0);
         String videoUrl = first.getStreamUrl();
 
         // SABR-only variants: URLs are empty but we have codec/resolution from JS.
@@ -197,7 +197,7 @@ public class VariantProcessor {
 
             Log.d(TAG, "processVariants ffmpeg: " + (hasAudioUrl ? ( " videoUrl: " + videoUrl) : (" videoUrl: " + videoUrl + " audioUrl: " +audioUrl)));
 
-            FFmpegMetaData metadata = hasAudioUrl
+            MediaInfo metadata = hasAudioUrl
                     ? reader.getStreamInfo(new String[]{videoUrl, audioUrl}, mHeaders, false)
                     : reader.getStreamInfo(videoUrl, mHeaders, false);
 
@@ -210,17 +210,17 @@ public class VariantProcessor {
                 // Extract codecs from the probed stream
                 String videoCodec = null;
                 String audioCodec = null;
-                for (FFmpegStreamInfo info : metadata.getFFmpegStreamInfo()) {
+                for (StreamInfo info : metadata.getStreamInfos()) {
                     if (info == null) continue;
-                    if (info.getMediaType() == FFmpegStreamInfo.CodecType.VIDEO && videoCodec == null) {
+                    if (info.getMediaType() == StreamInfo.CodecType.VIDEO && videoCodec == null) {
                         videoCodec = info.getCodecName();
-                    } else if (info.getMediaType() == FFmpegStreamInfo.CodecType.AUDIO && audioCodec == null) {
+                    } else if (info.getMediaType() == StreamInfo.CodecType.AUDIO && audioCodec == null) {
                         audioCodec = info.getCodecName();
                     }
                 }
 
                 // Apply to all variants (same source, same codecs)
-                for (FFmpegEntity variant : variants) {
+                for (StreamEntity variant : variants) {
                     if (videoCodec != null && variant.getVideoCodec() == null)
                         variant.setVideoCodec(videoCodec);
                     if (audioCodec != null && variant.getAudioCodec() == null)
@@ -259,22 +259,22 @@ public class VariantProcessor {
      * does not open keeps its bitrate label. Does nothing, and opens nothing,
      * when the master stated every size.
      */
-    public void measureUnsized(BrowserDownloadEntity entity, ArrayList<FFmpegEntity> variants,
+    public void measureUnsized(BrowserDownloadEntity entity, ArrayList<StreamEntity> variants,
                                java.util.function.BooleanSupplier cancelled) {
         int opened = 0;
-        for (FFmpegEntity variant : variants) {
+        for (StreamEntity variant : variants) {
             if (variant.isAudioOnly() || variant.getHeight() > 0) continue;
             if (cancelled.getAsBoolean() || opened++ >= MAX_MEASURED) return;
             MetadataReader reader = MetadataReaders.create("measure");
             if (mProbeRegistry != null) mProbeRegistry.setActiveReader(reader);
             try {
-                FFmpegMetaData metadata = reader.getStreamInfo(variant.getStreamUrl(), mHeaders, false);
+                MediaInfo metadata = reader.getStreamInfo(variant.getStreamUrl(), mHeaders, false);
                 if (metadata == null) continue;
                 if (TextUtils.isEmpty(entity.getFileDuration()) && metadata.getDuration() > 0) {
                     entity.setFileDuration(metadata.getDuration());
                 }
-                for (FFmpegStreamInfo info : metadata.getFFmpegStreamInfo()) {
-                    if (info == null || info.getMediaType() != FFmpegStreamInfo.CodecType.VIDEO
+                for (StreamInfo info : metadata.getStreamInfos()) {
+                    if (info == null || info.getMediaType() != StreamInfo.CodecType.VIDEO
                             || info.getWidth() <= 0 || info.getHeight() <= 0) continue;
                     int width = info.getWidth();
                     int height = info.getHeight();
@@ -295,31 +295,31 @@ public class VariantProcessor {
         }
     }
 
-    private void applyCodecs(FFmpegEntity variant, FFmpegStreamInfo[] streams) {
+    private void applyCodecs(StreamEntity variant, StreamInfo[] streams) {
         if (streams == null) return;
-        for (FFmpegStreamInfo info : streams) {
+        for (StreamInfo info : streams) {
             if (info == null) continue;
-            if (info.getMediaType() == FFmpegStreamInfo.CodecType.VIDEO) {
+            if (info.getMediaType() == StreamInfo.CodecType.VIDEO) {
                 variant.setVideoCodec(info.getCodecName());
-            } else if (info.getMediaType() == FFmpegStreamInfo.CodecType.AUDIO) {
+            } else if (info.getMediaType() == StreamInfo.CodecType.AUDIO) {
                 variant.setAudioCodec(info.getCodecName());
             }
         }
     }
 
-    private ArrayList<FFmpegTagEntity> buildTags(BrowserDownloadEntity entity,
-                                                 ArrayList<FFmpegEntity> variants) {
-        ArrayList<FFmpegTagEntity> tags = new ArrayList<>();
+    private ArrayList<MediaTagEntity> buildTags(BrowserDownloadEntity entity,
+                                                 ArrayList<StreamEntity> variants) {
+        ArrayList<MediaTagEntity> tags = new ArrayList<>();
         int uid = entity.getUid();
         String duration = entity.getFileDuration();
 
         if (!TextUtils.isEmpty(duration)) {
-            tags.add(new FFmpegTagEntity(uid, duration, FFmpegTagEntity.TYPE_DURATION));
+            tags.add(new MediaTagEntity(uid, duration, MediaTagEntity.TYPE_DURATION));
         }
         if (variants.size() == 1) {
             String info = variants.get(0).getInfo();
             if (!TextUtils.isEmpty(info)) {
-                tags.add(new FFmpegTagEntity(uid, info, FFmpegTagEntity.TYPE_QUALITY));
+                tags.add(new MediaTagEntity(uid, info, MediaTagEntity.TYPE_QUALITY));
             }
         }
         return tags;

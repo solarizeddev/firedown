@@ -1,4 +1,4 @@
-package com.solarized.firedown.ffmpegutils;
+package com.solarized.firedown.media;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;

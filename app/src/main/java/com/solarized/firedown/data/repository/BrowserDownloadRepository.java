@@ -11,8 +11,8 @@ import androidx.lifecycle.MutableLiveData;
 import com.solarized.firedown.data.capture.CaptureRenditions;
 import com.solarized.firedown.data.CaptureFrameStore;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
-import com.solarized.firedown.data.entity.FFmpegTagEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
+import com.solarized.firedown.data.entity.MediaTagEntity;
+import com.solarized.firedown.media.StreamEntity;
 import com.solarized.firedown.utils.BuildUtils;
 import com.solarized.firedown.utils.DebugLog;
 import com.solarized.firedown.utils.FileUriHelper;
@@ -481,16 +481,16 @@ public class BrowserDownloadRepository {
     private static BrowserDownloadEntity foldRendition(BrowserDownloadEntity listed,
                                                        BrowserDownloadEntity incoming) {
         BrowserDownloadEntity merged = new BrowserDownloadEntity(listed);
-        ArrayList<FFmpegEntity> streams = new ArrayList<>();
+        ArrayList<StreamEntity> streams = new ArrayList<>();
         addRenditions(streams, listed);
         addRenditions(streams, incoming);
         merged.setStreams(streams);
         merged.setHasVariants(streams.size() > 1);
         merged.setFileLength(0);
-        ArrayList<FFmpegTagEntity> tags = new ArrayList<>();
+        ArrayList<MediaTagEntity> tags = new ArrayList<>();
         if (listed.getTags() != null) {
-            for (FFmpegTagEntity tag : listed.getTags()) {
-                if (tag != null && tag.getType() != FFmpegTagEntity.TYPE_QUALITY) {
+            for (MediaTagEntity tag : listed.getTags()) {
+                if (tag != null && tag.getType() != MediaTagEntity.TYPE_QUALITY) {
                     tags.add(tag);
                 }
             }
@@ -499,17 +499,17 @@ public class BrowserDownloadRepository {
         return merged;
     }
 
-    private static void addRenditions(List<FFmpegEntity> out, BrowserDownloadEntity capture) {
-        List<FFmpegEntity> streams = capture.getStreams();
+    private static void addRenditions(List<StreamEntity> out, BrowserDownloadEntity capture) {
+        List<StreamEntity> streams = capture.getStreams();
         if (streams == null) {
             return;
         }
         boolean oneFile = streams.size() == 1;
-        for (FFmpegEntity stream : streams) {
+        for (StreamEntity stream : streams) {
             if (stream == null) {
                 continue;
             }
-            FFmpegEntity copy = new FFmpegEntity(stream);
+            StreamEntity copy = new StreamEntity(stream);
             String url = copy.getStreamUrl();
             if (url == null || url.isEmpty()) {
                 copy.setStreamUrl(capture.getFileUrl());
@@ -535,7 +535,7 @@ public class BrowserDownloadRepository {
         if (!FileUriHelper.isImage(entity.getMimeType())) {
             return 0L;
         }
-        List<FFmpegEntity> streams = entity.getStreams();
+        List<StreamEntity> streams = entity.getStreams();
         if (streams == null || streams.isEmpty()) {
             return 0L;
         }

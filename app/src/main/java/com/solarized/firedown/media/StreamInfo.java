@@ -1,4 +1,4 @@
-package com.solarized.firedown.ffmpegutils;
+package com.solarized.firedown.media;
 
 
 import android.util.Log;
@@ -12,9 +12,9 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
-public class FFmpegStreamInfo {
+public class StreamInfo {
 
-    private static final String TAG = FFmpegStreamInfo.class.getName();
+    private static final String TAG = StreamInfo.class.getName();
 
     public enum CodecType {
         UNKNOWN(0), AUDIO(1), VIDEO(2), SUBTITLE(3), ATTACHMENT(4), NB(5), DATA(6), STREAM(7);
@@ -192,7 +192,7 @@ public class FFmpegStreamInfo {
 
     public String getDisplayDescription() {
         if (mMediaType == CodecType.AUDIO) {
-            return FFmpegUtils.formatSampleRate(getSamplingRate()) + " (" + getCodecName() + ")";
+            return MediaUtils.formatSampleRate(getSamplingRate()) + " (" + getCodecName() + ")";
         } else if (mMediaType == CodecType.VIDEO) {
             if (isImage()) {
                 return String.format(Locale.US, "%d x %d", getWidth(), getHeight());

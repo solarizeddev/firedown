@@ -1,6 +1,6 @@
 package com.solarized.firedown.geckoview;
 
-import com.solarized.firedown.ffmpegutils.MetadataReader;
+import com.solarized.firedown.media.MetadataReader;
 
 /**
  * Lets a running {@link GeckoInspectTask} register the {@link MetadataReader}

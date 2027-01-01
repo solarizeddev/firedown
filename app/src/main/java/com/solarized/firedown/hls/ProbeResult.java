@@ -9,11 +9,11 @@ import java.util.List;
  * What {@link MediaProbe} learned about a file, in FFmpeg's vocabulary (the
  * native metadata reader's callbacks: format name, duration, streams with
  * FFmpeg codec names, the ftyp major brand, the picture's dHash), so the code
- * that reads FFmpegMetaData reads this the same way.
+ * that reads MediaInfo reads this the same way.
  */
 public final class ProbeResult {
 
-    /** FFmpeg's AVMediaType values, as FFmpegStreamInfo.CodecType numbers them. */
+    /** FFmpeg's AVMediaType values, as StreamInfo.CodecType numbers them. */
     public static final int AUDIO = 1;
     public static final int VIDEO = 2;
     public static final int SUBTITLE = 3;

@@ -10,7 +10,7 @@ import com.solarized.firedown.data.di.NetworkModule;
 import com.solarized.firedown.ffmpegutils.FFmpegDownloader;
 import com.solarized.firedown.ffmpegutils.FFmpegErrors;
 import com.solarized.firedown.ffmpegutils.FFmpegListener;
-import com.solarized.firedown.ffmpegutils.FFmpegUtils;
+import com.solarized.firedown.media.MediaUtils;
 import com.solarized.firedown.utils.BrowserHeaders;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.MessageHelper;
@@ -192,7 +192,7 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
             // here meant buildFFmpegOptions ran twice. The second
             // pass's headersToFFmpegString stripped all the \r\n
             // separators out of the already-joined 'headers' value
-            // (see FFmpegUtils.headersToFFmpegString line 120), so
+            // (see MediaUtils.headersToFFmpegString line 120), so
             // FFmpegOkhttp ended up reading back a single garbage
             // header named 'headers' whose value was every original
             // request header concatenated without delimiters. The

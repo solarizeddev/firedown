@@ -31,7 +31,7 @@ import com.solarized.firedown.data.dao.DownloadDao;
 import com.solarized.firedown.data.di.Qualifiers;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.WebHistoryDataRepository;
-import com.solarized.firedown.ffmpegutils.FFmpegUtils;
+import com.solarized.firedown.media.MediaUtils;
 import com.solarized.firedown.hls.Mp4Recovery;
 import com.solarized.firedown.manager.RecordingFiles;
 import com.solarized.firedown.phone.BrowserMainActivity;
@@ -192,7 +192,7 @@ public class App extends Application implements Configuration.Provider{
                     if (dao.finishRecoveredSync(e.getId(), f.length()) > 0) {
                         long us = MediaDuration.ofFileUs(e.getFilePath());
                         if (us > 0) {
-                            dao.updateDurationSync(e.getId(), us, FFmpegUtils.getFileDuration(us));
+                            dao.updateDurationSync(e.getId(), us, MediaUtils.getFileDuration(us));
                         }
                         // Never a Safe Folder file.
                         if (!e.isFileSafe()) {

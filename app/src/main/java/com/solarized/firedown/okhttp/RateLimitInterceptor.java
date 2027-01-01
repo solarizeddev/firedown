@@ -5,7 +5,6 @@ import android.util.Log;
 import androidx.annotation.NonNull;
 
 import com.solarized.firedown.BuildConfig;
-import com.solarized.firedown.ffmpegutils.FFmpegConstants;
 import com.solarized.firedown.hls.EngineRequest;
 
 import java.io.IOException;
@@ -36,7 +35,7 @@ public class RateLimitInterceptor implements Interceptor {
 
         while (tryCount <= MAX_TRY_COUNT
                 && !response.isSuccessful()
-                && statusCode == FFmpegConstants.HTTP_RATE_LIMITING) {
+                && statusCode == 429) {
 
             if (BuildConfig.DEBUG) Log.d(TAG, "Rate limited: " + response.message()
                     + " url: " + chain.request().url()

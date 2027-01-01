@@ -13,16 +13,16 @@ import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.di.NetworkModule;
 import com.solarized.firedown.data.entity.AudioTrackEntity;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
-import com.solarized.firedown.data.entity.FFmpegTagEntity;
+import com.solarized.firedown.data.entity.MediaTagEntity;
 import com.solarized.firedown.data.entity.GeckoInspectEntity;
 import com.solarized.firedown.data.repository.BrowserDownloadRepository;
 import androidx.annotation.Nullable;
 
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
-import com.solarized.firedown.ffmpegutils.JavaMetadataReader;
-import com.solarized.firedown.ffmpegutils.MetadataReader;
-import com.solarized.firedown.ffmpegutils.MetadataReaders;
+import com.solarized.firedown.media.StreamEntity;
+import com.solarized.firedown.media.MediaInfo;
+import com.solarized.firedown.media.JavaMetadataReader;
+import com.solarized.firedown.media.MetadataReader;
+import com.solarized.firedown.media.MetadataReaders;
 import com.solarized.firedown.glide.ClipFrame;
 import com.solarized.firedown.hls.Keyframe;
 import com.solarized.firedown.manager.MegaCrypto;
@@ -129,7 +129,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     private final int mVisitId;
     private final int mPendingLoadSeq;
     private final Map<String, String> mRequestHeaders;
-    private final ArrayList<FFmpegEntity> mVariants;
+    private final ArrayList<StreamEntity> mVariants;
     // Selectable audio tracks (multi-audio-track YouTube video) — null/empty
     // for everything else. Copied onto the BrowserDownloadEntity so the
     // variant picker can offer track selection.
@@ -431,8 +431,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                 // page of many), later and in the sheet's order
                 // (DeferredFrames), or when the picture does not load.
                 // Probed or not: the variant probe reads no keyframe.
-                FFmpegEntity smallest = null;
-                for (FFmpegEntity v : mVariants) {
+                StreamEntity smallest = null;
+                for (StreamEntity v : mVariants) {
                     String u = v.getStreamUrl();
                     if (v.isAudioOnly() || TextUtils.isEmpty(u)) {
                         continue;
@@ -478,7 +478,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             frameClaimed = claimFrame(mTabId, mVisitId);
             mFFmpegMetaDataReader.wantKeyframe(FRAME_BYTES, frameClaimed);
         }
-        FFmpegMetaData metadata;
+        MediaInfo metadata;
         try {
             metadata = mFFmpegMetaDataReader.getStreamInfo(url, mRequestHeaders, false);
         } finally {
@@ -882,7 +882,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             return null;
         }
         String master = readText(mUrl, mRequestHeaders);
-        ArrayList<FFmpegEntity> variants =
+        ArrayList<StreamEntity> variants =
                 JsonHelper.parseVariants(M3U8Parser.parseMaster(master, mUrl), null);
         if (variants == null || variants.isEmpty()) {
             return null;
@@ -914,8 +914,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     }
 
     /** The tile's frame, when one is read, comes from the master's smallest video rendition. */
-    private void frameFromSmallest(List<FFmpegEntity> variants) {
-        FFmpegEntity smallest = smallestVideo(variants);
+    private void frameFromSmallest(List<StreamEntity> variants) {
+        StreamEntity smallest = smallestVideo(variants);
         if (smallest == null) {
             return;
         }
@@ -928,9 +928,9 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
 
     /** The rendition with a picture that costs the least to read a frame of. */
     @Nullable
-    private static FFmpegEntity smallestVideo(List<FFmpegEntity> variants) {
-        FFmpegEntity best = null;
-        for (FFmpegEntity v : variants) {
+    private static StreamEntity smallestVideo(List<StreamEntity> variants) {
+        StreamEntity best = null;
+        for (StreamEntity v : variants) {
             if (v.getHeight() <= 0 || TextUtils.isEmpty(v.getStreamUrl())) {
                 continue;
             }
@@ -965,8 +965,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         entity.setAudio(true);
         String duration = entity.getFileDuration();
         if (!TextUtils.isEmpty(duration)) {
-            ArrayList<FFmpegTagEntity> tags = new ArrayList<>();
-            tags.add(new FFmpegTagEntity(entity.getUid(), duration, FFmpegTagEntity.TYPE_DURATION));
+            ArrayList<MediaTagEntity> tags = new ArrayList<>();
+            tags.add(new MediaTagEntity(entity.getUid(), duration, MediaTagEntity.TYPE_DURATION));
             entity.setTags(tags);
         }
         return true;
@@ -990,14 +990,14 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         // set the raw value; the probe path would normally add this tag).
         String duration = entity.getFileDuration();
         if (!TextUtils.isEmpty(duration)) {
-            ArrayList<FFmpegTagEntity> tags = new ArrayList<>();
-            tags.add(new FFmpegTagEntity(entity.getUid(), duration, FFmpegTagEntity.TYPE_DURATION));
+            ArrayList<MediaTagEntity> tags = new ArrayList<>();
+            tags.add(new MediaTagEntity(entity.getUid(), duration, MediaTagEntity.TYPE_DURATION));
             entity.setTags(tags);
         }
         return true;
     }
 
-    private void parseMetadata(BrowserDownloadEntity entity, FFmpegMetaData metadata) {
+    private void parseMetadata(BrowserDownloadEntity entity, MediaInfo metadata) {
         entity.setType(metadata.getType());
         if (metadata.getType() == UrlType.MEDIA.getValue()) {
             // An HLS/DASH manifest: the catcher's Content-Length (the emit's
@@ -1005,7 +1005,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             // and the Captured sheet would show it as the capture's size.
             entity.setFileLength(0);
         }
-        ArrayList<FFmpegEntity> streams = mFFmpegMetaDataReader.getStreams();
+        ArrayList<StreamEntity> streams = mFFmpegMetaDataReader.getStreams();
         String mime = mFFmpegMetaDataReader.getMimeType(entity.getMimeType());
 
         entity.setAudio(metadata.isAudio());
@@ -1053,9 +1053,9 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         // e.g. "en" -> "English", "en-auto" -> "English (auto)".
         String display = localizeLanguage(language);
         if (TextUtils.isEmpty(display)) return;
-        ArrayList<FFmpegTagEntity> tags = entity.getTags();
+        ArrayList<MediaTagEntity> tags = entity.getTags();
         if (tags == null) tags = new ArrayList<>();
-        tags.add(new FFmpegTagEntity(entity.getUid(), display, FFmpegTagEntity.TYPE_LANGUAGE));
+        tags.add(new MediaTagEntity(entity.getUid(), display, MediaTagEntity.TYPE_LANGUAGE));
         entity.setTags(tags);
     }
 
@@ -1106,7 +1106,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         }
 
         JSONArray arr = M3U8Parser.parseMaster(master, mUrl);
-        ArrayList<FFmpegEntity> variants = JsonHelper.parseVariants(arr, null);
+        ArrayList<StreamEntity> variants = JsonHelper.parseVariants(arr, null);
         if (variants == null || variants.isEmpty()) {
             Log.w(TAG, "HLS master had no variants, ffmpeg fallback: " + mUrl);
             return processFFmpeg(entity, mUrl);
@@ -1167,7 +1167,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     }
 
     /** Lists a master's renditions, read from its text, as the capture's qualities. */
-    private void offerRenditions(BrowserDownloadEntity entity, ArrayList<FFmpegEntity> variants,
+    private void offerRenditions(BrowserDownloadEntity entity, ArrayList<StreamEntity> variants,
                                  boolean measure) {
         // Represent the capture by its first (best) rendition, matching the
         // variant-message convention (entity url = a playable rendition, not the
@@ -1491,10 +1491,10 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         int height = (int) svg.getDocumentHeight();
 
         if (width > 0 && height > 0) {
-            ArrayList<FFmpegTagEntity> tags = new ArrayList<>();
-            tags.add(new FFmpegTagEntity(entity.getUid(),
+            ArrayList<MediaTagEntity> tags = new ArrayList<>();
+            tags.add(new MediaTagEntity(entity.getUid(),
                     String.format(Locale.US, "%dx%d", width, height),
-                    FFmpegTagEntity.TYPE_RESOLUTION));
+                    MediaTagEntity.TYPE_RESOLUTION));
             entity.setTags(tags);
         }
         entity.setMimeType(FileUriHelper.MIMETYPE_SVG);
@@ -1505,24 +1505,24 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     // Tags
     // ========================================================================
 
-    private void parseTags(BrowserDownloadEntity entity, ArrayList<FFmpegEntity> streams, String mime) {
-        ArrayList<FFmpegTagEntity> tags = new ArrayList<>();
+    private void parseTags(BrowserDownloadEntity entity, ArrayList<StreamEntity> streams, String mime) {
+        ArrayList<MediaTagEntity> tags = new ArrayList<>();
         String duration = entity.getFileDuration();
         int uid = entity.getUid();
 
         Log.d(TAG, "parseTags mime: " + mime + " url: " + mUrl + " info: " + streams.get(0).getInfo());
         if (FileUriHelper.isVideo(mime) || FileUriHelper.isAudio(mime)) {
             if (!TextUtils.isEmpty(duration)) {
-                tags.add(new FFmpegTagEntity(uid, duration, FFmpegTagEntity.TYPE_DURATION));
+                tags.add(new MediaTagEntity(uid, duration, MediaTagEntity.TYPE_DURATION));
             }
             if (streams.size() == 1) {
-                tags.add(new FFmpegTagEntity(uid, streams.get(0).getInfo(), FFmpegTagEntity.TYPE_QUALITY));
+                tags.add(new MediaTagEntity(uid, streams.get(0).getInfo(), MediaTagEntity.TYPE_QUALITY));
             }
         } else if (FileUriHelper.isImage(mime) || FileUriHelper.isSVG(mime)) {
             if (!streams.isEmpty()) {
                 String resolution = streams.get(0).getInfo();
                 if (!TextUtils.isEmpty(resolution)) {
-                    tags.add(new FFmpegTagEntity(uid, resolution, FFmpegTagEntity.TYPE_RESOLUTION));
+                    tags.add(new MediaTagEntity(uid, resolution, MediaTagEntity.TYPE_RESOLUTION));
                 }
             }
         }

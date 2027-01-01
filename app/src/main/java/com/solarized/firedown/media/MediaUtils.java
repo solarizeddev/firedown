@@ -1,31 +1,19 @@
-package com.solarized.firedown.ffmpegutils;
+package com.solarized.firedown.media;
 
 
-import android.text.TextUtils;
-import android.util.Log;
 
 import com.google.common.base.CharMatcher;
-import com.google.common.base.Joiner;
-import com.solarized.firedown.utils.CredentialHeaders;
-import com.solarized.firedown.utils.BrowserHeaders;
-import com.solarized.firedown.utils.Utils;
 
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 
-public class FFmpegUtils {
-
-    private static final String TAG = FFmpegUtils.class.getSimpleName();
-
-    private static final String DICT_HEADERS = "headers";
+public class MediaUtils {
 
     private static final String SEPARATOR = "\r\n";
 
@@ -70,15 +58,15 @@ public class FFmpegUtils {
         }
     }
 
-    public static Comparator<FFmpegEntity> FFmpegEntityComparator = (o1, o2) -> {
-        if(o1.getCodecType() == FFmpegStreamInfo.CodecType.VIDEO.getValue() && o2.getCodecType() == FFmpegStreamInfo.CodecType.VIDEO.getValue()){
+    public static Comparator<StreamEntity> StreamComparator = (o1, o2) -> {
+        if(o1.getCodecType() == StreamInfo.CodecType.VIDEO.getValue() && o2.getCodecType() == StreamInfo.CodecType.VIDEO.getValue()){
             String q1 = o1.getInfo() != null ? CharMatcher.inRange('0', '9').retainFrom(o1.getInfo()) : null;
             String q2 = o2.getInfo() != null ? CharMatcher.inRange('0', '9').retainFrom(o2.getInfo()) : null;
             if(q1 != null && q2 != null){
                 return compare(q2, q1);
             }
             return 0;
-        }else if(o1.getCodecType() == FFmpegStreamInfo.CodecType.AUDIO.getValue() && o2.getCodecType() == FFmpegStreamInfo.CodecType.AUDIO.getValue()){
+        }else if(o1.getCodecType() == StreamInfo.CodecType.AUDIO.getValue() && o2.getCodecType() == StreamInfo.CodecType.AUDIO.getValue()){
             return Integer.compare(sampleRateHz(o2.getInfo()), sampleRateHz(o1.getInfo()));
         }else{
             String q1 = o1.getInfo() != null  ? CharMatcher.inRange('0', '9').retainFrom(o1.getInfo()) : null;
@@ -89,43 +77,6 @@ public class FFmpegUtils {
             return 0;
         }
     };
-
-    public static Map<String, String> buildFFmpegOptions(Map<String, String> headers) {
-        return buildFFmpegOptions(headers, null);
-    }
-
-    /** @param url the capture's own URL, the only host its Authorization goes
-     *             to (CredentialHeaders.bind); null leaves the headers alone */
-    public static Map<String, String> buildFFmpegOptions(Map<String, String> headers, String url) {
-        if (headers == null)
-            headers = new HashMap<>();
-
-        // Ensure default User-Agent
-        if (!headers.containsKey(BrowserHeaders.USER_AGENT)) {
-            headers.put(BrowserHeaders.USER_AGENT, BrowserHeaders.getDefaultUserAgentString());
-        }
-
-        String ffmpegHeaders = headersToFFmpegString(CredentialHeaders.bind(headers, url));
-
-        Map<String, String> dict = new HashMap<>();
-        dict.put(DICT_HEADERS, ffmpegHeaders);
-        return dict;
-    }
-
-    public static void setOptions(Map<String, String> dict, String mOptions) {
-        if (mOptions != null) {
-            Map<String, String> options = Utils.stringToMap(mOptions);
-            dict.putAll(options);
-        }
-    }
-
-    private static String sanitizeValue(String value){
-        String sanitizedValue = "";
-        if(value != null){
-            sanitizedValue = value.replaceAll("\r\n", "");
-        }
-        return sanitizedValue;
-    }
 
     public static Map<String,String> stringToMap(String headers){
 
@@ -147,36 +98,6 @@ public class FFmpegUtils {
 
         return headersMap;
     }
-
-    private static String headersToFFmpegString(Map<String, String> map) {
-
-        List<String> ffmpegList = new ArrayList<>();
-
-        for (String key : map.keySet()) {
-            String value = map.get(key);
-            if (value != null) {
-                value = value.replaceAll(SEPARATOR, "");
-            }
-            if(!TextUtils.isEmpty(key) && !TextUtils.isEmpty(value)){
-                ffmpegList.add(key.trim() + "=" + value.trim());
-            }
-        }
-
-        ffmpegList.sort(KeySizeComparator);
-
-        String headersFFmpeg = Joiner.on(SEPARATOR).join(ffmpegList);
-
-        Log.d(TAG, "utils_read_dictionary: "+ headersFFmpeg +  "len: " + headersFFmpeg.length());
-
-        return headersFFmpeg.trim();
-    }
-
-
-    private static final Comparator<String> KeySizeComparator = (s, t) -> {
-        Integer length1 = s.length();
-        Integer length2 = t.length();
-        return length1.compareTo(length2);
-    };
 
     /**
      * Formats a duration expressed in microseconds.

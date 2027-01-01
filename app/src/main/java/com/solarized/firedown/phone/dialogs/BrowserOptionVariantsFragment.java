@@ -22,7 +22,7 @@ import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.entity.OptionEntity;
 import com.solarized.firedown.data.models.BrowserDownloadViewModel;
 import com.solarized.firedown.data.models.FragmentsOptionsViewModel;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
+import com.solarized.firedown.media.StreamEntity;
 import com.solarized.firedown.manager.DownloadRequest;
 import com.solarized.firedown.phone.fragments.BaseFocusFragment;
 import com.solarized.firedown.ui.adapters.BrowserOptionAudioTrackAdapter;
@@ -31,7 +31,7 @@ import com.solarized.firedown.ui.adapters.BrowserOptionVariantAdapter;
 import com.solarized.firedown.ui.OnItemClickListener;
 import com.google.android.material.button.MaterialButton;
 import com.solarized.firedown.IntentActions;
-import com.solarized.firedown.ffmpegutils.FFmpegUtils;
+import com.solarized.firedown.media.MediaUtils;
 import com.solarized.firedown.data.capture.CaptureChoice;
 import com.solarized.firedown.Keys;
 import com.solarized.firedown.utils.FragmentArgs;
@@ -107,11 +107,11 @@ public class BrowserOptionVariantsFragment extends BaseFocusFragment implements 
             button.setText(R.string.capture_replace);
         }
 
-        ArrayList<FFmpegEntity> streams = mEntity.getStreams() != null ? mEntity.getStreams() : new ArrayList<>();
+        ArrayList<StreamEntity> streams = mEntity.getStreams() != null ? mEntity.getStreams() : new ArrayList<>();
         mAdapter = new BrowserOptionVariantAdapter(streams, mEntity.getDurationTime(), this);
         mAdapter.preselect(CaptureChoice.stream(mEntity,
                 new ViewModelProvider(mActivity).get(BrowserDownloadViewModel.class).getSetting().maxQuality,
-                FFmpegUtils.FFmpegEntityComparator));
+                MediaUtils.StreamComparator));
         recyclerView.setAdapter(mAdapter);
         // One quality is no choice: the page is then its captions.
         boolean ladder = streams.size() > 1;

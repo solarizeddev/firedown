@@ -1,4 +1,4 @@
-package com.solarized.firedown.ffmpegutils;
+package com.solarized.firedown.media;
 
 import android.os.Parcel;
 import android.os.Parcelable;
@@ -7,7 +7,10 @@ import androidx.annotation.NonNull;
 
 
 
-public class FFmpegEntity implements Parcelable {
+public class StreamEntity implements Parcelable {
+
+    /** A stream number not known: the reader picks (FFmpeg's -1, "auto"). */
+    public static final int UNKNOWN_STREAM = -1;
 
     int codecType;
 
@@ -51,14 +54,14 @@ public class FFmpegEntity implements Parcelable {
     String sabrAudioTrackId;
     int sabrTargetHeight;
 
-    public FFmpegEntity(){
-        videoNumber = FFmpegConstants.UNKNOWN_STREAM;
-        audioNumber = FFmpegConstants.UNKNOWN_STREAM;
+    public StreamEntity(){
+        videoNumber = UNKNOWN_STREAM;
+        audioNumber = UNKNOWN_STREAM;
         bitrate = -1;
     }
 
     /** A copy — every field the Parcel carries, so the two stay in step. */
-    public FFmpegEntity(@NonNull FFmpegEntity other) {
+    public StreamEntity(@NonNull StreamEntity other) {
         codecType = other.codecType;
         videoNumber = other.videoNumber;
         audioNumber = other.audioNumber;
@@ -82,7 +85,7 @@ public class FFmpegEntity implements Parcelable {
         size = other.size;
     }
 
-    protected FFmpegEntity(Parcel in) {
+    protected StreamEntity(Parcel in) {
         codecType = in.readInt();
         videoNumber = in.readInt();
         audioNumber = in.readInt();
@@ -106,15 +109,15 @@ public class FFmpegEntity implements Parcelable {
         size = in.readLong();
     }
 
-    public static final Creator<FFmpegEntity> CREATOR = new Creator<>() {
+    public static final Creator<StreamEntity> CREATOR = new Creator<>() {
         @Override
-        public FFmpegEntity createFromParcel(Parcel in) {
-            return new FFmpegEntity(in);
+        public StreamEntity createFromParcel(Parcel in) {
+            return new StreamEntity(in);
         }
 
         @Override
-        public FFmpegEntity[] newArray(int size) {
-            return new FFmpegEntity[size];
+        public StreamEntity[] newArray(int size) {
+            return new StreamEntity[size];
         }
     };
 
@@ -132,13 +135,13 @@ public class FFmpegEntity implements Parcelable {
      * indices are not FFmpeg's): its video rows are VIDEO with a frame size.
      */
     public boolean isAudioOnly(){
-        return videoNumber == FFmpegConstants.UNKNOWN_STREAM
-                && !(codecType == FFmpegStreamInfo.CodecType.VIDEO.getValue() && width > 0 && height > 0);
+        return videoNumber == UNKNOWN_STREAM
+                && !(codecType == StreamInfo.CodecType.VIDEO.getValue() && width > 0 && height > 0);
     }
 
     /** A video stream with no audio paired to it (never said of the Java probe's unnumbered rows). */
     public boolean isVideoOnly(){
-        return audioNumber == FFmpegConstants.UNKNOWN_STREAM && videoNumber != FFmpegConstants.UNKNOWN_STREAM;
+        return audioNumber == UNKNOWN_STREAM && videoNumber != UNKNOWN_STREAM;
     }
 
 

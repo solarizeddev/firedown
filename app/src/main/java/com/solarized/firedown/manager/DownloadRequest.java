@@ -8,9 +8,9 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
-import com.solarized.firedown.data.entity.FFmpegTagEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegUtils;
+import com.solarized.firedown.data.entity.MediaTagEntity;
+import com.solarized.firedown.media.StreamEntity;
+import com.solarized.firedown.media.MediaUtils;
 import com.solarized.firedown.hls.PageClearKeys;
 import com.solarized.firedown.utils.FileUriHelper;
 
@@ -60,7 +60,7 @@ public class DownloadRequest implements Parcelable {
     @Nullable private final String sabrVideoId;
     @Nullable private final String sabrVisitorData;
 
-    // SABR fields — per-variant (from selected FFmpegEntity)
+    // SABR fields — per-variant (from selected StreamEntity)
     private final int sabrVideoItag;
     @Nullable private final String sabrVideoLastModified;
     @Nullable private final String sabrVideoXtags;
@@ -194,8 +194,8 @@ public class DownloadRequest implements Parcelable {
         Builder builder = new Builder(entity.getFileUrl())
                 .name(entity.getFileName())
                 .description(entity.getFileDescription())
-                .language(tagText(entity, FFmpegTagEntity.TYPE_LANGUAGE))
-                .resolution(tagText(entity, FFmpegTagEntity.TYPE_RESOLUTION))
+                .language(tagText(entity, MediaTagEntity.TYPE_LANGUAGE))
+                .resolution(tagText(entity, MediaTagEntity.TYPE_RESOLUTION))
                 .origin(entity.getFileOrigin())
                 .mimeType(entity.getMimeType())
                 .headers(entity.getFileHeaders())
@@ -219,10 +219,10 @@ public class DownloadRequest implements Parcelable {
                 .pageClearKeys(PageClearKeys.forTab(entity.getTabId()));
 
         // Apply best stream — sort by quality descending, pick first
-        ArrayList<FFmpegEntity> streams = entity.getStreams();
-        FFmpegEntity selected;
+        ArrayList<StreamEntity> streams = entity.getStreams();
+        StreamEntity selected;
         if (streams != null && !streams.isEmpty()) {
-            streams.sort(FFmpegUtils.FFmpegEntityComparator);
+            streams.sort(MediaUtils.StreamComparator);
             selected = streams.get(0);
         } else {
             selected = entity.getSelectedStream();
@@ -248,12 +248,12 @@ public class DownloadRequest implements Parcelable {
     /**
      * Creates a DownloadRequest for a specific variant selection.
      */
-    public static DownloadRequest from(BrowserDownloadEntity entity, FFmpegEntity selectedStream) {
+    public static DownloadRequest from(BrowserDownloadEntity entity, StreamEntity selectedStream) {
         Builder builder = new Builder(entity.getFileUrl())
                 .name(entity.getFileName())
                 .description(entity.getFileDescription())
-                .language(tagText(entity, FFmpegTagEntity.TYPE_LANGUAGE))
-                .resolution(tagText(entity, FFmpegTagEntity.TYPE_RESOLUTION))
+                .language(tagText(entity, MediaTagEntity.TYPE_LANGUAGE))
+                .resolution(tagText(entity, MediaTagEntity.TYPE_RESOLUTION))
                 .origin(entity.getFileOrigin())
                 .mimeType(entity.getMimeType())
                 .headers(entity.getFileHeaders())
@@ -301,16 +301,16 @@ public class DownloadRequest implements Parcelable {
         return builder.build();
     }
 
-    /** Text of the capture's tag of the given {@link FFmpegTagEntity} type, if any
+    /** Text of the capture's tag of the given {@link MediaTagEntity} type, if any
      *  — e.g. TYPE_LANGUAGE ("English") for subtitles, TYPE_RESOLUTION
      *  ("1920x1080") for images. */
     @Nullable
     private static String tagText(BrowserDownloadEntity entity, int tagType) {
-        ArrayList<FFmpegTagEntity> tags = entity.getTags();
+        ArrayList<MediaTagEntity> tags = entity.getTags();
         if (tags == null) {
             return null;
         }
-        for (FFmpegTagEntity tag : tags) {
+        for (MediaTagEntity tag : tags) {
             if (tag != null && tag.getType() == tagType) {
                 return tag.getText();
             }
@@ -325,7 +325,7 @@ public class DownloadRequest implements Parcelable {
      * A capture's own resolution tag (an image's, an SVG's encoded size)
      * wins; an audio-only rendition has none.
      */
-    private static void applyStreamResolution(Builder builder, FFmpegEntity stream) {
+    private static void applyStreamResolution(Builder builder, StreamEntity stream) {
         if (!TextUtils.isEmpty(builder.resolution)) {
             return;
         }
@@ -335,8 +335,8 @@ public class DownloadRequest implements Parcelable {
         builder.resolution(String.format(Locale.US, "%dx%d", stream.getWidth(), stream.getHeight()));
     }
 
-    /** Copy SABR per-variant fields from FFmpegEntity to builder */
-    private static void applySabrFields(Builder builder, FFmpegEntity stream) {
+    /** Copy SABR per-variant fields from StreamEntity to builder */
+    private static void applySabrFields(Builder builder, StreamEntity stream) {
         if (stream.hasSabrData()) {
             builder.sabrVideoItag(stream.getSabrVideoItag())
                     .sabrVideoLastModified(stream.getSabrVideoLastModified())

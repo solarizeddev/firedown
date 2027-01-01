@@ -26,7 +26,7 @@
 #   sh scripts/capture-harness/run.sh
 #
 # Real classes are COPIED from app/src at run time, never re-implemented.
-# BrowserDownloadEntity / FFmpegEntity / FFmpegTagEntity / FileUriHelper are
+# BrowserDownloadEntity / StreamEntity / MediaTagEntity / FileUriHelper are
 # stand-ins carrying only what the rules read (the repository's Handler /
 # LiveData / queue are inert stand-ins too); R is generated from the app's
 # real res/ (gen_r.py). Needs a JDK and python3.

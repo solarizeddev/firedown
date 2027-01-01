@@ -18,11 +18,11 @@ import com.solarized.firedown.geckoview.PoTokenGenerator;
 import com.solarized.firedown.hls.HlsUnsupportedException;
 import com.solarized.firedown.hls.TrackMerger;
 import com.solarized.firedown.hls.Uninterruptible;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
-import com.solarized.firedown.ffmpegutils.MetadataReader;
-import com.solarized.firedown.ffmpegutils.MetadataReaders;
-import com.solarized.firedown.ffmpegutils.FFmpegStreamInfo;
+import com.solarized.firedown.media.StreamEntity;
+import com.solarized.firedown.media.MediaInfo;
+import com.solarized.firedown.media.MetadataReader;
+import com.solarized.firedown.media.MetadataReaders;
+import com.solarized.firedown.media.StreamInfo;
 import com.solarized.firedown.sabr.Fmp4Muxer;
 import com.solarized.firedown.sabr.HiddenPlayerPool;
 import com.solarized.firedown.sabr.SabrDownloader;
@@ -527,17 +527,17 @@ public class SabrStrategy implements DownloadStrategy {
         }
         try {
             if (isDeleted()) return 0;   // deleted already: nothing to validate
-            FFmpegMetaData meta = reader.getStreamInfo(file.getAbsolutePath(), null, false);
+            MediaInfo meta = reader.getStreamInfo(file.getAbsolutePath(), null, false);
             if (meta == null || meta.getDuration() <= 0) {
                 return 0;
             }
-            ArrayList<FFmpegEntity> streams = reader.getStreams();
+            ArrayList<StreamEntity> streams = reader.getStreams();
             if (streams == null) {
                 return 0;
             }
-            for (FFmpegEntity stream : streams) {
+            for (StreamEntity stream : streams) {
                 if (stream != null
-                        && stream.getCodecType() == FFmpegStreamInfo.CodecType.VIDEO.getValue()) {
+                        && stream.getCodecType() == StreamInfo.CodecType.VIDEO.getValue()) {
                     return meta.getDuration();
                 }
             }

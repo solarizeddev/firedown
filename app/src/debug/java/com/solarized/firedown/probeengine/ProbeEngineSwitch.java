@@ -5,7 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.util.Log;
 
-import com.solarized.firedown.ffmpegutils.MetadataReaders;
+import com.solarized.firedown.media.MetadataReaders;
 
 /**
  * Debug builds: which metadata probe the captures and file checks use.

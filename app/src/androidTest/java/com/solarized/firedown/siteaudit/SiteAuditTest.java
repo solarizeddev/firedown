@@ -18,13 +18,13 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
-import com.solarized.firedown.ffmpegutils.MetadataReaders;
+import com.solarized.firedown.media.MetadataReaders;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.capture.CaptureSections;
 import com.solarized.firedown.data.di.RepositoryEntryPoint;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.repository.BrowserDownloadRepository;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
+import com.solarized.firedown.media.StreamEntity;
 import com.solarized.firedown.geckoview.GeckoRuntimeHelper;
 import com.solarized.firedown.ui.adapters.BrowserOptionAdapter;
 
@@ -516,9 +516,9 @@ public class SiteAuditTest {
         o.put("durationMs", e.getDurationTime());
         o.put("length", e.getFileLength());
         JSONArray variants = new JSONArray();
-        List<FFmpegEntity> streams = e.getStreams();
+        List<StreamEntity> streams = e.getStreams();
         if (streams != null) {
-            for (FFmpegEntity s : streams) {
+            for (StreamEntity s : streams) {
                 JSONObject v = new JSONObject();
                 v.put("url", s.getStreamUrl());
                 v.put("audioUrl", s.getStreamAudioUrl());
@@ -567,7 +567,7 @@ public class SiteAuditTest {
             if (shared == null || shared < 2) {
                 addUrlNeedles(values, thumb);
             }
-            List<FFmpegEntity> streams = e.getStreams();
+            List<StreamEntity> streams = e.getStreams();
             if (streams != null) {
                 for (int i = 0; i < streams.size() && i < 4; i++) {
                     addUrlNeedles(values, streams.get(i).getStreamUrl());

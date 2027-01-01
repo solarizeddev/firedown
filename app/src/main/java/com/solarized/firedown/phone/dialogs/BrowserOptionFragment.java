@@ -62,8 +62,8 @@ import com.solarized.firedown.manager.DownloadRequest;
 import com.solarized.firedown.phone.DownloadsActivity;
 import com.solarized.firedown.data.capture.CaptureChoice;
 import com.solarized.firedown.data.capture.CaptureFacts;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegUtils;
+import com.solarized.firedown.media.StreamEntity;
+import com.solarized.firedown.media.MediaUtils;
 import com.solarized.firedown.data.models.GeckoStateViewModel;
 import com.solarized.firedown.data.models.IncognitoStateViewModel;
 import com.solarized.firedown.geckoview.GeckoState;
@@ -720,10 +720,10 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
     /** What a tap on this item saves, as requests: its own, then its captions'. */
     @NonNull
     private static DownloadRequest requestOf(@NonNull CaptureItem item) {
-        FFmpegEntity stream = item.choice.stream;
+        StreamEntity stream = item.choice.stream;
         // The capture's default goes the way it always did.
         DownloadRequest request = stream == null
-                || stream == CaptureFacts.defaultVariant(item.entity, FFmpegUtils.FFmpegEntityComparator)
+                || stream == CaptureFacts.defaultVariant(item.entity, MediaUtils.StreamComparator)
                 ? DownloadRequest.from(item.entity) : DownloadRequest.from(item.entity, stream);
         return DownloadRequest.withMuxedCaption(request, item.choice.caption);
     }

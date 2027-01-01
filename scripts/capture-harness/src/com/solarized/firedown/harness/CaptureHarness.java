@@ -5,7 +5,7 @@ import com.solarized.firedown.data.capture.*;
 import com.solarized.firedown.data.capture.CaptureSections.BatchSummary;
 import com.solarized.firedown.data.entity.*;
 import com.solarized.firedown.data.repository.BrowserDownloadRepository;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
+import com.solarized.firedown.media.StreamEntity;
 import com.solarized.firedown.ui.diffs.CaptureItemDiffCallback;
 import com.solarized.firedown.utils.MessageHelper;
 import java.util.*;
@@ -39,7 +39,7 @@ public class CaptureHarness {
   }
 
   static final List<String> EN = List.of("en-US", "en");
-  static final Comparator<FFmpegEntity> ORDER = (p, q) -> Integer.compare(digits(q.info), digits(p.info));
+  static final Comparator<StreamEntity> ORDER = (p, q) -> Integer.compare(digits(q.info), digits(p.info));
   static int digits(String s) { String d = s == null ? "" : s.replaceAll("[^0-9]", ""); return d.isEmpty() ? 0 : Integer.parseInt(d); }
   static java.util.function.Function<BrowserDownloadEntity, CaptureChoice> choices(List<BrowserDownloadEntity> tab, CaptureChoice.Setting s) {
     CaptureChoice.Captions c = CaptureChoice.Captions.of(tab);
@@ -48,7 +48,7 @@ public class CaptureHarness {
   /** A video with one rendition per short side, landscape. */
   static BrowserDownloadEntity ladder(int uid, String origin, int... sides) {
     BrowserDownloadEntity v = e(uid, "video/mp4", "v" + uid, origin);
-    for (int h : sides) v.streams.add(new FFmpegEntity(h + "p", h * 16 / 9, h));
+    for (int h : sides) v.streams.add(new StreamEntity(h + "p", h * 16 / 9, h));
     return v;
   }
   static CaptureChoice pick(BrowserDownloadEntity v, int max) {
@@ -75,23 +75,23 @@ public class CaptureHarness {
     check("quality: all above, the lowest", got(ladder(3, PAGE, 2160, 1440), 1080).equals("1440p"));
     check("quality: one rendition is that one", got(ladder(4, PAGE, 2160), 480).equals("2160p") && !pick(ladder(4, PAGE, 2160), 480).qualityApplies);
     BrowserDownloadEntity portrait = e(5, "video/mp4", "p", PAGE);
-    portrait.streams.addAll(List.of(new FFmpegEntity("1080p", 1080, 1920), new FFmpegEntity("720p", 720, 1280)));
+    portrait.streams.addAll(List.of(new StreamEntity("1080p", 1080, 1920), new StreamEntity("720p", 720, 1280)));
     check("quality: a portrait video by its short side", got(portrait, 1080).equals("1080p") && got(portrait, 720).equals("720p"));
     BrowserDownloadEntity rounded = e(6, "video/mp4", "r", PAGE);
-    rounded.streams.addAll(List.of(new FFmpegEntity("1088p", 1920, 1088), new FFmpegEntity("736p", 1280, 736), new FFmpegEntity("536p", 1280, 536)));
+    rounded.streams.addAll(List.of(new StreamEntity("1088p", 1920, 1088), new StreamEntity("736p", 1280, 736), new StreamEntity("536p", 1280, 536)));
     check("quality: 1088 rows are 1080p", got(rounded, 1080).equals("1088p") && got(rounded, 720).equals("736p") && got(rounded, 480).equals("536p"));
     BrowserDownloadEntity label = e(7, "video/mp4", "l", PAGE);
-    label.streams.addAll(List.of(new FFmpegEntity("1080p60", 0, 1080), new FFmpegEntity("720p", 0, 720)));
+    label.streams.addAll(List.of(new StreamEntity("1080p60", 0, 1080), new StreamEntity("720p", 0, 720)));
     check("quality: no width, the label", got(label, 720).equals("720p") && got(label, 1080).equals("1080p60"));
     BrowserDownloadEntity unknown = e(8, "video/mp4", "u", PAGE);
-    unknown.streams.addAll(List.of(new FFmpegEntity("1080p", 1920, 1080), new FFmpegEntity("2.5 Mbps", 0, 0), new FFmpegEntity("480p", 854, 480)));
+    unknown.streams.addAll(List.of(new StreamEntity("1080p", 1920, 1080), new StreamEntity("2.5 Mbps", 0, 0), new StreamEntity("480p", 854, 480)));
     check("quality: a rung of unknown size stands down", got(unknown, 480).equals(got(unknown, 0)) && !pick(unknown, 480).qualityApplies && pick(unknown, 480).options);
     BrowserDownloadEntity withAudio = ladder(9, PAGE, 1080, 720);
-    FFmpegEntity ao = new FFmpegEntity("44100 Hz", 0, 0); ao.audioOnly = true; withAudio.streams.add(ao);
+    StreamEntity ao = new StreamEntity("44100 Hz", 0, 0); ao.audioOnly = true; withAudio.streams.add(ao);
     check("quality: an audio-only rung is never the pick", got(withAudio, 720).equals("720p") && got(withAudio, 480).equals("720p") && pick(withAudio, 480).qualityApplies);
     BrowserDownloadEntity same = e(10, "video/mp4", "s", PAGE);
-    FFmpegEntity first = new FFmpegEntity("720p", 1280, 720), second = new FFmpegEntity("720p", 1280, 720);
-    same.streams.addAll(List.of(new FFmpegEntity("1080p", 1920, 1080), first, second));
+    StreamEntity first = new StreamEntity("720p", 1280, 720), second = new StreamEntity("720p", 1280, 720);
+    same.streams.addAll(List.of(new StreamEntity("1080p", 1920, 1080), first, second));
     check("quality: equals, the order's first", pick(same, 720).stream == first);
     check("quality: the entity's list is left in its order", got(v, 720) != null && v.streams.get(0).info.equals("360p"));
     check("quality: no streams, nothing stated", got(e(11, "video/mp4", "n", PAGE), 720).equals("none") && !pick(e(11, "video/mp4", "n", PAGE), 720).options);
@@ -129,8 +129,8 @@ public class CaptureHarness {
   static BrowserDownloadEntity clip(int uid, String url, int w, int h, long durUs, long len) {
     BrowserDownloadEntity c = e(uid, "video/mp4", url, PAGE);
     c.type = 1; c.tabId = 7; c.durationUs = durUs; c.fileLength = len;
-    c.streams.add(new FFmpegEntity(h + "p", w, h));
-    c.tags.add(new FFmpegTagEntity(FFmpegTagEntity.TYPE_QUALITY, h + "p"));
+    c.streams.add(new StreamEntity(h + "p", w, h));
+    c.tags.add(new MediaTagEntity(MediaTagEntity.TYPE_QUALITY, h + "p"));
     return c;
   }
 
@@ -139,7 +139,7 @@ public class CaptureHarness {
     BrowserDownloadEntity g = e(uid, "video/mp4", primary, PAGE);
     g.type = 1; g.tabId = 7; g.durationUs = 60_000_000L; g.variants = urls.length > 1;
     for (int i = 0; i < urls.length; i++) {
-      FFmpegEntity r = new FFmpegEntity(heights[i] + "p", 0, heights[i]); r.setStreamUrl(urls[i]); g.streams.add(r);
+      StreamEntity r = new StreamEntity(heights[i] + "p", 0, heights[i]); r.setStreamUrl(urls[i]); g.streams.add(r);
     }
     return g;
   }
@@ -150,7 +150,7 @@ public class CaptureHarness {
     return l != null ? l : List.of();
   }
 
-  static void renditions(Comparator<FFmpegEntity> byHeight) {
+  static void renditions(Comparator<StreamEntity> byHeight) {
     // the URL test: the two files differ only in a resolution token
     check("renditions: _720p / _1080p", CaptureRenditions.onlyResolutionDiffers(CDN + "clip_720p.mp4?s=a", CDN + "clip_1080p.mp4?s=b"));
     check("renditions: /720/ and /1080/ path segments",
@@ -444,7 +444,7 @@ public class CaptureHarness {
   /** A probed image: its pixels in the stream info, its perceptual hash. */
   static BrowserDownloadEntity picture(int uid, String url, int w, int h, long pHash, String name) {
     BrowserDownloadEntity p = e(uid, "image/jpeg", url, PAGE);
-    p.tabId = 7; p.pHash = pHash; p.streams.add(new FFmpegEntity(w + "x" + h, w, h));
+    p.tabId = 7; p.pHash = pHash; p.streams.add(new StreamEntity(w + "x" + h, w, h));
     if (name != null) { p.name = name; p.namedByPage = true; p.description = name + " (LP)"; }
     else p.name = "WhatsApp%20Image-U201-1200x840.jpg";
     return p;
@@ -749,7 +749,7 @@ public class CaptureHarness {
 
     // marks by uid: a variant's URL matches its capture
     BrowserDownloadEntity v = e(20, "video/mp4", "master.m3u8", P);
-    v.streams.add(new FFmpegEntity("q1080")); v.streams.add(new FFmpegEntity("q720")); v.streams.add(new FFmpegEntity((String) null));
+    v.streams.add(new StreamEntity("q1080")); v.streams.add(new StreamEntity("q720")); v.streams.add(new StreamEntity((String) null));
     BrowserDownloadEntity saved = e(21, "audio/mp4", "a1", P);
     BrowserDownloadEntity none = e(22, "image/png", "nothing", P);
     Map<Integer,CaptureMark> byUid = CaptureSections.marksByUid(List.of(v, saved, none), byUrl);
@@ -757,7 +757,7 @@ public class CaptureHarness {
     check("own url matches", byUid.get(21).state == CaptureMark.SAVED);
     check("unmatched has none", !byUid.containsKey(22));
     // the capture URL AND a variant both matched: the stronger mark wins
-    BrowserDownloadEntity both = e(23, "video/mp4", "a1", P); both.streams.add(new FFmpegEntity("q720"));
+    BrowserDownloadEntity both = e(23, "video/mp4", "a1", P); both.streams.add(new StreamEntity("q720"));
     check("stronger across keys", CaptureSections.marksByUid(List.of(both), byUrl).get(23).state == CaptureMark.PENDING);
 
     // stronger ordering
@@ -851,19 +851,19 @@ public class CaptureHarness {
     check("fold heading -> toggle rebinds", diff.areItemsTheSame(fh, f1) && !diff.areContentsTheSame(fh, f1));
 
     // ── CaptureFacts: the quality a tap downloads and the size beside it ──
-    Comparator<FFmpegEntity> byHeight = (p, q) -> Integer.compare(q.height, p.height);
+    Comparator<StreamEntity> byHeight = (p, q) -> Integer.compare(q.height, p.height);
     BrowserDownloadEntity ladder = e(40, "video/mp4", "v", P);
-    FFmpegEntity r360 = new FFmpegEntity("360p", 640, 360), r1080 = new FFmpegEntity("1080p", 1920, 1080),
-        r720 = new FFmpegEntity("720p", 1280, 720);
+    StreamEntity r360 = new StreamEntity("360p", 640, 360), r1080 = new StreamEntity("1080p", 1920, 1080),
+        r720 = new StreamEntity("720p", 1280, 720);
     ladder.streams.addAll(List.of(r360, r1080, r720));
     check("facts: the quality is the rendition a tap downloads (the best)",
         "1080p".equals(CaptureFacts.quality(ladder, byHeight)) && CaptureFacts.defaultVariant(ladder, byHeight) == r1080);
     check("facts: the entity's list is left in its order", ladder.streams.get(0) == r360);
     BrowserDownloadEntity single = e(41, "video/mp4", "v", P);
-    single.tags.add(new FFmpegTagEntity(FFmpegTagEntity.TYPE_QUALITY, "720p"));
+    single.tags.add(new MediaTagEntity(MediaTagEntity.TYPE_QUALITY, "720p"));
     check("facts: no streams -> the quality tag", "720p".equals(CaptureFacts.quality(single, byHeight)));
     BrowserDownloadEntity audioOnly = e(42, "video/mp4", "v", P);
-    FFmpegEntity ao = new FFmpegEntity("44.1 kHz", 0, 0); ao.audioOnly = true; audioOnly.streams.add(ao);
+    StreamEntity ao = new StreamEntity("44.1 kHz", 0, 0); ao.audioOnly = true; audioOnly.streams.add(ao);
     check("facts: an audio-only rendition names no video quality", CaptureFacts.quality(audioOnly, byHeight) == null);
 
     // size: the rendition's exact size, else the capture's length, else bitrate x duration
@@ -894,12 +894,12 @@ public class CaptureHarness {
         && CaptureFacts.qualityOfResolution("1280x") == null && CaptureFacts.qualityOfResolution("0x720") == null);
 
     // the picker names the codec only where the ladder mixes families
-    FFmpegEntity c1 = new FFmpegEntity("2160p", 3840, 2160), c2 = new FFmpegEntity("1080p", 1920, 1080),
-        c3 = new FFmpegEntity("720p", 1280, 720);
+    StreamEntity c1 = new StreamEntity("2160p", 3840, 2160), c2 = new StreamEntity("1080p", 1920, 1080),
+        c3 = new StreamEntity("720p", 1280, 720);
     c1.videoCodec = "av01.0.12M.08"; c2.videoCodec = "avc1.640028"; c3.videoCodec = "avc1.4d401f";
     check("facts: AV1 above H.264 is a mixed ladder", CaptureFacts.mixedVideoCodecs(List.of(c1, c2, c3)));
     check("facts: one family with different profiles is not", !CaptureFacts.mixedVideoCodecs(List.of(c2, c3)));
-    FFmpegEntity aud = new FFmpegEntity("audio", 0, 0); aud.audioOnly = true; aud.videoCodec = "mp4a";
+    StreamEntity aud = new StreamEntity("audio", 0, 0); aud.audioOnly = true; aud.videoCodec = "mp4a";
     check("facts: an audio-only rung never makes a ladder mixed", !CaptureFacts.mixedVideoCodecs(List.of(c2, aud)));
     check("facts: codec family", "av01".equals(CaptureFacts.codecFamily("av01.0.08M.08"))
         && "h264".equals(CaptureFacts.codecFamily("h264")) && CaptureFacts.codecFamily(" ") == null);

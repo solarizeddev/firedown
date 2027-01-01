@@ -12,7 +12,7 @@ import androidx.annotation.Nullable;
 import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
+import com.solarized.firedown.media.StreamEntity;
 
 import java.util.List;
 
@@ -69,7 +69,7 @@ public final class CaptureUrlActions {
     public static @Nullable String externalUrl(BrowserDownloadEntity entity) {
         String url = entity.getFileUrl();
         if (TextUtils.isEmpty(url)) {
-            FFmpegEntity stream = entity.getSelectedStream();
+            StreamEntity stream = entity.getSelectedStream();
             if (stream != null) {
                 url = stream.getStreamUrl();
             }

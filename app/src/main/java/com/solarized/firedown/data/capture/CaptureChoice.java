@@ -4,7 +4,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
+import com.solarized.firedown.media.StreamEntity;
 import com.solarized.firedown.utils.FileUriHelper;
 
 import java.util.ArrayList;
@@ -82,7 +82,7 @@ public final class CaptureChoice {
     public static final CaptureChoice NONE = new CaptureChoice(null, null, false, false, false, false);
 
     /** The rendition a tap downloads; null when the capture names none. */
-    @Nullable public final FFmpegEntity stream;
+    @Nullable public final StreamEntity stream;
     /** The track saved with it, or null. */
     @Nullable public final BrowserDownloadEntity caption;
     /** Captions are on and this video's page has some, but none is saved with
@@ -96,7 +96,7 @@ public final class CaptureChoice {
      *  or captions. */
     public final boolean options;
 
-    private CaptureChoice(@Nullable FFmpegEntity stream, @Nullable BrowserDownloadEntity caption,
+    private CaptureChoice(@Nullable StreamEntity stream, @Nullable BrowserDownloadEntity caption,
                           boolean captionMissing, boolean qualityApplies, boolean captionsApply,
                           boolean options) {
         this.stream = stream;
@@ -115,8 +115,8 @@ public final class CaptureChoice {
     /** The choice for one capture. {@code order} is DownloadRequest.from's. */
     @NonNull
     public static CaptureChoice of(@NonNull BrowserDownloadEntity entity, @NonNull Setting setting,
-                                   @NonNull Captions captions, @NonNull Comparator<FFmpegEntity> order) {
-        List<FFmpegEntity> streams = entity.getStreams();
+                                   @NonNull Captions captions, @NonNull Comparator<StreamEntity> order) {
+        List<StreamEntity> streams = entity.getStreams();
         boolean several = streams != null && streams.size() > 1;
         if (!CaptureSections.isVideo(entity)) {
             return new CaptureChoice(CaptureFacts.defaultVariant(entity, order), null, false, false, false, several);
@@ -135,20 +135,20 @@ public final class CaptureChoice {
 
     /** The rendition a tap downloads with this maximum. */
     @Nullable
-    public static FFmpegEntity stream(@NonNull BrowserDownloadEntity entity, int maxQuality,
-                                      @NonNull Comparator<FFmpegEntity> order) {
-        FFmpegEntity best = CaptureFacts.defaultVariant(entity, order);
-        List<FFmpegEntity> streams = entity.getStreams();
+    public static StreamEntity stream(@NonNull BrowserDownloadEntity entity, int maxQuality,
+                                      @NonNull Comparator<StreamEntity> order) {
+        StreamEntity best = CaptureFacts.defaultVariant(entity, order);
+        List<StreamEntity> streams = entity.getStreams();
         if (maxQuality <= BEST || !hasLadder(streams)) {
             return best;
         }
-        List<FFmpegEntity> sorted = new ArrayList<>(streams);
+        List<StreamEntity> sorted = new ArrayList<>(streams);
         // The order's first among equals: at one height the same rendition
         // "Best" would take.
         sorted.sort(order);
-        FFmpegEntity under = null;
-        FFmpegEntity lowest = null;
-        for (FFmpegEntity stream : sorted) {
+        StreamEntity under = null;
+        StreamEntity lowest = null;
+        for (StreamEntity stream : sorted) {
             int side = shortSide(stream);
             if (stream.isAudioOnly()) continue;
             if (side <= maxQuality + ROUNDING && (under == null || side > shortSide(under))) under = stream;
@@ -158,11 +158,11 @@ public final class CaptureChoice {
     }
 
     /** At least two video qualities, every one of a known size. */
-    private static boolean hasLadder(@Nullable List<FFmpegEntity> streams) {
+    private static boolean hasLadder(@Nullable List<StreamEntity> streams) {
         if (streams == null) return false;
         int first = 0;
         boolean differ = false;
-        for (FFmpegEntity stream : streams) {
+        for (StreamEntity stream : streams) {
             if (stream == null) return false;
             if (stream.isAudioOnly()) continue;
             int side = shortSide(stream);
@@ -174,7 +174,7 @@ public final class CaptureChoice {
     }
 
     /** The frame's short side, or 0 when nothing states it. */
-    private static int shortSide(@NonNull FFmpegEntity stream) {
+    private static int shortSide(@NonNull StreamEntity stream) {
         if (stream.getWidth() > 0 && stream.getHeight() > 0) {
             return Math.min(stream.getWidth(), stream.getHeight());
         }
@@ -354,7 +354,7 @@ public final class CaptureChoice {
                 && captionsApply == o.captionsApply && options == o.options;
     }
 
-    private static boolean sameStream(@Nullable FFmpegEntity a, @Nullable FFmpegEntity b) {
+    private static boolean sameStream(@Nullable StreamEntity a, @Nullable StreamEntity b) {
         if (a == null || b == null) return a == b;
         return a.getWidth() == b.getWidth() && a.getHeight() == b.getHeight()
                 && java.util.Objects.equals(a.getInfo(), b.getInfo())

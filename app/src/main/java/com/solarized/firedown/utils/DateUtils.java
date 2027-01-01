@@ -23,7 +23,7 @@ public class DateUtils {
      * {@code DownloadItemAdapter.secondaryMetaLabel}) and the Captured sheet's
      * duration tag (via {@code BrowserOptionAdapter.bindSingleTag}). They read
      * from different sources — an entity field and a persisted
-     * {@code FFmpegTagEntity} — so a private copy in one adapter is exactly how
+     * {@code MediaTagEntity} — so a private copy in one adapter is exactly how
      * the two drifted apart the first time.
      *
      * <p>Display only. The stored value is untouched: it is also what

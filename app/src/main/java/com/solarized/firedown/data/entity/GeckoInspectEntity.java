@@ -1,5 +1,5 @@
 package com.solarized.firedown.data.entity;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
+import com.solarized.firedown.media.StreamEntity;
 import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Map;
@@ -18,7 +18,7 @@ public class GeckoInspectEntity {
     // BrowserDownloadEntity. Drives the session-aware "this page" grouping.
     private int visitId;
     private Map<String, String> requestHeaders;
-    private ArrayList<FFmpegEntity> variants;
+    private ArrayList<StreamEntity> variants;
     // Selectable audio tracks of a multi-audio-track video (YouTube
     // auto-dubbing) — empty/null for single-track captures. Rides through to
     // BrowserDownloadEntity so the variant picker can offer track selection.
@@ -152,10 +152,10 @@ public class GeckoInspectEntity {
     public void setMessage(JSONObject message) {
         this.message = message;
     }
-    public ArrayList<FFmpegEntity> getVariants() {
+    public ArrayList<StreamEntity> getVariants() {
         return variants;
     }
-    public void setVariants(ArrayList<FFmpegEntity> variants) {
+    public void setVariants(ArrayList<StreamEntity> variants) {
         this.variants = variants;
     }
     public ArrayList<AudioTrackEntity> getAudioTracks() {

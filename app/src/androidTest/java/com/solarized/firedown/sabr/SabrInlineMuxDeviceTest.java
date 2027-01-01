@@ -20,11 +20,11 @@ import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.solarized.firedown.StoragePaths;
 import com.solarized.firedown.ffmpegutils.FFmpegDownloader;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
+import com.solarized.firedown.media.StreamEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegListener;
-import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
+import com.solarized.firedown.media.MediaInfo;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
-import com.solarized.firedown.ffmpegutils.FFmpegStreamInfo;
+import com.solarized.firedown.media.StreamInfo;
 
 import org.junit.After;
 import org.junit.Before;
@@ -485,14 +485,14 @@ public class SabrInlineMuxDeviceTest {
     private long probeDurationUs(File file) throws IOException {
         FFmpegMetaDataReader reader = new FFmpegMetaDataReader();
         try {
-            FFmpegMetaData meta = reader.getStreamInfo(file.getAbsolutePath(), null, false);
+            MediaInfo meta = reader.getStreamInfo(file.getAbsolutePath(), null, false);
             assertNotNull("probe metadata", meta);
-            ArrayList<FFmpegEntity> streams = reader.getStreams();
+            ArrayList<StreamEntity> streams = reader.getStreams();
             assertNotNull("probe streams", streams);
             boolean video = false;
-            for (FFmpegEntity stream : streams) {
+            for (StreamEntity stream : streams) {
                 if (stream != null
-                        && stream.getCodecType() == FFmpegStreamInfo.CodecType.VIDEO.getValue()) {
+                        && stream.getCodecType() == StreamInfo.CodecType.VIDEO.getValue()) {
                     video = true;
                 }
             }

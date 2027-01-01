@@ -13,10 +13,10 @@ import com.solarized.firedown.data.di.Qualifiers;
 import com.solarized.firedown.data.entity.CaptureDownloadState;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.entity.MimeUsageEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
-import com.solarized.firedown.ffmpegutils.MetadataReader;
-import com.solarized.firedown.ffmpegutils.MetadataReaders;
-import com.solarized.firedown.ffmpegutils.FFmpegUtils;
+import com.solarized.firedown.media.MediaInfo;
+import com.solarized.firedown.media.MetadataReader;
+import com.solarized.firedown.media.MetadataReaders;
+import com.solarized.firedown.media.MediaUtils;
 import com.solarized.firedown.glide.ThumbnailStrikes;
 import com.solarized.firedown.utils.GalleryPublisher;
 import com.solarized.firedown.utils.MediaDuration;
@@ -427,7 +427,7 @@ public class DownloadDataRepository {
                 return;
             }
             mDiskExecutor.execute(() -> {
-                mDatabase.downloadDao().updateDurationSync(id, us, FFmpegUtils.getFileDuration(us));
+                mDatabase.downloadDao().updateDurationSync(id, us, MediaUtils.getFileDuration(us));
                 invalidateActivePagingSources();
             });
         });
@@ -500,7 +500,7 @@ public class DownloadDataRepository {
             if (duration <= 0) {
                 MetadataReader reader = MetadataReaders.create("regenerate");
                 try {
-                    FFmpegMetaData meta = reader.getStreamInfo(filePath, null, true);
+                    MediaInfo meta = reader.getStreamInfo(filePath, null, true);
                     if (meta != null) {
                         duration = meta.getDuration();
                     }
@@ -514,7 +514,7 @@ public class DownloadDataRepository {
 
             long thumbPos = nextThumbnailPosition(newEntity.getThumbnailDuration(), duration);
             newEntity.setFileDuration(duration);
-            newEntity.setFileDurationFormatted(FFmpegUtils.getFileDuration(duration));
+            newEntity.setFileDurationFormatted(MediaUtils.getFileDuration(duration));
             newEntity.setFileThumbnailDuration(thumbPos);
             // Regenerate is an EXPLICIT "try this thumbnail again" request, so
             // clear the persistent negative-cache flag. Otherwise GlideHelper

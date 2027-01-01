@@ -48,12 +48,12 @@ import com.solarized.firedown.data.capture.CaptureItem;
 import com.solarized.firedown.data.di.RepositoryEntryPoint;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.entity.DownloadEntity;
-import com.solarized.firedown.data.entity.FFmpegTagEntity;
+import com.solarized.firedown.data.entity.MediaTagEntity;
 import com.solarized.firedown.data.entity.OptionEntity;
 import com.solarized.firedown.data.repository.BrowserDownloadRepository;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegStreamInfo;
+import com.solarized.firedown.media.StreamEntity;
+import com.solarized.firedown.media.StreamInfo;
 import com.solarized.firedown.geckoview.GeckoState;
 import com.solarized.firedown.manager.DownloadRequest;
 import com.solarized.firedown.manager.ReplaceDownload;
@@ -699,10 +699,10 @@ public class CaptureChoiceDeviceTest {
         e.setDurationTime(40_000_000L);
         e.setFileDuration(40_000_000L);
         e.setFileThumbnail(mServer.url("/pic/" + key));
-        ArrayList<FFmpegEntity> streams = new ArrayList<>();
+        ArrayList<StreamEntity> streams = new ArrayList<>();
         for (int side : sides) {
-            FFmpegEntity s = new FFmpegEntity();
-            s.setCodecType(FFmpegStreamInfo.CodecType.VIDEO.getValue());
+            StreamEntity s = new StreamEntity();
+            s.setCodecType(StreamInfo.CodecType.VIDEO.getValue());
             s.setVideoStreamNumber(0);
             s.setInfo(side + "p");
             s.setStreamDescription(side + "p (" + side * 16 / 9 + " x " + side + ")");
@@ -714,8 +714,8 @@ public class CaptureChoiceDeviceTest {
         e.setFileUrl(sides.length > 0 ? streams.get(0).getStreamUrl() : mServer.url("/f/" + key + ".mp4"));
         e.setStreams(streams);
         e.setHasVariants(streams.size() > 1);
-        ArrayList<FFmpegTagEntity> tags = new ArrayList<>();
-        tags.add(new FFmpegTagEntity(e.getUid(), "00:00:40", FFmpegTagEntity.TYPE_DURATION));
+        ArrayList<MediaTagEntity> tags = new ArrayList<>();
+        tags.add(new MediaTagEntity(e.getUid(), "00:00:40", MediaTagEntity.TYPE_DURATION));
         e.setTags(tags);
         add(e);
     }

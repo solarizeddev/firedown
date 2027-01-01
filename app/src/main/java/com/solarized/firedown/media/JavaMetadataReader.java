@@ -1,5 +1,6 @@
-package com.solarized.firedown.ffmpegutils;
+package com.solarized.firedown.media;
 
+import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
@@ -22,7 +23,7 @@ import okhttp3.OkHttpClient;
 
 /**
  * The metadata probe without FFmpeg ({@link MediaProbe}), behind FFmpeg's
- * reader's surface: the facts land in an {@link FFmpegMetaData} in FFmpeg's
+ * reader's surface: the facts land in an {@link MediaInfo} in FFmpeg's
  * vocabulary, so everything after the probe reads them as it always did.
  *
  * <p>Two inputs go to FFmpeg's reader instead, whose download they are: a
@@ -36,7 +37,7 @@ public final class JavaMetadataReader implements MetadataReader {
 
     private final OkHttpClient client;
     @Nullable private MediaProbe probe;
-    @Nullable private FFmpegMetaData meta;
+    @Nullable private MediaInfo meta;
     @Nullable private ProbeResult result;
     /** FFmpeg's reader, for a DASH manifest or an unannounced master. */
     @Nullable private FFmpegMetaDataReader delegate;
@@ -53,7 +54,7 @@ public final class JavaMetadataReader implements MetadataReader {
     }
 
     @Override
-    public FFmpegMetaData getStreamInfo(String uri, Map<String, String> headers, boolean bitmap) throws IOException {
+    public MediaInfo getStreamInfo(String uri, Map<String, String> headers, boolean bitmap) throws IOException {
         MediaProbe p = newProbe(headers);
         long t0 = System.currentTimeMillis();
         try {
@@ -68,7 +69,7 @@ public final class JavaMetadataReader implements MetadataReader {
                 result = p.probeUrl(uri);
             }
         } catch (MediaProbe.DashException e) {
-            return toFFmpeg(uri, headers, "DASH manifest");
+            return toMediaInfo(uri, headers, "DASH manifest");
         } catch (IOException | RuntimeException | OutOfMemoryError e) {
             // Whatever goes wrong, the capture goes on without this probe.
             failure = e;
@@ -76,14 +77,14 @@ public final class JavaMetadataReader implements MetadataReader {
             return null;
         }
         if (result != null && result.masterText != null) {
-            return toFFmpeg(uri, headers, "master playlist");
+            return toMediaInfo(uri, headers, "master playlist");
         }
         log(describe(t0) + " " + uri);
         return facts();
     }
 
     @Override
-    public FFmpegMetaData getStreamInfo(String[] urls, Map<String, String> sharedHeaders, boolean bitmap)
+    public MediaInfo getStreamInfo(String[] urls, Map<String, String> sharedHeaders, boolean bitmap)
             throws IOException {
         if (urls.length == 1) {
             return getStreamInfo(urls[0], sharedHeaders, bitmap);
@@ -105,7 +106,7 @@ public final class JavaMetadataReader implements MetadataReader {
     }
 
     @Override
-    public FFmpegMetaData getStreamInfo(InputStream in, String name, long length, boolean bitmap) throws IOException {
+    public MediaInfo getStreamInfo(InputStream in, String name, long length, boolean bitmap) throws IOException {
         if (!(in instanceof FileInputStream)) {
             return null;
         }
@@ -122,7 +123,7 @@ public final class JavaMetadataReader implements MetadataReader {
     }
 
     @Override
-    public ArrayList<FFmpegEntity> getStreams() {
+    public ArrayList<StreamEntity> getStreams() {
         if (delegate != null) {
             return delegate.getStreams();
         }
@@ -262,7 +263,7 @@ public final class JavaMetadataReader implements MetadataReader {
         return p;
     }
 
-    private FFmpegMetaData toFFmpeg(String uri, Map<String, String> headers, String why) throws IOException {
+    private MediaInfo toMediaInfo(String uri, Map<String, String> headers, String why) throws IOException {
         log("to FFmpeg: " + why + " " + uri);
         delegate = new FFmpegMetaDataReader();
         if (stopped) {
@@ -273,7 +274,7 @@ public final class JavaMetadataReader implements MetadataReader {
 
     /** The probe's result as FFmpeg's reader would have reported it; null when not media. */
     @Nullable
-    private FFmpegMetaData facts() {
+    private MediaInfo facts() {
         ProbeResult r = result;
         if (r == null || r.streams.isEmpty()) {
             return null;
@@ -283,8 +284,8 @@ public final class JavaMetadataReader implements MetadataReader {
     }
 
     /** The native reader's callbacks, from a probe result. */
-    static FFmpegMetaData toMetaData(ProbeResult r) {
-        FFmpegMetaData m = new FFmpegMetaData();
+    static MediaInfo toMetaData(ProbeResult r) {
+        MediaInfo m = new MediaInfo();
         m.setInputFormatName(r.formatName);
         m.setDuration(r.live ? 0 : r.durationUs);
         m.setPHash(r.pHash);
@@ -293,10 +294,10 @@ public final class JavaMetadataReader implements MetadataReader {
             metadata.put("major_brand", r.majorBrand);
         }
         m.setMetaData(metadata);
-        FFmpegStreamInfo[] infos = new FFmpegStreamInfo[r.streams.size()];
+        StreamInfo[] infos = new StreamInfo[r.streams.size()];
         for (int i = 0; i < infos.length; i++) {
             ProbeResult.Stream s = r.streams.get(i);
-            FFmpegStreamInfo info = new FFmpegStreamInfo();
+            StreamInfo info = new StreamInfo();
             info.setMediaType(mediaType(s.type));
             info.setCodecName(s.codecName);
             info.setWidth(s.width);
@@ -318,13 +319,13 @@ public final class JavaMetadataReader implements MetadataReader {
         return m;
     }
 
-    private static FFmpegStreamInfo.CodecType mediaType(int type) {
+    private static StreamInfo.CodecType mediaType(int type) {
         switch (type) {
-            case ProbeResult.AUDIO: return FFmpegStreamInfo.CodecType.AUDIO;
-            case ProbeResult.VIDEO: return FFmpegStreamInfo.CodecType.VIDEO;
-            case ProbeResult.SUBTITLE: return FFmpegStreamInfo.CodecType.SUBTITLE;
-            case ProbeResult.ATTACHMENT: return FFmpegStreamInfo.CodecType.ATTACHMENT;
-            default: return FFmpegStreamInfo.CodecType.UNKNOWN;
+            case ProbeResult.AUDIO: return StreamInfo.CodecType.AUDIO;
+            case ProbeResult.VIDEO: return StreamInfo.CodecType.VIDEO;
+            case ProbeResult.SUBTITLE: return StreamInfo.CodecType.SUBTITLE;
+            case ProbeResult.ATTACHMENT: return StreamInfo.CodecType.ATTACHMENT;
+            default: return StreamInfo.CodecType.UNKNOWN;
         }
     }
 

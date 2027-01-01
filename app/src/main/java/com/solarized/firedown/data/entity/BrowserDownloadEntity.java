@@ -8,8 +8,8 @@ import android.util.Log;
 import android.webkit.URLUtil;
 
 import androidx.annotation.NonNull;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegUtils;
+import com.solarized.firedown.media.StreamEntity;
+import com.solarized.firedown.media.MediaUtils;
 import com.solarized.firedown.geckoview.GeckoState;
 import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.utils.BrowserHeaders;
@@ -93,9 +93,9 @@ public class BrowserDownloadEntity implements Parcelable, Comparable<BrowserDown
     String sabrVideoId;
     String sabrVisitorData;
 
-    ArrayList<FFmpegEntity> mStreams;
+    ArrayList<StreamEntity> mStreams;
 
-    ArrayList<FFmpegTagEntity> mTags;
+    ArrayList<MediaTagEntity> mTags;
 
     /** Selectable audio tracks of a multi-audio-track video (YouTube
      *  auto-dubbing). Null/empty for everything else — the variant picker's
@@ -198,8 +198,8 @@ public class BrowserDownloadEntity implements Parcelable, Comparable<BrowserDown
         fileOrigin = in.readString();
         fileHeaders = in.readString();
         fileThumbnail = in.readString();
-        mStreams = in.createTypedArrayList(FFmpegEntity.CREATOR);
-        mTags = in.createTypedArrayList(FFmpegTagEntity.CREATOR);
+        mStreams = in.createTypedArrayList(StreamEntity.CREATOR);
+        mTags = in.createTypedArrayList(MediaTagEntity.CREATOR);
         fileNameForced = in.readByte() != 0;
         hasVariants = in.readByte() != 0;
         isAudio= in.readByte() != 0;
@@ -363,19 +363,19 @@ public class BrowserDownloadEntity implements Parcelable, Comparable<BrowserDown
         this.durationTime = durationTime;
     }
 
-    public ArrayList<FFmpegTagEntity> getTags() {
+    public ArrayList<MediaTagEntity> getTags() {
         return mTags;
     }
 
-    public void setTags(ArrayList<FFmpegTagEntity> mTags) {
+    public void setTags(ArrayList<MediaTagEntity> mTags) {
         this.mTags = mTags;
     }
 
-    public ArrayList<FFmpegEntity> getStreams() {
+    public ArrayList<StreamEntity> getStreams() {
         return mStreams;
     }
 
-    public void setStreams(ArrayList<FFmpegEntity> mStreams) {
+    public void setStreams(ArrayList<StreamEntity> mStreams) {
         this.mStreams = mStreams;
     }
 
@@ -396,12 +396,12 @@ public class BrowserDownloadEntity implements Parcelable, Comparable<BrowserDown
     }
 
     /**
-     * Returns the FFmpegEntity the user selected in the variant picker.
+     * Returns the StreamEntity the user selected in the variant picker.
      * Falls back to the first stream when variants exist but no explicit
      * selection was made (e.g. direct download without opening the picker).
      * Returns null for single-stream downloads with no variants.
      */
-    public FFmpegEntity getSelectedStream() {
+    public StreamEntity getSelectedStream() {
         if (mStreams == null || mStreams.isEmpty()) return null;
         if (selectedStreamIndex >= 0 && selectedStreamIndex < mStreams.size()) {
             return mStreams.get(selectedStreamIndex);
@@ -421,7 +421,7 @@ public class BrowserDownloadEntity implements Parcelable, Comparable<BrowserDown
         // need milliseconds should divide getDurationTime() by 1000.
         setDurationTime(durationUs);
         if (durationUs > 0) {
-            fileDuration = FFmpegUtils.getFileDuration(durationUs);
+            fileDuration = MediaUtils.getFileDuration(durationUs);
         }
     }
 

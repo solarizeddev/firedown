@@ -17,7 +17,7 @@ import java.lang.annotation.RetentionPolicy;
  * durations, resolutions. The {@link #type} determines how the adapter renders
  * the tag; {@link #text} is the pre-resolved display value.
  */
-public class FFmpegTagEntity implements Parcelable {
+public class MediaTagEntity implements Parcelable {
 
     // ── Tag types ────────────────────────────────────────────────────────
 
@@ -39,26 +39,26 @@ public class FFmpegTagEntity implements Parcelable {
 
     // ── Constructors ─────────────────────────────────────────────────────
 
-    public FFmpegTagEntity() {
+    public MediaTagEntity() {
         this.type = TYPE_UNKNOWN;
     }
 
     /**
-     * @deprecated Use {@link #FFmpegTagEntity(int, String, int)} with an explicit
+     * @deprecated Use {@link #MediaTagEntity(int, String, int)} with an explicit
      * {@link TagType}.
      */
     @Deprecated
-    public FFmpegTagEntity(int uid, @Nullable String text) {
+    public MediaTagEntity(int uid, @Nullable String text) {
         this(uid, text, TYPE_UNKNOWN);
     }
 
-    public FFmpegTagEntity(int uid, @Nullable String text, @TagType int type) {
+    public MediaTagEntity(int uid, @Nullable String text, @TagType int type) {
         this.uid = uid;
         this.text = text;
         this.type = type;
     }
 
-    protected FFmpegTagEntity(Parcel in) {
+    protected MediaTagEntity(Parcel in) {
         uid = in.readInt();
         text = in.readString();
         //noinspection WrongConstant — int was written from a @TagType value
@@ -67,15 +67,15 @@ public class FFmpegTagEntity implements Parcelable {
 
     // ── Parcelable.Creator ───────────────────────────────────────────────
 
-    public static final Creator<FFmpegTagEntity> CREATOR = new Creator<>() {
+    public static final Creator<MediaTagEntity> CREATOR = new Creator<>() {
         @Override
-        public FFmpegTagEntity createFromParcel(Parcel in) {
-            return new FFmpegTagEntity(in);
+        public MediaTagEntity createFromParcel(Parcel in) {
+            return new MediaTagEntity(in);
         }
 
         @Override
-        public FFmpegTagEntity[] newArray(int size) {
-            return new FFmpegTagEntity[size];
+        public MediaTagEntity[] newArray(int size) {
+            return new MediaTagEntity[size];
         }
     };
 

@@ -743,7 +743,7 @@ int metadata_create_thumbnail(JNIEnv *env, jobject thiz, struct MetadataReader *
 
 /**
  * Report stream info from ALL open format contexts merged into a single
- * FFmpegStreamInfo[] array. This is the core of the multi-input merge:
+ * StreamInfo[] array. This is the core of the multi-input merge:
  * streams from each input are concatenated sequentially.
  */
 int metadata_report_info_multi(JNIEnv *env, jobject thiz, struct MetadataReader *metadataReader) {

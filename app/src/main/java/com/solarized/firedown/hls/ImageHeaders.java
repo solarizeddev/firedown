@@ -523,7 +523,7 @@ public final class ImageHeaders {
 
     // ---------------------------------------------------------------- AVIF / HEIF
 
-    /** Brands that make an ISO file a still image (FFmpegMetaData.isImage's list). */
+    /** Brands that make an ISO file a still image (MediaInfo.isImage's list). */
     public static boolean isImageBrand(@Nullable String brand) {
         if (brand == null) {
             return false;

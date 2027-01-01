@@ -4,7 +4,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegEntity;
+import com.solarized.firedown.media.StreamEntity;
 import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.utils.FileUriHelper;
 
@@ -103,11 +103,11 @@ public final class CaptureRenditions {
             return false;
         }
         String key = trivial(url);
-        List<FFmpegEntity> streams = listed.getStreams();
+        List<StreamEntity> streams = listed.getStreams();
         if (streams == null) {
             return false;
         }
-        for (FFmpegEntity stream : streams) {
+        for (StreamEntity stream : streams) {
             String streamUrl = stream != null ? stream.getStreamUrl() : null;
             if (streamUrl != null && !streamUrl.isEmpty() && trivial(streamUrl).equals(key)) {
                 return true;
@@ -191,11 +191,11 @@ public final class CaptureRenditions {
         if (!closeDurations(listed.getDurationTime(), incoming.getDurationTime())) {
             return false;
         }
-        FFmpegEntity rendition = onlyVideoStream(incoming);
+        StreamEntity rendition = onlyVideoStream(incoming);
         if (rendition == null || rendition.getHeight() <= 0) {
             return false;
         }
-        List<FFmpegEntity> listedStreams = listed.getStreams();
+        List<StreamEntity> listedStreams = listed.getStreams();
         if (listedStreams == null || listedStreams.isEmpty()) {
             return false;
         }
@@ -204,7 +204,7 @@ public final class CaptureRenditions {
         // that holds several must name each one by URL (a fold, or the
         // bridge's source list) — a probed HLS master's streams don't.
         boolean several = listedStreams.size() > 1;
-        for (FFmpegEntity stream : listedStreams) {
+        for (StreamEntity stream : listedStreams) {
             if (stream == null || stream.isAudioOnly() || stream.getHeight() <= 0) {
                 return false;
             }
@@ -219,7 +219,7 @@ public final class CaptureRenditions {
         if (onlyResolutionDiffers(listed.getFileUrl(), incomingUrl)) {
             return true;
         }
-        for (FFmpegEntity stream : listedStreams) {
+        for (StreamEntity stream : listedStreams) {
             if (onlyResolutionDiffers(stream.getStreamUrl(), incomingUrl)) {
                 return true;
             }
@@ -280,9 +280,9 @@ public final class CaptureRenditions {
             return false;
         }
         List<String> renditions = new ArrayList<>();
-        List<FFmpegEntity> streams = listed.getStreams();
+        List<StreamEntity> streams = listed.getStreams();
         if (streams != null) {
-            for (FFmpegEntity stream : streams) {
+            for (StreamEntity stream : streams) {
                 if (stream != null) {
                     renditions.add(stream.getStreamUrl());
                 }
@@ -316,12 +316,12 @@ public final class CaptureRenditions {
     /** Host and path of each rendition; null unless all have one and no two share it. */
     @Nullable
     private static Set<String> renditionAddresses(@NonNull BrowserDownloadEntity entity) {
-        List<FFmpegEntity> streams = entity.getStreams();
+        List<StreamEntity> streams = entity.getStreams();
         if (streams == null || streams.size() < 2) {
             return null;
         }
         Set<String> out = new HashSet<>();
-        for (FFmpegEntity stream : streams) {
+        for (StreamEntity stream : streams) {
             String[] address = stream != null ? hostAndPath(stream.getStreamUrl()) : null;
             if (address == null || !out.add(address[0] + address[1])) {
                 return null;
@@ -405,17 +405,17 @@ public final class CaptureRenditions {
     }
 
     @Nullable
-    private static FFmpegEntity onlyVideoStream(@NonNull BrowserDownloadEntity entity) {
-        List<FFmpegEntity> streams = entity.getStreams();
+    private static StreamEntity onlyVideoStream(@NonNull BrowserDownloadEntity entity) {
+        List<StreamEntity> streams = entity.getStreams();
         if (streams == null || streams.size() != 1) {
             return null;
         }
-        FFmpegEntity stream = streams.get(0);
+        StreamEntity stream = streams.get(0);
         return stream != null && !stream.isAudioOnly() ? stream : null;
     }
 
     /** Same frame shape, when both sizes are known; unknown widths pass. */
-    private static boolean sameShape(@NonNull FFmpegEntity a, @NonNull FFmpegEntity b) {
+    private static boolean sameShape(@NonNull StreamEntity a, @NonNull StreamEntity b) {
         if (a.getWidth() <= 0 || b.getWidth() <= 0) {
             return true;
         }

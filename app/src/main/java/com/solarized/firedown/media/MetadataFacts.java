@@ -1,5 +1,6 @@
-package com.solarized.firedown.ffmpegutils;
+package com.solarized.firedown.media;
 
+import com.solarized.firedown.ffmpegutils.FFmpegDownloader;
 import android.util.Log;
 
 import com.solarized.firedown.data.capture.CaptureFacts;
@@ -9,7 +10,7 @@ import java.util.ArrayList;
 import java.util.Locale;
 
 /**
- * What the capture code makes of a probe's facts (FFmpegMetaData: format
+ * What the capture code makes of a probe's facts (MediaInfo: format
  * name, streams, major brand): the file's mime type and its quality list.
  * One definition for every metadata reader, FFmpeg's and the Java one.
  */
@@ -22,11 +23,11 @@ public final class MetadataFacts {
 
     private MetadataFacts() {}
 
-    public static String mimeType(FFmpegMetaData meta, String contentType) {
+    public static String mimeType(MediaInfo meta, String contentType) {
 
         String formatName = meta.getFormatName();
 
-        boolean hasVideo = hasVideoStream(meta.getFFmpegStreamInfo());
+        boolean hasVideo = hasVideoStream(meta.getStreamInfos());
 
         Log.d(TAG, "getMimeType: " + " formatName: " + formatName);
 
@@ -133,72 +134,72 @@ public final class MetadataFacts {
         }
     }
 
-    public static ArrayList<FFmpegEntity> streams(FFmpegMetaData meta) {
+    public static ArrayList<StreamEntity> streams(MediaInfo meta) {
         if (meta == null) {
             return null;
         }
 
-        ArrayList<FFmpegEntity> arrayList = new ArrayList<>();
+        ArrayList<StreamEntity> arrayList = new ArrayList<>();
 
-        FFmpegStreamInfo[] fFmpegStreamInfos = meta.getFFmpegStreamInfo();
+        StreamInfo[] streamInfos = meta.getStreamInfos();
 
-        if (fFmpegStreamInfos != null) {
-            int fileBitrate = singleFileBitrate(fFmpegStreamInfos);
-            for (FFmpegStreamInfo info : fFmpegStreamInfos) {
+        if (streamInfos != null) {
+            int fileBitrate = singleFileBitrate(streamInfos);
+            for (StreamInfo info : streamInfos) {
 
                 if (info == null)
                     continue;
 
-                FFmpegStreamInfo.CodecType codecType = info.getMediaType();
+                StreamInfo.CodecType codecType = info.getMediaType();
 
-                if (codecType == FFmpegStreamInfo.CodecType.VIDEO) {
-                    FFmpegEntity FFmpegEntity = new FFmpegEntity();
+                if (codecType == StreamInfo.CodecType.VIDEO) {
+                    StreamEntity StreamEntity = new StreamEntity();
                     int bitrate = info.getBitRate();
-                    FFmpegEntity.setCodecType(FFmpegStreamInfo.CodecType.VIDEO.getValue());
+                    StreamEntity.setCodecType(StreamInfo.CodecType.VIDEO.getValue());
                     if (info.getHeight() != 0 && info.getWidth() != 0) {
                         if (meta.isImage()) {
                             if (info.getCodecName() != null && info.getCodecName().contains("svg")) {
-                                FFmpegEntity.setInfo(String.format(Locale.getDefault(), "%dx%d", info.getEncodedWidth(), info.getEncodedHeight()));
+                                StreamEntity.setInfo(String.format(Locale.getDefault(), "%dx%d", info.getEncodedWidth(), info.getEncodedHeight()));
                             } else {
-                                FFmpegEntity.setInfo(String.format(Locale.getDefault(), "%dx%d", info.getWidth(), info.getHeight()));
+                                StreamEntity.setInfo(String.format(Locale.getDefault(), "%dx%d", info.getWidth(), info.getHeight()));
                             }
                         } else {
-                            FFmpegEntity.setInfo(CaptureFacts.qualityLabel(info.getWidth(), info.getHeight()));
+                            StreamEntity.setInfo(CaptureFacts.qualityLabel(info.getWidth(), info.getHeight()));
                         }
                     }
-                    FFmpegEntity.setDimensions(info.getWidth(), info.getHeight());
-                    FFmpegEntity.setVideoStreamNumber(info.getStreamNumber());
-                    FFmpegEntity.setAudioStreamNumber(getRelatedAudioNumber(bitrate, fFmpegStreamInfos));
-                    FFmpegEntity.setStreamDescription(info.getDisplayDescription());
-                    FFmpegEntity.setVideoCodec(info.getCodecName());
+                    StreamEntity.setDimensions(info.getWidth(), info.getHeight());
+                    StreamEntity.setVideoStreamNumber(info.getStreamNumber());
+                    StreamEntity.setAudioStreamNumber(getRelatedAudioNumber(bitrate, streamInfos));
+                    StreamEntity.setStreamDescription(info.getDisplayDescription());
+                    StreamEntity.setVideoCodec(info.getCodecName());
                     // The RENDITION's bitrate (the size estimate's input — see
-                    // FFmpegEntity.bitrate): a single-video file is downloaded
+                    // StreamEntity.bitrate): a single-video file is downloaded
                     // whole, its audio included, so it counts every stream;
                     // with several videos (an HLS master) each counts its own.
-                    FFmpegEntity.setBitrate(fileBitrate > 0 ? fileBitrate : bitrate);
-                    FFmpegEntity.setAudioCodec(getRelatedAudioCodec(bitrate, fFmpegStreamInfos));
-                    arrayList.add(FFmpegEntity);
+                    StreamEntity.setBitrate(fileBitrate > 0 ? fileBitrate : bitrate);
+                    StreamEntity.setAudioCodec(getRelatedAudioCodec(bitrate, streamInfos));
+                    arrayList.add(StreamEntity);
                 }
             }
 
             if (arrayList.isEmpty()) {
 
-                for (FFmpegStreamInfo info : fFmpegStreamInfos) {
+                for (StreamInfo info : streamInfos) {
 
                     if (info == null)
                         continue;
 
-                    FFmpegStreamInfo.CodecType codecType = info.getMediaType();
+                    StreamInfo.CodecType codecType = info.getMediaType();
 
-                    if (codecType == FFmpegStreamInfo.CodecType.AUDIO) {
-                        FFmpegEntity FFmpegEntity = new FFmpegEntity();
-                        FFmpegEntity.setInfo(FFmpegUtils.formatSampleRate(info.getSamplingRate()));
-                        FFmpegEntity.setCodecType(FFmpegStreamInfo.CodecType.AUDIO.getValue());
-                        FFmpegEntity.setAudioStreamNumber(info.getStreamNumber());
-                        FFmpegEntity.setStreamDescription(info.getDisplayDescription());
-                        FFmpegEntity.setAudioCodec(info.getCodecName());
-                        FFmpegEntity.setBitrate(info.getBitRate());
-                        arrayList.add(FFmpegEntity);
+                    if (codecType == StreamInfo.CodecType.AUDIO) {
+                        StreamEntity StreamEntity = new StreamEntity();
+                        StreamEntity.setInfo(MediaUtils.formatSampleRate(info.getSamplingRate()));
+                        StreamEntity.setCodecType(StreamInfo.CodecType.AUDIO.getValue());
+                        StreamEntity.setAudioStreamNumber(info.getStreamNumber());
+                        StreamEntity.setStreamDescription(info.getDisplayDescription());
+                        StreamEntity.setAudioCodec(info.getCodecName());
+                        StreamEntity.setBitrate(info.getBitRate());
+                        arrayList.add(StreamEntity);
                     }
                 }
             }
@@ -208,30 +209,30 @@ public final class MetadataFacts {
 
     }
 
-    static boolean hasVideoStream(FFmpegStreamInfo[] fFmpegStreamInfo) {
-        for (FFmpegStreamInfo info : fFmpegStreamInfo) {
+    static boolean hasVideoStream(StreamInfo[] streamInfo) {
+        for (StreamInfo info : streamInfo) {
 
             if (info == null)
                 continue;
 
-            FFmpegStreamInfo.CodecType codecType = info.getMediaType();
+            StreamInfo.CodecType codecType = info.getMediaType();
 
-            if (codecType == FFmpegStreamInfo.CodecType.VIDEO)
+            if (codecType == StreamInfo.CodecType.VIDEO)
                 return true;
 
         }
         return false;
     }
 
-    static boolean hasAudioStream(FFmpegStreamInfo[] fFmpegStreamInfo) {
-        for (FFmpegStreamInfo info : fFmpegStreamInfo) {
+    static boolean hasAudioStream(StreamInfo[] streamInfo) {
+        for (StreamInfo info : streamInfo) {
 
             if (info == null)
                 continue;
 
-            FFmpegStreamInfo.CodecType codecType = info.getMediaType();
+            StreamInfo.CodecType codecType = info.getMediaType();
 
-            if (codecType == FFmpegStreamInfo.CodecType.AUDIO)
+            if (codecType == StreamInfo.CodecType.AUDIO)
                 return true;
 
         }
@@ -244,15 +245,15 @@ public final class MetadataFacts {
      * 0 too when the video's own bitrate is unknown: a sum without it would
      * be the audio's alone.
      */
-    private static int singleFileBitrate(FFmpegStreamInfo[] infos) {
+    private static int singleFileBitrate(StreamInfo[] infos) {
         int videos = 0;
         long videoBitrate = 0;
         long total = 0;
-        for (FFmpegStreamInfo info : infos) {
+        for (StreamInfo info : infos) {
             if (info == null) {
                 continue;
             }
-            if (info.getMediaType() == FFmpegStreamInfo.CodecType.VIDEO) {
+            if (info.getMediaType() == StreamInfo.CodecType.VIDEO) {
                 videos++;
                 videoBitrate = Math.max(0, info.getBitRate());
             }
@@ -264,7 +265,7 @@ public final class MetadataFacts {
         return (int) total;
     }
 
-    private static int getRelatedAudioNumber(int bitrate, FFmpegStreamInfo[] fFmpegStreamInfo) {
+    private static int getRelatedAudioNumber(int bitrate, StreamInfo[] streamInfo) {
         // Pair the audio for a video stream by matching the video's bitrate. This
         // is only meaningful when the video carries a REAL (non-zero) bitrate: on
         // a muxed HLS master ffmpeg reports per-stream bit_rate=0 for every stream,
@@ -280,14 +281,14 @@ public final class MetadataFacts {
         if (bitrate <= 0) {
             return UNKNOWN_STREAM;
         }
-        for (FFmpegStreamInfo info : fFmpegStreamInfo) {
+        for (StreamInfo info : streamInfo) {
 
             if (info == null)
                 continue;
 
-            FFmpegStreamInfo.CodecType codecType = info.getMediaType();
+            StreamInfo.CodecType codecType = info.getMediaType();
 
-            if (codecType == FFmpegStreamInfo.CodecType.AUDIO && bitrate == info.getBitRate())
+            if (codecType == StreamInfo.CodecType.AUDIO && bitrate == info.getBitRate())
                 return info.getStreamNumber();
 
         }
@@ -297,7 +298,7 @@ public final class MetadataFacts {
     /**
      * Add Codecs info.
      */
-    private static String getRelatedAudioCodec(int bitrate, FFmpegStreamInfo[] fFmpegStreamInfo) {
+    private static String getRelatedAudioCodec(int bitrate, StreamInfo[] streamInfo) {
         // Same bitrate-collapse guard as getRelatedAudioNumber: a zero video
         // bitrate (every stream on a muxed HLS master) would match the FIRST
         // audio's codec. Return null instead — VariantProcessor backfills the
@@ -305,10 +306,10 @@ public final class MetadataFacts {
         if (bitrate <= 0) {
             return null;
         }
-        for (FFmpegStreamInfo info : fFmpegStreamInfo) {
+        for (StreamInfo info : streamInfo) {
             if (info == null)
                 continue;
-            if (info.getMediaType() == FFmpegStreamInfo.CodecType.AUDIO && bitrate == info.getBitRate())
+            if (info.getMediaType() == StreamInfo.CodecType.AUDIO && bitrate == info.getBitRate())
                 return info.getCodecName();
         }
         return null;

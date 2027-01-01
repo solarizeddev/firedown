@@ -12,7 +12,7 @@
 // Maximum number of input streams that can be merged (e.g. video-only + audio-only)
 #define MAX_METADATA_STREAMS 3
 
-// FFmpegStreamInfo.CodeType
+// StreamInfo.CodeType
 enum CodecType {
     CODEC_TYPE_UNKNOWN = 0,
     CODEC_TYPE_AUDIO = 1,
@@ -26,8 +26,8 @@ enum CodecType {
 
 
 
-// FFmpegStreamInfo
-static char *stream_info_class_path_name = "com/solarized/firedown/ffmpegutils/FFmpegStreamInfo";
+// StreamInfo
+static char *stream_info_class_path_name = "com/solarized/firedown/media/StreamInfo";
 static JavaMethod stream_info_set_metadata = {"setMetadata", "(Ljava/util/Map;)V"};
 static JavaMethod stream_info_set_media_type_internal = {"setMediaTypeInternal", "(I)V"};
 static JavaMethod stream_info_set_stream_number = {"setStreamNumber", "(I)V"};
@@ -48,7 +48,7 @@ static char *metadatareader_runnable_class_path_name = "com/solarized/firedown/f
 static JavaMethod metadatareader_set_duration = {"setDuration", "(J)V"};
 static JavaMethod metadatareader_set_perceptual_hash = {"setPerceptualHash", "(J)V"};
 static JavaMethod metadatareader_set_meta_data = {"setMetaData", "(Ljava/util/Map;)V"};
-static JavaMethod metadatareader_set_streams_info = {"setStreamsInfo", "([Lcom/solarized/firedown/ffmpegutils/FFmpegStreamInfo;)V"};
+static JavaMethod metadatareader_set_streams_info = {"setStreamsInfo", "([Lcom/solarized/firedown/media/StreamInfo;)V"};
 static JavaMethod metadatareader_set_input_format_name = {"setInputFormatName", "(Ljava/lang/String;)V"};
 static JavaField metadatareader_m_native_reader = {"mNativeMetadataReader", "J"};
 static JavaMethod metadatareader_bitmap_render = {"bitmapRender", "()V"};
