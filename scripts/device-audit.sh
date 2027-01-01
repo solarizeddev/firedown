@@ -17,7 +17,10 @@
 # default 10000), --no-build (use what is installed), -s SERIAL (one of
 # several phones), --compare DIR (say what changed against an older run),
 # --keep-volume (leave the media volume alone; otherwise it is muted for the
-# run, pages autoplay with sound).
+# run, pages autoplay with sound), --probe shadow|java|ffmpeg (which metadata
+# probe the captures use; shadow: FFmpeg answers and the Java probe reads the
+# same input after it, one ProbeShadow line per probe in logcat.txt; every
+# probe's requests are made twice, so single-use links fail the second time).
 #
 # The phone must be unlocked or have no secure lock (the test shows over the
 # keyguard and keeps the screen on); stay-awake is turned on for the run and
@@ -41,6 +44,7 @@ BUILD=1
 ONLY=""
 LIMIT=""
 WAIT=""
+PROBE=""
 SITES_FILE=""
 COMPARE=""
 KEEP_VOLUME=0
@@ -52,6 +56,7 @@ while [ $# -gt 0 ]; do
         --only) ONLY="$2"; shift 2 ;;
         --limit) LIMIT="$2"; shift 2 ;;
         --wait) WAIT="$2"; shift 2 ;;
+        --probe) PROBE="$2"; shift 2 ;;
         --sites) SITES_FILE="$2"; shift 2 ;;
         --compare) COMPARE="$2"; shift 2 ;;
         --keep-volume) KEEP_VOLUME=1; shift ;;
@@ -102,6 +107,7 @@ EXTRA="-e class $CLASS -e out $STAMP"
 [ -n "$ONLY" ] && EXTRA="$EXTRA -e only $(q "$ONLY")"
 [ -n "$LIMIT" ] && EXTRA="$EXTRA -e limit $(q "$LIMIT")"
 [ -n "$WAIT" ] && EXTRA="$EXTRA -e wait $(q "$WAIT")"
+[ -n "$PROBE" ] && EXTRA="$EXTRA -e probe $(q "$PROBE")"
 
 VOLUME=""
 cleanup() {

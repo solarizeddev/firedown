@@ -18,6 +18,7 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import com.solarized.firedown.ffmpegutils.MetadataReaders;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.capture.CaptureSections;
 import com.solarized.firedown.data.di.RepositoryEntryPoint;
@@ -155,6 +156,17 @@ public class SiteAuditTest {
         if (TextUtils.isEmpty(stamp)) {
             stamp = new SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(new Date());
         }
+        // The shadow probe (FFmpeg answers, the Java probe reads the same
+        // input after it, ProbeShadow logs what differs). A broadcast does not
+        // survive the restart am instrument makes, so it is an argument here.
+        String probe = args.getString("probe");
+        if ("shadow".equals(probe)) {
+            MetadataReaders.SHADOW = true;
+        } else if ("java".equals(probe)) {
+            MetadataReaders.JAVA = true;
+        } else if ("ffmpeg".equals(probe)) {
+            MetadataReaders.JAVA = false;
+        }
         Context app = mInstrumentation.getTargetContext().getApplicationContext();
         File outDir = new File(app.getExternalFilesDir(null), "site-audit/" + stamp);
         assertTrue("cannot create " + outDir, outDir.isDirectory() || outDir.mkdirs());
@@ -170,6 +182,7 @@ public class SiteAuditTest {
         run.put("device", Build.MANUFACTURER + " " + Build.MODEL + " (Android " + Build.VERSION.RELEASE + ")");
         run.put("app", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")");
         run.put("waitMs", waitMs);
+        run.put("probe", (MetadataReaders.JAVA ? "java" : "ffmpeg") + (MetadataReaders.SHADOW ? " shadow" : ""));
         run.put("sites", new JSONArray(sites));
         write(new File(outDir, "run.json"), run.toString(2));
 
