@@ -1260,6 +1260,9 @@ public final class HlsHarness {
     static void serveNow(HttpExchange ex) throws IOException {
         String path = ex.getRequestURI().getPath();
         hits.computeIfAbsent(path, k -> new AtomicInteger()).incrementAndGet();
+        if (ClearKeyHarness.serve(ex, path)) {
+            return;
+        }
         if (path.startsWith("/dlive/") && DashHarness.serveLive(ex, path)) {
             return;
         }
@@ -2586,6 +2589,8 @@ public final class HlsHarness {
         check("encrypted samples with no key after clear ones: refused, no partial file (" + refused + ", "
                 + (Files.exists(nokey) ? Files.size(nokey) + " bytes left" : "no file") + ")",
                 refused.equals("encrypted") && !Files.exists(nokey));
+        section("clearkey");
+        ClearKeyHarness.run(want);
     }
 
     // ---- packed audio -------------------------------------------------------

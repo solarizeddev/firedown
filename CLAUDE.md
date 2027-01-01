@@ -14148,7 +14148,67 @@ MP4):
   fMP4 (its fragments carry no senc), so the harness encrypts FFmpeg's
   clear fMP4 HLS itself (init patched to encv/enca + sinf/tenc, a senc per
   fragment, trun offsets moved) and FFmpeg's own MP4 demuxer decrypts both
-  fixtures back to the clear frames; three mutants.
+  fixtures back to the clear frames; three mutants. Only `cenc` and
+  `cbcs` are decrypted: an init whose schm names `cbc1` or `cens` is
+  refused (`Lane.unsupportedScheme`; cbc1 chains across subsamples, cens
+  is CTR with a pattern, neither is what the decryption does).
+- **ClearKey is decrypted, in DASH and HLS** (the user's decision: "grab
+  the keys and decode"; designed and reviewed with Fable). The key is the
+  one the site hands out openly; DRM is not touched.
+  - **Only ClearKey, and a DRM system beside it refuses.** A Widevine,
+    PlayReady, FairPlay or other `urn:uuid` ContentProtection at any level
+    refuses as before, ClearKey element beside it or not; so does a DRM
+    system's pssh in the init (`clearKeySampleAes` returns null before any
+    request, and `HlsRemuxer` refuses an init naming one when the key is
+    ClearKey's, `SampleAes.isClearKey`). In HLS, consecutive `EXT-X-KEY`
+    tags are one key in several formats: one naming a DRM KEYFORMAT wins
+    whatever the order (`keyGroupOpen`). No request ever goes to a DRM
+    licence server: a Laurl is read only inside the ClearKey element.
+  - **DASH**: `DashManifest.Representation.clearKeyUrl` is the text of a
+    `Laurl` child (dashif CPS or clearKey namespace, either casing) of a
+    ContentProtection with scheme `urn:uuid:e2719d58-…` on the
+    Representation, its set, an MPD definition named by `@ref`, or the MPD;
+    `defaultKids` every `cenc:default_KID` there. `DashLoader` gives such a
+    track's segments a `METHOD_CLEARKEY` key (`Key.dashClearKey`, with the
+    manifest URL as `source`), and a single SegmentBase file goes through
+    the segment reader (split by its sidx), not the two-file merge, which
+    has no decryption.
+  - **The license request** (`HlsDownloader.requestClearKeys`, after the
+    init is in hand): the KIDs are the manifest's and the init's (tenc,
+    and a `1077efec` pssh's list, `ClearKeys.inspect`); POST
+    `{"kids":[base64url, no padding],"type":"temporary"}` (W3C EME, what
+    livesim2's eccp streams answer); the answer is a JWK set, and only
+    keys for KIDs asked for count (a wrong key cannot be detected in CENC,
+    the kid is the check). A `data:application/json;base64` Laurl is read
+    where it is. One request at a time per download, under the
+    `clearKeys` lock, cached in memory for the download only. Bounded: 64
+    KB answer, the job's timeouts, the host gate as a playlist request.
+    No redirects (a hop is no answer). A license URL on a loopback,
+    link-local, private or ULA address is refused unless the manifest's
+    own host is one (`isPrivate`, through the app's DNS). The capture's
+    headers, cookies included, go only to the manifest's origin (scheme,
+    host, port); another origin gets User-Agent, Accept-Language and the
+    page's origin as Origin and Referer. Key rotation: a KID met only in a
+    sample is asked for once more, at most 16 per download
+    (`SampleAes.MissingKey`).
+  - **HLS**: KEYFORMAT `org.w3.clearkey` or `urn:uuid:e2719d58-…` with
+    SAMPLE-AES / SAMPLE-AES-CTR (or AES-128) is read like identity: the
+    URI gives a raw 16-byte key, a JWK set, or a `data:` URI of either
+    (KEYID attribute as a stated KID). No license POST for HLS (no player
+    does it). Identity keys also take `data:` URIs now.
+  - A key missing for a KID is "encrypted, no key": no file, as before.
+    Keys a page passes to its player only in script (Axinom, angel-one)
+    are not read: that stays refused.
+  - The probe asks for no key: a ClearKey stream is listed as a normal
+    tile, with no thumbnail frame.
+  - Pinned by the cenc section's `clearkey` cases (`ClearKeyHarness`: a
+    local license server; cenc and cbcs against the clear stream, one
+    request, the KID in the body, cookies by origin, a key for another
+    KID, no Laurl, Widevine beside it, a Laurl in another system's or the
+    mp4protection element, a Widevine pssh in the init, a data: JWK, a
+    redirect, cbc1, a single SegmentBase file, private addresses,
+    rotation, the HLS key forms and DRM tags in both orders) and eleven
+    `clearkey:` mutants.
 - **The caption chosen with a video is also muxed into its MP4** (VOD
   only; `HlsDownloader.setSubtitle`, from `DownloadRequest.withMuxedCaption`
   when the caption is an `HLS_SUBTITLE` rendition; the `.vtt` is still saved
@@ -14216,7 +14276,8 @@ mutants):
     An mp4protection marker alone says nothing: the init section decides.
   - The same test on the init section's pssh (`HlsRemuxer.isDrmSystem`)
     refuses it as DRM before a sample is written; encrypted samples with no
-    key and no such pssh are "encrypted, no key" (unsupported).
+    key and no such pssh are "encrypted, no key" (unsupported). ClearKey
+    keys are fetched and decrypted: see "ClearKey is decrypted" above.
   - **Encrypted samples leave no partial file** (`HlsUnsupportedException
     .encrypted`): a VOD that meets them after clear samples can never be
     completed, so `HlsDownloader` and `TrackMerger` delete what they wrote
@@ -14237,7 +14298,9 @@ mutants):
     row). Started inside such a Period, it is refused.
 - **Periods are discontinuity sequences**: an ad Period with no sound, ids
   that move, other codecs, as HLS splices. A single Period of SegmentBase
-  files goes to the two-file merge (`TrackMerger`, which reads WebM).
+  files goes to the two-file merge (`TrackMerger`, which reads WebM),
+  unless a track is ClearKey (the segment reader decrypts, the merge does
+  not).
 - **Samples are placed by their time in their Period, and sound outside
   it is not played** (`Segment.periodPtoUs` / `periodDurationUs`,
   `HlsRemuxer.periodWindow`, the MSE append window; agreed with Fable). Every

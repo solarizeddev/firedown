@@ -32,6 +32,16 @@ public final class HlsMediaPlaylist {
     public static final String METHOD_SAMPLE_AES = "SAMPLE-AES";
     /** fMP4 Common Encryption, cenc scheme (AES-CTR), with a key the playlist names. */
     public static final String METHOD_SAMPLE_AES_CTR = "SAMPLE-AES-CTR";
+    /**
+     * Internal, never read from a playlist: a DASH ClearKey track, whose
+     * samples are decrypted with the keys its license URL ({@link Key#uri})
+     * gives for their KIDs.
+     */
+    public static final String METHOD_CLEARKEY = "CLEARKEY";
+    /** The HLS KEYFORMATs that name ClearKey (W3C EME, DASH-IF system id). */
+    static final String[] CLEARKEY_FORMATS = {
+            "org.w3.clearkey", "urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e",
+    };
     /** A segment with no program date. */
     public static final long NO_DATE = Long.MIN_VALUE;
 
@@ -41,11 +51,39 @@ public final class HlsMediaPlaylist {
         @Nullable public final String uri;
         /** The explicit IV, or null to derive it from the media sequence number. */
         @Nullable public final byte[] iv;
+        /**
+         * The key is ClearKey's: the URI gives a raw key, a JWK set, or is a
+         * ClearKey license server asked for the KIDs. DASH's
+         * {@link #METHOD_CLEARKEY}, or an HLS KEYFORMAT naming ClearKey.
+         */
+        public final boolean clearKey;
+        /** KIDs the manifest or the KEYID attribute states (32 lowercase hex); may be empty. */
+        public final List<String> kids;
+        /** The manifest or playlist that named a ClearKey key: cookies go only to its origin. */
+        @Nullable public final String source;
 
         Key(String method, @Nullable String uri, @Nullable byte[] iv) {
+            this(method, uri, iv, false, Collections.emptyList(), null);
+        }
+
+        Key(String method, @Nullable String uri, @Nullable byte[] iv, boolean clearKey, List<String> kids,
+            @Nullable String source) {
             this.method = method;
             this.uri = uri;
             this.iv = iv;
+            this.clearKey = clearKey || METHOD_CLEARKEY.equals(method);
+            this.kids = kids;
+            this.source = source;
+        }
+
+        /** A DASH ClearKey track's key: its license URL and the KIDs the manifest states. */
+        static Key dashClearKey(String licenseUrl, List<String> kids, String manifestUrl) {
+            return new Key(METHOD_CLEARKEY, licenseUrl, null, true, kids, manifestUrl);
+        }
+
+        /** A DRM key format: the key is not ours to have. */
+        boolean isDrm() {
+            return method.startsWith("KEYFORMAT:");
         }
 
         boolean isNone() {
@@ -203,7 +241,7 @@ public final class HlsMediaPlaylist {
         /** The segment's samples are SAMPLE-AES encrypted (decrypted after extraction). */
         public boolean isSampleAes() {
             return key != null && (METHOD_SAMPLE_AES.equals(key.method)
-                    || METHOD_SAMPLE_AES_CTR.equals(key.method));
+                    || METHOD_SAMPLE_AES_CTR.equals(key.method) || METHOD_CLEARKEY.equals(key.method));
         }
 
         /** This segment placed on another timeline: a live recording's own clock and splices. */
@@ -276,7 +314,8 @@ public final class HlsMediaPlaylist {
         for (Segment s : segments) {
             if (s.key != null && !s.key.isNone() && !METHOD_AES_128.equals(s.key.method)
                     && !METHOD_SAMPLE_AES.equals(s.key.method)
-                    && !METHOD_SAMPLE_AES_CTR.equals(s.key.method)) {
+                    && !METHOD_SAMPLE_AES_CTR.equals(s.key.method)
+                    && !METHOD_CLEARKEY.equals(s.key.method)) {
                 return s.key.method;
             }
         }
@@ -333,6 +372,7 @@ public final class HlsMediaPlaylist {
         long nextImplicitOffset = 0;
         String lastRangeUri = null;
         Key key = null;
+        boolean keyGroupOpen = false;
         InitSection init = null;
         long sequence = -1;
         boolean pendingGap = false;
@@ -380,7 +420,14 @@ public final class HlsMediaPlaylist {
                     pendingLength = parseLong(at >= 0 ? v.substring(0, at) : v, -1);
                     pendingOffset = at >= 0 ? parseLong(v.substring(at + 1), -1) : -2;
                 } else if (line.startsWith("#EXT-X-KEY:")) {
-                    key = parseKey(line.substring(11), baseUrl);
+                    Key k = parseKey(line.substring(11), baseUrl);
+                    // Several EXT-X-KEY tags in a row are one key offered in
+                    // several formats: one naming a DRM system guards the
+                    // segments whatever the others say.
+                    if (!(keyGroupOpen && key != null && key.isDrm())) {
+                        key = k;
+                    }
+                    keyGroupOpen = true;
                 } else if (line.startsWith("#EXT-X-MAP:")) {
                     init = parseMap(line.substring(11), baseUrl, key,
                             sequence < 0 ? mediaSequence : sequence);
@@ -388,6 +435,7 @@ public final class HlsMediaPlaylist {
                 continue;
             }
             // A URI line.
+            keyGroupOpen = false;
             if (master) {
                 continue;
             }
@@ -450,7 +498,22 @@ public final class HlsMediaPlaylist {
         if (ivText != null) {
             iv = parseIv(ivText);
         }
-        if (attr(attrs, "KEYFORMAT") != null && !"identity".equalsIgnoreCase(attr(attrs, "KEYFORMAT"))) {
+        String format = attr(attrs, "KEYFORMAT");
+        if (format != null && isClearKeyFormat(format) && uri != null
+                && !uri.regionMatches(true, 0, "skd:", 0, 4)) {
+            // ClearKey: the key the site hands out openly (a raw key, a data:
+            // URI, a JWK set or a ClearKey license server).
+            List<String> kids = new ArrayList<>();
+            String kid = attr(attrs, "KEYID");
+            if (kid != null) {
+                String hex = kid.trim().replaceFirst("^0[xX]", "").replace("-", "").toLowerCase(Locale.ROOT);
+                if (hex.matches("[0-9a-f]{32}")) {
+                    kids.add(hex);
+                }
+            }
+            return new Key(method, resolved, iv, true, kids, base.toString());
+        }
+        if (format != null && !"identity".equalsIgnoreCase(format)) {
             // A DRM key format: the key is not a plain AES key.
             method = "KEYFORMAT:" + attr(attrs, "KEYFORMAT");
         } else if (uri != null && uri.regionMatches(true, 0, "skd:", 0, 4)) {
@@ -458,6 +521,16 @@ public final class HlsMediaPlaylist {
             method = "KEYFORMAT:com.apple.streamingkeydelivery";
         }
         return new Key(method, resolved, iv);
+    }
+
+    static boolean isClearKeyFormat(String format) {
+        String f = format.trim();
+        for (String c : CLEARKEY_FORMATS) {
+            if (c.equalsIgnoreCase(f)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static InitSection parseMap(String attrs, HttpUrl base, @Nullable Key key,

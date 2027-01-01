@@ -136,6 +136,15 @@ public final class DashManifest {
         public final boolean protectedContent;
         /** An enhancement layer (@dependencyId): not a picture of its own. */
         public final boolean dependent;
+        /**
+         * ClearKey: the license URL of a ClearKey ContentProtection (the
+         * dashif:Laurl in the urn:uuid:e2719d58 element) on this
+         * representation, its set, or an MPD definition they name; null when
+         * there is none. Never read from any other system's element.
+         */
+        @Nullable public final String clearKeyUrl;
+        /** The cenc:default_KID values stated at those levels (32 lowercase hex). */
+        public final List<String> defaultKids;
         final Node node;
         final AdaptationSet set;
         final String baseUrl;
@@ -152,6 +161,9 @@ public final class DashManifest {
             this.mimeType = inherited("mimeType");
             this.protectedContent = set.protectedContent || drmSystem(node, set.period.protectionRefs, false);
             this.dependent = node.attr("dependencyId") != null;
+            Node[] levels = {node, set.node};
+            this.clearKeyUrl = clearKeyUrl(levels, set.period.protectionDefs, baseUrl);
+            this.defaultKids = defaultKids(levels, set.period.protectionDefs);
         }
 
         @Nullable
@@ -273,12 +285,19 @@ public final class DashManifest {
         final boolean drm;
         /** The MPD's ContentProtection definitions by @refId: their scheme, for an @ref to name. */
         final Map<String, String> protectionRefs;
+        /** The same definitions, whole (a ClearKey license URL or KID in one), plus "" for the MPD's own elements. */
+        final Map<String, List<Node>> protectionDefs;
         /** The manifest URL's query, "" when it has none. */
         final String manifestQuery;
+        /** The manifest's own URL (what answered): a ClearKey license URL on another origin gets no cookies. */
+        public final String manifestUrl;
 
         Period(Node node, int index, long startUs, long durationUs, String baseUrl, boolean mpdDrm,
-               Map<String, String> protectionRefs, String manifestQuery) {
+               Map<String, String> protectionRefs, Map<String, List<Node>> protectionDefs,
+               String manifestQuery, String manifestUrl) {
             this.node = node;
+            this.manifestUrl = manifestUrl;
+            this.protectionDefs = protectionDefs;
             this.manifestQuery = manifestQuery;
             this.protectionRefs = protectionRefs;
             this.drm = mpdDrm || drmSystem(node, protectionRefs, false);
@@ -373,12 +392,20 @@ public final class DashManifest {
         // edition): it applies to the sets whose ContentProtection names it by
         // @ref. One with no @refId applies to everything.
         Map<String, String> protectionRefs = new HashMap<>();
+        Map<String, List<Node>> protectionDefs = new HashMap<>();
         for (Node c : root.children("ContentProtection")) {
             String refId = c.attr("refId");
             String scheme = c.attr("schemeIdUri");
             if (refId != null && scheme != null) {
                 protectionRefs.put(refId, scheme);
             }
+            String key = refId != null ? refId : "";
+            List<Node> l = protectionDefs.get(key);
+            if (l == null) {
+                l = new ArrayList<>();
+                protectionDefs.put(key, l);
+            }
+            l.add(c);
         }
         boolean mpdDrm = drmSystem(root, protectionRefs, true);
         List<Node> periodNodes = root.children("Period");
@@ -408,8 +435,8 @@ public final class DashManifest {
             if (duration == 0) {
                 continue; // an empty period is skipped
             }
-            Period period = new Period(p, periods.size(), start, duration, resolve(mpdBase, p), mpdDrm, protectionRefs,
-                    base.encodedQuery() != null ? base.encodedQuery() : "");
+            Period period = new Period(p, periods.size(), start, duration, resolve(mpdBase, p), mpdDrm, protectionRefs, protectionDefs,
+                    base.encodedQuery() != null ? base.encodedQuery() : "", base.toString());
             List<Node> setNodes = p.children("AdaptationSet");
             for (int k = 0; k < setNodes.size(); k++) {
                 Node s = setNodes.get(k);
@@ -504,6 +531,88 @@ public final class DashManifest {
             }
         }
         return false;
+    }
+
+    /** The ClearKey system id (DASH-IF, W3C EME). */
+    static final String CLEARKEY_SCHEME = "urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e";
+
+    /**
+     * The ContentProtection elements in force at {@code levels} (nearest
+     * first): each level's own, an @ref resolved through the MPD's
+     * definitions, then the MPD's elements with no @refId.
+     */
+    private static List<Node> protections(Node[] levels, Map<String, List<Node>> defs) {
+        List<Node> out = new ArrayList<>();
+        for (Node level : levels) {
+            for (Node c : level.children("ContentProtection")) {
+                out.add(c);
+                String ref = c.attr("ref");
+                if (ref != null && defs.containsKey(ref)) {
+                    out.addAll(defs.get(ref));
+                }
+            }
+        }
+        List<Node> mpd = defs.get("");
+        if (mpd != null) {
+            out.addAll(mpd);
+        }
+        return out;
+    }
+
+    /**
+     * The license URL of the first ClearKey ContentProtection in force:
+     * the text of its Laurl child (dashif CPS namespace, or the DASH-IF
+     * clearKey one; either casing), resolved against {@code base}. A Laurl
+     * in any other system's element is never read.
+     */
+    @Nullable
+    static String clearKeyUrl(Node[] levels, Map<String, List<Node>> defs, String base) {
+        for (Node c : protections(levels, defs)) {
+            String scheme = c.attr("schemeIdUri");
+            if (scheme == null || !CLEARKEY_SCHEME.equalsIgnoreCase(scheme.trim())) {
+                continue;
+            }
+            for (Node l : c.children) {
+                String name = l.name;
+                int colon = name.indexOf(':');
+                if (colon >= 0) {
+                    name = name.substring(colon + 1);
+                }
+                if (!name.equalsIgnoreCase("Laurl")) {
+                    continue;
+                }
+                String url = l.text.toString().trim();
+                if (url.isEmpty()) {
+                    continue;
+                }
+                if (url.regionMatches(true, 0, "data:", 0, 5)) {
+                    return url;
+                }
+                String resolved = resolveUrl(base, url);
+                if (resolved != null && (resolved.startsWith("https://") || resolved.startsWith("http://"))) {
+                    return resolved;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Every cenc:default_KID in force, as 32 lowercase hex digits, once each. */
+    static List<String> defaultKids(Node[] levels, Map<String, List<Node>> defs) {
+        List<String> out = new ArrayList<>();
+        for (Node c : protections(levels, defs)) {
+            String kid = c.attr("default_KID");
+            if (kid == null) {
+                continue;
+            }
+            for (String one : kid.trim().split("\\s+")) {
+                String hex = one.replace("-", "").toLowerCase(Locale.ROOT);
+                if (hex.matches("[0-9a-f]{32}") && !out.contains(hex)) {
+                    out.add(hex);
+                }
+            }
+        }
+        return out;
     }
 
     /**

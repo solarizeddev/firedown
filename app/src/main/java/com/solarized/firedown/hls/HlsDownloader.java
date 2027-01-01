@@ -12,6 +12,7 @@ import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.net.InetAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -44,10 +45,13 @@ import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 import okhttp3.Call;
+import okhttp3.Dns;
 import okhttp3.Headers;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.MediaType;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import okio.Buffer;
@@ -1028,7 +1032,7 @@ public final class HlsDownloader {
             } else {
                 init = segment.init != null ? initSection(this, segment.init) : null;
             }
-            sampleAes = segment.isSampleAes() ? sampleAes(this, segment) : null;
+            sampleAes = segment.isSampleAes() ? sampleAes(this, segment, init) : null;
             if (source.wholeFile || segment.byteLength > maxSegmentBytes) {
                 streamed = true;
                 return;
@@ -2307,11 +2311,257 @@ public final class HlsDownloader {
         }
     }
 
-    /** A SAMPLE-AES segment's key and IV, for the remuxer to decrypt its samples. */
-    private SampleAes sampleAes(Job job, HlsMediaPlaylist.Segment seg) throws IOException {
+    /**
+     * A SAMPLE-AES segment's key and IV, for the remuxer to decrypt its
+     * samples; for ClearKey the keys of its KIDs, or null when the segment
+     * needs none (a clear init) or a DRM system guards it (its pssh), which
+     * the remuxer then refuses.
+     */
+    @Nullable
+    private SampleAes sampleAes(Job job, HlsMediaPlaylist.Segment seg, @Nullable byte[] init)
+            throws IOException {
+        if (seg.key.clearKey) {
+            return clearKeySampleAes(job, seg, init);
+        }
         byte[] k = keyBytes(job, seg.key);
         byte[] iv = seg.key.iv != null ? seg.key.iv : sequenceIv(seg.mediaSequence);
         return new SampleAes(k, iv);
+    }
+
+    /** ClearKey keys by KID (lowercase hex), for every lane of this download; "" = a raw key. */
+    private final Map<String, byte[]> clearKeys = new HashMap<>();
+    /** License requests made for KIDs met only in a sample (key rotation). */
+    private int rotationFetches;
+    /** The client for license requests: no redirects (a hop to another host is no answer). */
+    @Nullable private OkHttpClient licenseClient;
+
+    static final int MAX_ROTATION_FETCHES = 16;
+    private static final MediaType JSON = MediaType.parse("application/json");
+
+    private SampleAes clearKeySampleAes(Job job, HlsMediaPlaylist.Segment seg, @Nullable byte[] init)
+            throws IOException {
+        HlsMediaPlaylist.Key key = seg.key;
+        ClearKeys.InitInfo info = ClearKeys.inspect(init);
+        for (String system : info.systems) {
+            if (isDrmSystemId(system)) {
+                // A DRM system guards the track, ClearKey beside it or not:
+                // no key is asked for, and the remuxer refuses it.
+                return null;
+            }
+        }
+        if (init != null && info.schemes.isEmpty() && info.kids.isEmpty()) {
+            return null; // a clear track: nothing to ask for
+        }
+        List<String> want = ClearKeys.union(key.kids, info.kids);
+        Map<String, byte[]> keys;
+        synchronized (clearKeys) {
+            keys = clearKeysLocked(job, key, want);
+        }
+        byte[] iv = key.iv != null ? key.iv : sequenceIv(seg.mediaSequence);
+        byte[] raw = keys.get("");
+        if (raw == null && keys.size() == 1 && want.isEmpty()) {
+            raw = keys.values().iterator().next();
+        }
+        SampleAes sa;
+        if (raw != null) {
+            sa = new SampleAes(raw, iv);
+        } else if (keys.isEmpty() && want.isEmpty()) {
+            throw new IOException("ClearKey: no KID named and no key given");
+        } else {
+            // A KID with no key in the answer is the remuxer's "encrypted,
+            // no key": no file, as when nothing gives a key.
+            sa = new SampleAes(keys, HlsMediaPlaylist.METHOD_CLEARKEY.equals(key.method) && isHttp(key.uri)
+                    ? kid -> rotationKey(job, key, kid) : null);
+        }
+        sa.markClearKey();
+        return sa;
+    }
+
+    /** The keys of {@code want}, from the cache or one request for the missing ones. */
+    private Map<String, byte[]> clearKeysLocked(Job job, HlsMediaPlaylist.Key key, List<String> want)
+            throws IOException {
+        String prefix = key.uri + "#";
+        Map<String, byte[]> out = new LinkedHashMap<>();
+        List<String> missing = new ArrayList<>();
+        for (String kid : want) {
+            byte[] k = clearKeys.get(prefix + kid);
+            if (k != null) {
+                out.put(kid, k);
+            } else {
+                missing.add(kid);
+            }
+        }
+        byte[] raw = clearKeys.get(prefix);
+        if (raw != null && missing.size() == want.size()) {
+            out.put("", raw);
+            return out;
+        }
+        if (!missing.isEmpty() || want.isEmpty()) {
+            Map<String, byte[]> got = requestClearKeys(job, key, missing);
+            for (Map.Entry<String, byte[]> e : got.entrySet()) {
+                clearKeys.put(prefix + e.getKey(), e.getValue());
+                if (e.getKey().isEmpty() || want.contains(e.getKey()) || want.isEmpty()) {
+                    out.put(e.getKey(), e.getValue());
+                }
+            }
+        }
+        return out;
+    }
+
+    /** A KID met only in a sample: one more license request, bounded per download. */
+    @Nullable
+    private byte[] rotationKey(Job job, HlsMediaPlaylist.Key key, String kid) {
+        synchronized (clearKeys) {
+            byte[] k = clearKeys.get(key.uri + "#" + kid);
+            if (k != null) {
+                return k;
+            }
+            if (rotationFetches >= MAX_ROTATION_FETCHES) {
+                return null;
+            }
+            rotationFetches++;
+            try {
+                Map<String, byte[]> got = requestClearKeys(job, key, Collections.singletonList(kid));
+                for (Map.Entry<String, byte[]> e : got.entrySet()) {
+                    clearKeys.put(key.uri + "#" + e.getKey(), e.getValue());
+                }
+                return got.get(kid);
+            } catch (IOException e) {
+                return null;
+            }
+        }
+    }
+
+    /**
+     * Asks a ClearKey key URI for {@code kids}. A data: URI is read where it
+     * is; DASH's license URL is POSTed the EME request; an HLS ClearKey URI
+     * is fetched like an identity key (a raw key or a JWK set). Only the
+     * KIDs asked for count.
+     */
+    private Map<String, byte[]> requestClearKeys(Job job, HlsMediaPlaylist.Key key, List<String> kids)
+            throws IOException {
+        byte[] inline = ClearKeys.dataUri(key.uri);
+        if (inline != null) {
+            return ClearKeys.keysFrom(inline, kids);
+        }
+        HttpUrl url = key.uri != null ? HttpUrl.parse(key.uri) : null;
+        if (url == null) {
+            throw new IOException("ClearKey: bad key URL");
+        }
+        if (!HlsMediaPlaylist.METHOD_CLEARKEY.equals(key.method)) {
+            // HLS: the key itself, raw or as a JWK set.
+            return ClearKeys.keysFrom(fetch(job, url, -1, -1, ClearKeys.MAX_ANSWER_BYTES).bytes, kids);
+        }
+        if (kids.isEmpty()) {
+            throw new IOException("ClearKey: no KID to ask for");
+        }
+        HttpUrl source = key.source != null ? HttpUrl.parse(key.source) : null;
+        refusePrivateAddress(url, source);
+        LicensePost post = new LicensePost(licenseHeaders(url, source),
+                ClearKeys.requestBody(kids).getBytes(StandardCharsets.UTF_8), licenseClient());
+        byte[] answer = fetch(job, url, -1, -1, ClearKeys.MAX_ANSWER_BYTES, false, post).bytes;
+        return ClearKeys.parseJwkSet(new String(answer, StandardCharsets.UTF_8), kids);
+    }
+
+    private synchronized OkHttpClient licenseClient() {
+        if (licenseClient == null) {
+            licenseClient = client.newBuilder().followRedirects(false).followSslRedirects(false).build();
+        }
+        return licenseClient;
+    }
+
+    /**
+     * The headers of a license request: the capture's own when the license
+     * URL is the manifest's origin (scheme, host, port); to another origin
+     * only User-Agent and Accept-Language, with the page's origin as Origin
+     * and Referer, as a browser sends them, never a Cookie or Authorization.
+     */
+    private Headers licenseHeaders(HttpUrl url, @Nullable HttpUrl source) {
+        Headers.Builder b = new Headers.Builder();
+        boolean sameOrigin = source != null && source.scheme().equals(url.scheme())
+                && source.host().equalsIgnoreCase(url.host()) && source.port() == url.port();
+        if (sameOrigin) {
+            b.addAll(SafeHeaders.of(headers));
+            b.removeAll("Range");
+        } else {
+            Headers all = SafeHeaders.of(headers);
+            for (String name : new String[]{"User-Agent", "Accept-Language"}) {
+                String v = all.get(name);
+                if (v != null) {
+                    b.set(name, v);
+                }
+            }
+            String page = all.get("Referer");
+            HttpUrl pageUrl = page != null ? HttpUrl.parse(page) : source;
+            if (pageUrl != null) {
+                String origin = pageUrl.scheme() + "://" + pageUrl.host()
+                        + (pageUrl.port() == HttpUrl.defaultPort(pageUrl.scheme()) ? "" : ":" + pageUrl.port());
+                b.set("Origin", origin);
+                b.set("Referer", origin + "/");
+            }
+        }
+        b.set("Content-Type", "application/json");
+        return b.build();
+    }
+
+    /**
+     * A license URL on a loopback, link-local or private address is refused
+     * unless the manifest's own host is one: a manifest must not aim a
+     * request at the phone or its network.
+     */
+    private void refusePrivateAddress(HttpUrl url, @Nullable HttpUrl source) throws IOException {
+        if (!isPrivate(client.dns(), url.host())) {
+            return;
+        }
+        if (source != null && isPrivate(client.dns(), source.host())) {
+            return;
+        }
+        throw new IOException("ClearKey: license URL on a private address");
+    }
+
+    public static boolean isPrivate(Dns dns, String host) {
+        if (host.equalsIgnoreCase("localhost") || host.toLowerCase(Locale.ROOT).endsWith(".localhost")) {
+            return true;
+        }
+        List<InetAddress> addresses;
+        try {
+            addresses = dns.lookup(host);
+        } catch (IOException e) {
+            return false; // the request will fail on its own
+        }
+        for (InetAddress a : addresses) {
+            byte[] b = a.getAddress();
+            boolean ula = b.length == 16 && (b[0] & 0xFE) == 0xFC;
+            if (a.isLoopbackAddress() || a.isLinkLocalAddress() || a.isSiteLocalAddress()
+                    || a.isAnyLocalAddress() || ula) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isHttp(@Nullable String uri) {
+        return uri != null && (uri.startsWith("https://") || uri.startsWith("http://"));
+    }
+
+    /** A pssh system id (lowercase hex) that is a DRM system: not ClearKey, not the common id, not nil. */
+    static boolean isDrmSystemId(String system) {
+        return !system.equals(ClearKeys.COMMON_SYSTEM)
+                && !system.equals("e2719d58a985b3c9781ab030af78d30e")
+                && !system.equals("00000000000000000000000000000000");
+    }
+
+    /** A license request: its headers, JSON body and client. */
+    static final class LicensePost {
+        final Headers headers;
+        final byte[] body;
+        final OkHttpClient client;
+
+        LicensePost(Headers headers, byte[] body, OkHttpClient client) {
+            this.headers = headers;
+            this.body = body;
+            this.client = client;
+        }
     }
 
     /** The key at {@code key}'s URI, fetched once per download (a single-use key is asked for once). */
@@ -2324,11 +2574,23 @@ public final class HlsDownloader {
         synchronized (keys) {
             k = keys.get(key.uri);
             if (k == null) {
-                HttpUrl url = HttpUrl.parse(key.uri);
-                if (url == null) {
-                    throw new IOException("bad key URL");
+                byte[] inline = ClearKeys.dataUri(key.uri);
+                if (inline != null) {
+                    k = inline;
+                } else {
+                    HttpUrl url = HttpUrl.parse(key.uri);
+                    if (url == null) {
+                        throw new IOException("bad key URL");
+                    }
+                    k = fetch(job, url, -1, -1, key.clearKey ? ClearKeys.MAX_ANSWER_BYTES : 1024).bytes;
                 }
-                k = fetch(job, url, -1, -1, 1024).bytes;
+                if (key.clearKey && k.length != 16) {
+                    // ClearKey: a JWK set of one key is the segment's key.
+                    Map<String, byte[]> set = ClearKeys.keysFrom(k, key.kids);
+                    if (set.size() == 1) {
+                        k = set.values().iterator().next();
+                    }
+                }
                 if (k.length != 16) {
                     throw new IOException("AES key is " + k.length + " bytes, not 16");
                 }
@@ -2433,7 +2695,13 @@ public final class HlsDownloader {
      */
     private Fetched fetch(Job job, HttpUrl url, long offset, long length, long max,
                           boolean sniffPlaylist) throws IOException {
-        Source s = job.source;
+        return fetch(job, url, offset, length, max, sniffPlaylist, null);
+    }
+
+    /** {@link #fetch(Job, HttpUrl, long, long, long, boolean)}, or with {@code post} a license request. */
+    private Fetched fetch(Job job, HttpUrl url, long offset, long length, long max,
+                          boolean sniffPlaylist, @Nullable LicensePost post) throws IOException {
+        Source s = post == null ? job.source : null;
         byte[] whole = offset >= 0 && s != null ? s.whole(url.toString(), offset, length) : null;
         if (whole != null) {
             return new Fetched(slice(whole, offset, length), url);
@@ -2449,13 +2717,17 @@ public final class HlsDownloader {
             if (job.halted()) {
                 throw new InterruptedIOException("stopped");
             }
-            Request.Builder rb = new Request.Builder().url(url).headers(SafeHeaders.of(headers))
+            Request.Builder rb = new Request.Builder().url(url)
+                    .headers(post != null ? post.headers : SafeHeaders.of(headers))
                     .tag(EngineRequest.class, EngineRequest.INSTANCE);
+            if (post != null) {
+                rb.post(RequestBody.create(post.body, JSON));
+            }
             if (offset >= 0) {
                 String end = length >= 0 ? String.valueOf(offset + length - 1) : "";
                 rb.header("Range", "bytes=" + offset + "-" + end);
             }
-            Call call = client.newCall(rb.build());
+            Call call = (post != null ? post.client : client).newCall(rb.build());
             job.call = call;
             running.add(job);
             if (job.halted()) {
@@ -2464,7 +2736,8 @@ public final class HlsDownloader {
             }
             HostGate gate = HostGate.of(url.host());
             // Let go before any wait for a retry.
-            try (Closeable inside = gate.enter(job instanceof Item, job::halted);
+            // A license request waits like a playlist, not a segment.
+            try (Closeable inside = gate.enter(job instanceof Item && post == null, job::halted);
                  Response r = call.execute()) {
                 long headersNanos = System.nanoTime();
                 int code = r.code();

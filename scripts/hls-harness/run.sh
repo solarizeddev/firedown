@@ -140,7 +140,7 @@ mkdir -p "$OUT/rt" "$OUT/cls"
 javac -nowarn -d "$OUT/rt" $(find "$HERE/stub/runtime" -name '*.java') -cp "$CP" \
     2>&1 | grep -v 'Picked up' || true
 javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/cls" \
-    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$HERE/DashHarness.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
+    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$HERE/DashHarness.java" "$HERE/ClearKeyHarness.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
     2>&1 | grep -v 'Picked up\|^Note:' || true
 [ -f "$OUT/cls/HlsHarness.class" ] || { echo "harness compile failed" >&2; exit 1; }
 
@@ -186,7 +186,7 @@ for p, s in files.items():
     open(p, "w").write(s)
 PY
         javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/mut/cls" \
-            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$HERE/DashHarness.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
+            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$HERE/DashHarness.java" "$HERE/ClearKeyHarness.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
             2>&1 | grep -v 'Picked up\|^Note:' || true
         rm -rf "$OUT/mutwork" && mkdir -p "$OUT/mutwork"
         # The single huge segment (small heap) only for the streaming mutants.
@@ -687,6 +687,29 @@ PY
         'return r.set.urlQuery != null ? withQuery(a, r.set.urlQuery) : a;' 'return a;'
     mutate "encryption: a partial file kept after clear samples" HlsDownloader.java \
         'if (remuxer.samplesWritten() == 0 || (e.encrypted && !live)) {' 'if (remuxer.samplesWritten() == 0) {'
+    mutate "clearkey: a DRM pssh beside a ClearKey key not refused" HlsDownloader.java \
+        'if (isDrmSystemId(system)) {' 'if (false) {' \
+        @HlsRemuxer.java '(lane.sampleAes == null || lane.sampleAes.isClearKey()) && isDrmSystem(drmInit)' 'lane.sampleAes == null && isDrmSystem(drmInit)'
+    mutate "clearkey: a Laurl read in another scheme's element" DashManifest.java \
+        'if (scheme == null || !CLEARKEY_SCHEME.equalsIgnoreCase(scheme.trim())) {' 'if (scheme == null) {'
+    mutate "clearkey: cookies sent to another origin" HlsDownloader.java \
+        'boolean sameOrigin = source != null &&' 'boolean sameOrigin = true ||'
+    mutate "clearkey: a key for a KID not asked for taken" ClearKeys.java \
+        'if (!wanted.isEmpty() && !wanted.contains(hex)) {' 'if (false) {'
+    mutate "clearkey: license redirects followed" HlsDownloader.java \
+        'followRedirects(false).followSslRedirects(false)' 'followRedirects(true).followSslRedirects(true)'
+    mutate "clearkey: cbc1 decrypted as cbcs" HlsRemuxer.java \
+        'l.unsupportedScheme = scheme;' 'l.unsupportedScheme = null;'
+    mutate "clearkey: a single file through the merge" DashLoader.java \
+        'if (vFile && aFile && !clearKey) {' 'if (vFile && aFile) {'
+    mutate "clearkey: an HLS DRM key beside ClearKey dropped" HlsMediaPlaylist.java \
+        'if (!(keyGroupOpen && key != null && key.isDrm())) {' 'if (true) {'
+    mutate "clearkey: a rotated KID asked for every sample" SampleAes.java \
+        'keysByKid.put(h, k);' ''
+    mutate "clearkey: a LAN license address allowed" HlsDownloader.java \
+        '|| a.isSiteLocalAddress()' ''
+    mutate "clearkey: an HLS ClearKey keyformat read as DRM" HlsMediaPlaylist.java \
+        'if (format != null && isClearKeyFormat(format) && uri != null' 'if (false && format != null && uri != null'
     mutate "cover: the picture not written" Mp4Tags.java \
         'return 13;' 'return 0;'
     mutate "live: a pair's sound before its first picture kept" HlsRemuxer.java \

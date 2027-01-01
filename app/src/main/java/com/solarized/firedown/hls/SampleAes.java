@@ -3,6 +3,11 @@ package com.solarized.firedown.hls;
 import java.io.ByteArrayOutputStream;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+
+import androidx.annotation.Nullable;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
@@ -44,7 +49,13 @@ public final class SampleAes {
 
     private static final int[] EAC3_BLOCKS = {1, 2, 3, 6};
 
-    private final SecretKeySpec key;
+    @Nullable private final SecretKeySpec key;
+    /** ClearKey: the keys by KID (lowercase hex); null for the playlist's one key. */
+    @Nullable private final Map<String, SecretKeySpec> keysByKid;
+    /** ClearKey: asked for a KID met only in a sample (key rotation); null = none. */
+    @Nullable private final MissingKey missing;
+    /** The key is ClearKey's (not the playlist's identity key). */
+    private volatile boolean clearKey;
     private final byte[] iv;
     private final Cipher cipher;
     private byte[] chainIv;
@@ -53,6 +64,8 @@ public final class SampleAes {
 
     public SampleAes(byte[] key, byte[] iv) {
         this.key = new SecretKeySpec(key, "AES");
+        this.keysByKid = null;
+        this.missing = null;
         this.iv = iv.clone();
         this.chainIv = this.iv.clone();
         try {
@@ -60,6 +73,86 @@ public final class SampleAes {
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * ClearKey Common Encryption: a key per KID ({@code keys}: lowercase hex
+     * KID to its 16-byte key), each sample decrypted with the key of the KID
+     * its track or sample group names. Only {@link #decryptCommon} reads it.
+     */
+    public SampleAes(Map<String, byte[]> keys, @Nullable MissingKey missing) {
+        this.key = null;
+        this.missing = missing;
+        Map<String, SecretKeySpec> m = new HashMap<>();
+        for (Map.Entry<String, byte[]> e : keys.entrySet()) {
+            m.put(e.getKey().toLowerCase(Locale.ROOT), new SecretKeySpec(e.getValue(), "AES"));
+        }
+        this.keysByKid = m;
+        this.iv = new byte[16];
+        this.chainIv = this.iv.clone();
+        try {
+            cipher = Cipher.getInstance("AES/CBC/NoPadding");
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Whether this holds a key per KID (ClearKey) rather than the playlist's one key. */
+    public boolean keyed() {
+        return keysByKid != null;
+    }
+
+    /** Marks the key as ClearKey's: a DRM system's pssh beside it then refuses the track. */
+    public void markClearKey() {
+        clearKey = true;
+    }
+
+    /** Whether the key is ClearKey's. */
+    public boolean isClearKey() {
+        return clearKey;
+    }
+
+    /** The key of a KID no key was fetched for yet, or null. */
+    public interface MissingKey {
+        @Nullable
+        byte[] fetch(String kidHex);
+    }
+
+    /**
+     * The key for a sample of {@code kid}: the one key, or the KID's; null
+     * when a ClearKey set has none for it.
+     */
+    @Nullable
+    SecretKeySpec keyFor(@Nullable byte[] kid) {
+        if (keysByKid == null) {
+            return key;
+        }
+        if (kid == null) {
+            return keysByKid.size() == 1 ? keysByKid.values().iterator().next() : null;
+        }
+        String h = hex(kid);
+        SecretKeySpec k;
+        synchronized (keysByKid) {
+            k = keysByKid.get(h);
+        }
+        if (k == null && missing != null) {
+            byte[] fetched = missing.fetch(h);
+            if (fetched != null && fetched.length == 16) {
+                k = new SecretKeySpec(fetched, "AES");
+                synchronized (keysByKid) {
+                    keysByKid.put(h, k);
+                }
+            }
+        }
+        return k;
+    }
+
+    static String hex(byte[] b) {
+        StringBuilder sb = new StringBuilder(b.length * 2);
+        for (byte x : b) {
+            sb.append(Character.forDigit((x >> 4) & 0xF, 16)).append(Character.forDigit(x & 0xF, 16));
+        }
+        return sb.toString();
     }
 
     /** The clear stream type for a SAMPLE-AES one, or the type itself. */
@@ -161,12 +254,29 @@ public final class SampleAes {
      * cbc1), cbcs starting over from the IV at each subsample. A pattern of
      * {@code cryptBlocks}:{@code skipBlocks} 16-byte blocks applies within
      * each encrypted range (0:0 = every block); a last partial block is
-     * clear in CBC. The key is the playlist's (KEYFORMAT identity).
+     * clear in CBC. The key is the playlist's (KEYFORMAT identity), or for
+     * ClearKey the one of the sample's KID.
      *
      * @return the offset of the sample's first byte, past the prefix
      */
     public int decryptCommon(byte[] data, int offset, int length, boolean ctr,
                              int cryptBlocks, int skipBlocks, boolean restartPerSubsample) {
+        return decryptCommon(data, offset, length, ctr, cryptBlocks, skipBlocks, restartPerSubsample, null);
+    }
+
+    /**
+     * {@link #decryptCommon(byte[], int, int, boolean, int, int, boolean)} with
+     * the sample's KID, which picks a ClearKey set's key.
+     *
+     * @throws NoKeyException when a ClearKey set has no key for the KID
+     */
+    public int decryptCommon(byte[] data, int offset, int length, boolean ctr,
+                             int cryptBlocks, int skipBlocks, boolean restartPerSubsample,
+                             @Nullable byte[] kid) {
+        SecretKeySpec key = keyFor(kid);
+        if (key == null) {
+            throw new NoKeyException(kid != null ? hex(kid) : "none");
+        }
         int p = offset;
         int end = offset + length;
         int signal = data[p++] & 0xFF;
@@ -210,7 +320,7 @@ public final class SampleAes {
                 if (!ctr && (restartPerSubsample || i == 0)) {
                     chain = sampleIv.clone();
                 }
-                chain = decryptRange(c, ctr, chain, data, p, range, cryptBlocks, skipBlocks);
+                chain = decryptRange(c, key, ctr, chain, data, p, range, cryptBlocks, skipBlocks);
                 p += range;
             }
         } catch (GeneralSecurityException e) {
@@ -220,7 +330,7 @@ public final class SampleAes {
     }
 
     /** One encrypted range by its pattern; returns the CBC chain value after it. */
-    private byte[] decryptRange(Cipher c, boolean ctr, byte[] chain, byte[] d, int p, int len,
+    private static byte[] decryptRange(Cipher c, SecretKeySpec key, boolean ctr, byte[] chain, byte[] d, int p, int len,
                                 int cryptBlocks, int skipBlocks) throws GeneralSecurityException {
         boolean pattern = cryptBlocks > 0 || skipBlocks > 0;
         int q = p;
@@ -320,5 +430,15 @@ public final class SampleAes {
             zeros = b == 0 ? zeros + 1 : 0;
         }
         return out.toByteArray();
+    }
+
+    /** A ClearKey sample whose KID has no key. */
+    public static final class NoKeyException extends RuntimeException {
+        public final String kid;
+
+        NoKeyException(String kid) {
+            super("no ClearKey key for KID " + kid);
+            this.kid = kid;
+        }
     }
 }
