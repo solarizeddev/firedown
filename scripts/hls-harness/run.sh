@@ -604,6 +604,34 @@ PY
                 } catch (IOException | RuntimeException ignored) {' '                    writer.abandon();
                 } catch (RuntimeException ignored) {'
     # The DASH reader (HLS_ONLY=dash MUTANT_ONLY=^dash runs only these).
+    mutate "dash: xlink resolve-to-zero fetched" DashManifest.java \
+        'if (!RESOLVE_TO_ZERO.equals(href)) {' 'if (true) {'
+    mutate "dash: xlink BaseURLs against the remote body" DashManifest.java \
+        'return expandRemote(fetched, doc.url, loader, dynamic, depth + 1, chain, fetches);' 'List<Node> x = expandRemote(fetched, doc.url, loader, dynamic, depth + 1, chain, fetches); for (Node n : x) { Node b = new Node("BaseURL"); b.text.append(doc.url.resolve(".")); n.children.add(0, b); } return x;'
+    mutate "dash: xlink nested links against another base" DashManifest.java \
+        'return expandRemote(fetched, doc.url, loader,' 'return expandRemote(fetched, doc.url.resolve(".."), loader,'
+    mutate "dash: xlink default content dropped" DashManifest.java \
+        'if (!p.children("AdaptationSet").isEmpty()) {
+                        out.add(p);' 'if (false) {
+                        out.add(p);'
+    mutate "dash: xlink slot named by its link alone" DashManifest.java \
+        'String slot = p.attr("id") != null ? "x" + p.attr("id")' 'String slot = false ? "x" + p.attr("id")' \
+        ': pStart >= 0 ? "s" + pStart : "h" + href + "#" + i;' ': false ? "s" + pStart : "h" + href;'
+    mutate "dash: xlink refusal not remembered" HlsDownloader.java \
+        '                    remember(key, e);
+                    throw e;' '                    throw e;'
+    mutate "dash: xlink cookie to any origin" HlsDownloader.java \
+        'new LicensePost(originHeaders(url, manifest), null, remoteClient(manifest))' 'new LicensePost(SafeHeaders.of(headers), null, client)'
+    mutate "dash: xlink body start kept" DashManifest.java \
+        'f.attrs.put("start", durationText(slotStart));' 'f.attrs.putIfAbsent("start", durationText(slotStart));'
+    mutate "dash: xlink a removed slot shifts the timeline" DashManifest.java \
+        'periods.get(i + 1).attrs.put("start", durationText(runStart));' 'runStart = -1;'
+    mutate "dash: xlink cached bodies counted as fetches" DashManifest.java \
+        'doc = loader.cached(url, slot);' 'doc = null;'
+    mutate "dash: xlink past the cap content dropped" DashManifest.java \
+        'throw new IOException("more than " + MAX_REMOTE_FETCHES + " xlink Periods");' 'return null;'
+    mutate "dash: xlink a live Period not yet placed fetched" DashManifest.java \
+        'if (depth == 0 && dynamic && p.attr("start") == null' 'if (false && p.attr("start") == null'
     mutate "dash: live segments named by their URL" HlsDownloader.java \
         'return seg.id != null ? seg.id : seg.uri + "@" + seg.byteOffset;' 'return seg.uri + "@" + seg.byteOffset;'
     mutate "dash: a live segment not there yet skipped at once" HlsDownloader.java \

@@ -2504,6 +2504,15 @@ public final class HlsDownloader {
      * and Referer, as a browser sends them, never a Cookie or Authorization.
      */
     private Headers licenseHeaders(HttpUrl url, @Nullable HttpUrl source) {
+        return originHeaders(url, source).newBuilder().set("Content-Type", "application/json").build();
+    }
+
+    /**
+     * The capture's headers when {@code url} is {@code source}'s origin; to
+     * another origin only User-Agent and Accept-Language, with the page's
+     * origin as Origin and Referer (a license server, an ad server).
+     */
+    private Headers originHeaders(HttpUrl url, @Nullable HttpUrl source) {
         Headers.Builder b = new Headers.Builder();
         boolean sameOrigin = source != null && source.scheme().equals(url.scheme())
                 && source.host().equalsIgnoreCase(url.host()) && source.port() == url.port();
@@ -2527,8 +2536,129 @@ public final class HlsDownloader {
                 b.set("Referer", origin + "/");
             }
         }
-        b.set("Content-Type", "application/json");
         return b.build();
+    }
+
+    /**
+     * Remote Periods asked for by this download, by placeholder and URL (a
+     * live reload asks again): the body, or the refusal (a link refused once
+     * stays refused, or a break could be written twice: as its default
+     * content, then as what a later answer held).
+     */
+    private final Map<String, Object> remotePeriods = new LinkedHashMap<String, Object>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Object> eldest) {
+            return size() > 256;
+        }
+    };
+    /** Transient failures per key: a link that keeps failing is refused. */
+    private final Map<String, Integer> remoteFailures = new HashMap<>();
+    /** Transient failures after which a link counts as refused (live: a slow ad server must not freeze the manifest). */
+    static final int REMOTE_MAX_FAILURES = 3;
+    @Nullable private OkHttpClient remoteClient;
+
+    /**
+     * Fetches the remote content of a DASH manifest's xlink Periods
+     * ({@link DashManifest#parse(byte[], HttpUrl, DashManifest.RemoteLoader)}),
+     * usually an ad server's: the capture's headers only to the manifest's
+     * origin, no credentials on a redirect to another, no private address
+     * unless the manifest is on one. A 4xx is {@link DashManifest.RemoteRefused}
+     * (the placeholder's own content is used), remembered for the download;
+     * a timeout or a 5xx after the retries is thrown, and the third one for a
+     * link counts as refused.
+     */
+    public DashManifest.RemoteLoader remotePeriodLoader(HttpUrl manifest) {
+        return new DashManifest.RemoteLoader() {
+            @Override
+            public Document cached(HttpUrl url, String slot) throws IOException {
+                Object o;
+                synchronized (remotePeriods) {
+                    o = remotePeriods.get(slot + " " + url);
+                }
+                if (o instanceof DashManifest.RemoteRefused) {
+                    throw (DashManifest.RemoteRefused) o;
+                }
+                return (Document) o;
+            }
+
+            @Override
+            public Document fetch(HttpUrl url, String slot) throws IOException {
+                String key = slot + " " + url;
+                try {
+                    Document d = fetchRemotePeriod(url, manifest);
+                    remember(key, d);
+                    return d;
+                } catch (DashManifest.RemoteRefused e) {
+                    remember(key, e);
+                    throw e;
+                } catch (InterruptedIOException e) {
+                    throw e;
+                } catch (IOException e) {
+                    int n;
+                    synchronized (remotePeriods) {
+                        Integer was = remoteFailures.get(key);
+                        n = (was != null ? was : 0) + 1;
+                        remoteFailures.put(key, n);
+                    }
+                    if (n >= REMOTE_MAX_FAILURES) {
+                        DashManifest.RemoteRefused r = new DashManifest.RemoteRefused(
+                                "remote Period failed " + n + " times: " + e.getMessage());
+                        remember(key, r);
+                        throw r;
+                    }
+                    throw e;
+                }
+            }
+        };
+    }
+
+    private void remember(String key, Object answer) {
+        synchronized (remotePeriods) {
+            remotePeriods.put(key, answer);
+            remoteFailures.remove(key);
+        }
+    }
+
+    private Document fetchRemotePeriod(HttpUrl url, HttpUrl manifest) throws IOException {
+        if (isPrivate(client.dns(), url.host()) && !isPrivate(client.dns(), manifest.host())) {
+            throw new DashManifest.RemoteRefused("remote Period on a private address");
+        }
+        Fetched f;
+        try {
+            f = fetch(new Job(null), url, -1, -1, DashManifest.MAX_REMOTE_BYTES, false,
+                    new LicensePost(originHeaders(url, manifest), null, remoteClient(manifest)));
+        } catch (HttpStatusException e) {
+            if (e.code >= 400 && e.code < 500) {
+                throw new DashManifest.RemoteRefused("remote Period: HTTP " + e.code);
+            }
+            throw e;
+        } catch (TooLargeException e) {
+            throw new DashManifest.RemoteRefused("remote Period too large");
+        }
+        return new Document(f.bytes, f.url, f.serverMs, f.atNanos);
+    }
+
+    private synchronized OkHttpClient remoteClient(HttpUrl manifest) {
+        if (remoteClient == null) {
+            Dns dns = client.dns();
+            boolean manifestPrivate = isPrivate(dns, manifest.host());
+            remoteClient = client.newBuilder().addNetworkInterceptor(chain -> {
+                Request r = chain.request();
+                HttpUrl first = chain.call().request().url();
+                if (!sameOrigin(r.url(), first)) {
+                    r = r.newBuilder().removeHeader("Cookie").removeHeader("Authorization").build();
+                    if (!manifestPrivate && isPrivate(dns, r.url().host())) {
+                        throw new DashManifest.RemoteRefused("remote Period redirected to a private address");
+                    }
+                }
+                return chain.proceed(r);
+            }).build();
+        }
+        return remoteClient;
+    }
+
+    private static boolean sameOrigin(HttpUrl a, HttpUrl b) {
+        return a.scheme().equals(b.scheme()) && a.host().equalsIgnoreCase(b.host()) && a.port() == b.port();
     }
 
     /**
@@ -2571,13 +2701,13 @@ public final class HlsDownloader {
         return uri != null && (uri.startsWith("https://") || uri.startsWith("http://"));
     }
 
-    /** A license request: its headers, JSON body and client. */
+    /** A request of its own shape: a license POST (headers, JSON body, client), or with no body a GET. */
     static final class LicensePost {
         final Headers headers;
-        final byte[] body;
+        @Nullable final byte[] body;
         final OkHttpClient client;
 
-        LicensePost(Headers headers, byte[] body, OkHttpClient client) {
+        LicensePost(Headers headers, @Nullable byte[] body, OkHttpClient client) {
             this.headers = headers;
             this.body = body;
             this.client = client;
@@ -2740,7 +2870,7 @@ public final class HlsDownloader {
             Request.Builder rb = new Request.Builder().url(url)
                     .headers(post != null ? post.headers : SafeHeaders.of(headers))
                     .tag(EngineRequest.class, EngineRequest.INSTANCE);
-            if (post != null) {
+            if (post != null && post.body != null) {
                 rb.post(RequestBody.create(post.body, JSON));
             }
             if (offset >= 0) {
@@ -2814,7 +2944,7 @@ public final class HlsDownloader {
                     f.atNanos = answeredAtNanos(r, headersNanos);
                     return f;
                 }
-            } catch (HttpStatusException | TooLargeException | HeadOnly e) {
+            } catch (HttpStatusException | TooLargeException | HeadOnly | DashManifest.RemoteRefused e) {
                 throw e;
             } catch (WrongRangeException e) {
                 wrongAnswer.failed(e);

@@ -41,10 +41,9 @@ import okhttp3.HttpUrl;
  * preroll is waited out ({@link PrerollWait}). A URL that serves no playlist
  * is routed by its first bytes ({@link MediaFileKind}): a single MPEG-TS or
  * fragmented MP4 file is remuxed here like a one-segment playlist, any other
- * media file is saved as served ({@link HttpDownloadStrategy}), and only a
- * DASH manifest goes to {@link FFmpegMuxStrategy}. An HLS stream nothing here
- * reads (DRM, an unknown codec) is an error, since FFmpeg could not read it
- * either.
+ * media file is saved as served ({@link HttpDownloadStrategy}), and a DASH
+ * manifest is read as one. A stream nothing here reads (DRM, an unknown
+ * codec) is an error; no FFmpeg path remains.
  *
  * <p>Off in release builds ({@link #ENABLED}).
  */
@@ -218,7 +217,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
     /**
      * The URL serves no playlist: routed by its first bytes
      * ({@link MediaFileKind}). TS and fragmented MP4 are remuxed here, a DASH
-     * manifest goes to FFmpeg, an error page is an error, and any other media
+     * manifest is read as one ({@link #dash}), an error page is an error, and any other media
      * file is saved as served, under its own container's name.
      */
     private void mediaFile(HlsDownloader.NotPlaylistException e, DownloadRequest request,
@@ -476,18 +475,14 @@ public class JavaHlsStrategy implements DownloadStrategy {
     }
 
     /**
-     * A stream this path does not download: FFmpeg takes what is not HLS at
-     * all (a DASH manifest, a progressive file); an HLS stream nothing here
-     * reads is an error, as it would be for FFmpeg.
+     * A stream this path does not download: a file is routed by its bytes
+     * ({@link #mediaFile}); anything else nothing here reads (DRM, an unknown
+     * codec, a playlist that does not parse) is an error.
      */
     private void refuse(String where, HlsUnsupportedException e, DownloadRequest request,
                         DownloadContext context, DownloadCallback callback) throws IOException {
         if (e instanceof HlsDownloader.NotPlaylistException) {
             mediaFile((HlsDownloader.NotPlaylistException) e, request, context, callback);
-            return;
-        }
-        if (e.kind == HlsUnsupportedException.Kind.NOT_HLS) {
-            runFallback(where + e.getMessage(), request, context, callback);
             return;
         }
         if (BuildConfig.DEBUG) {
@@ -510,25 +505,12 @@ public class JavaHlsStrategy implements DownloadStrategy {
         }
     }
 
-    private void runFallback(String why, DownloadRequest request, DownloadContext context,
-                             DownloadCallback callback) throws IOException {
-        if (BuildConfig.DEBUG) {
-            Log.d(TAG, "to FFmpeg: " + why);
-        }
-        FFmpegMuxStrategy f = new FFmpegMuxStrategy();
-        fallback = f;
-        if (stopped || context.isInterrupted()) {
-            return;
-        }
-        f.execute(request, context, callback);
-    }
-
     /**
      * A DASH manifest, read in Java: parsed (DashManifest), its renditions
      * chosen as for an HLS master (DashResolver, by the picked frame size),
      * then downloaded as files (the two-file merge) or as playlists built from
-     * it (the HLS download, one track or a pair). A live manifest and xlink
-     * Periods still go to FFmpeg.
+     * it (the HLS download, one track or a pair). xlink Periods are fetched
+     * and spliced in ({@link HlsDownloader#remotePeriodLoader}).
      */
     private void dash(String url, DownloadRequest request, DownloadContext context, DownloadCallback callback)
             throws IOException {
@@ -537,13 +519,9 @@ public class JavaHlsStrategy implements DownloadStrategy {
         HlsDownloader.Document doc;
         try {
             doc = d.fetchDocument(url);
-            m = DashManifest.parse(doc.bytes, doc.url).withPageKeys(d.pageKids());
+            m = DashManifest.parse(doc.bytes, doc.url, d.remotePeriodLoader(doc.url)).withPageKeys(d.pageKids());
         } catch (IOException e) {
             playlistFailed("DASH manifest: ", e, context, callback);
-            return;
-        }
-        if (m.remotePeriods) {
-            runFallback("DASH xlink periods", request, context, callback);
             return;
         }
         if (m.live()) {

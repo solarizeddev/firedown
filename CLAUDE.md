@@ -13456,12 +13456,13 @@ segments over the app's OkHttp client with the capture's headers, AES-128 by
 javax.crypto, retries) → `hls/HlsRemuxer` (each segment read by Media3's own
 `TsExtractor` / `FragmentedMp4Extractor`, the way ExoPlayer reads it, every
 sample written by `hls/Mp4FileWriter`, below). **No HLS stream goes to
-FFmpeg** (2026-12): `HlsUnsupportedException` carries a `Kind`, and only
-`NOT_HLS` reaches FFmpeg, now for two inputs: a DASH manifest with xlink
-Periods (`FFmpegMuxStrategy`; every other DASH manifest is read in Java, see
-"DASH in Java" below) and a master's rendition pair whose URL serves a file
-(`FFmpegMergeStrategy`). A URL that serves no
-playlist at all is routed by its bytes (next bullet). `DRM` (a key system's
+FFmpeg** (2026-12), and no path of `JavaHlsStrategy` or
+`JavaMergeStrategy` reaches it any more (2027-01): xlink DASH Periods are
+fetched in Java (see "DASH in Java"), a master's rendition pair whose URLs
+serve files is merged as files (`JavaMergeStrategy.mergeFiles`), and the
+`NOT_HLS` that is left (a non-http URL, a playlist over 16 MB, a body that
+starts `#EXTM3U` and does not parse) is `STREAM_UNSUPPORTED`. A URL that
+serves no playlist at all is routed by its bytes (next bullet). `DRM` (a key system's
 KEYFORMAT, an `skd:` URI) is the row's `DRM_PROTECTED` error ("This video
 uses DRM and can't be downloaded."), `UNSUPPORTED` (a codec nothing writes, a
 segment that is neither TS, fMP4 nor packed audio, a master with no variant)
@@ -13470,9 +13471,8 @@ the 18 maintained locales; a playlist that cannot be fetched is the error of
 its status, and a spent single-use key is `STREAM_REFUSED` ("Link expired").
 FFmpeg could not read any of these either. A download that fails before its
 first sample leaves no file. Check a site with `adb logcat -s JavaHls:*
-JavaMerge:*`: `refused:` and `playlist failed:` lines are errors, `to FFmpeg:`
-only ever names xlink DASH Periods, `not a playlist:` names a single file's
-route. The rules, each pinned by `sh scripts/hls-harness/run.sh`:
+JavaMerge:*`: `refused:` and `playlist failed:` lines are errors, `not a
+playlist:` names a single file's route. The rules, each pinned by `sh scripts/hls-harness/run.sh`:
 
 - **A URL that serves no playlist is routed by its head** (design agreed
   with Fable, 2026-12; `hls/MediaFileKind`, the harness's `files` section).
@@ -14503,8 +14503,44 @@ mutants):
     (`LivePlaylists.changeIntervalMs`): a timeline loaded every 30 s brings
     its segments in batches. `Result.liveSequences` says how many sequences
     a recording was read as (1 with no splice).
-  - Not read: xlink Periods (FFmpeg), EventStream and emsg, MPD patches,
-    LL-DASH chunked transfer beyond availabilityTimeOffset.
+  - Not read: EventStream and emsg, MPD patches, LL-DASH chunked transfer
+    beyond availabilityTimeOffset, xlink on anything but a Period.
+- **xlink Periods are fetched and spliced in** (ISO/IEC 23009-1 5.5;
+  `DashManifest.parse(xml, base, loader)`, `HlsDownloader.remotePeriodLoader`;
+  design and review with Fable, 2027-01). A Period with `xlink:href` (usually
+  an ad server's) is replaced by the Periods its body holds:
+  - Resolution: `resolve-to-zero` removes it; onLoad and onRequest are both
+    resolved. A body may be Period elements or a whole MPD, behind a BOM or a
+    declaration; common prefixes (`cenc:`, `scte35:`, `mspr:`, `xsi:`…) are
+    declared on the wrapper, and a DOCTYPE is refused. A link in a body
+    resolves against the URL that answered it; the body's BaseURLs resolve
+    against the MPD, as if written there.
+  - Failure: a 4xx, a body that is not XML, over 4 MB, a cycle or depth 3
+    keeps the placeholder's own content with its link stripped (the spec's
+    default content; none = the Period goes). A timeout or 5xx after the
+    retries fails a VOD manifest; on a live reload the held manifest is
+    read, and the third failure of a link counts as a refusal.
+  - Placement: each fetched Period gets an id under its slot (the
+    placeholder's id, else its start, else href + index: an ad server can
+    answer every break with one id, or none). The first takes the slot's
+    start (a body written standalone says PT0S), the last the slot's length
+    when it states none. The next Period with no start starts where the
+    slot ended, whatever took it.
+  - Bounds: 32 network fetches a manifest (a cached body is not one); past
+    that a static manifest fails rather than drop content. A live Period not
+    yet placed (no start, the one before it with no duration) is not
+    fetched: each fetch is an ad decision on the server.
+  - Memory: answers, refusals included, are kept per download by slot + URL
+    (256), so a live reload asks nothing new and a refused break is never
+    written a second time.
+  - Credentials: the capture's headers go only to the manifest's origin; to
+    another origin only User-Agent, Accept-Language and the page's origin.
+    A network interceptor strips Cookie and Authorization on any hop off the
+    first request's origin. A private address is refused, redirects too,
+    unless the manifest is on one.
+  - The probe fetches at most 4, 512 KB each, with no credentials at all.
+  - Pinned by the `xlink` cases of `DashHarness` (downloads equal to the same
+    manifest written inline) and twelve `dash: xlink` mutants.
 - Verify: the harness's simulated live server (`DashHarness.serveLive`)
   records from the edge to static with @duration, a `$Time$` timeline
   re-signed per load, a sliding startNumber, an open timeline, a redirected
@@ -14555,9 +14591,10 @@ player's aspect check. Design agreed with Fable (2026-12). The rules:
   says a download of that size takes (`pickVideo`: H.264 first, then
   bandwidth), with its bandwidth as bit rate, plus the audio it would take; so
   two Representations of one size are one row (they downloaded the same
-  file), and each row has a size estimate. An xlink Period, an unreadable
-  manifest, and one with nothing clear to play (empty, protected only) are
-  FFmpeg's (`DashException`), as their download is; WebVTT or SRT; a picture
+  file), and each row has a size estimate. xlink Periods are resolved as for
+  the download (at most 4 fetches, no credentials); an unreadable manifest and
+  one with nothing clear to play (empty, protected only) are `DashException`
+  (no facts); WebVTT or SRT; a picture
   (`ImageHeaders`: PNG, APNG as FFmpeg's `apng` (added to `isImage`), JPEG
   SOF, GIF, WebP canvas (an animated one as FFmpeg 9's `webp_anim`), BMP,
   ICO, TIFF, AVIF/HEIF's primary item, JPEG XL's size header, bare or in

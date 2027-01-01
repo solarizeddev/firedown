@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -68,6 +69,7 @@ final class DashHarness {
         ladder();
         languages();
         twoPeriods();
+        xlink();
         periodOverrun();
         inbandParameterSets();
         avOffset();
@@ -288,6 +290,198 @@ final class DashHarness {
         check(aAd <= a0 + a1 && aAd >= a0 + a1 - 1, "periods: the sound on both sides of it ("
                 + aAd + " of " + (a0 + a1) + ")");
         check(HlsHarness.decodeErrors(outAd).isEmpty(), "periods: the ad break decodes clean");
+    }
+
+    static final String XLINK_NS = " xmlns:xlink=\"http://www.w3.org/1999/xlink\"";
+
+    /**
+     * xlink Periods (ISO/IEC 23009-1 5.5): a remote ad Period spliced in
+     * (its BaseURLs against the MPD, a nested link against the body's own
+     * URL), resolve-to-zero, a failed link's default content, an undeclared
+     * prefix, a DOCTYPE, two breaks sharing one href, credentials off-origin.
+     * Each download must equal the same manifest written inline (the
+     * twoPeriods ad break).
+     */
+    static void xlink() throws Exception {
+        int v0 = HlsHarness.framesQuiet(listed(dir.resolve("p0"), "0"), "v:0");
+        int v1 = HlsHarness.framesQuiet(listed(dir.resolve("p1"), "0"), "v:0");
+        int vAd = HlsHarness.framesQuiet(listed(dir.resolve("ad"), "0"), "v:0");
+        String p0 = periodFrom("p0/m.mpd", "a", "PT0S", "PT6S", "p0/", false);
+        String ad = periodFrom("ad/m.mpd", "ad", "PT6S", "PT4S", "ad/", false);
+        String p1b = periodFrom("p1/m.mpd", "b", "PT10S", "PT4S", "p1/", true);
+        // The remote body: the ad Period with no start (the placeholder has one),
+        // behind a BOM and a declaration, with an undeclared scte35: element.
+        String body = ad.replaceFirst(" start=\"PT6S\"", "")
+                .replaceFirst("(<Period[^>]*>)", "$1<scte35:SpliceInfoSection ptsAdjustment=\"0\"/>");
+        Files.createDirectories(dir.resolve("xl/nest"));
+        Files.write(dir.resolve("xl/ad.xml"), concat(new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF},
+                ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + body).getBytes(StandardCharsets.UTF_8)));
+        // A body whose own link is relative to ITS URL (xl/nest/ → ../ad.xml).
+        Files.writeString(dir.resolve("xl/nest/n.xml"), "<Period" + XLINK_NS + " xlink:href=\"../ad.xml\"/>");
+        Files.writeString(dir.resolve("xl/doctype.xml"), "<!DOCTYPE x [<!ENTITY a \"b\">]>" + body);
+        Files.writeString(dir.resolve("xl/empty.xml"), "  ");
+        // resolve-to-zero removes the Period, its own content included.
+        String zero = ad.replaceFirst("<Period id=\"ad\" start=\"PT6S\"",
+                "<Period id=\"z\"" + XLINK_NS + " xlink:href=\"urn:mpeg:dash:resolve-to-zero:2013\"");
+
+        int inline = v0 + vAd + v1;
+        String linked = "<Period id=\"brk\" start=\"PT6S\" duration=\"PT4S\"" + XLINK_NS
+                + " xlink:href=\"xl/ad.xml\" xlink:actuate=\"onLoad\"/>";
+        Files.writeString(dir.resolve("xlink.mpd"), header("PT14S") + p0 + linked + zero + p1b + "</MPD>");
+        Path out = downloadLinked("xlink.mpd", "xlink.mp4", null);
+        check(HlsHarness.framesQuiet(out, "v:0") == inline,
+                "xlink: the remote ad spliced in (" + HlsHarness.framesQuiet(out, "v:0") + " of " + inline + ")");
+        check(HlsHarness.decodeErrors(out).isEmpty(), "xlink: decodes clean");
+        check(Math.abs(HlsHarness.duration(out) - 14.0) < 0.2, "xlink: 14 s (" + HlsHarness.duration(out) + ")");
+
+        String nested = linked.replace("xl/ad.xml", "xl/nest/n.xml");
+        Files.writeString(dir.resolve("xlink-nest.mpd"), header("PT14S") + p0 + nested + p1b + "</MPD>");
+        Path outN = downloadLinked("xlink-nest.mpd", "xlink-nest.mp4", null);
+        check(HlsHarness.framesQuiet(outN, "v:0") == inline, "xlink: a nested link against its body's URL ("
+                + HlsHarness.framesQuiet(outN, "v:0") + ")");
+
+        // A link that fails: the placeholder's own content (the ad inline) stands.
+        String fallback = ad.replaceFirst("<Period ", "<Period" + XLINK_NS + " xlink:href=\"xl/missing.xml\" ");
+        Files.writeString(dir.resolve("xlink-404.mpd"), header("PT14S") + p0 + fallback + p1b + "</MPD>");
+        Path out404 = downloadLinked("xlink-404.mpd", "xlink-404.mp4", null);
+        check(HlsHarness.framesQuiet(out404, "v:0") == inline, "xlink: a 404 keeps the default content ("
+                + HlsHarness.framesQuiet(out404, "v:0") + ")");
+        // A DOCTYPE or an empty body, no default content: the Period is gone.
+        for (String f : new String[] {"doctype", "empty"}) {
+            String l = linked.replace("xl/ad.xml", "xl/" + f + ".xml");
+            Files.writeString(dir.resolve("xlink-" + f + ".mpd"), header("PT14S") + p0 + l + p1b + "</MPD>");
+            Path o = downloadLinked("xlink-" + f + ".mpd", "xlink-" + f + ".mp4", null);
+            check(HlsHarness.framesQuiet(o, "v:0") == v0 + v1, "xlink: " + f + " body, no default: removed ("
+                    + HlsHarness.framesQuiet(o, "v:0") + " of " + (v0 + v1) + ")");
+        }
+
+        // Two breaks, one href: asked once per break, each its own Period.
+        HlsHarness.hits.remove("/dash/xl/ad.xml");
+        String brk2 = linked.replace("id=\"brk\"", "id=\"brk2\"").replace("PT6S", "PT14S");
+        String p1c = periodFrom("p1/m.mpd", "b", "PT18S", "PT4S", "p1/", true);
+        Files.writeString(dir.resolve("xlink-two.mpd"), header("PT22S") + p0 + linked + p1b + brk2 + p1c + "</MPD>");
+        DashManifest two = linkedManifest("xlink-two.mpd", null);
+        check(two.periods.size() == 5, "xlink: two breaks, five Periods (" + two.periods.size() + ")");
+        check(HlsHarness.hits.get("/dash/xl/ad.xml").get() == 2, "xlink: one href asked once per break ("
+                + HlsHarness.hits.get("/dash/xl/ad.xml") + ")");
+        check(!two.periods.get(1).id.equals(two.periods.get(3).id), "xlink: each break's Period its own id ("
+                + two.periods.get(1).id + ", " + two.periods.get(3).id + ")");
+
+        // The capture's cookie to the manifest's origin only.
+        String other = HlsHarness.base.replace("127.0.0.1", "localhost") + "dash/xl/ad.xml";
+        String cross = linked.replace("xl/ad.xml", other);
+        Files.writeString(dir.resolve("xlink-cross.mpd"), header("PT14S") + p0 + cross + p1b + "</MPD>");
+        Path outX = downloadLinked("xlink-cross.mpd", "xlink-cross.mp4", "sid=secret");
+        check(HlsHarness.framesQuiet(outX, "v:0") == inline, "xlink: another origin's ad spliced in");
+        String port = HlsHarness.base.replaceAll(".*:(\\d+)/$", "$1");
+        check("sid=secret".equals(HlsHarness.cookies.get("127.0.0.1:" + port + "/dash/xlink-cross.mpd")),
+                "xlink: the manifest asked with the capture's cookie");
+        check("".equals(HlsHarness.cookies.get("localhost:" + port + "/dash/xl/ad.xml")),
+                "xlink: no cookie to another origin (" + HlsHarness.cookies.get("localhost:" + port + "/dash/xl/ad.xml") + ")");
+
+        // A refusal is remembered: the same link is not asked for again.
+        HlsDownloader once = linkedDownloader(null);
+        HttpUrl base404 = HttpUrl.parse(HlsHarness.base + "dash/xlink-404.mpd");
+        byte[] m404 = Files.readAllBytes(dir.resolve("xlink-404.mpd"));
+        DashManifest.parse(m404, base404, once.remotePeriodLoader(base404));
+        int asked = HlsHarness.hits.get("/dash/xl/missing.xml").get();
+        DashManifest.parse(m404, base404, once.remotePeriodLoader(base404));
+        check(HlsHarness.hits.get("/dash/xl/missing.xml").get() == asked, "xlink: a refused link is not asked again");
+
+        // A body written standalone (start PT0S) goes where its slot is.
+        Files.writeString(dir.resolve("xl/zero.xml"), ad.replaceFirst(" start=\"PT6S\"", " start=\"PT0S\""));
+        DashManifest z = linkedManifest(writeManifest("xlink-zero.mpd", p0 + linked.replace("xl/ad.xml", "xl/zero.xml") + p1b), null);
+        check(z.periods.size() == 3 && z.periods.get(1).startUs == 6_000_000L,
+                "xlink: a body's own PT0S start gives way to its slot's (" + (z.periods.size() == 3 ? z.periods.get(1).startUs : -1) + ")");
+
+        // A slot that goes keeps the timeline: the next Period, with no start, starts where the slot ended.
+        DashManifest g = linkedManifest(writeManifest("xlink-gap.mpd", p0 + linked.replace("xl/ad.xml", "xl/empty.xml")
+                + p1b.replaceFirst(" start=\"PT10S\"", "")), null);
+        check(g.periods.size() == 2 && g.periods.get(1).startUs == 10_000_000L,
+                "xlink: a removed slot keeps the next Period at its end (" + (g.periods.size() == 2 ? g.periods.get(1).startUs : -1) + ")");
+
+        // Past 32 network fetches a static manifest fails; cached bodies do not count.
+        StringBuilder many = new StringBuilder(p0);
+        for (int k = 0; k < 40; k++) {
+            many.append("<Period id=\"m").append(k).append("\" duration=\"PT4S\"").append(XLINK_NS)
+                    .append(" xlink:href=\"xl/ad.xml\"/>");
+        }
+        HlsDownloader cap = linkedDownloader(null);
+        HttpUrl capBase = HttpUrl.parse(HlsHarness.base + "dash/many.mpd");
+        boolean failed = false;
+        try {
+            DashManifest.parse((header("PT170S") + many + "</MPD>").getBytes(StandardCharsets.UTF_8), capBase,
+                    cap.remotePeriodLoader(capBase));
+        } catch (IOException e) {
+            failed = true;
+        }
+        check(failed, "xlink: past 32 fetches a static manifest fails, content is not dropped");
+        StringBuilder reuse = new StringBuilder(p0);
+        for (int k = 0; k < 40; k++) {
+            reuse.append("<Period id=\"brk\" duration=\"PT4S\"").append(XLINK_NS).append(" xlink:href=\"xl/ad.xml\"/>");
+        }
+        HlsDownloader hot = linkedDownloader(null);
+        DashManifest r = DashManifest.parse((header("PT170S") + reuse + "</MPD>").getBytes(StandardCharsets.UTF_8), capBase,
+                hot.remotePeriodLoader(capBase));
+        check(r.periods.size() == 41, "xlink: a cached body is not a fetch (" + r.periods.size() + " Periods)");
+
+        // A cycle, and a live manifest's Period not yet placed: not fetched.
+        Files.writeString(dir.resolve("xl/loop.xml"), "<Period" + XLINK_NS + " xlink:href=\"loop.xml\"/>");
+        String loop = linked.replace("xl/ad.xml", "xl/loop.xml");
+        DashManifest lm = DashManifest.parse((header("PT14S") + p0 + loop + p1b + "</MPD>").getBytes(StandardCharsets.UTF_8),
+                HttpUrl.parse(HlsHarness.base + "dash/x.mpd"), HlsHarness.downloader().remotePeriodLoader(
+                        HttpUrl.parse(HlsHarness.base + "dash/x.mpd")));
+        check(lm.periods.size() == 2, "xlink: a cycle ends with no content (" + lm.periods.size() + " Periods)");
+        HlsHarness.hits.remove("/dash/xl/ad.xml");
+        String live = "<?xml version=\"1.0\"?><MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"dynamic\""
+                + " availabilityStartTime=\"2026-01-01T00:00:00Z\" minimumUpdatePeriod=\"PT2S\">"
+                + p0.replaceFirst(" duration=\"PT6S\"", "")
+                + "<Period" + XLINK_NS + " xlink:href=\"xl/ad.xml\" xlink:actuate=\"onRequest\"/></MPD>";
+        DashManifest.parse(live.getBytes(StandardCharsets.UTF_8), HttpUrl.parse(HlsHarness.base + "dash/l.mpd"),
+                HlsHarness.downloader().remotePeriodLoader(HttpUrl.parse(HlsHarness.base + "dash/l.mpd")));
+        check(HlsHarness.hits.get("/dash/xl/ad.xml") == null, "xlink: a live Period not yet placed is not fetched");
+    }
+
+    static String writeManifest(String name, String periods) throws IOException {
+        Files.writeString(dir.resolve(name), header("PT14S") + periods + "</MPD>");
+        return name;
+    }
+
+    static byte[] concat(byte[] a, byte[] b) {
+        byte[] out = Arrays.copyOf(a, a.length + b.length);
+        System.arraycopy(b, 0, out, a.length, b.length);
+        return out;
+    }
+
+    static DashManifest linkedManifest(String manifest, String cookie) throws Exception {
+        HlsDownloader d = linkedDownloader(cookie);
+        HlsDownloader.Document doc = d.fetchDocument(HlsHarness.base + "dash/" + manifest);
+        return DashManifest.parse(doc.bytes, doc.url, d.remotePeriodLoader(doc.url));
+    }
+
+    static HlsDownloader linkedDownloader(String cookie) {
+        OkHttpClient c = new OkHttpClient.Builder().readTimeout(5, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build();
+        Map<String, String> h = new HashMap<>(Map.of("User-Agent", "harness"));
+        if (cookie != null) {
+            h.put("Cookie", cookie);
+        }
+        return new HlsDownloader(c, h);
+    }
+
+    /** {@link #download} with xlink Periods resolved (the app's path). */
+    static Path downloadLinked(String manifest, String name, String cookie) throws Exception {
+        HlsDownloader d = linkedDownloader(cookie);
+        HlsDownloader.Document doc = d.fetchDocument(HlsHarness.base + "dash/" + manifest);
+        DashManifest m = DashManifest.parse(doc.bytes, doc.url, d.remotePeriodLoader(doc.url));
+        DashResolver.Choice c = DashResolver.resolve(m, null, "en");
+        DashLoader.Plan plan = new DashLoader(d).plan(m, c);
+        Path out = dir.resolve(name);
+        if (plan.video != null && plan.audio != null) {
+            lastResult = d.downloadPair(plan.video, plan.audio, out.toFile(), null);
+        } else {
+            lastResult = d.download(plan.video != null ? plan.video : plan.audio, out.toFile(), null);
+        }
+        return out;
     }
 
     /**

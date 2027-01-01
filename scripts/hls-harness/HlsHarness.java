@@ -89,6 +89,8 @@ public final class HlsHarness {
     /** Paths answered whole with no Content-Length (chunked), when no Range is asked for. */
     static final Set<String> chunked = ConcurrentHashMap.newKeySet();
     static final Map<String, AtomicInteger> hits = new ConcurrentHashMap<>();
+    /** The Cookie each request carried, by Host + path ("" for none). */
+    static final Map<String, String> cookies = new ConcurrentHashMap<>();
 
     public static void main(String[] args) throws Exception {
         if (args.length > 1 && args[1].equals("child")) {
@@ -1260,6 +1262,8 @@ public final class HlsHarness {
     static void serveNow(HttpExchange ex) throws IOException {
         String path = ex.getRequestURI().getPath();
         hits.computeIfAbsent(path, k -> new AtomicInteger()).incrementAndGet();
+        String cookie = ex.getRequestHeaders().getFirst("Cookie");
+        cookies.put(ex.getRequestHeaders().getFirst("Host") + path, cookie != null ? cookie : "");
         if (ClearKeyHarness.serve(ex, path)) {
             return;
         }

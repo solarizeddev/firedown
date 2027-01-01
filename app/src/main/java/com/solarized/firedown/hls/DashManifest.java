@@ -10,10 +10,12 @@ import org.xml.sax.helpers.DefaultHandler;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.StringReader;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -386,6 +388,58 @@ public final class DashManifest {
      * {@code base}, the URL that answered.
      */
     public static DashManifest parse(byte[] xml, HttpUrl base) throws IOException {
+        return parse(xml, base, null);
+    }
+
+    /**
+     * Fetches an xlink Period's remote content. A definitive answer that
+     * there is none (a 4xx, a body that is not XML) is {@link RemoteRefused},
+     * after which the placeholder's own content is used; any other
+     * IOException (a timeout, a 5xx after the retries) fails the manifest.
+     */
+    public interface RemoteLoader {
+        /** The body at {@code url} and the URL that answered. {@code slot} names the placeholder (a cache key). */
+        HlsDownloader.Document fetch(HttpUrl url, String slot) throws IOException;
+
+        /**
+         * What {@link #fetch} answered before for this slot and URL, with no
+         * request: the body, {@link RemoteRefused} again, or null.
+         */
+        @Nullable
+        default HlsDownloader.Document cached(HttpUrl url, String slot) throws IOException {
+            return null;
+        }
+    }
+
+    /** The remote content of an xlink Period does not exist (4xx, not XML). */
+    public static final class RemoteRefused extends IOException {
+        public RemoteRefused(String message) {
+            super(message);
+        }
+    }
+
+    static final String RESOLVE_TO_ZERO = "urn:mpeg:dash:resolve-to-zero:2013";
+    /** How deep remote Periods may link to further remote Periods. */
+    static final int MAX_REMOTE_DEPTH = 3;
+    /** At most this many remote fetches for one manifest. */
+    static final int MAX_REMOTE_FETCHES = 32;
+    /** A remote Period's body, at most. */
+    static final int MAX_REMOTE_BYTES = 4 * 1024 * 1024;
+
+    /**
+     * {@link #parse(byte[], HttpUrl)} with xlink Periods resolved through
+     * {@code loader} (ISO/IEC 23009-1 5.5): each Period with an
+     * {@code xlink:href} is replaced by the Periods its remote body holds
+     * (none = removed), {@code resolve-to-zero} removes it, and a remote body
+     * that does not exist leaves the placeholder's own content (the spec's
+     * default content) with its link stripped. A remote body's own links
+     * resolve against the URL that answered it; its BaseURLs against the
+     * MPD, as if it had been written there. With no loader an xlink Period
+     * marks the manifest {@link #remotePeriods}. In a dynamic manifest a
+     * Period not yet placed in time (no start, the one before it with no
+     * duration) is not fetched: every fetch is an ad decision on the server.
+     */
+    public static DashManifest parse(byte[] xml, HttpUrl base, @Nullable RemoteLoader loader) throws IOException {
         if (containsDoctype(xml)) {
             throw new IOException("the manifest carries a DOCTYPE");
         }
@@ -417,8 +471,11 @@ public final class DashManifest {
         }
         boolean mpdDrm = drmSystem(root, protectionRefs, true);
         List<Node> periodNodes = root.children("Period");
-        List<Period> periods = new ArrayList<>();
         boolean remote = false;
+        if (loader != null) {
+            periodNodes = expandRemote(periodNodes, base, loader, dynamic, 0, new HashSet<>(), new int[] {0});
+        }
+        List<Period> periods = new ArrayList<>();
         long nextStart = 0;
         for (int i = 0; i < periodNodes.size(); i++) {
             Node p = periodNodes.get(i);
@@ -475,6 +532,237 @@ public final class DashManifest {
             }
         }
         return m;
+    }
+
+    // ------------------------------------------------------------------ xlink
+
+    /**
+     * {@code periods} with every xlink Period replaced by its remote content.
+     * {@code linkBase} resolves the links at this level: the MPD's URL, or the
+     * URL that answered a remote body. {@code chain} holds the links being
+     * resolved above this level (a cycle is refused); {@code fetches} counts
+     * the network fetches of the manifest (a cached body is not one).
+     */
+    private static List<Node> expandRemote(List<Node> periods, HttpUrl linkBase, RemoteLoader loader,
+                                           boolean dynamic, int depth, Set<String> chain, int[] fetches)
+            throws IOException {
+        List<Node> out = new ArrayList<>();
+        // Where the next Period starts when it does not say (the previous
+        // one's end), for a placeholder's name and to keep the timeline when
+        // a placeholder goes.
+        long runStart = depth == 0 ? 0 : -1;
+        for (int i = 0; i < periods.size(); i++) {
+            Node p = periods.get(i);
+            long pStart = p.attr("start") != null ? parseDurationUs(p.attr("start")) : runStart;
+            long pDur = parseDurationUs(p.attr("duration"));
+            String href = p.attr("href");
+            if (href == null) {
+                out.add(p);
+                runStart = pStart >= 0 && pDur > 0 ? pStart + pDur : -1;
+                continue;
+            }
+            href = href.trim();
+            Node prev = out.isEmpty() ? null : out.get(out.size() - 1);
+            if (depth == 0 && dynamic && p.attr("start") == null && prev != null && prev.attr("duration") == null) {
+                runStart = -1;
+                continue; // announced, not yet placed: fetched once it has a start
+            }
+            List<Node> fetched = null;
+            if (!RESOLVE_TO_ZERO.equals(href)) {
+                HttpUrl url = linkBase.resolve(href);
+                String slot = p.attr("id") != null ? "x" + p.attr("id")
+                        : pStart >= 0 ? "s" + pStart : "h" + href + "#" + i;
+                fetched = fetchRemote(p, url, slot, loader, dynamic, depth, chain, fetches);
+                if (fetched != null) {
+                    place(fetched, slot, pStart, pDur);
+                    out.addAll(fetched);
+                } else {
+                    // No remote content: the placeholder's own is the default.
+                    p.attrs.remove("href");
+                    p.attrs.remove("actuate");
+                    if (!p.children("AdaptationSet").isEmpty()) {
+                        out.add(p);
+                    }
+                }
+            }
+            // Whatever took the slot (remote Periods, its default, nothing):
+            // the next Period, with no start of its own, starts where the slot ends.
+            runStart = pStart >= 0 && pDur > 0 ? pStart + pDur : fetched != null ? endOf(fetched) : -1;
+            if (runStart >= 0 && i + 1 < periods.size() && periods.get(i + 1).attr("start") == null) {
+                periods.get(i + 1).attrs.put("start", durationText(runStart));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The remote Periods of placeholder {@code p}, expanded in turn, or null
+     * when there are none to use (refused, a cycle, too deep). Past
+     * {@link #MAX_REMOTE_FETCHES} a static manifest fails (content would be
+     * missing); a live one keeps the placeholder until a later reload.
+     */
+    @Nullable
+    private static List<Node> fetchRemote(Node p, @Nullable HttpUrl url, String slot, RemoteLoader loader,
+                                          boolean dynamic, int depth, Set<String> chain, int[] fetches)
+            throws IOException {
+        if (url == null || depth >= MAX_REMOTE_DEPTH || chain.contains(url.toString())) {
+            return null;
+        }
+        HlsDownloader.Document doc;
+        try {
+            doc = loader.cached(url, slot);
+            if (doc == null) {
+                if (fetches[0] >= MAX_REMOTE_FETCHES) {
+                    if (dynamic) {
+                        return null;
+                    }
+                    throw new IOException("more than " + MAX_REMOTE_FETCHES + " xlink Periods");
+                }
+                fetches[0]++;
+                doc = loader.fetch(url, slot);
+            }
+            List<Node> fetched = remotePeriods(doc.bytes);
+            chain.add(url.toString());
+            try {
+                return expandRemote(fetched, doc.url, loader, dynamic, depth + 1, chain, fetches);
+            } finally {
+                chain.remove(url.toString());
+            }
+        } catch (RemoteRefused e) {
+            return null;
+        }
+    }
+
+    /**
+     * Fetched Periods put in their slot: ids of their own under the slot (an
+     * ad server can answer every break with one id, or none), the slot's
+     * start on the first (a body written standalone says PT0S) and none on
+     * the rest, and the slot's length on the last when it states none.
+     */
+    private static void place(List<Node> fetched, String slot, long slotStart, long slotDur) {
+        long known = 0;
+        for (int k = 0; k < fetched.size(); k++) {
+            Node f = fetched.get(k);
+            String id = f.attr("id");
+            f.attrs.put("id", slot + "/" + (id != null ? id : String.valueOf(k)));
+            if (slotStart >= 0) {
+                if (k == 0) {
+                    f.attrs.put("start", durationText(slotStart));
+                } else {
+                    f.attrs.remove("start");
+                }
+            }
+            long d = parseDurationUs(f.attr("duration"));
+            if (k < fetched.size() - 1) {
+                known = d > 0 && known >= 0 ? known + d : -1;
+            } else if (d <= 0 && slotDur > 0 && known >= 0 && slotDur > known) {
+                f.attrs.put("duration", durationText(slotDur - known));
+            }
+        }
+    }
+
+    /** The end of the last of {@code periods} when its start and duration are known, else -1. */
+    private static long endOf(List<Node> periods) {
+        if (periods.isEmpty()) {
+            return -1;
+        }
+        Node last = periods.get(periods.size() - 1);
+        long s = parseDurationUs(last.attr("start"));
+        long d = parseDurationUs(last.attr("duration"));
+        return s >= 0 && d > 0 ? s + d : -1;
+    }
+
+    /** {@code us} as an xs:duration ("PT12.5S"). */
+    static String durationText(long us) {
+        return "PT" + (us / 1_000_000) + "." + String.format(Locale.ROOT, "%06d", us % 1_000_000) + "S";
+    }
+
+    /** Namespaces a fragment written to be spliced into an MPD may use without declaring them. */
+    private static final String REMOTE_WRAPPER_OPEN = "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\""
+            + " xmlns:xlink=\"http://www.w3.org/1999/xlink\""
+            + " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\""
+            + " xmlns:cenc=\"urn:mpeg:cenc:2013\""
+            + " xmlns:mspr=\"urn:microsoft:playready\""
+            + " xmlns:scte35=\"http://www.scte.org/schemas/35/2016\""
+            + " xmlns:scte214=\"urn:scte:dash:scte214-extensions\""
+            + " xmlns:dolby=\"http://www.dolby.com/ns/online/DASH\""
+            + " xmlns:dvb=\"urn:dvb:dash-extensions:2014-1\">";
+
+    /**
+     * The Periods of a remote body: one or more Period elements (or a whole
+     * MPD, whose Periods are taken). Empty = none. Not XML, a DOCTYPE, or
+     * too large: {@link RemoteRefused}.
+     */
+    static List<Node> remotePeriods(byte[] body) throws IOException {
+        if (body.length > MAX_REMOTE_BYTES) {
+            throw new RemoteRefused("remote Period over " + MAX_REMOTE_BYTES + " bytes");
+        }
+        String decoded = decodeXml(body);
+        if (decoded.toLowerCase(Locale.ROOT).contains("<!doctype")) {
+            throw new RemoteRefused("remote Period with a DOCTYPE");
+        }
+        String text = stripXmlDeclaration(decoded).trim();
+        if (text.isEmpty()) {
+            return new ArrayList<>();
+        }
+        Node root;
+        try {
+            if (text.startsWith("<MPD") || text.matches("(?s)^<[A-Za-z0-9_.-]+:MPD[\\s>].*")) {
+                root = tree(text.getBytes(StandardCharsets.UTF_8));
+            } else {
+                root = tree((REMOTE_WRAPPER_OPEN + text + "</MPD>").getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (IOException e) {
+            throw new RemoteRefused("remote Period unreadable: " + e.getMessage());
+        }
+        if (root == null) {
+            return new ArrayList<>();
+        }
+        List<Node> periods = root.children("Period");
+        Node mpd = root.child("MPD");
+        if (periods.isEmpty() && mpd != null) {
+            // A whole MPD after a comment: wrapped, its Periods one level down.
+            periods = mpd.children("Period");
+        }
+        return periods;
+    }
+
+    /** The body as text: a BOM, else the XML declaration's encoding, else UTF-8. */
+    private static String decodeXml(byte[] b) {
+        if (b.length >= 3 && (b[0] & 0xFF) == 0xEF && (b[1] & 0xFF) == 0xBB && (b[2] & 0xFF) == 0xBF) {
+            return new String(b, 3, b.length - 3, StandardCharsets.UTF_8);
+        }
+        if (b.length >= 2 && (b[0] & 0xFF) == 0xFE && (b[1] & 0xFF) == 0xFF) {
+            return new String(b, 2, b.length - 2, StandardCharsets.UTF_16BE);
+        }
+        if (b.length >= 2 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xFE) {
+            return new String(b, 2, b.length - 2, StandardCharsets.UTF_16LE);
+        }
+        String head = new String(b, 0, Math.min(b.length, 200), StandardCharsets.ISO_8859_1);
+        Matcher m = Pattern.compile("^\\s*<\\?xml[^>]*encoding\\s*=\\s*[\"']([A-Za-z0-9._-]+)[\"']").matcher(head);
+        if (m.find()) {
+            try {
+                return new String(b, Charset.forName(m.group(1)));
+            } catch (RuntimeException ignored) {
+                // an encoding this runtime does not know: read as UTF-8
+            }
+        }
+        return new String(b, StandardCharsets.UTF_8);
+    }
+
+    private static String stripXmlDeclaration(String text) {
+        String t = text;
+        int start = 0;
+        while (start < t.length() && Character.isWhitespace(t.charAt(start))) {
+            start++;
+        }
+        if (t.startsWith("<?xml", start)) {
+            int end = t.indexOf("?>", start);
+            if (end >= 0) {
+                return t.substring(end + 2);
+            }
+        }
+        return t;
     }
 
     // ------------------------------------------------------------- addressing

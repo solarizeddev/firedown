@@ -194,9 +194,12 @@ public final class DashLive implements HlsDownloader.LivePlaylists {
         }
         DashManifest m;
         try {
-            m = DashManifest.parse(doc.bytes, doc.url).withPageKeys(downloader.pageKids());
+            m = DashManifest.parse(doc.bytes, doc.url, downloader.remotePeriodLoader(doc.url))
+                    .withPageKeys(downloader.pageKids());
         } catch (IOException e) {
-            // An HTML or empty 200 from an edge: the last manifest, read by the clock.
+            // An HTML or empty 200 from an edge, or an xlink Period's server
+            // not answering: the last manifest, read by the clock (the link is
+            // asked again at the next reload).
             if (BuildConfig.DEBUG) {
                 Log.d(TAG, "DASH live: reload is not a manifest: " + e.getMessage());
             }

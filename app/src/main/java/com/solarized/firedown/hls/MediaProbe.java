@@ -62,6 +62,7 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
+import okhttp3.Dns;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 
@@ -1053,7 +1054,9 @@ public final class MediaProbe {
         }
         DashManifest m;
         try {
-            m = DashManifest.parse(xml, base);
+            m = DashManifest.parse(xml, base, remotePeriodLoader(base, res));
+        } catch (InterruptedIOException e) {
+            throw e;
         } catch (IOException | RuntimeException e) {
             throw new DashException();
         }
@@ -1574,6 +1577,74 @@ public final class MediaProbe {
             n += ((HttpReader) r).skipped();
         }
         return n;
+    }
+
+    /** At most this many xlink Periods fetched for one probe. */
+    static final int PROBE_REMOTE_FETCHES = 4;
+    /** A remote Period's body, at most, for the probe. */
+    static final int PROBE_REMOTE_BYTES = 512 * 1024;
+    @Nullable private OkHttpClient remoteClient;
+
+    /** The probe's client, refusing a redirect to a private address unless the manifest is on one. */
+    private synchronized OkHttpClient remoteClient(HttpUrl manifest) {
+        if (remoteClient == null) {
+            Dns dns = client.dns();
+            boolean manifestPrivate = HlsDownloader.isPrivate(dns, manifest.host());
+            remoteClient = client.newBuilder().addNetworkInterceptor(chain -> {
+                if (!manifestPrivate && HlsDownloader.isPrivate(dns, chain.request().url().host())) {
+                    throw new DashManifest.RemoteRefused("remote Period redirected to a private address");
+                }
+                return chain.proceed(chain.request());
+            }).build();
+        }
+        return remoteClient;
+    }
+
+    /**
+     * An xlink Period's remote content for the probe: at most
+     * {@link #PROBE_REMOTE_FETCHES}, sent no credentials (User-Agent and
+     * Accept-Language only: an ad server's answer is not the user's), never
+     * to a private address unless the manifest is on one. A 4xx, or past the
+     * count, is {@link DashManifest.RemoteRefused}: the placeholder's own
+     * content stands in (facts, not the download).
+     */
+    private DashManifest.RemoteLoader remotePeriodLoader(HttpUrl manifest, ProbeResult res) {
+        int[] fetches = {0};
+        return (url, slot) -> {
+            if (++fetches[0] > PROBE_REMOTE_FETCHES) {
+                throw new DashManifest.RemoteRefused("probe: remote Period budget spent");
+            }
+            if (HlsDownloader.isPrivate(client.dns(), url.host())
+                    && !HlsDownloader.isPrivate(client.dns(), manifest.host())) {
+                throw new DashManifest.RemoteRefused("remote Period on a private address");
+            }
+            Map<String, String> h = new HashMap<>();
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                if (e.getKey().equalsIgnoreCase("User-Agent") || e.getKey().equalsIgnoreCase("Accept-Language")) {
+                    h.put(e.getKey(), e.getValue());
+                }
+            }
+            HttpReader r = new HttpReader(remoteClient(manifest), h, url.toString());
+            watch(r);
+            try {
+                r.open(0);
+                byte[] body = readUpTo(r, PROBE_REMOTE_BYTES + 1);
+                res.bytesRead += r.bytesRead();
+                res.requests += r.requests();
+                if (body.length > PROBE_REMOTE_BYTES) {
+                    throw new DashManifest.RemoteRefused("probe: remote Period over " + PROBE_REMOTE_BYTES + " bytes");
+                }
+                HttpUrl answered = HttpUrl.parse(r.finalUrl());
+                return new HlsDownloader.Document(body, answered != null ? answered : url, -1, 0);
+            } catch (HlsDownloader.HttpStatusException e) {
+                if (e.code >= 400 && e.code < 500) {
+                    throw new DashManifest.RemoteRefused("remote Period: HTTP " + e.code);
+                }
+                throw e;
+            } finally {
+                r.close();
+            }
+        };
     }
 
     /**

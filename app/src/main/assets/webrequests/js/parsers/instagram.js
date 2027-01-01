@@ -367,7 +367,10 @@ function sendPendingPictures(tabId, code) {
  */
 function sendInstagramPicture(details, media, origin, author, caption) {
     const url = getInstagramThumbnail(media);
-    if (!url || !/^https?:/.test(url)) return false;
+    if (!url || !/^https?:/.test(url)) {
+        log("IG-ITEM", `Carousel picture with no picture URL`, { keys: Object.keys(media || {}).slice(0, 40) });
+        return false;
+    }
     const slide = media.pk || media.id || urlPath(url);
     if (!igPictureClaims(tabOfDetails(details)).claim(slide)) return false;
     const message = { url, type: "image", origin, tabId: tabOfDetails(details), request: details.requestId };
