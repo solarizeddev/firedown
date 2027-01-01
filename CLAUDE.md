@@ -14101,9 +14101,19 @@ player's aspect check. Design agreed with Fable (2026-12). The rules:
   found behind a long comment too); WebVTT or SRT; a picture
   (`ImageHeaders`: PNG, APNG as FFmpeg's `apng` (added to `isImage`), JPEG
   SOF, GIF, WebP canvas (an animated one as FFmpeg 9's `webp_anim`), BMP,
-  ICO, TIFF, AVIF/HEIF's primary item); else one of Media3's extractors.
+  ICO, TIFF, AVIF/HEIF's primary item, JPEG XL's size header, bare or in
+  its container, as FFmpeg 9's `jpegxl_pipe` / `jpegxl_anim`); else one of
+  Media3's extractors.
   Text that is HTML/JSON/XML is not media. `bmp`/`tiff` formats get their
-  image mime in `MetadataFacts` (they fell to `video/mp4` with FFmpeg too).
+  image mime in `MetadataFacts` (they fell to `video/mp4` with FFmpeg too),
+  and so does JPEG XL (`image/jxl`, tested before `jpeg`, which took it for a
+  JPEG under both readers). JPEG XL matters because GeckoView 162 lists
+  `image/jxl` in its image `Accept` (checked on the A42): a site that
+  negotiates serves the page a JPEG XL, which the probe refused as "unknown".
+  Android cannot decode it, so its tile keeps the glyph until a decoder is
+  chosen (GeckoView's own `org.mozilla.gecko.util.ImageDecoder` is the
+  candidate). The harness's JPEG XL files are in `fixtures/jxl` (the
+  harness's FFmpeg has no libjxl; `make.py` made them).
 - **How far it reads.** An extractor is driven until it has named its
   tracks, given each a format and said how long the file is; its seeks (a
   moov at the end, a TS file's last PCR, an Ogg file's last page) are ranged

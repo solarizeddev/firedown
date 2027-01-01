@@ -13,6 +13,7 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -296,7 +297,7 @@ final class ProbeHarness {
 
     /** The native reader's rule: only an image input is hashed. */
     static boolean isImageFormat(String name) {
-        return name.contains("image2") || name.contains("_pipe") || name.equals("gif")
+        return name.contains("image2") || name.contains("_pipe") || name.equals("gif") || name.equals("jpegxl_anim")
                 || name.equals("webp") || name.equals("jpeg") || name.equals("mjpeg");
     }
 
@@ -592,6 +593,27 @@ final class ProbeHarness {
     // ------------------------------------------------------------------ fixtures
 
     static void fixtures() throws Exception {
+        fixturesBase();
+        legacyFormats();
+    }
+
+    /** Files the harness's FFmpeg cannot make. */
+    static void legacyFormats() throws Exception {
+        Path gen = root.resolve("gen");
+        // JPEG XL: FFmpeg here has no libjxl, so the files are kept in the
+        // repository (fixtures/jxl/make.py made them with imagecodecs).
+        Path jxl = Path.of(env("PROBE_FIXTURES", "fixtures")).resolve("jxl");
+        if (Files.isDirectory(jxl)) {
+            Files.createDirectories(gen.resolve("jxl"));
+            try (Stream<Path> s = Files.list(jxl)) {
+                for (Path p : s.filter(f -> f.toString().endsWith(".jxl")).collect(Collectors.toList())) {
+                    Files.copy(p, gen.resolve("jxl").resolve(p.getFileName()), StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
+    }
+
+    static void fixturesBase() throws Exception {
         Path gen = root.resolve("gen");
         if (Files.exists(gen.resolve(".done"))) return;
         Files.createDirectories(gen.resolve("av"));

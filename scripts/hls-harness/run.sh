@@ -112,6 +112,7 @@ javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/cls" \
 mkdir -p "$OUT/work"
 # Media3's own test streams: the exotic-codec fixtures (AC-4, DTS, MPEG-H, IAMF...).
 export MEDIA3_MEDIA="$M3/libraries/test_data/src/test/assets/media"
+export PROBE_FIXTURES="$HERE/fixtures"
 # The runtime stubs come first: android-all's Build, Log and VMRuntime reach native code.
 java -cp "$OUT/rt:$OUT/cls:$M3CLS:$CP" HlsHarness "$OUT/work" >"$OUT/run.log" 2>&1
 status=$?

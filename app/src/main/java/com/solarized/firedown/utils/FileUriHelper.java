@@ -132,6 +132,8 @@ public class FileUriHelper {
 
     public static final String MIMETYPE_AVIF = "image/avif";
 
+    public static final String MIMETYPE_JXL = "image/jxl";
+
     public static final String MIMETYPE_HEIC = "image/heic";
 
     public static final String MIMETYPE_HEIF = "image/heif";
@@ -606,8 +608,10 @@ public class FileUriHelper {
                 mimeType = MIMETYPE_HEIC;
             } else if (extension.contains("heif")) {
                 mimeType = MIMETYPE_HEIF;
-            }else if (extension.contains("avif")) {
+            } else if (extension.contains("avif")) {
                 mimeType = MIMETYPE_AVIF;
+            } else if (extension.contains("jxl")) {
+                mimeType = MIMETYPE_JXL;
             } else if (extension.contains("webp")) {
                 mimeType = MIMETYPE_WEBP;
             } else if (extension.contains("js")) {
@@ -852,6 +856,8 @@ public class FileUriHelper {
                     extension = "gif";
                 } else if (mime.contains(MIMETYPE_AVIF)) {
                     extension = "avif";
+                } else if (mime.contains(MIMETYPE_JXL)) {
+                    extension = "jxl";
                 } else if (mime.contains(MIMETYPE_JAVASCRIPT)) {
                     extension = "js";
                 } else if (mime.contains(MIMETYPE_JSON)) {
@@ -873,7 +879,7 @@ public class FileUriHelper {
                 } else if (mime.contains(MIMETYPE_JPG)) {
                     extension = "jpg";
                 } else if (mime.contains(MIMETYPE_WEBP)) {
-                    extension = "wepb";
+                    extension = "webp";
                 } else if (mime.contains(MIMETYPE_M3U8) || mime.contains(MIMETYPE_APPLICATION_M3U8) || mime.contains(MIMETYPE_BINARY_M3U8)) {
                     extension = "m3u8";
                 } else if (mime.contains(MIMETYPE_RAR) || mime.contains(MIMETYPE_RAR_2) || mime.contains(MIMETYPE_RAR_3)) {

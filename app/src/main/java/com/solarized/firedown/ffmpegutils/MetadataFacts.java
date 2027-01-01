@@ -98,6 +98,10 @@ public final class MetadataFacts {
             return FileUriHelper.MIMETYPE_PNG;
         else if (formatName.contains("webp"))
             return FileUriHelper.MIMETYPE_WEBP;
+        // Before "jpeg": FFmpeg's and the Java probe's JPEG XL formats are
+        // jpegxl_pipe and jpegxl_anim, which "jpeg" would take for a JPEG.
+        else if (formatName.contains("jpegxl"))
+            return FileUriHelper.MIMETYPE_JXL;
         else if (formatName.contains("jpeg"))
             return FileUriHelper.MIMETYPE_JPEG;
         else if (formatName.contains("bmp"))
