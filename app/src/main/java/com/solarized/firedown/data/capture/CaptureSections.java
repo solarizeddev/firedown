@@ -162,8 +162,8 @@ public final class CaptureSections {
                 out.add(CaptureItem.square(e, g, mark));
             } else {
                 boolean showDomain = g == CaptureItem.GROUP_EARLIER && multiSite;
-                boolean onlyVideo = g == CaptureItem.GROUP_CURRENT && currentVideos == 1
-                        && isVideo(e) && !isOtherItem.test(e);
+                boolean onlyVideo = isVideo(e) && (g == CaptureItem.GROUP_CURRENT
+                        ? currentVideos == 1 && !isOtherItem.test(e) : earlier.videos == 1);
                 out.add(CaptureItem.tile(e, g, showDomain, onlyVideo,
                         markOnly && !onlyVideo && isVideo(e), choices.getOrDefault(e.getUid(), CaptureChoice.NONE), mark));
             }
@@ -270,18 +270,21 @@ public final class CaptureSections {
         public final boolean collapsible;
         @NonNull public final List<String> domains;
         @NonNull public final List<BrowserDownloadEntity> preview;
+        /** All its videos: the limit can leave one of several in the list. */
+        final int videos;
 
-        public Earlier(int total, boolean open, boolean collapsible,
+        public Earlier(int total, int videos, boolean open, boolean collapsible,
                        @NonNull List<String> domains,
                        @NonNull List<BrowserDownloadEntity> preview) {
             this.total = total;
+            this.videos = videos;
             this.open = open;
             this.collapsible = collapsible;
             this.domains = domains;
             this.preview = preview;
         }
 
-        public static final Earlier NONE = new Earlier(0, false, false,
+        public static final Earlier NONE = new Earlier(0, 0, false, false,
                 Collections.emptyList(), Collections.emptyList());
 
         CaptureItem toItem() {

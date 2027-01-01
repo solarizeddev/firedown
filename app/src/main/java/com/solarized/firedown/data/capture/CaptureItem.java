@@ -47,8 +47,8 @@ public final class CaptureItem {
     /** The page shown now caught this one video and no other: on a
      *  two-column grid the tile spans the row (BrowserOptionAdapter#spanSize),
      *  so a single-video page doesn't leave half a row empty beside it. False
-     *  for a page with several videos (none is "the" video), for an earlier
-     *  page's video, and for every other kind of tile. */
+     *  for a page with several videos (none is "the" video) and for every other
+     *  kind of tile. The earlier captures count as one page. */
     public final boolean onlyVideo;
     /** A header's count, or the fold's: the earlier group's captures. */
     public final int count;

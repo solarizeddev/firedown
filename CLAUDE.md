@@ -4400,9 +4400,10 @@ type, not a mode.
   left alone in a row (a lone subtitle at four times its size, and a tile
   resizing as the count goes odd and even); widen in landscape or on a
   tablet (3+ tile columns: height is the short side, and a full-width 16:10
-  tile would be taller than the visible sheet); widen an earlier page's
-  video or an audio-only page's tile (a wide audio tile is mostly an empty
-  placeholder). The one reflow it costs is a single-video page whose second
+  tile would be taller than the visible sheet); widen an audio-only page's
+  tile (a wide audio tile is mostly an empty placeholder). The earlier
+  captures count as one page: their only video spans the row too (asked for
+  on a phone, 2027-01), counted before the list limit (`Earlier.videos`). The one reflow it costs is a single-video page whose second
   embed is captured later: the first shrinks back to a column, once. It is
   still the Downloads tile, just spanning, decoded at 1024x640
   (`WIDE_THUMB_*`, applied after GlideHelper's 512x320 so it wins) rather
@@ -4633,8 +4634,7 @@ type, not a mode.
   skip pictures-first in the preview, drop the fold when the limit cuts
   first, count an audio-flagged mp4 as a video, let an earlier "closed"
   choice win over an empty page, leave `collapsible` or `onlyVideo` out of
-  the diff, widen the first of several videos, widen an earlier page's
-  video, count a one-quality video as a caption door, keep every track
+  the diff, widen the first of several videos, count a one-quality video as a caption door, keep every track
   in the list, let a header's check take squares past the fold, let a
   square find a header past a tile, or drop the header over the page's
   images each fail it). On-device

@@ -314,7 +314,7 @@ public class BrowserDownloadViewModel extends ViewModel {
         final PageMatch page = snapshot.page;
         CaptureSections.Earlier earlier = snapshot.earlierTotal == 0
                 ? CaptureSections.Earlier.NONE
-                : new CaptureSections.Earlier(snapshot.earlierTotal, isEarlierOpen(snapshot),
+                : new CaptureSections.Earlier(snapshot.earlierTotal, snapshot.earlierVideos, isEarlierOpen(snapshot),
                         snapshot.currentTotal > 0, snapshot.earlierDomains,
                         snapshot.earlierPreview);
         mItems.setValue(CaptureSections.build(snapshot.shown,
@@ -420,12 +420,14 @@ public class BrowserDownloadViewModel extends ViewModel {
         // The same for the fold: its count, its sites and its thumbnails.
         int currentImages = 0;
         int earlierImages = 0;
+        int earlierVideos = 0;
         List<BrowserDownloadEntity> earlier = new ArrayList<>();
         Set<String> earlierOrigins = new LinkedHashSet<>();
         for (BrowserDownloadEntity e : all) {
             boolean onCurrent = current.contains(e);
             if (!onCurrent) {
                 earlier.add(e);
+                if (CaptureSections.isVideo(e)) earlierVideos++;
                 String origin = e.getFileOrigin();
                 earlierOrigins.add(origin == null || origin.isEmpty() ? e.getFileUrl() : origin);
             }
@@ -455,7 +457,7 @@ public class BrowserDownloadViewModel extends ViewModel {
         boolean incognito = !shown.isEmpty() && shown.get(0).isIncognito();
         logVisitTrace(currentTabId, currentVisitId, current, shown);
         return new Snapshot(shown, page,
-                currentImages, earlierImages, all.size() - earlier.size(), earlier.size(),
+                currentImages, earlierImages, earlierVideos, all.size() - earlier.size(), earlier.size(),
                 new ArrayList<>(earlierDomains), CaptureSections.preview(earlier), incognito,
                 captions);
     }
@@ -601,6 +603,7 @@ public class BrowserDownloadViewModel extends ViewModel {
         final PageMatch page;
         final int currentImages;
         final int earlierImages;
+        final int earlierVideos;
         final int currentTotal;
         final int earlierTotal;
         final List<String> earlierDomains;
@@ -609,13 +612,15 @@ public class BrowserDownloadViewModel extends ViewModel {
         final CaptureChoice.Captions captions;
 
         Snapshot(List<BrowserDownloadEntity> shown, PageMatch page,
-                 int currentImages, int earlierImages, int currentTotal, int earlierTotal,
+                 int currentImages, int earlierImages, int earlierVideos,
+                 int currentTotal, int earlierTotal,
                  List<String> earlierDomains, List<BrowserDownloadEntity> earlierPreview,
                  boolean incognito, CaptureChoice.Captions captions) {
             this.shown = shown;
             this.page = page;
             this.currentImages = currentImages;
             this.earlierImages = earlierImages;
+            this.earlierVideos = earlierVideos;
             this.currentTotal = currentTotal;
             this.earlierTotal = earlierTotal;
             this.earlierDomains = earlierDomains;

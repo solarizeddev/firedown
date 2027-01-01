@@ -28,11 +28,11 @@ public class CaptureHarness {
     return b.toString().trim();
   }
   static CaptureSections.Earlier earlier(int total, boolean open, String... domains) {
-    return new CaptureSections.Earlier(total, open, true, List.of(domains), List.of());
+    return new CaptureSections.Earlier(total, 2, open, true, List.of(domains), List.of());
   }
   /** Nothing of the page listed: open, and a heading rather than a toggle. */
   static CaptureSections.Earlier earlierOnly(int total, String... domains) {
-    return new CaptureSections.Earlier(total, true, false, List.of(domains), List.of());
+    return new CaptureSections.Earlier(total, 2, true, false, List.of(domains), List.of());
   }
   static CaptureDownloadState row(String url, int status, int progress, boolean live, int err) {
     CaptureDownloadState s = new CaptureDownloadState(); s.url = url; s.status = status; s.progress = progress; s.live = live; s.errorType = err; return s;
@@ -820,6 +820,23 @@ public class CaptureHarness {
     BrowserDownloadEntity podcast = e(43, "video/mp4", "ad.m4a", "https://r.example/a"); podcast.audio = true;
     BrowserDownloadEntity noOrigin = e(49, "video/mp4", "nv", null);
     CaptureChoice.Captions cap = CaptureChoice.Captions.of(List.of(one, q1, q2, podcast, noOrigin));
+    // A lone video of the earlier pages spans the row like the page's own.
+    {
+      BrowserDownloadEntity now = e(311, "video/mp4", "Now", P), was = e(312, "video/mp4", "Was", Q), song = e(313, "audio/mpeg", "Song", Q), was2 = e(314, "video/mp4", "Was 2", Q);
+      java.util.function.BiFunction<List<BrowserDownloadEntity>, CaptureSections.Earlier, String> wide = (list, fold) -> {
+        StringBuilder b = new StringBuilder();
+        for (CaptureItem i : CaptureSections.build(list, x -> x == now, x -> false, 0, 0, fold, Map.of(), plainChoice)) if (i.onlyVideo) b.append(i.uid()).append(' ');
+        return b.toString().trim();
+      };
+      java.util.function.BiFunction<Integer, Boolean, CaptureSections.Earlier> fold = (videos, open) -> new CaptureSections.Earlier(9, videos, open, true, List.of("q.example", "r.example"), List.of());
+      check("earlier video: alone it is wide, with a song too",
+          wide.apply(List.of(now, was), fold.apply(1, true)).equals("311 312") && wide.apply(List.of(was, song), fold.apply(1, true)).equals("312"));
+      check("earlier video: two are not, nor one the limit left of several, nor a closed fold's",
+          wide.apply(List.of(now, was, was2), fold.apply(2, true)).equals("311") && wide.apply(List.of(now, was), fold.apply(5, true)).equals("311")
+          && wide.apply(List.of(now, was), fold.apply(1, false)).equals("311"));
+      check("earlier video: wide, it still names its site",
+          CaptureSections.build(List.of(was), x -> false, x -> false, 0, 0, fold.apply(1, true), Map.of(), plainChoice).get(1).showDomain);
+    }
     // Subtitle files named after the video's own file.
     {
       String d = "https://cdn.example/Some%20Film/";
