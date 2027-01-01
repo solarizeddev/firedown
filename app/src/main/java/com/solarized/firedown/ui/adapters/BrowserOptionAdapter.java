@@ -50,6 +50,7 @@ import com.solarized.firedown.ui.CloudMark;
 import com.solarized.firedown.ui.FallbackInks;
 import com.solarized.firedown.ui.OnItemClickListener;
 import com.solarized.firedown.ui.diffs.CaptureItemDiffCallback;
+import com.solarized.firedown.geckoview.GeckoInspectTask;
 import com.solarized.firedown.utils.DateUtils;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.SelectionStyling;
@@ -403,6 +404,9 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             options = options.override(WIDE_THUMB_WIDTH, WIDE_THUMB_HEIGHT);
         }
         logBind("tile", entity);
+        if (TextUtils.isEmpty(entity.getFileThumbnail())) {
+            GeckoInspectTask.onTileShown(entity);
+        }
         GlideHelper.load(entity, options, holder.image, fallback -> {
             logOutcome("tile", boundUid, holder.boundUid == boundUid, fallback);
             if (holder.boundUid == boundUid) {

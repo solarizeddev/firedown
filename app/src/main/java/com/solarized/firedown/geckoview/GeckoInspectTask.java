@@ -53,6 +53,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -612,7 +613,9 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                 return;
             }
             if (!claimFrame(mTabId, mVisitId)) {
-                logFrame("none: the page's " + FRAMES_PER_PAGE + " frame reads are spent " + url);
+                DeferredFrames.park(new DeferredFrames.Job(entity, url,
+                        mFrameHeaders != null ? mFrameHeaders : mRequestHeaders, mTabId, mVisitId,
+                        mBrowserDownloadRepository));
                 return;
             }
             JavaMetadataReader reader = new JavaMetadataReader(NetworkModule.requireClient());
@@ -646,23 +649,36 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         logFrame(k + " -> " + jpeg.length + " bytes " + url);
     }
 
+    /** The tab closed: the frame reads waiting for it go. */
+    static void dropDeferredFrames(int tabId) {
+        DeferredFrames.dropTab(tabId);
+    }
+
+    /**
+     * A Captured tile with no picture came on screen: the frame read the page's
+     * share did not cover is made now, once per capture. Any thread; a capture
+     * with nothing parked is a map lookup.
+     */
+    public static void onTileShown(BrowserDownloadEntity entity) {
+        DeferredFrames.shown(entity);
+    }
+
     /**
      * Frames for the progressive clips of a page that posted many at once
      * with no pictures (page state, skipProbe). The page's shares go to the
      * tiles on top: the sheet lists the newest first, so the reads wait
      * until the tab has posted none for {@link #QUIET_MS} and take the
      * newest first, one at a time on a low-priority thread, each only while
-     * its capture is still listed with no picture.
+     * its capture is still listed with no picture. What the shares do not cover
+     * is parked until its tile is on screen ({@link #onTileShown}): a page of
+     * sixty clips costs what the user scrolls to, and no tile seen stays bare.
      */
-    /** The tab closed: the frame reads waiting for it go. */
-    static void dropDeferredFrames(int tabId) {
-        DeferredFrames.dropTab(tabId);
-    }
-
     static final class DeferredFrames {
         static final long QUIET_MS = 1_000;
         /** Waiting per tab at most (the oldest go first). */
         static final int MAX_WAITING = 64;
+        /** Parked at most, over all tabs (the oldest go first). */
+        static final int MAX_PARKED = 512;
 
         static final class Job {
             final BrowserDownloadEntity entity;
@@ -691,6 +707,12 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         });
         private static final Map<Integer, ArrayDeque<Job>> WAITING = new HashMap<>();
         private static final Map<Integer, ScheduledFuture<?>> TIMERS = new HashMap<>();
+        /** Reads past the page's shares, by capture, until the tile shows. */
+        private static final Map<String, Job> PARKED = new LinkedHashMap<>();
+        /** Parked reads whose tile showed; the last one shown is read first. */
+        private static final ArrayDeque<Job> SHOWN = new ArrayDeque<>();
+        /** Tiles that showed bare before their read was parked (the sheet was open). */
+        private static final Set<String> BARE = new LinkedHashSet<>();
 
         private DeferredFrames() {}
 
@@ -703,7 +725,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             }
             q.addLast(job);
             while (q.size() > MAX_WAITING) {
-                q.pollFirst();
+                park(q.pollFirst());
             }
             ScheduledFuture<?> old = TIMERS.remove(job.tabId);
             if (old != null) {
@@ -716,10 +738,62 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         /** The tab closed: its waiting reads go. */
         static synchronized void dropTab(int tabId) {
             WAITING.remove(tabId);
+            PARKED.values().removeIf(job -> job.tabId == tabId);
+            SHOWN.removeIf(job -> job.tabId == tabId);
+            BARE.removeIf(key -> key.startsWith(tabId + ":"));
             ScheduledFuture<?> t = TIMERS.remove(tabId);
             if (t != null) {
                 t.cancel(false);
             }
+        }
+
+        private static String key(BrowserDownloadEntity e) {
+            return e.getTabId() + ":" + e.getUid();
+        }
+
+        static synchronized void park(Job job) {
+            String key = key(job.entity);
+            if (BARE.remove(key) && !metered()) {
+                readShown(job);
+                return;
+            }
+            PARKED.put(key, job);
+            trim(PARKED.keySet());
+        }
+
+        static synchronized void shown(BrowserDownloadEntity entity) {
+            String key = key(entity);
+            Job job = PARKED.get(key);
+            if (job == null) {
+                BARE.add(key);
+                trim(BARE);
+            } else if (!metered()) {
+                // On a metered network it stays parked: the tile may show again on Wi-Fi.
+                PARKED.remove(key);
+                readShown(job);
+            }
+        }
+
+        private static void trim(Set<String> keys) {
+            if (keys.size() > MAX_PARKED) {
+                Iterator<String> oldest = keys.iterator();
+                oldest.next();
+                oldest.remove();
+            }
+        }
+
+        /** Under the class lock. */
+        private static void readShown(Job job) {
+            SHOWN.addLast(job);
+            EXEC.execute(() -> {
+                Job next;
+                synchronized (DeferredFrames.class) {
+                    next = SHOWN.pollLast();
+                }
+                if (next != null && next.repository.needsCaptureFrame(next.entity)) {
+                    read(next);
+                }
+            });
         }
 
         private static void run(int tabId) {
@@ -731,39 +805,46 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             if (q == null) {
                 return;
             }
-            Context context = App.getAppContext();
             Job job;
-            while (context != null && (job = q.pollLast()) != null) {
+            while ((job = q.pollLast()) != null) {
                 if (!job.repository.needsCaptureFrame(job.entity)) {
                     continue;
                 }
-                if (!claimFrame(job.tabId, job.visitId)) {
-                    logFrame("none: the page's " + FRAMES_PER_PAGE + " frame reads are spent " + job.url);
-                    return;
+                if (claimFrame(job.tabId, job.visitId)) {
+                    read(job);
+                } else {
+                    park(job);
                 }
-                JavaMetadataReader reader = new JavaMetadataReader(NetworkModule.requireClient());
-                Keyframe k;
-                try {
-                    k = reader.keyframe(job.url, job.headers, frameBytes());
-                } catch (RuntimeException e) {
-                    k = null;
-                } finally {
-                    reader.release();
-                }
-                if (k == null) {
-                    logFrame("none: " + reader.keyframeMiss() + " " + job.url);
-                    continue;
-                }
-                Bitmap frame = ClipFrame.decode(k, context.getCacheDir(), FRAME_WIDTH);
-                if (frame == null) {
-                    logFrame("none: the clip did not decode (" + k + ") " + job.url);
-                    continue;
-                }
-                byte[] jpeg = ClipFrame.jpeg(frame);
-                frame.recycle();
-                job.repository.setCaptureFrame(job.entity, jpeg);
-                logFrame(k + " -> " + jpeg.length + " bytes (deferred) " + job.url);
             }
+        }
+
+        private static void read(Job job) {
+            Context context = App.getAppContext();
+            if (context == null) {
+                return;
+            }
+            JavaMetadataReader reader = new JavaMetadataReader(NetworkModule.requireClient());
+            Keyframe k;
+            try {
+                k = reader.keyframe(job.url, job.headers, frameBytes());
+            } catch (RuntimeException e) {
+                k = null;
+            } finally {
+                reader.release();
+            }
+            if (k == null) {
+                logFrame("none: " + reader.keyframeMiss() + " " + job.url);
+                return;
+            }
+            Bitmap frame = ClipFrame.decode(k, context.getCacheDir(), FRAME_WIDTH);
+            if (frame == null) {
+                logFrame("none: the clip did not decode (" + k + ") " + job.url);
+                return;
+            }
+            byte[] jpeg = ClipFrame.jpeg(frame);
+            frame.recycle();
+            job.repository.setCaptureFrame(job.entity, jpeg);
+            logFrame(k + " -> " + jpeg.length + " bytes (deferred) " + job.url);
         }
     }
 
