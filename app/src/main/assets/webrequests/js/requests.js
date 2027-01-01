@@ -752,6 +752,9 @@ function classifyXhr(data, headers) {
 
 function decideCapture(data, listenerName, skipClassify = false) {
   const reject = (reason) => ({ action: 'reject', reason });
+  // Asked before the classifier writes its own type over the request's.
+  data.elementLoad = !skipClassify && listenerName !== 'contentScript'
+    && data.type === 'media' && typeof data.tabId === 'number' && data.tabId >= 0;
 
   // EARLY DIAGNOSTIC: log every interesting URL the listener sees, before
   // any filtering. If this never fires, listeners aren't being called.
@@ -878,6 +881,12 @@ function decideCapture(data, listenerName, skipClassify = false) {
     if (interesting) dlog('reject:hls-child-of-master', data.url);
     return reject('hls-child-of-master');
   }
+
+  // A whole file named .ts is a clip like any other: it takes the page's name.
+  // After the redirect rules: a hop the content script reported was sent
+  // without the whole-file sign, so the probe refuses it, and its target must
+  // not be dropped as that capture's copy.
+  if (data.type === 'ts' && isWholeFileLoad(data)) data.type = 'media';
 
   // A PIECE of a subtitle rendition: a few seconds of one language. The master's
   // capture offers the whole track (GeckoInspectTask.addSubtitles).
@@ -1180,6 +1189,7 @@ async function emitCapture(data, listenerName, decision) {
   };
 
   delete message.timestamp;
+  if (isWholeFileLoad(data)) message.wholeFile = true;
 
   // For media types, ask the page's content script for its live title +
   // meta description so the native side can build a descriptive filename
@@ -1796,6 +1806,40 @@ function folderOf(url, base) {
   }
 }
 
+// The pieces of a media playlist that could pass as a whole video: 30 s or
+// longer, or one file cut by byte ranges. Every other piece is too short for
+// the probe (TransportStreams.java wants 60 s; a playlist may understate its
+// lengths), so a film's thousands are never kept.
+function parseHlsLongPieces(text, playlistUrl) {
+  if (!text || !text.includes('#EXTINF')) return [];
+  const out = new Set();
+  let seconds = 0;
+  let ranged = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith('#EXTINF:')) seconds = parseFloat(line.slice(8)) || 0;
+    else if (line.startsWith('#EXT-X-BYTERANGE')) ranged = true;
+    if (!line || line.startsWith('#')) continue;
+    if (ranged || seconds >= 30) {
+      try { out.add(urlKey(new URL(line, playlistUrl).href)); } catch (e) { /* no address */ }
+    }
+    seconds = 0;
+    ranged = false;
+  }
+  return [...out];
+}
+
+// Whether a video element loaded this file itself, and it is no piece of a
+// playlist: the one kind of MPEG-TS the native probe offers. GeckoView's own
+// HLS player (<video src="….m3u8">) loads its pieces as 'media' too, but with
+// no tab. The content script's report says nothing here: it reads addresses a
+// page only names.
+function isWholeFileLoad(data) {
+  if (!data.elementLoad) return false;
+  const url = urlKey(data.url);
+  return ![peekTabState(data.tabId), peekTabState(-1)].some((s) => s && s.longPieces.has(url));
+}
+
 function isCaptionPiece(data) {
   const dir = folderOf(data.url);
   if (!dir) return false;
@@ -2208,6 +2252,9 @@ function armHlsMasterReader(data) {
       for (const dir of parseHlsCaptionDirs(text, data.url)) {
         tabState(typeof data.tabId === 'number' ? data.tabId : -1).captionDirs.set(dir, data.url);
       }
+      for (const piece of parseHlsLongPieces(text, data.url)) {
+        tabState(typeof data.tabId === 'number' ? data.tabId : -1).longPieces.set(piece, data.url);
+      }
     } catch (e) {
       if (DEBUG) dlog('hls-master:err', data.url, e && e.message);
     }
@@ -2319,7 +2366,7 @@ browser.webRequest.onBeforeRequest.addListener(
   ['blocking']
 );
 
-export { parseHlsMasterChildren, parseHlsInitSegments, parseHlsCaptionDirs, decideVtt, isRedirectStatus };
+export { parseHlsMasterChildren, parseHlsInitSegments, parseHlsCaptionDirs, parseHlsLongPieces, decideVtt, isRedirectStatus };
 
 // ---------------------------------------------------------------------------
 // Native port

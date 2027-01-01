@@ -962,7 +962,7 @@ expect(!matchInParserBlocklist("https://e-cdns-images.dzcdn.net/images/cover/x/5
 // HLS master → child suppression + WebVTT sprite verdict + redirect gate (the
 // pure halves; the listeners around them are counted in the inventory above).
 {
-  const { parseHlsMasterChildren, parseHlsInitSegments, parseHlsCaptionDirs, decideVtt, isRedirectStatus } = await import(pathToFileURL(join(ext, "js/requests.js")));
+  const { parseHlsMasterChildren, parseHlsInitSegments, parseHlsCaptionDirs, parseHlsLongPieces, decideVtt, isRedirectStatus } = await import(pathToFileURL(join(ext, "js/requests.js")));
   const master = [
     "#EXTM3U",
     '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="en",URI="audio/en.m3u8"',
@@ -1007,6 +1007,16 @@ expect(!matchInParserBlocklist("https://e-cdns-images.dzcdn.net/images/cover/x/5
     && parseHlsCaptionDirs(media, "https://h/x.m3u8").length === 0 && parseHlsCaptionDirs(master, "https://h/m.m3u8").length === 0
     && parseHlsCaptionDirs("#EXTM3U\n#EXTINF:3,\na.ts?x=.vtt\n#EXTINF:3,\nb.ts?x=.vtt\n", "https://h/m.m3u8").length === 0,
     "hls-captions: a whole file, video pieces and a master name none");
+
+  // Pieces that could pass as a whole video: long ones, and one file cut by ranges.
+  const long = (t) => JSON.stringify(parseHlsLongPieces(t, "https://h/v/list.m3u8?q=1"));
+  expect(long("#EXTM3U\n#EXTINF:120.0,\na.ts?t=1\n#EXTINF:6,\nb.ts\n#EXTINF:30,t\nhttps://c.example:443/x.bin\n")
+    === JSON.stringify(["https://h/v/a.ts?t=1", "https://c.example/x.bin"]), "hls-long-pieces: 30 s and up, whatever the name");
+  expect(long("#EXTM3U\n#EXTINF:4,\n#EXT-X-BYTERANGE:100@0\nall.ts\n#EXTINF:4,\n#EXT-X-BYTERANGE:100@100\nall.ts\n") === JSON.stringify(["https://h/v/all.ts"]),
+    "hls-long-pieces: a file cut by byte ranges, once");
+  let film = "#EXTM3U\n";
+  for (let i = 0; i < 6000; i++) film += `#EXTINF:10,\n${i}.ts\n`;
+  expect(long(film) === "[]" && long(master) === "[]" && long("") === "[]", "hls-long-pieces: a 16 h film's pieces and a master keep nothing");
 
   expect(decideVtt("WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nEvU8KrK5-120.jpg#xywh=0,0,120,68\n") === "sprite",
     "vtt: JW strip (xywh cue) is a sprite");
@@ -1165,6 +1175,57 @@ expect(!matchInParserBlocklist("https://e-cdns-images.dzcdn.net/images/cover/x/5
   const last = mediaEmits().at(-1);
   expect(mediaEmits().length === before + 1 && last.msg.url === CAPS && last.msg.type === "subtitle",
     "e2e: a caption .vtt is still captured as a subtitle");
+
+  // wholeFile: the one sign that lets the native probe offer an MPEG-TS.
+  const load = async (id, url, extra = {}, type = "video/mp2t") => {
+    const n = mediaEmits().length;
+    for (const fn of headersReceived) fn({ ...base, requestId: id, url, type: "media", statusCode: 200, responseHeaders: ct(type, 9000000), ...extra });
+    await settle();
+    return mediaEmits().slice(n).map((m) => m.msg.wholeFile === true);
+  };
+  const one = (r, v) => r.length === 1 && r[0] === v;
+  const H = "https://tv.example.net/";
+  expect(one(await load("w1", H + "recording.ts"), true), "e2e: a .ts a video element loaded is a whole file");
+  expect(mediaEmits().at(-1).msg.type === "media", "e2e: ...a clip, named by its page");
+  expect(one(await load("w2", H + "rec.bin", {}, "video/mp2t"), true), "e2e: ...under another name too (the probe decides)");
+  expect(one(await load("w3", H + "code.ts", { type: "xmlhttprequest" }), false), "e2e: a .ts fetched by code is not");
+  expect(mediaEmits().at(-1).msg.type === "ts", "e2e: ...and stays a piece for the probe");
+  expect(one(await load("w4", H + "native1.ts", { tabId: -1 }), false), "e2e: a piece the browser's own HLS player loads (no tab) is not");
+  const n5 = mediaEmits().length;
+  for (const l of registrations["runtime.onMessage"]) {
+    l({ kind: "images-detected", urls: [H + "named.ts"], meta: { [H + "named.ts"]: { url: base.documentUrl, title: "A clip" } } },
+      { tab: { id: 7, url: base.documentUrl, incognito: false }, frameId: 3, url: base.documentUrl }, () => {});
+  }
+  await settle();
+  await settle();
+  expect(mediaEmits().slice(n5).some((m) => m.msg.url === H + "named.ts")
+    && mediaEmits().slice(n5).every((m) => m.msg.wholeFile === undefined), "e2e: an address the content script reports is not");
+  // A redirect to one: the content script's report of the hop is sent first,
+  // without the sign, and its target must still come through.
+  const nHop = mediaEmits().length;
+  for (const l of registrations["runtime.onMessage"]) {
+    l({ kind: "images-detected", urls: [H + "hop"], meta: { [H + "hop"]: { url: base.documentUrl, title: "A clip" } } },
+      { tab: { id: 7, url: base.documentUrl, incognito: false }, frameId: 0, url: base.documentUrl }, () => {});
+  }
+  for (let i = 0; i < 40 && !mediaEmits().slice(nHop).some((m) => m.msg.url === H + "hop"); i++) await settle();
+  expect(mediaEmits().slice(nHop).some((m) => m.msg.url === H + "hop" && m.msg.wholeFile === undefined), "e2e: a reported hop is sent without the sign");
+  for (const fn of headersReceived) fn({ ...base, requestId: "w11", url: H + "hop", type: "media", statusCode: 302, responseHeaders: [{ name: "location", value: H + "signed.ts" }] });
+  expect(one(await load("w11", H + "signed.ts"), true), "e2e: ...and the redirect's .ts target still comes as a whole file");
+  const list = async (id, body, extra = {}) => {
+    for (const fn of headersReceived) fn({ ...base, requestId: id, url: H + id + ".m3u8", type: "xmlhttprequest", statusCode: 200,
+      responseHeaders: ct("application/vnd.apple.mpegurl", body.length), ...extra });
+    feed(id, body); await settle();
+  };
+  await list("p1", "#EXTM3U\n#EXTINF:90,\nlisted.ts\n#EXT-X-ENDLIST\n");
+  expect(one(await load("w6", H + "listed.ts"), false), "e2e: a file a playlist lists is a piece, element or not");
+  await list("p2", "#EXTM3U\n#EXTINF:4,\n#EXT-X-BYTERANGE:9@0\nranged.ts\n#EXT-X-ENDLIST\n", { tabId: -1, type: "media" });
+  expect(one(await load("w7", H + "ranged.ts"), false), "e2e: ...also when the browser's own player read the playlist (no tab)");
+  expect(one(await load("w8", H + "other.ts"), true), "e2e: a file beside them, listed nowhere, still is one");
+  // A live playlist: what a reload adds counts from then on.
+  await list("live", "#EXTM3U\n#EXTINF:60,\nlive1.ts\n");
+  await list("live", "#EXTM3U\n#EXTINF:60,\nlive2.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:60,\nhttps://ads.example.net/ad.ts\n");
+  expect(one(await load("w9", H + "live2.ts"), false) && one(await load("w10", "https://ads.example.net/ad.ts"), false),
+    "e2e: a live reload's new piece and its ad are pieces");
 }
 
 // Response-body readers are BOUNDED (common.js FILTER_BODY_MAX_BYTES): every

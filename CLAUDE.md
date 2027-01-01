@@ -855,6 +855,30 @@ cardinal rule as any parser.
   body-sniff stays in JS `filterResponseData` because the classifier drops it and
   only the page ever reads it — see "Obfuscated manifests" below.)
 
+### A whole .ts file is offered, a stream's piece never (2027-01)
+
+The probe refuses every MPEG-TS whatever its name (`isValidMedia`), because a
+stream's pieces are MPEG-TS, often called `.bin`, `.text` or `.png`. One
+exception, built to miss a file rather than list a piece. All must hold:
+
+- **A video element loaded it, in a tab**: webRequest type `media` and a real
+  `tabId`, read in `decideCapture` before the classifier writes its own type
+  (`elementLoad`). Code fetches (hls.js, mpegts.js) are `xmlhttprequest`;
+  GeckoView's own HLS player has no tab. The content script's report does not
+  count: it also reads addresses a page only names.
+- **No playlist lists it** (`longPieces`, exact address, under the tab and under
+  -1). Kept only for pieces that could pass the length rule: 30 s or more, or a
+  file cut by byte ranges. A film's thousands are never kept.
+- **The probe says 60 s or more and a frame size** (`TransportStreams`). An
+  unknown length (an endless stream) is refused.
+
+`requests.js` then sends `wholeFile`, and only `GeckoInspectTask.processFFmpeg`
+reads it. The capture is `UrlType.MEDIA`, so the download is muxed into an MP4;
+copied, it was raw TS under an `.mp4` name. A `.ts` becomes type `media` AFTER
+the redirect rules (a reported hop goes out without the sign and is refused; its
+target must not be dropped as its copy). Variant lists and parsers do not carry
+the sign. Smoke: `wholeFile` cases and `hls-long-pieces`; `TransportStreamsTest`.
+
 ### Telegram — public `t.me` parser (the logged-in web app is NOT a download surface)
 
 There are TWO Telegram surfaces. **Public `t.me` pages** → `js/parsers/telegram.js`,
@@ -12659,8 +12683,10 @@ inject only for those.
 
 ### Obfuscated manifests — body-sniff, never MIME-trust (`filterResponseData`)
 
-GeckoView has **no native HLS/DASH** — every adaptive stream plays through
-**hls.js / dash.js over MSE**, and those parse the manifest **body** (`#EXTM3U` /
+GeckoView plays HLS itself when a page gives a `<video>` the playlist
+(`GeckoHlsPlayer` on Media3; seen on an A42, 2027-01; its requests are type
+`media` with **tabId -1**), and has no DASH. Most sites play adaptive streams
+through **hls.js / dash.js over MSE**, and those parse the manifest **body** (`#EXTM3U` /
 `<MPD>`) and **ignore its HTTP `Content-Type`**. So a site can serve a real
 playlist at an **extensionless URL with a bogus `text/html` mime** and it still
 plays, while the header/extension classifier (`validateAndClassify`) correctly
