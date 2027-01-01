@@ -142,6 +142,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     // The emit's name is the page's title, not the clip's own.
     private final boolean mPageTitled;
     private final boolean mMeasure;
+    private final boolean mWholeFile;
     // Files of the same clip the emit folded beside its URL.
     private final ArrayList<String> mSiblingUrls;
     // Mega.nz folder link — share handle + 128-bit master key (base64url).
@@ -209,6 +210,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         mClipId = geckoInspectEntity.getClipId();
         mPageTitled = geckoInspectEntity.isPageTitled();
         mMeasure = geckoInspectEntity.isMeasure();
+        mWholeFile = geckoInspectEntity.isWholeFile();
         mSiblingUrls = geckoInspectEntity.getSiblingUrls();
         mMegaFolderHandle = geckoInspectEntity.getMegaFolderHandle();
         mMegaMasterKey = geckoInspectEntity.getMegaMasterKey();
@@ -435,12 +437,18 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         }
         FFmpegMetaData metadata = mFFmpegMetaDataReader.getStreamInfo(url, mRequestHeaders, false);
 
-        if (metadata == null || !metadata.isValidMedia()) {
+        // isValidMedia refuses every MPEG-TS, whatever its name says it is: a
+        // stream's pieces. The one exception is a whole file.
+        boolean wholeTs = metadata != null && mWholeFile && TransportStreams.isWholeVideo(
+                metadata.getFormatName(), metadata.getDuration(), metadata.getWidth(), metadata.getHeight());
+        if (metadata == null || !(wholeTs || metadata.isValidMedia())) {
             Log.w(TAG, "processFFmpeg error");
             return false;
         }
 
         parseMetadata(entity, metadata);
+        // Muxed into the MP4 its name says, not copied: raw TS plays in few players.
+        if (wholeTs) entity.setType(UrlType.MEDIA.getValue());
         if (!metadata.isImage()) {
             if (mFFmpegMetaDataReader.readKeyframe()) {
                 // Read already (or none there): no second probe.

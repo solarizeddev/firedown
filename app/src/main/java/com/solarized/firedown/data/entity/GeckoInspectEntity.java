@@ -51,6 +51,7 @@ public class GeckoInspectEntity {
     private boolean pageTitled;
     /** An HLS master whose renditions may be opened for sizes it does not state. */
     private boolean measure;
+    private boolean wholeFile;
     // Files of the same clip the emit folded beside its URL (a player's
     // progressive renditions beside the HLS master it plays).
     private ArrayList<String> siblingUrls;
@@ -241,6 +242,15 @@ public class GeckoInspectEntity {
 
     public void setMeasure(boolean measure) {
         this.measure = measure;
+    }
+
+    /** A video element loaded this file itself, and no playlist lists it (requests.js isWholeFileLoad). */
+    public boolean isWholeFile() {
+        return wholeFile;
+    }
+
+    public void setWholeFile(boolean wholeFile) {
+        this.wholeFile = wholeFile;
     }
 
     public boolean isPageTitled() {
