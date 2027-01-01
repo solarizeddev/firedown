@@ -110,6 +110,8 @@ public final class HlsDownloader {
         public long liveSkipped;
         public long liveMissed;
         public int liveRestarts;
+        /** The sequences a live recording was read as (splices, missed segments, restarts): 1 when none. */
+        public int liveSequences;
         /** A pair paired by time, and why (its playlists do not splice alike); null otherwise. */
         @Nullable public String pairByTime;
         /** Times a server said to slow down (429, 503). */
@@ -292,6 +294,11 @@ public final class HlsDownloader {
          */
         @Nullable
         HlsMediaPlaylist playlist(int lane) throws IOException, HlsUnsupportedException;
+
+        /** How often the source itself changes (a manifest's refresh), ms; 0 when it does not say. */
+        default long changeIntervalMs() {
+            return 0;
+        }
     }
 
     /** The client this downloader uses, for requests of the stream's own (a DASH clock). */
@@ -1466,7 +1473,13 @@ public final class HlsDownloader {
         }
 
         long endAfterMs() {
-            return Math.max(liveEndMs, 6 * targetMs());
+            long quiet = Math.max(liveEndMs, 6 * targetMs());
+            if (source.playlists != null) {
+                // A manifest loaded every 30 s brings a timeline's segments
+                // in batches: quiet only after a few loads brought nothing.
+                quiet = Math.max(quiet, 3 * source.playlists.changeIntervalMs());
+            }
+            return quiet;
         }
 
         boolean due() {
@@ -1951,6 +1964,7 @@ public final class HlsDownloader {
                 result.liveSkipped = skipped;
                 result.liveMissed = s.missed + (pair ? sources[1].missed : 0);
                 result.liveRestarts = s.restarts + (pair ? sources[1].restarts : 0);
+                result.liveSequences = Math.max(s.sequences, pair ? sources[1].sequences : 0);
             }
             return result;
         } catch (HlsUnsupportedException e) {

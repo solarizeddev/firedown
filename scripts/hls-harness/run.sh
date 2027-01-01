@@ -622,6 +622,18 @@ PY
         'i == n - 1 && n > 1));' 'false));'
     mutate "dash: DRM not refused" DashResolver.java \
         'sawProtected = true;' 'sawProtected = false;'
+    mutate "dash: an older manifest load believed" DashLive.java \
+        'if (olderThanHeld(m) && ++olderLoads < MAX_OLDER_LOADS) {' 'if (false) {'
+    mutate "dash: missing computed segments counted as gone" HlsDownloader.java \
+        'if (live && e instanceof ComputedMissingException) {' 'if (false) {'
+    mutate "dash: the clock asked before the DRM check" DashLive.java \
+        '        this.firstDoc = first;
+    }' '        this.firstDoc = first;
+        syncClock(first);
+        clockSynced = true;
+    }'
+    mutate "dash: microseconds to ticks as a plain product" DashManifest.java \
+        'return us / 1_000_000 * timescale + (us % 1_000_000) * timescale / 1_000_000;' 'return us * timescale / 1_000_000;'
     # The audio extraction (HLS_ONLY=extract MUTANT_ONLY=extract runs only these, quickly).
     mutate "extract: Opus granule miscounted" AudioExtractor.java \
         'granule += n;' 'granule += n + 1;'

@@ -14097,7 +14097,7 @@ MP4):
 a DASH manifest). Each chosen Representation becomes the playlist the HLS
 download already reads, so segments, init sections, pairs, splices,
 checkpoints and live recording are the HLS path's. Rules, each pinned by
-`HLS_ONLY=dash sh scripts/hls-harness/run.sh` (139 checks, 11 `dash:`
+`HLS_ONLY=dash sh scripts/hls-harness/run.sh` (205 checks, 15 `dash:`
 mutants):
 - **Parse**: SAX, DOCTYPE refused, 500k nodes, 200k segments a
   Representation. Addressing: SegmentTemplate (`@duration` or a timeline,
@@ -14165,7 +14165,11 @@ mutants):
     overflows at 10 MHz days after an epoch start).
   - The recording ends when the manifest turns static (the rest read from
     it; a template too long to list whole is read by the clock at its
-    Period's end), on a 404/410 manifest twice, or after the quiet time.
+    Period's end), on a 404/410 manifest twice, or after the quiet time,
+    which for a DASH lane is at least 3 manifest refreshes
+    (`LivePlaylists.changeIntervalMs`): a timeline loaded every 30 s brings
+    its segments in batches. `Result.liveSequences` says how many sequences
+    a recording was read as (1 with no splice).
   - Not read: xlink Periods (FFmpeg), EventStream and emsg, MPD patches,
     LL-DASH chunked transfer beyond availabilityTimeOffset.
 - Verify: the harness's simulated live server (`DashHarness.serveLive`)
