@@ -1237,6 +1237,11 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             return processFFmpeg(entity, mUrl);
         }
 
+        if (mMeasure && needsDrm(master, variants.get(0).getStreamUrl())) {
+            Log.w(TAG, "HLS master of a DRM system's stream: " + mUrl);
+            return false;
+        }
+
         offerRenditions(entity, variants, mMeasure);
         // No segment is opened at capture: the frame is read only for a tile
         // left without a picture (X gives none for a clip it did not describe).
@@ -1246,6 +1251,22 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         // lists ten languages with nothing in them.
         if (mMeasure && entity.getDurationTime() > 0) mSubtitles = M3U8Parser.subtitles(master, mUrl);
         return true;
+    }
+
+    /**
+     * A player's master the page-state bridge read says nothing of whether the
+     * stream can be had: its first rendition's keys do. One that cannot be read
+     * is offered, as before.
+     */
+    private boolean needsDrm(String master, String rendition) {
+        if (HlsPlaylistFacts.of(master).drm) {
+            return true;
+        }
+        Map<String, String> headers = new HashMap<>(mRequestHeaders);
+        if (!CredentialHeaders.sameHost(mUrl, rendition)) {
+            CredentialHeaders.dropAuthorization(headers);
+        }
+        return HlsPlaylistFacts.of(readText(rendition, headers)).drm;
     }
 
     /**

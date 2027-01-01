@@ -1624,7 +1624,9 @@ Now the renditions are offered as video + audio playlist pairs, as for the
 parsers' masters. Before that the first one's playlist is read
 (`HlsPlaylistFacts`: it lists segments, no part of it needs a DRM key, its
 length); a segment is not opened, so a stream blocked at its segments gets a
-tile that fails at download. Every playlist the master names goes to
+tile that fails at download. A master the page-state bridge read from a player
+is asked the same for DRM (`needsDrm`): a FairPlay one got a tile whose
+download was refused. ClearKey's KEYFORMATs are no DRM. Every playlist the master names goes to
 `siblingUrls`, so the player's own requests for the parts fold into the tile,
 also under another token: Fox News' CDN signs the addresses anew each time it
 serves the master, so ours never equal the player's (`CaptureRenditions.isPart`:

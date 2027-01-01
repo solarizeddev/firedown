@@ -1,5 +1,7 @@
 package com.solarized.firedown.utils;
 
+import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -83,10 +85,14 @@ public final class HlsPlaylistFacts {
                 segments ? drm : drmKey && !plainKey);
     }
 
-    /** A key only a DRM system can deliver: any KEYFORMAT but the plain one, or FairPlay's skd: address. */
+    /** ClearKey's two names: its key is handed out in the open. */
+    private static final Set<String> OPEN_FORMATS = Set.of("identity", "org.w3.clearkey",
+            "urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e");
+
+    /** A key only a DRM system can deliver: any KEYFORMAT but an open one, or FairPlay's skd: address. */
     private static boolean needsDrm(String line) {
         String format = group(KEYFORMAT, line);
-        if (format != null && !format.isEmpty() && !format.equalsIgnoreCase("identity")) return true;
+        if (format != null && !format.isEmpty() && !OPEN_FORMATS.contains(format.toLowerCase(Locale.ROOT))) return true;
         String uri = group(KEY_URI, line);
         return uri != null && uri.regionMatches(true, 0, "skd:", 0, 4);
     }

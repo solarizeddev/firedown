@@ -64,6 +64,9 @@ public class HlsPlaylistFactsTest {
                 "#EXT-X-KEY:METHOD=NONE",
                 "#EXT-X-KEY:METHOD=AES-128,URI=\"https://k.example/1.key\"",
                 "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"key.bin\",KEYFORMAT=\"identity\"",
+                // ClearKey's key is open.
+                "#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,URI=\"https://k.example/clear\",KEYFORMAT=\"org.w3.clearkey\"",
+                "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"k\",KEYFORMAT=\"urn:uuid:E2719D58-A985-B3C9-781A-B030AF78D30E\"",
                 // The same segments under a DRM system and a plain key: the plain one opens them.
                 "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://a\",KEYFORMAT=\"com.apple.streamingkeydelivery\"\n"
                         + "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"key.bin\",KEYFORMAT=\"identity\""}) {
