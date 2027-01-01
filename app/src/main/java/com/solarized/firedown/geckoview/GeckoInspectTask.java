@@ -116,6 +116,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
     @Nullable private String mFrameUrl;
     /** The frame is read later, with the page's other clips ({@link DeferredFrames}). */
     private boolean mDeferredFrame;
+    /** The frame is never read at capture, only when the tile asks (a parser's master). */
+    private boolean mFrameForTile;
     @Nullable private Map<String, String> mFrameHeaders;
     /** The capture's own Java probe already read the keyframe (or found none): no second read. */
     @Nullable private Keyframe mProbeKeyframe;
@@ -576,7 +578,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         DeferredFrames.Job job = new DeferredFrames.Job(entity, url,
                 mFrameHeaders != null ? mFrameHeaders : mRequestHeaders, mTabId, mVisitId,
                 mBrowserDownloadRepository);
-        if (!TextUtils.isEmpty(mImg)) {
+        if (!TextUtils.isEmpty(mImg) || mFrameForTile) {
             // The page's poster; the frame is for when it does not load.
             DeferredFrames.park(job);
             return;
@@ -907,16 +909,21 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         // The player's own requests for the parts are this capture again.
         entity.setSiblingUrls(new ArrayList<>(M3U8Parser.playlists(master, mUrl)));
         offerRenditions(entity, variants, false);
-        FFmpegEntity smallest = smallestVideo(variants);
-        if (smallest != null) {
-            mFrameUrl = smallest.getStreamUrl();
-            Map<String, String> frameHeaders = new HashMap<>(mRequestHeaders);
-            if (!CredentialHeaders.sameHost(mUrl, mFrameUrl)) {
-                CredentialHeaders.dropAuthorization(frameHeaders);
-            }
-            mFrameHeaders = frameHeaders;
-        }
+        frameFromSmallest(variants);
         return true;
+    }
+
+    /** The tile's frame, when one is read, comes from the master's smallest video rendition. */
+    private void frameFromSmallest(List<FFmpegEntity> variants) {
+        FFmpegEntity smallest = smallestVideo(variants);
+        if (smallest == null) {
+            return;
+        }
+        mFrameUrl = smallest.getStreamUrl();
+        mFrameHeaders = new HashMap<>(mRequestHeaders);
+        if (!CredentialHeaders.sameHost(mUrl, mFrameUrl)) {
+            CredentialHeaders.dropAuthorization(mFrameHeaders);
+        }
     }
 
     /** The rendition with a picture that costs the least to read a frame of. */
@@ -1082,7 +1089,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
      * Fetch the HLS master playlist (same fetch-and-parse-in-the-task shape as
      * {@link #processSvg}) and enumerate its qualities with {@link M3U8Parser} —
      * text only, never opening a segment, so a single-use AES key is never burned
-     * at capture. The parsed variants run through {@link VariantProcessor} with
+     * at capture. A tile left without a picture reads one segment's head later,
+     * never a key ({@link #frameFromSmallest}). The parsed variants run through {@link VariantProcessor} with
      * {@code skipProbe} (no ffmpeg). On any failure (fetch error / not a master)
      * we fall back to the ffmpeg probe of the master URL.
      */
@@ -1105,6 +1113,10 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
         }
 
         offerRenditions(entity, variants, mMeasure);
+        // No segment is opened at capture: the frame is read only for a tile
+        // left without a picture (X gives none for a clip it did not describe).
+        frameFromSmallest(variants);
+        mFrameForTile = true;
         // A player's master the page-state bridge read. Not a parser's: Kick
         // lists ten languages with nothing in them.
         if (mMeasure && entity.getDurationTime() > 0) mSubtitles = M3U8Parser.subtitles(master, mUrl);
