@@ -150,6 +150,11 @@ public final class HlsHarness {
             SabrRemux.run();
             return;
         }
+        if ("interlaced".equals(System.getenv("HLS_ONLY"))) {
+            section("interlaced");
+            Interlaced.run();
+            return;
+        }
         if ("extract".equals(System.getenv("HLS_ONLY"))) {
             // The audio extraction: its own fixtures, compared with FFmpeg's copy.
             section("extract audio");
@@ -810,6 +815,7 @@ public final class HlsHarness {
 
         section("single media files (not a playlist)");
         SingleFiles.run();
+        Interlaced.run();
 
         section("muxed subtitles");
         subtitles();

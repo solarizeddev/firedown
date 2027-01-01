@@ -14075,6 +14075,11 @@ MP4):
     kept). Media3's DTS and MPEG-4 part 2 readers emit their last frame only
     on an end-of-input PUSI the TS extractor never sends in HLS mode:
     `endOfStream` sends it to every reader `TsTail` does not close.
+  - **Interlaced (field-coded) H.264 in TS is written one field per sample**,
+    as FFmpeg writes it, whether a PES holds a frame or a field: every picture
+    kept, in order, decoding clean. Pinned by `HLS_ONLY=interlaced`
+    (`Interlaced.java`; `fixtures/paff`, made with the JM reference encoder:
+    x264 writes MBAFF only).
   - **Opus in TS** (`OpusTsReader`, the mapping FFmpeg's mpegts muxer
     writes): stream type 0x06 + registration "Opus" (Media3 hands it over
     as type -1), the channel configuration from the DVB extension
