@@ -25,7 +25,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 
 import com.solarized.firedown.okhttp.SafeHeaders;
 import okhttp3.Call;
@@ -381,7 +383,7 @@ public class HttpDownloadStrategy implements DownloadStrategy {
 
     private FileCopy copyOf(DownloadContext context, String url, boolean mayReopen) {
         Map<String, String> headers = new HashMap<>(context.getHeaders());
-        headers.remove(BrowserHeaders.RANGES);
+        headers.keySet().removeIf(SafeHeaders::isPartial);
         FileCopy copy = new FileCopy(context.getOkHttpClient(), headers, url, mayReopen);
         mCopy = copy;
         if (stopped) {
