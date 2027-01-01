@@ -1073,6 +1073,24 @@ path by `twitterBodyKind`. A start message and a script that does not
 parse are skipped (4 MB cap per script). Checked on the A53, signed in
 (2027-01): 6 bodies, 9 of 21 tweets with video, each titled.
 
+**A cold start reads the same scripts from the page**
+(`recoverTwitterDocument`, a SPA handler; `get-script-texts` in the
+content script). When the app is opened straight onto an x.com link, the
+document response goes by before the filter exists: no "ssr doc" line,
+every clip "X video", a broadcast named by the page (seen on the A53 after
+a force-stop). For a tab whose document the filter never saw since the
+extension started (`tw-doc-seen`), 1.5 s after its URL is known, the
+content script is asked for the texts of `script[data-graphql-request-stream]`
+and the URL the document was LOADED from (navigation timing, not
+location.href, which an SPA moves), asked again at 3 s and 6 s while the
+content script is not there yet, once per tab; the texts take the document
+path. After the first document an in-app navigation fires its own GraphQL
+calls, so it is never asked again. Pinned by `parsers-replay.mjs`
+(`twitter-doc:` cold start; no seen mark and no handler each fail one).
+Not yet known: whether those scripts survive X's hydration on a device,
+and a logged-out cold start (the `$R` router scripts have no attribute to
+ask for) is not covered.
+
 **Broadcasts and Spaces are named through their playlist**
 (`rememberLiveMeta`, `twitterLiveNamer`). A recorded broadcast plays from
 `*.video.pscp.tv`, which the catcher captures with the page's title and

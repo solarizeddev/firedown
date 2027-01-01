@@ -2504,6 +2504,39 @@ const micro = async (n) => { for (let i = 0; i < n; i++) await null; };
         !!sp && sp.name === "Launch chat" && sp.description === "@host", JSON.stringify(sp));
     check("twitter-live: a tweet's media entity (a media_key with no words) names nothing",
         tw.rememberLiveMeta({ media: { media_key: "3_1", id_str: "1" } }) === 0);
+
+    // A cold start: the app opened straight onto x.com, the document went by
+    // before the filter existed. The content script hands the JSON scripts
+    // over (with the URL the document was loaded from) and they take the
+    // document path; a tab whose document was read is never asked.
+    tw.__setTwitterRecoverWaits([20, 20, 20]);
+    const coldBody = timelineBody(tweet("8401", "coldstart", "Opened from a link https://t.co/c1", [media("640401", 12000)]));
+    const realSendCold = browser.tabs.sendMessage;
+    let coldAsks = 0;
+    let coldTries = 0;
+    browser.tabs.sendMessage = async (tabId, msg) => {
+        if (msg?.kind !== "get-script-texts") return undefined;
+        coldAsks++;
+        if (tabId === 96 && coldTries++ === 0) throw new Error("Could not establish connection");
+        return { docUrl: "https://x.com/coldstart", url: "https://x.com/coldstart/media",
+            texts: [JSON.stringify([{ kind: 1, requestId: 1, result: { kind: 0, value: coldBody } }])] };
+    };
+    const beforeCold = nativeSent.length;
+    common.runSpaHandlers("https://x.com/coldstart/media", 96);
+    await new Promise(r => setTimeout(r, 250));
+    const cold = nativeSent.slice(beforeCold).filter(isCapture).map(e => e.msg);
+    check("twitter-doc: a cold start reads the document's JSON scripts from the page, asked again until the page answers",
+        cold.length === 1 && cold[0].name === "Opened from a link" && cold[0].origin === "https://x.com/coldstart/status/8401"
+            && coldTries === 2,
+        JSON.stringify([coldTries, cold.map(m => [m.origin, m.name])]));
+    const asksBefore = coldAsks;
+    common.runSpaHandlers("https://x.com/coldstart/status/8401", 96);
+    await drive("https://x.com/readpage", "main_frame", 97, "twDocSeen", "<html></html>");
+    common.runSpaHandlers("https://x.com/readpage", 97);
+    await new Promise(r => setTimeout(r, 150));
+    check("twitter-doc: once per tab, and never for a tab whose document the filter read",
+        coldAsks === asksBefore, coldAsks - asksBefore);
+    browser.tabs.sendMessage = realSendCold;
 }
 
 // Bluesky: every video of a response is cached BEFORE any emit awaits, so a
