@@ -373,7 +373,11 @@ public final class MediaProbe {
             // The root element can come after a long comment.
             byte[] all = readAll(input, playlistMaxBytes);
             String url = reader instanceof HttpReader ? ((HttpReader) reader).finalUrl() : null;
-            return dash(res, all, url);
+            // The answer's own clock, for a live manifest's newest segment.
+            long serverMs = reader instanceof HttpReader
+                    ? HlsDownloader.serverTimeMs(((HttpReader) reader).header("Date"),
+                    ((HttpReader) reader).header("Age")) : -1;
+            return dash(res, all, url, serverMs);
         }
         if (text.startsWith("WEBVTT")) {
             res.formatName = "webvtt";
@@ -1036,9 +1040,13 @@ public final class MediaProbe {
      * ({@link DashResolver#qualities}: one per frame size, with its bandwidth)
      * and the audio it would take. An xlink Period, a manifest this cannot
      * read, or one of protected Representations only is FFmpeg's
-     * ({@link DashException}), as its download is. No keyframe.
+     * ({@link DashException}), as its download is. A keyframe when wanted
+     * ({@link #dashKeyframe}).
+     *
+     * @param serverMs the manifest answer's Date + Age, epoch ms, or -1
      */
-    private ProbeResult dash(ProbeResult res, @Nullable byte[] xml, @Nullable String url) throws IOException {
+    private ProbeResult dash(ProbeResult res, @Nullable byte[] xml, @Nullable String url, long serverMs)
+            throws IOException {
         HttpUrl base = url != null ? HttpUrl.parse(url) : null;
         if (xml == null || base == null) {
             throw new DashException();
@@ -1086,9 +1094,153 @@ public final class MediaProbe {
         }
         stopReason = "complete";
         if (keyframeBytes > 0) {
-            res.keyframeMiss = "DASH";
+            try {
+                dashKeyframe(m, q, url, serverMs, res);
+            } catch (InterruptedIOException e) {
+                throw e;
+            } catch (IOException | HlsUnsupportedException | RuntimeException e) {
+                res.keyframe = null;
+                res.keyframeMiss = "DASH segment: " + e.getMessage();
+            }
         }
         return res;
+    }
+
+    /**
+     * A DASH capture's keyframe: the init section and the head of one media
+     * segment of the smallest clear video Representation, both within the
+     * keyframe's bytes. A VOD's from min(10 s, a tenth) into its longest
+     * Period (a pre-roll ad is a Period of its own); a live one's from the
+     * newest segment but one, placed by the manifest answer's own clock
+     * (the phone's may be off). A SegmentBase file is read from its start:
+     * its moov and first fragment. WebM is not read.
+     */
+    private void dashKeyframe(DashManifest m, DashResolver.Qualities q, String url, long serverMs,
+                              ProbeResult res) throws IOException, HlsUnsupportedException {
+        if (q.video.isEmpty()) {
+            res.keyframeMiss = "no video";
+            return;
+        }
+        if (!keyframeExtraReads) {
+            res.keyframeMiss = "a DASH segment needs a read of its own";
+            return;
+        }
+        DashManifest.Representation smallest = q.video.get(q.video.size() - 1);
+        String size = smallest.width > 0 && smallest.height > 0 ? smallest.width + "x" + smallest.height : null;
+        DashResolver.Choice c = DashResolver.resolve(m, size, Locale.getDefault().getLanguage());
+        if (c.video == null) {
+            res.keyframeMiss = "no video";
+            return;
+        }
+        int pi = dashFramePeriod(m, c.video);
+        DashManifest.Representation r = c.video.get(pi);
+        DashManifest.Period period = m.periods.get(pi);
+        String mime = r.mimeType != null ? r.mimeType : "";
+        if (mime.contains("webm")) {
+            res.keyframeMiss = "DASH WebM";
+            return;
+        }
+        DashManifest.Addressing a;
+        if (m.dynamic) {
+            if (m.availabilityStartMs == DashManifest.NOT_LIVE) {
+                res.keyframeMiss = "a live DASH manifest with no availabilityStartTime";
+                return;
+            }
+            long now = serverMs > 0 ? serverMs : System.currentTimeMillis();
+            a = DashManifest.addressing(r, (now - m.availabilityStartMs) * 1000, m.timeShiftBufferDepthUs);
+        } else {
+            a = DashManifest.addressing(r);
+        }
+        res.keyframeExtra = true;
+        keyframeExtraSpent = true;
+        if (a.singleFile()) {
+            byte[] data = fetchBytes(a.fileUrl, 0, -1, null, 0, keyframeBytes, res, url);
+            if (data == null || data.length == 0) {
+                res.keyframeMiss = "segment unreadable";
+                return;
+            }
+            dashFrameFrom(res, data, data.length + 16 < keyframeBytes);
+            return;
+        }
+        if (a.segments.isEmpty()) {
+            res.keyframeMiss = "no segment";
+            return;
+        }
+        DashManifest.Seg seg;
+        if (m.dynamic) {
+            // The newest may not be there yet when the clock is a little ahead.
+            seg = a.segments.get(Math.max(0, a.segments.size() - 2));
+        } else {
+            long periodUs = period.durationUs > 0 ? period.durationUs : Math.max(0, m.durationUs - period.startUs);
+            long target = Math.min(PLAYLIST_FRAME_US, periodUs / 10);
+            seg = a.segments.get(a.segments.size() - 1);
+            for (DashManifest.Seg s : a.segments) {
+                if (s.startUs + s.durationUs > target) {
+                    seg = s;
+                    break;
+                }
+            }
+        }
+        byte[] init = new byte[0];
+        if (a.initUrl != null) {
+            init = fetchBytes(a.initUrl, a.initOffset, a.initLength, null, 0, keyframeBytes, res, url);
+            if (init == null || init.length == 0) {
+                res.keyframeMiss = "init section unreadable";
+                return;
+            }
+        }
+        int want = keyframeBytes - init.length;
+        if (want <= 0) {
+            res.keyframeMiss = "init section past the frame's bytes";
+            return;
+        }
+        byte[] head = fetchBytes(seg.url, seg.offset, seg.length, null, 0, want, res, url);
+        if (head == null || head.length == 0) {
+            res.keyframeMiss = "segment unreadable";
+            return;
+        }
+        boolean whole = head.length + 16 < want || (seg.length > 0 && seg.length <= want);
+        byte[] both = Arrays.copyOf(init, init.length + head.length);
+        System.arraycopy(head, 0, both, init.length, head.length);
+        dashFrameFrom(res, both, whole);
+    }
+
+    /**
+     * The Period a DASH frame comes from: a live manifest's newest with
+     * video, else the longest with video (the programme, not its pre-roll),
+     * else the first with video.
+     */
+    private static int dashFramePeriod(DashManifest m, List<DashManifest.Representation> video) {
+        int first = -1;
+        int longest = -1;
+        int newest = -1;
+        for (int i = 0; i < video.size(); i++) {
+            if (video.get(i) == null) {
+                continue;
+            }
+            if (first < 0) {
+                first = i;
+            }
+            newest = i;
+            long d = m.periods.get(i).durationUs;
+            if (d > 0 && (longest < 0 || d > m.periods.get(longest).durationUs)) {
+                longest = i;
+            }
+        }
+        if (m.dynamic) {
+            return newest;
+        }
+        return longest >= 0 ? longest : first;
+    }
+
+    /** The first keyframe of a DASH init + segment head, onto {@code res} (its streams untouched). */
+    private void dashFrameFrom(ProbeResult res, byte[] data, boolean whole) throws IOException {
+        ProbeResult tmp = new ProbeResult();
+        segmentStreams(tmp, data, true, whole);
+        res.keyframe = tmp.keyframe;
+        if (tmp.keyframe == null) {
+            res.keyframeMiss = tmp.keyframeMiss != null ? tmp.keyframeMiss : "none in the DASH segment";
+        }
     }
 
     /** FFmpeg's name for a Representation's codec ("none" when its codecs name none this knows). */

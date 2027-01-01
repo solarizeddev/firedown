@@ -15,6 +15,7 @@ import com.bumptech.glide.module.AppGlideModule;
 import com.caverock.androidsvg.SVG;
 import com.solarized.firedown.glide.ApkIconDecoder;
 import com.solarized.firedown.glide.AvifFallback;
+import com.solarized.firedown.glide.JxlFallback;
 import com.solarized.firedown.glide.DataUriModelLoader;
 import com.solarized.firedown.glide.DownloadEntityModelLoaderFactory;
 import com.solarized.firedown.glide.MediaFile;
@@ -118,6 +119,14 @@ public class GlideModule extends AppGlideModule {
                 new AvifFallback.ByteBufferDecoder(glide.getBitmapPool()));
         registry.append(Registry.BUCKET_BITMAP, ParcelFileDescriptor.class, Bitmap.class,
                 new AvifFallback.FileDecoder(glide.getBitmapPool()));
+        // JPEG XL, which Android cannot read: Gecko's own decoder, from the
+        // bytes already fetched. See JxlFallback.
+        registry.append(Registry.BUCKET_BITMAP, InputStream.class, Bitmap.class,
+                new JxlFallback.StreamDecoder(glide.getBitmapPool()));
+        registry.append(Registry.BUCKET_BITMAP, ByteBuffer.class, Bitmap.class,
+                new JxlFallback.ByteBufferDecoder(glide.getBitmapPool()));
+        registry.append(Registry.BUCKET_BITMAP, ParcelFileDescriptor.class, Bitmap.class,
+                new JxlFallback.FileDecoder(glide.getBitmapPool()));
         registry.append(SVG.class, new SVGEncoder(glide.getArrayPool(), glide.getBitmapPool()));
         registry.append(InputStream.class, SVG.class, new SvgDecoder());
         registry.prepend(String.class, InputStream.class, new DataUriModelLoader.Factory());

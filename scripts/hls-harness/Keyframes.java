@@ -3,12 +3,14 @@ import com.solarized.firedown.hls.KeyframeClip;
 import com.solarized.firedown.hls.MediaProbe;
 import com.solarized.firedown.hls.ProbeResult;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -95,6 +97,79 @@ final class Keyframes {
         }
 
         playlists(client);
+        dash(client);
+    }
+
+    /**
+     * DASH: the init section and one segment head of the smallest clear
+     * video Representation; a VOD's from min(10 s, a tenth) into its longest
+     * Period, a live one's from the newest segment but one by the clock, a
+     * SegmentBase file from its start; WebM not read.
+     */
+    static void dash(OkHttpClient client) throws Exception {
+        String d = "/probe/kf/dash/";
+        int facts = requests(client, "kf/dash/vod/m.mpd", 0);
+        ProbeResult r = probeUrl(client, "kf/dash/vod/m.mpd", 1 << 20, false);
+        HlsHarness.check("DASH VOD: a keyframe of the smallest Representation ("
+                        + (r != null ? r.keyframe + ", " + r.keyframeMiss : null) + ")",
+                r != null && r.keyframe != null && r.keyframe.format.height == 180 && r.keyframeExtra);
+        HlsHarness.check("DASH VOD: from the segment holding 6 s, a tenth of 60 ("
+                        + hits(d + "vod/chunk-stream1-00004.m4s") + " x segment 4, "
+                        + hits(d + "vod/chunk-stream0-00004.m4s") + " x the larger one)",
+                hits(d + "vod/chunk-stream1-00004.m4s") == 1 && hits(d + "vod/chunk-stream0-00004.m4s") == 0
+                        && hits(d + "vod/chunk-stream1-00001.m4s") == 0);
+        HlsHarness.check("DASH VOD: two requests more than the facts (" + facts + " vs "
+                        + (r != null ? r.requests : -1) + ")", r != null && r.requests == facts + 2);
+        if (r != null && r.keyframe != null) {
+            checkClip("DASH VOD", r.keyframe, out.resolve("dash/vod/flat1.mp4"));
+        }
+        r = probeUrl(client, "kf/dash/vod/m.mpd", 1 << 20, false, false);
+        HlsHarness.check("DASH, no extra reads: no keyframe, no segment asked for ("
+                        + (r != null ? r.keyframeMiss + ", " + r.requests : null) + ")",
+                r != null && r.keyframe == null && r.requests == facts && !r.keyframeExtra);
+        r = probeUrl(client, "kf/dash/ad.mpd", 1 << 20, false);
+        HlsHarness.check("DASH with a pre-roll Period: the programme's keyframe, not the ad's ("
+                        + hits(d + "ad/chunk-stream0-00001.m4s") + " ad requests)",
+                r != null && r.keyframe != null && hits(d + "ad/chunk-stream0-00001.m4s") == 0
+                        && hits(d + "ad/init-stream0.m4s") == 0);
+        if (r != null && r.keyframe != null) {
+            checkClip("DASH pre-roll", r.keyframe, out.resolve("dash/vod/flat1.mp4"));
+        }
+        r = probeUrl(client, "kf/dash/base.mpd", 1 << 20, false);
+        HlsHarness.check("DASH SegmentBase: a keyframe from the file's start ("
+                        + (r != null ? r.keyframe + ", " + r.keyframeMiss : null) + ")",
+                r != null && r.keyframe != null);
+        if (r != null && r.keyframe != null) {
+            checkClip("DASH SegmentBase", r.keyframe, out.resolve("dash/v.mp4"));
+        }
+        // Live: the newest segment but one, 40 s after the stream began.
+        long start = System.currentTimeMillis() - 40_000;
+        String ast = Instant.ofEpochMilli(start).toString();
+        Files.writeString(out.resolve("dash/vod/live.mpd"), "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\""
+                + " type=\"dynamic\" availabilityStartTime=\"" + ast + "\" minimumUpdatePeriod=\"PT2S\""
+                + " timeShiftBufferDepth=\"PT30S\"><Period id=\"p\" start=\"PT0S\">"
+                + "<AdaptationSet contentType=\"video\" mimeType=\"video/mp4\">"
+                + "<SegmentTemplate timescale=\"1\" duration=\"2\" startNumber=\"1\""
+                + " initialization=\"init-stream1.m4s\" media=\"chunk-stream1-$Number%05d$.m4s\"/>"
+                + "<Representation id=\"1\" codecs=\"avc1.42c00d\" bandwidth=\"200000\" width=\"320\""
+                + " height=\"180\"/></AdaptationSet></Period></MPD>");
+        int[] before = new int[31];
+        for (int i = 1; i <= 30; i++) {
+            before[i] = hits(String.format(d + "vod/chunk-stream1-%05d.m4s", i));
+        }
+        r = probeUrl(client, "kf/dash/vod/live.mpd", 1 << 20, false);
+        int asked = -1;
+        for (int i = 1; i <= 30; i++) {
+            if (hits(String.format(d + "vod/chunk-stream1-%05d.m4s", i)) > before[i]) {
+                asked = i;
+            }
+        }
+        HlsHarness.check("DASH live: a keyframe from the newest segment but one (segment " + asked + ", "
+                        + (r != null ? r.keyframe + ", " + r.keyframeMiss : null) + ")",
+                r != null && r.live && r.keyframe != null && asked >= 17 && asked <= 20);
+        r = probeUrl(client, "kf/dash/webm/m.mpd", 1 << 20, false);
+        HlsHarness.check("DASH WebM: no keyframe, said why (" + (r != null ? r.keyframeMiss : null) + ")",
+                r != null && r.keyframe == null && r.keyframeMiss != null && r.keyframeMiss.contains("WebM"));
     }
 
     static void playlists(OkHttpClient client) throws Exception {
@@ -288,6 +363,48 @@ final class Keyframes {
 
     static void fixtures() throws Exception {
         Path kf = out;
+        if (!Files.exists(kf.resolve(".done-dash"))) {
+            Path dd = kf.resolve("dash");
+            Files.createDirectories(dd.resolve("vod"));
+            Files.createDirectories(dd.resolve("ad"));
+            Files.createDirectories(dd.resolve("webm"));
+            String x = "-c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 50";
+            // A ladder of two, 60 s: 640x360 (0) and 320x180 (1), 2 s segments.
+            ff(dd, "-f lavfi -i testsrc2=size=640x360:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000"
+                    + " -t 60 -map 0:v -map 0:v -map 1:a " + x + " -s:v:1 320x180 -c:a aac -b:a 64k"
+                    + " -f dash -seg_duration 2 -use_template 1 -use_timeline 1 vod/m.mpd");
+            ByteArrayOutputStream flat = new ByteArrayOutputStream();
+            flat.write(Files.readAllBytes(dd.resolve("vod/init-stream1.m4s")));
+            for (int i = 1; i <= 30; i++) {
+                flat.write(Files.readAllBytes(dd.resolve(String.format("vod/chunk-stream1-%05d.m4s", i))));
+            }
+            Files.write(dd.resolve("vod/flat1.mp4"), flat.toByteArray());
+            // A 4 s pre-roll in red, then the ladder's small Representation.
+            ff(dd, "-f lavfi -i color=c=red:size=320x180:rate=25 -t 4 " + x
+                    + " -f dash -seg_duration 2 -use_template 1 -use_timeline 0 ad/m.mpd");
+            String tmpl = "<AdaptationSet contentType=\"video\" mimeType=\"video/mp4\">"
+                    + "<SegmentTemplate timescale=\"1\" duration=\"2\" startNumber=\"1\""
+                    + " initialization=\"init-stream%s.m4s\" media=\"chunk-stream%s-$Number%%05d$.m4s\"/>"
+                    + "<Representation id=\"%s\" codecs=\"avc1.42c00d\" bandwidth=\"200000\" width=\"320\""
+                    + " height=\"180\"/></AdaptationSet>";
+            Files.writeString(dd.resolve("ad.mpd"), "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\""
+                    + " mediaPresentationDuration=\"PT64S\">"
+                    + "<Period id=\"ad\" start=\"PT0S\" duration=\"PT4S\"><BaseURL>ad/</BaseURL>"
+                    + String.format(tmpl, "0", "0", "0") + "</Period>"
+                    + "<Period id=\"prog\" start=\"PT4S\" duration=\"PT60S\"><BaseURL>vod/</BaseURL>"
+                    + String.format(tmpl, "1", "1", "1") + "</Period></MPD>");
+            // SegmentBase: one fragmented MP4 named by its BaseURL.
+            ff(dd, "-f lavfi -i testsrc2=size=320x180:rate=25 -t 10 " + x
+                    + " -movflags frag_keyframe+empty_moov+default_base_moof+global_sidx -f mp4 v.mp4");
+            Files.writeString(dd.resolve("base.mpd"), "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\""
+                    + " mediaPresentationDuration=\"PT10S\"><Period duration=\"PT10S\">"
+                    + "<AdaptationSet contentType=\"video\" mimeType=\"video/mp4\"><Representation id=\"v\""
+                    + " codecs=\"avc1.42c00d\" bandwidth=\"200000\" width=\"320\" height=\"180\">"
+                    + "<BaseURL>v.mp4</BaseURL><SegmentBase/></Representation></AdaptationSet></Period></MPD>");
+            ff(dd, "-f lavfi -i testsrc2=size=160x90:rate=25 -t 4 -c:v libvpx-vp9 -deadline realtime -cpu-used 8"
+                    + " -g 50 -f dash -dash_segment_type webm -seg_duration 2 webm/m.mpd");
+            Files.writeString(kf.resolve(".done-dash"), "");
+        }
         if (!Files.exists(kf.resolve(".done-remux"))) {
             // A file remuxed into fMP4 HLS with -c copy (a device report): 90 s, the
             // frame from the segment holding 9 s.

@@ -14289,9 +14289,8 @@ player's aspect check. Design agreed with Fable (2026-12). The rules:
   JPEG under both readers). JPEG XL matters because GeckoView 162 lists
   `image/jxl` in its image `Accept` (checked on the A42): a site that
   negotiates serves the page a JPEG XL, which the probe refused as "unknown".
-  Android cannot decode it, so its tile keeps the glyph until a decoder is
-  chosen (GeckoView's own `org.mozilla.gecko.util.ImageDecoder` is the
-  candidate). The harness's JPEG XL files are in `fixtures/jxl` (the
+  Android cannot decode it; Gecko's decoder does (`glide/JxlFallback`, see
+  under Thumbnails). The harness's JPEG XL files are in `fixtures/jxl` (the
   harness's FFmpeg has no libjxl; `make.py` made them).
 - **How far it reads.** An extractor is driven until it has named its
   tracks, given each a format and said how long the file is; its seeks (a
@@ -17061,8 +17060,16 @@ either). Consequences, accepted:
     `DiskCacheStrategy.NONE`; an evicted frame shows the glyph and is never
     read again. Only a capture with no thumbnail takes one
     (`BrowserDownloadRepository.setCaptureFrame`).
-  - Not covered: DASH (waits for a Java DASH reader), VP8, a TS whose video
-    has only recovery-point I-frames.
+  - **DASH** (`MediaProbe.dashKeyframe`, design agreed with Fable): the
+    init section and one segment head of the SMALLEST clear video
+    Representation, both within the frame's bytes (two requests). A VOD's
+    from min(10 s, a tenth) into its LONGEST Period (a pre-roll ad is a
+    Period of its own); a live one's from the newest listed segment but one,
+    placed by the manifest answer's own Date + Age (the phone's clock may be
+    off), one request, no retry. A SegmentBase file is read from its start
+    (its moov and first fragment). WebM is not read (`keyframeMiss`
+    "DASH WebM").
+  - Not covered: VP8, a TS whose video has only recovery-point I-frames.
 - **A download the retriever cannot open gets the same clip**
   (`VideoFrameDecoder`): when MMR fails (AVI, FLV, MPEG-PS, a TS some phones
   refuse), the file's keyframe near the asked position is read by the probe
@@ -17073,8 +17080,9 @@ either). Consequences, accepted:
     each clip's frame is one of the source's own frames by framemd5, over 15
     containers locally and over HTTP, plus the request counts, the bounds,
     the keys, one-frame files, a big moov, a high-bitrate MP4's seek, an
-    fMP4 playlist remuxed with `-c copy`, the no-extra-reads mode). Its
-    16 `probe: thumb:` mutants each fail it. On-device unverified at write
+    fMP4 playlist remuxed with `-c copy`, the no-extra-reads mode, and DASH:
+    VOD, pre-roll, SegmentBase, live, WebM). Its 19 `probe: thumb:` mutants
+    each fail it. On-device unverified at write
     time.
 - **An AVIF Android cannot decode goes to libavif** (`glide/AvifFallback`,
   `org.aomedia.avif.android:avif`, dav1d inside, ~0.87 MB arm64). Android
@@ -17090,6 +17098,25 @@ either). Consequences, accepted:
   first frame. The probe's dHash (`BitmapPixels`) uses it too, so such AVIFs
   still fold. On-device unverified at write time (the image-format page,
   `scripts/image-format-page/make.sh`, has 4:2:0, 4:4:4 and animated AVIF).
+- **A JPEG XL goes to Gecko's own decoder** (`glide/JxlFallback`, design
+  agreed with Fable): Android has none, and the engine offers `image/jxl` to
+  sites (`image.jxl.enabled`, on in this Gecko), so pages are served it.
+  GeckoView's `org.mozilla.gecko.util.ImageDecoder` (MPL, what Firefox uses
+  for favicons) decodes the bytes already fetched, handed over as a
+  `data:image/jxl;base64,` URI (Gecko's `network.url.max-length` is 512 MB;
+  the 1 MB cap is for standard URLs): nothing written to disk, a private
+  tab's picture included, and never the capture's own URL (that would be a
+  second fetch without its headers). Appended to Glide's bitmap bucket like
+  the AVIF fallback, plus the probe's dHash (`BitmapPixels`, 2 s). Guards,
+  because Gecko decodes in the app's own process: the declared size is read
+  first (`ImageHeaders`) and over 4096x4096 is refused; 8 MB at most; one
+  decode at a time, a waiting one gives up after 500 ms; Gecko not ready
+  (`GeckoThread` short of PROFILE_READY) or a decode that did not answer in
+  3 s refuses at once, the latter for 30 s; none of these marks anything for
+  good. Natural size (`decode(uri, 0)`): a desired length makes Gecko return a
+  SQUARE frame (`GetFrameAtSize(n, n)`), then scaled here. An animated JPEG
+  XL gives its first frame. On-device unverified at write time (the
+  image-format page has JPEG XL files).
 - **The backup preview** (`VaultThumbnail`) has no FFmpeg either: a clip MMR
   cannot open is stored with no preview.
 
