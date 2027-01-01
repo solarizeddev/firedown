@@ -10,6 +10,7 @@ import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
 import com.solarized.firedown.data.repository.LiveProgressStore;
 import com.solarized.firedown.donation.DonationPrompt;
+import com.solarized.firedown.media.MediaEngine;
 import com.solarized.firedown.media.StreamEntity;
 import com.solarized.firedown.media.MediaInfo;
 import com.solarized.firedown.media.MetadataReader;
@@ -379,7 +380,7 @@ public class DownloadTask implements DownloadCallback {
 
         // Separate video + audio URLs: merged in Java (debug builds), else by FFmpeg
         if (request.hasAudioUrl()) {
-            return JavaHlsStrategy.ENABLED ? new JavaMergeStrategy() : new FFmpegMergeStrategy();
+            return MediaEngine.JAVA ? new JavaMergeStrategy() : new FFmpegMergeStrategy();
         }
 
         UrlType type = UrlType.getType(request.getFileType());
@@ -399,7 +400,7 @@ public class DownloadTask implements DownloadCallback {
         // HLS, DASH, TS manifests. The experimental Java HLS path takes the
         // VOD HLS it can read and hands everything else to FFmpeg.
         if (type.usesFFmpeg()) {
-            return JavaHlsStrategy.ENABLED ? new JavaHlsStrategy() : new FFmpegMuxStrategy();
+            return MediaEngine.JAVA ? new JavaHlsStrategy() : new FFmpegMuxStrategy();
         }
 
         // GeckoView WebResponse body stream

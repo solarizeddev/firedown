@@ -13466,8 +13466,10 @@ Decoding (thumbnails, frame grabs) is the platform's job
 
 A finished (VOD) HLS media playlist can be downloaded with no FFmpeg at all:
 `manager/JavaHlsStrategy` (picked in `DownloadTask.selectStrategy` for every
-`usesFFmpeg()` type while `JavaHlsStrategy.ENABLED`, which is
-`BuildConfig.DEBUG` during the experiment) → `hls/HlsDownloader` (playlist and
+`usesFFmpeg()` type while `MediaEngine.JAVA`: one switch for the probe and
+the downloads, on in debug builds, in a release build with
+`-Pfiredown.javaMedia=true`; `ProbeEngineSwitch --es probe java|ffmpeg` changes
+it in a debug build) → `hls/HlsDownloader` (playlist and
 segments over the app's OkHttp client with the capture's headers, AES-128 by
 javax.crypto, retries) → `hls/HlsRemuxer` (each segment read by Media3's own
 `TsExtractor` / `FragmentedMp4Extractor`, the way ExoPlayer reads it, every
@@ -13731,7 +13733,7 @@ real CDNs, DASH manifests (still FFmpeg), niconico itself.
 
 **Separate video and audio TRACK FILES are merged in Java too**
 (`manager/JavaMergeStrategy` → `hls/TrackMerger`, picked for every
-`hasAudioUrl` download while `JavaHlsStrategy.ENABLED`): the Bilibili /
+`hasAudioUrl` download while `MediaEngine.JAVA`): the Bilibili /
 Instagram / Drive / YouTube-pair shape, each track one whole file. Each
 file is read by `hls/TrackFileSource` (Media3's `MatroskaExtractor` with
 `FLAG_DISABLE_SEEK_FOR_CUES`, `FragmentedMp4Extractor` with the edit-list
@@ -14602,7 +14604,7 @@ player's aspect check. Design agreed with Fable (2026-12). The rules:
 
 - **One door, FFmpeg's vocabulary.** Callers get a `MetadataReader` from
   `MetadataReaders.create(site)`: `JavaMetadataReader` while
-  `MetadataReaders.JAVA` (`BuildConfig.DEBUG`, as `JavaHlsStrategy.ENABLED`),
+  `MediaEngine.JAVA` (the one switch, for the downloads too),
   else `FFmpegMetaDataReader`. The Java reader fills the same
   `MediaInfo` the native callbacks fill: FFmpeg's demuxer names
   (`mov,mp4,m4a,3gp,3g2,mj2`, `mpegts`, `png_pipe`, `hls`...), its codec
@@ -17424,7 +17426,7 @@ either). Consequences, accepted:
     (debug builds). CaptureFrame logs one line per tile (the JPEG, or the
     reason); JavaProbe's line says `frame=... (own read|free)` or
     `frame=none: <reason>` (`ProbeResult.keyframeMiss`).
-  - Release builds (FFmpeg probe, `MetadataReaders.JAVA` false): no frame
+  - Release builds (FFmpeg probe, `MediaEngine.JAVA` false): no frame
     is free there, each is a separate read at capture time (a TS playlist:
     the playlist again and a segment), bounded by the 8 and
     by the tiles that ask.

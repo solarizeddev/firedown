@@ -18,6 +18,7 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import com.solarized.firedown.media.MediaEngine;
 import com.solarized.firedown.media.MetadataReaders;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.capture.CaptureSections;
@@ -166,9 +167,9 @@ public class SiteAuditTest {
         if ("shadow".equals(probe)) {
             MetadataReaders.SHADOW = true;
         } else if ("java".equals(probe)) {
-            MetadataReaders.JAVA = true;
+            MediaEngine.JAVA = true;
         } else if ("ffmpeg".equals(probe)) {
-            MetadataReaders.JAVA = false;
+            MediaEngine.JAVA = false;
         }
         Context app = mInstrumentation.getTargetContext().getApplicationContext();
         File outDir = new File(app.getExternalFilesDir(null), "site-audit/" + stamp);
@@ -186,7 +187,7 @@ public class SiteAuditTest {
         run.put("app", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")");
         run.put("waitMs", waitMs);
         run.put("consentClicks", consentClicks);
-        run.put("probe", (MetadataReaders.JAVA ? "java" : "ffmpeg") + (MetadataReaders.SHADOW ? " shadow" : ""));
+        run.put("probe", (MediaEngine.JAVA ? "java" : "ffmpeg") + (MetadataReaders.SHADOW ? " shadow" : ""));
         run.put("sites", new JSONArray(sites));
         write(new File(outDir, "run.json"), run.toString(2));
 

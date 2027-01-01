@@ -17,6 +17,7 @@ import com.solarized.firedown.hls.HlsMasterResolver;
 import com.solarized.firedown.hls.HlsMediaPlaylist;
 import com.solarized.firedown.hls.HlsUnsupportedException;
 import com.solarized.firedown.hls.MediaFileKind;
+import com.solarized.firedown.media.MediaEngine;
 import com.solarized.firedown.utils.BrowserHeaders;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.MediaTags;
@@ -45,15 +46,12 @@ import okhttp3.HttpUrl;
  * manifest is read as one. A stream nothing here reads (DRM, an unknown
  * codec) is an error; no FFmpeg path remains.
  *
- * <p>Off in release builds ({@link #ENABLED}).
+ * <p>Used while {@link MediaEngine#JAVA}.
  */
 public class JavaHlsStrategy implements DownloadStrategy {
 
     private static final String TAG = "JavaHls";
     private static final long PROGRESS_EVERY_MS = 500;
-
-    /** Debug builds only while the experiment runs. */
-    public static volatile boolean ENABLED = BuildConfig.DEBUG;
 
     private volatile boolean stopped;
     private volatile HlsDownloader downloader;

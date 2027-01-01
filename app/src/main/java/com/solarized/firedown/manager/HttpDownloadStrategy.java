@@ -6,6 +6,7 @@ import android.util.Log;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.di.NetworkModule;
+import com.solarized.firedown.media.MediaEngine;
 import com.solarized.firedown.utils.BrowserHeaders;
 import com.solarized.firedown.utils.DataUris;
 import com.solarized.firedown.utils.FileUriHelper;
@@ -179,7 +180,7 @@ public class HttpDownloadStrategy implements DownloadStrategy {
                 closeQuietly(null, null, body, httpResponse);
                 body = null;
                 httpResponse = null;
-                mDelegate = JavaHlsStrategy.ENABLED ? new JavaHlsStrategy() : new FFmpegMuxStrategy();
+                mDelegate = MediaEngine.JAVA ? new JavaHlsStrategy() : new FFmpegMuxStrategy();
                 if (stopped) {
                     return;
                 }

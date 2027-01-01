@@ -20,16 +20,14 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * Which metadata probe a caller gets: the Java one ({@link JavaMetadataReader},
- * debug builds while it proves itself) or FFmpeg's. In shadow mode (debug
+ * Which metadata probe a caller gets: the Java one ({@link JavaMetadataReader})
+ * or FFmpeg's, by {@link MediaEngine}. In shadow mode (debug
  * only, switched on per run with ProbeEngineSwitch) FFmpeg's answers, as in a
  * release build, and the Java probe reads the same input after it: one line
  * per probe under the tag {@code ProbeShadow} says what differs.
  */
 public final class MetadataReaders {
 
-    /** The Java probe answers (debug builds by default). */
-    public static volatile boolean JAVA = BuildConfig.DEBUG;
     /** Both run, FFmpeg answers, the differences are logged. Debug builds only. */
     public static volatile boolean SHADOW;
 
@@ -42,7 +40,7 @@ public final class MetadataReaders {
         if (SHADOW && BuildConfig.DEBUG) {
             return new Shadow(site);
         }
-        return JAVA ? new JavaMetadataReader() : new FFmpegMetaDataReader();
+        return MediaEngine.JAVA ? new JavaMetadataReader() : new FFmpegMetaDataReader();
     }
 
     // ------------------------------------------------------------------ shadow

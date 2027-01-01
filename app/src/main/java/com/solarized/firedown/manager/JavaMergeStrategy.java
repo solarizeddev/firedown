@@ -11,6 +11,7 @@ import com.solarized.firedown.hls.HlsDownloader;
 import com.solarized.firedown.hls.HlsMediaPlaylist;
 import com.solarized.firedown.hls.HlsUnsupportedException;
 import com.solarized.firedown.hls.TrackMerger;
+import com.solarized.firedown.media.MediaEngine;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.MediaTags;
 import com.solarized.firedown.utils.MessageHelper;
@@ -30,7 +31,7 @@ import java.util.Map;
  * TV), VOD or live; a pair named as HLS and served as files is merged as
  * files. Anything not read here is an error.
  *
- * <p>Off in release builds ({@link JavaHlsStrategy#ENABLED}).
+ * <p>Used while {@link MediaEngine#JAVA}.
  */
 public class JavaMergeStrategy implements DownloadStrategy {
 

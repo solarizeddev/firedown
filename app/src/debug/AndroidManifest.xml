@@ -25,17 +25,10 @@
             android:name="com.solarized.firedown.leakcheck.HiddenPlayersLeakCheck"
             android:exported="true"
             android:permission="android.permission.DUMP" />
-        <!-- Which metadata probe captures use, and shadow mode (see
+        <!-- Which engine reads and writes media, and the probe's shadow mode (see
              ProbeEngineSwitch). Shell (DUMP) senders only. -->
         <receiver
             android:name="com.solarized.firedown.probeengine.ProbeEngineSwitch"
-            android:exported="true"
-            android:permission="android.permission.DUMP" />
-        <!-- Which engine HLS downloads use, for comparing the Java path with
-             FFmpeg on one build: the string extra "engine" set to ffmpeg or java
-             (see HlsEngineSwitch). Shell (DUMP) senders only. -->
-        <receiver
-            android:name="com.solarized.firedown.hlsengine.HlsEngineSwitch"
             android:exported="true"
             android:permission="android.permission.DUMP" />
     </application>
