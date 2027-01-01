@@ -2293,6 +2293,21 @@ int downloader_read(struct Downloader *downloader) {
                     }
                 }
 
+                /* A DASH manifest is one input with one stream per
+                 * Representation, all in ONE program, so the guard above lets
+                 * every quality through. Discarding the others is not enough:
+                 * find_stream_info has read each one's first frames before the
+                 * discard is set, and av_read_frame hands those out first. They
+                 * were muxed into the one video track (on a phone: 41 frames of
+                 * all ten qualities of a 4K film, 1.3 s of broken picture). The
+                 * dash demuxer never renumbers a stream (upstream dashdec.c:
+                 * streams are created once, one Period is read), so only the
+                 * selected one is this capture's. */
+                if (downloader->input_stream_numbers[stream_no] != pkt->stream_index
+                    && fmt_ctx->iformat != NULL && strcmp(fmt_ctx->iformat->name, "dash") == 0) {
+                    continue;
+                }
+
                 /* Packet belongs to this capture's type. Follow a discontinuity
                  * remap by re-pointing the slot at the packet's current input
                  * stream. Only input_stream_numbers is updated (read by this
