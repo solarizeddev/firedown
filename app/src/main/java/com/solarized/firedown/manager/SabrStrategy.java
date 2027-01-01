@@ -20,7 +20,8 @@ import com.solarized.firedown.ffmpegutils.FFmpegEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegErrors;
 import com.solarized.firedown.ffmpegutils.FFmpegListener;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
-import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
+import com.solarized.firedown.ffmpegutils.MetadataReader;
+import com.solarized.firedown.ffmpegutils.MetadataReaders;
 import com.solarized.firedown.ffmpegutils.FFmpegStreamInfo;
 import com.solarized.firedown.sabr.Fmp4Muxer;
 import com.solarized.firedown.sabr.HiddenPlayerPool;
@@ -65,7 +66,7 @@ public class SabrStrategy implements DownloadStrategy {
     /** The FFmpeg work of the finalization (probe, remux), so a Delete can stop
      *  it; guarded by {@link #ffmpegLock} (never stop a freed object). */
     private final Object ffmpegLock = new Object();
-    private FFmpegMetaDataReader activeReader;
+    private MetadataReader activeReader;
     private FFmpegDownloader activeRemux;
     private DownloadCallback callback;
     private DownloadContext context;
@@ -507,7 +508,7 @@ public class SabrStrategy implements DownloadStrategy {
      *         post-download refresh doesn't probe the same file a second time.
      */
     private long probePlayableDuration(File file) {
-        FFmpegMetaDataReader reader = new FFmpegMetaDataReader();
+        MetadataReader reader = MetadataReaders.create("sabr");
         synchronized (ffmpegLock) {
             activeReader = reader;
         }

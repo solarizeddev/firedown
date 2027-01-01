@@ -102,6 +102,7 @@ public class FileUriHelper {
     public static final String MIMETYPE_HTML = "text/html";
 
     public static final String MIMETYPE_BMP = "image/bmp";
+    public static final String MIMETYPE_TIFF = "image/tiff";
 
     public static final String MIMETYPE_3GP_VIDEO = "video/3gpp";
 
@@ -168,6 +169,8 @@ public class FileUriHelper {
     public static final String MIMETYPE_X_PDF = "application/x-pdf";
 
     public static final String MIMETYPE_MATROSKA = "video/x-matroska";
+
+    public static final String MIMETYPE_AUDIO_MATROSKA = "audio/x-matroska";
 
     public static final String MIMETYPE_UNKNOWN = "application/octet-stream";
 

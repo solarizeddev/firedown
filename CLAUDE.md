@@ -14068,6 +14068,124 @@ MP4):
   Media3 reading the track) and six mutants.
 - DASH manifests (MPD) are later work.
 
+### The metadata probe without FFmpeg (`hls/MediaProbe`, `ffmpegutils/JavaMetadataReader`)
+
+Every probe the app made with FFmpeg's native reader can be made in Java:
+the capture probe (`GeckoInspectTask.processFFmpeg`), a variant or a pair
+(`VariantProcessor`), a rendition's size (`measureUnsized`), the finished
+file's duration (`DownloadTask` refresh, `SabrStrategy`, Regenerate) and the
+player's aspect check. Design agreed with Fable (2026-12). The rules:
+
+- **One door, FFmpeg's vocabulary.** Callers get a `MetadataReader` from
+  `MetadataReaders.create(site)`: `JavaMetadataReader` while
+  `MetadataReaders.JAVA` (`BuildConfig.DEBUG`, as `JavaHlsStrategy.ENABLED`),
+  else `FFmpegMetaDataReader`. The Java reader fills the same
+  `FFmpegMetaData` the native callbacks fill: FFmpeg's demuxer names
+  (`mov,mp4,m4a,3gp,3g2,mj2`, `mpegts`, `png_pipe`, `hls`...), its codec
+  names (`CodecNames`), `major_brand`, the dHash. What the capture code
+  makes of them is ONE class, `MetadataFacts` (the mime type and the quality
+  list, moved verbatim out of `FFmpegMetaDataReader`), so the two readers
+  cannot disagree past the facts. Stream numbers are always -1: Media3's
+  track ids are not FFmpeg's indices, and a release build can still download
+  through FFmpeg.
+- **What it reads.** The head is sniffed: a playlist (a master is handed
+  back as text; a media playlist's duration is its EXTINF sum, 0 when live,
+  and its streams come from one segment's head, the first, or for a live
+  playlist the one 3 from the end, where a download starts; an fMP4's init
+  section alone; AES-128 decrypted with the key `KeyCache` already holds
+  when there is one, since a single-use key's second fetch is a decoy;
+  SAMPLE-AES stream types 0xDB/0xCF/0xC1/0xC2 read as their clear codecs,
+  whose parameter sets and headers SAMPLE-AES leaves clear; a segment or key
+  on another host than the playlist asked for gets no `Authorization`); a
+  DASH manifest (`DashException`: FFmpeg's reader, whose download it is;
+  found behind a long comment too); WebVTT or SRT; a picture
+  (`ImageHeaders`: PNG, APNG as FFmpeg's `apng` (added to `isImage`), JPEG
+  SOF, GIF, WebP canvas (an animated one as FFmpeg 9's `webp_anim`), BMP,
+  ICO, TIFF, AVIF/HEIF's primary item); else one of Media3's extractors.
+  Text that is HTML/JSON/XML is not media. `bmp`/`tiff` formats get their
+  image mime in `MetadataFacts` (they fell to `video/mp4` with FFmpeg too).
+- **How far it reads.** An extractor is driven until it has named its
+  tracks, given each a format and said how long the file is; its seeks (a
+  moov at the end, a TS file's last PCR, an Ogg file's last page) are ranged
+  requests. Bounds: 5 MB (`avBudget`), 10 MB while a TS video has no SPS
+  yet, an MP4's whole moov (Media3's `FLAG_OMIT_TRACK_SAMPLE_TABLE`, which
+  builds no sample tables; a 61 MB file with its moov at the end costs 2
+  requests and 577 KB), 12 seeks, a 30 s deadline on `nanoTime` that every
+  read checks (a server sending a byte at a time cannot hold it; OkHttp's
+  callTimeout is the same 30 s), `stop()` from any thread, also on a reader
+  made after it. A server that ignores Range is read through only as far
+  as the budget left, at most 40 MB (`maxRangeSkip`): `HttpReader` throws
+  `RangeIgnoredException` (never retried), counts what it skipped apart
+  from `bytesRead` (the merge's progress reads that), and after one such
+  answer the fragment walk and the FLV tail read are not tried. Whatever
+  the probe hits (a bug, an OOM), `JavaMetadataReader` returns no facts
+  and the capture goes on.
+- **Durations FFmpeg gets that Media3 does not state:**
+  - an MP4 with MPEG audio or DTS: Media3 learns the codec from the first
+    sample, which the metadata mode never reads, so such a file is read
+    again without it;
+  - a fragmented MP4 with no `mehd`/`sidx`, several `sidx`, or samples in its
+    moov: `FragmentDuration` walks the fragments (tfdt + trun, the moov's
+    mdhd), always on the phone, over HTTP only when the head has no
+    mehd/sidx, then within the budget and estimated past it;
+  - a raw MP3 whose only duration is Media3's first-frame guess: 300
+    frames' measured bitrate over the bytes after the first frame (an ID3
+    cover is not audio); ADTS keeps Media3's own 1000-frame average; AC-3,
+    AC-4, AMR with none: the header's bitrate. Only with a known length (a
+    radio stream has none);
+  - an FLV with no onMetaData duration: its last tag's timestamp (the tag
+    size in its last 4 bytes), as FFmpeg reads it.
+- **Deliberate differences from FFmpeg:** Matroska is named `matroska` when
+  its DocType says so (`video/x-matroska` / `audio/x-matroska` in
+  `MetadataFacts`; FFmpeg names every one `matroska,webm`, read as WebM);
+  Opus is reported at 48 kHz (FFmpeg's decoder rate, as before); every
+  picture format is hashed (FFmpeg hashed only image2/_pipe inputs); the
+  AVIF/HEIF's size; Dolby Vision by its base codec (`dvav` H.264, `dav1`
+  AV1, else HEVC); an Ultra HDR JPEG is `jpeg_pipe` with one picture
+  (FFmpeg 9.1: `jpeg_mpf`, the gain map a second); a JPEG over 8 MB is read
+  for its header only (1 MB), no hash.
+- **The dHash** (`DHash`): the picture averaged into 9x8 grey, as
+  swscale's `SWS_AREA` did. On the phone `BitmapPixels` decodes at the
+  power-of-two sample size that keeps the picture at 72x64 or more (Skia
+  samples below that, so a thumbnail and its full copy would hash apart),
+  from the picture's own size (`inJustDecodeBounds`), never over 1 MP;
+  a picture over 8 MB, or one Android cannot decode, gets none (0: not
+  folded).
+- **Shadow mode** (debug, opt-in per run): `am broadcast -n
+  com.solarized.firedown/.probeengine.ProbeEngineSwitch --es probe shadow`.
+  FFmpeg answers, the Java probe reads the same input after it, and each
+  probe logs one line under `ProbeShadow`: the site, a verdict (`SAME`,
+  `DIFF:<fields>`, `JAVA_HTTP:<exception>`, `JAVA_PARSE:<exception>` for a
+  file the parser refused or crashed on, `FF_ONLY`, `JAVA_ONLY`), both
+  sides' facts (valid, type, mime, audio, image, duration, size, codecs,
+  streams), the Hamming distance for pictures, and the Java side's bytes and
+  requests. `--es probe dump` logs the counts by site and verdict with p50/p95
+  bytes. Every probe's requests are made twice in this mode (a single-use URL
+  fails the second time): never leave it on. `--es probe ffmpeg|java`
+  switches the answering reader. Logs of the Java reader alone: `JavaProbe`.
+- **Not built:** a TS stream type's codec for a PID that never carries data
+  (FFmpeg names it, Java says `none`); DTS in TS beyond Media3's HDMV flag;
+  LATM is named `aac`; IMA ADPCM WAV is decoded to PCM by Media3 and named
+  `pcm_s16le`; Theora (Media3 reads no Theora); over HTTP a file with
+  several sidx boxes is measured by the first.
+- **Verify** with `HLS_ONLY=probe sh scripts/hls-harness/run.sh`
+  (`ProbeHarness`): **ffprobe 9.1** against the probe (run.sh builds
+  FFmpeg n9.1 into the harness cache once, about ten minutes;
+  `FFPROBE_REF`/`FFMPEG_REF` point at another build; never the system's
+  older ffprobe, whose gaps (HEIF items, animated WebP) once filled the
+  list below; the system ffmpeg only makes fixtures, and hashes an AVIF,
+  which the 9.1 build cannot decode), over HTTP and from a local file, on
+  Media3's ~400 test files and ~60 fixtures made by ffmpeg, plus playlists
+  (TS, fMP4, AES-128 with the key fetched once for two probes, SAMPLE-AES,
+  packed audio, master, live and its edge), DASH (behind a comment too),
+  HTML/JSON, Range ignored (and its cap), no length, a dripping server
+  against the deadline, and stop. A difference is a failure unless
+  `DEVIATIONS` lists the file with its reason, and a listed file that
+  matches is a failure too (the list stays true); container names the
+  capture code reads alike (image2 / `_pipe`) and a codec the reference
+  cannot name are not differences. The `probe:` mutants in run.sh each
+  fail it (`MUTANT_ONLY='^probe'`).
+
 ### Per-site request quirks live in the parser, never the transport
 
 `FFmpegOkhttp` / the fork's `http.c` (the ffmpeg↔OkHttp bridge) is **generic**

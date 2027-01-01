@@ -75,6 +75,11 @@ public class FFmpegStreamInfo {
         mMediaType = CodecType.values()[mediaTypeInternal];
     }
 
+    /** The Java probe's way in (the native reader calls the private setter above). */
+    public void setMediaType(CodecType type) {
+        mMediaType = type;
+    }
+
     public void setStreamNumber(int streamNumber) {
         this.mStreamNumber = streamNumber;
     }

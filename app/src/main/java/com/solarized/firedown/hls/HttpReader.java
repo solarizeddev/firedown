@@ -45,8 +45,18 @@ final class HttpReader implements TrackBytes {
     /** The file's length, from Content-Range or Content-Length; C.LENGTH_UNSET until known. */
     private long length = C.LENGTH_UNSET;
     private long bytesRead;
+    /** Bytes a Range-ignoring server sent before the offset (read through, never handed out). */
+    private long skipped;
+    /** Requests made (the probe's budget checks). */
+    private int requests;
+    /** Where the last response came from, after redirects. */
+    @Nullable private String finalUrl;
     private volatile boolean stopped;
     private volatile boolean waitOutages;
+    /** The most a 200 to a ranged request may be read through to reach its offset. */
+    private long maxSkip = Long.MAX_VALUE;
+    /** {@link System#nanoTime()} past which every call throws (the probe's deadline); 0 for none. */
+    private volatile long deadline;
 
     HttpReader(OkHttpClient client, Map<String, String> headers, String url) {
         this.client = client;
@@ -65,15 +75,14 @@ final class HttpReader implements TrackBytes {
     public void open(long offset) throws IOException {
         closeBody();
         position = offset;
-        Patience patience = new Patience(waitOutages, () -> stopped);
+        Patience patience = new Patience(waitOutages, this::ended);
         while (true) {
-            if (stopped) {
-                throw new InterruptedIOException("stopped");
-            }
+            checkRunning();
             try {
                 connect(offset);
                 return;
-            } catch (HlsDownloader.HttpStatusException e) {
+            } catch (HlsDownloader.HttpStatusException | RangeIgnoredException e) {
+                // An answer, not an outage: asking again gets the same one.
                 throw e;
             } catch (IOException e) {
                 if (stopped) {
@@ -114,6 +123,7 @@ final class HttpReader implements TrackBytes {
         rb.header("Accept-Encoding", "identity");
         Call c = client.newCall(rb.build());
         call = c;
+        requests++;
         if (stopped) {
             c.cancel();
         }
@@ -154,20 +164,86 @@ final class HttpReader implements TrackBytes {
             if (b.contentLength() > 0) {
                 length = b.contentLength();
             }
+            if (offset > maxSkip) {
+                r.close();
+                throw new RangeIgnoredException(offset);
+            }
             long skip = offset;
             while (skip > 0) {
-                long n = in.skip(skip);
+                if (ended()) {
+                    r.close();
+                    checkRunning();
+                }
+                long n = in.skip(Math.min(skip, 1 << 16));
                 if (n <= 0) {
                     if (in.read() < 0) {
+                        r.close();
                         throw new IOException("file shorter than offset " + offset);
                     }
                     n = 1;
                 }
                 skip -= n;
+                skipped += n;
             }
         }
         response = r;
         body = in;
+        finalUrl = r.request().url().toString();
+    }
+
+    /**
+     * Thrown when a server ignores Range and reaching the offset would read
+     * more than {@link #setMaxSkip} allows (the probe's budget).
+     */
+    static final class RangeIgnoredException extends IOException {
+        RangeIgnoredException(long offset) {
+            super("Range ignored, offset " + offset);
+        }
+    }
+
+    /** Every call after {@code nanoTime} (a {@link System#nanoTime()} value) throws. */
+    void setDeadline(long nanoTime) {
+        deadline = nanoTime == 0 ? 1 : nanoTime;
+    }
+
+    private boolean ended() {
+        long d = deadline;
+        return stopped || (d != 0 && System.nanoTime() - d > 0);
+    }
+
+    private void checkRunning() throws InterruptedIOException {
+        if (stopped) {
+            throw new InterruptedIOException("stopped");
+        }
+        long d = deadline;
+        if (d != 0 && System.nanoTime() - d > 0) {
+            throw new InterruptedIOException("deadline");
+        }
+    }
+
+    /** The URL asked for (before redirects). */
+    String url() {
+        return url;
+    }
+
+    /** Caps how far a Range-ignoring 200 is read through to reach an offset. */
+    void setMaxSkip(long maxSkip) {
+        this.maxSkip = maxSkip;
+    }
+
+    /** Bytes read through to reach offsets a server would not range to. */
+    long skipped() {
+        return skipped;
+    }
+
+    /** Requests made so far. */
+    int requests() {
+        return requests;
+    }
+
+    /** The URL the last response came from (after redirects), else the one asked. */
+    String finalUrl() {
+        return finalUrl != null ? finalUrl : url;
     }
 
     @Override
@@ -198,11 +274,9 @@ final class HttpReader implements TrackBytes {
         if (length != C.LENGTH_UNSET && position >= length) {
             return C.RESULT_END_OF_INPUT;
         }
-        Patience patience = new Patience(waitOutages, () -> stopped);
+        Patience patience = new Patience(waitOutages, this::ended);
         while (true) {
-            if (stopped) {
-                throw new InterruptedIOException("stopped");
-            }
+            checkRunning();
             try {
                 if (body == null) {
                     // One connect per attempt: this loop is the retry.
@@ -220,7 +294,8 @@ final class HttpReader implements TrackBytes {
                 position += n;
                 bytesRead += n;
                 return n;
-            } catch (HlsDownloader.HttpStatusException e) {
+            } catch (HlsDownloader.HttpStatusException | RangeIgnoredException e) {
+                // An answer, not an outage: asking again gets the same one.
                 throw e;
             } catch (IOException e) {
                 if (stopped) {

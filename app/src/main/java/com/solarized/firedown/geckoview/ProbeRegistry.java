@@ -1,9 +1,9 @@
 package com.solarized.firedown.geckoview;
 
-import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
+import com.solarized.firedown.ffmpegutils.MetadataReader;
 
 /**
- * Lets a running {@link GeckoInspectTask} register the {@link FFmpegMetaDataReader}
+ * Lets a running {@link GeckoInspectTask} register the {@link MetadataReader}
  * it is currently blocked inside, so a tab-close cancellation can interrupt that
  * probe (see {@link GeckoInspectTask#cancel()} and {@code VariantProcessor}).
  *
@@ -12,5 +12,5 @@ import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
  * because resolving the class's supertype list would require the class itself.
  */
 interface ProbeRegistry {
-    void setActiveReader(FFmpegMetaDataReader reader);
+    void setActiveReader(MetadataReader reader);
 }

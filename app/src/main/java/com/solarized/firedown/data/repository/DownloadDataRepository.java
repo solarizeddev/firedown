@@ -14,7 +14,8 @@ import com.solarized.firedown.data.entity.CaptureDownloadState;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.entity.MimeUsageEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
-import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
+import com.solarized.firedown.ffmpegutils.MetadataReader;
+import com.solarized.firedown.ffmpegutils.MetadataReaders;
 import com.solarized.firedown.ffmpegutils.FFmpegUtils;
 import com.solarized.firedown.glide.ThumbnailStrikes;
 import com.solarized.firedown.utils.GalleryPublisher;
@@ -497,7 +498,7 @@ public class DownloadDataRepository {
             long duration = newEntity.getDuration();
 
             if (duration <= 0) {
-                FFmpegMetaDataReader reader = new FFmpegMetaDataReader();
+                MetadataReader reader = MetadataReaders.create("regenerate");
                 try {
                     FFmpegMetaData meta = reader.getStreamInfo(filePath, null, true);
                     if (meta != null) {

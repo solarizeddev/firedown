@@ -31,6 +31,29 @@ for t in javac java git ffmpeg ffprobe; do
     command -v "$t" >/dev/null 2>&1 || { echo "missing: $t" >&2; exit 2; }
 done
 
+# The probe's reference is FFmpeg 9.1 (the version the app ships), not
+# whatever the system has: its ffprobe names the formats and codecs the Java
+# probe is checked against. Built once into the cache (about ten minutes);
+# FFPROBE_REF / FFMPEG_REF point at another build. The system ffmpeg still
+# makes the fixtures (it has the encoders).
+REF_FFMPEG_TAG=n9.1
+if [ -z "${FFPROBE_REF:-}" ]; then
+    R=$CACHE/ffmpeg-9.1-probe
+    if [ ! -x "$R/inst/bin/ffprobe" ]; then
+        echo "building FFmpeg $REF_FFMPEG_TAG for the probe reference ..."
+        rm -rf "$R"
+        mkdir -p "$R/build"
+        git clone -q --depth 1 --branch "$REF_FFMPEG_TAG" https://github.com/FFmpeg/FFmpeg.git "$R/src"
+        (cd "$R/build" && "$R/src/configure" --prefix="$R/inst" --disable-doc --disable-ffplay \
+            --disable-debug --disable-autodetect --enable-zlib >/dev/null \
+            && make -j"$(nproc)" >/dev/null 2>&1 && make install >/dev/null 2>&1) \
+            || { echo "FFmpeg $REF_FFMPEG_TAG build failed" >&2; exit 2; }
+    fi
+    FFPROBE_REF=$R/inst/bin/ffprobe
+    FFMPEG_REF=$R/inst/bin/ffmpeg
+fi
+export FFPROBE_REF FFMPEG_REF="${FFMPEG_REF:-ffmpeg}"
+
 fetch() {
     g=$(echo "$1" | tr . /)
     f="$2-$3.jar"
@@ -82,7 +105,7 @@ mkdir -p "$OUT/rt" "$OUT/cls"
 javac -nowarn -d "$OUT/rt" $(find "$HERE/stub/runtime" -name '*.java') -cp "$CP" \
     2>&1 | grep -v 'Picked up' || true
 javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/cls" \
-    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" \
+    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" \
     2>&1 | grep -v 'Picked up\|^Note:' || true
 [ -f "$OUT/cls/HlsHarness.class" ] || { echo "harness compile failed" >&2; exit 1; }
 
@@ -127,7 +150,7 @@ for p, s in files.items():
     open(p, "w").write(s)
 PY
         javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/mut/cls" \
-            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" \
+            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" \
             2>&1 | grep -v 'Picked up\|^Note:' || true
         rm -rf "$OUT/mutwork" && mkdir -p "$OUT/mutwork"
         # The single huge segment (small heap) only for the streaming mutants.
@@ -565,5 +588,59 @@ PY
                     throw new CutShort(cause);'
     mutate "extract: the file's own tags dropped" AudioExtractor.java \
         'tags = withSourceTags(tags, f.metadata);' 'tags = tags;'
+    mutate "probe: MPEG audio and DTS in MP4 never read past the moov" MediaProbe.java \
+        'if (extractor instanceof Mp4Extractor && output.declaredWithoutFormat()) {' 'if (false) {'
+    mutate "probe: a fragmented MP4's fragments not walked" MediaProbe.java \
+        'walked = FragmentDuration.of(' 'walked = 0 * FragmentDuration.of('
+    mutate "probe: a partly fragmented MP4's moov samples not counted" FragmentDuration.java \
+        'if (mediaDuration > 0 && mediaDuration != 0xFFFFFFFFL) {' 'if (false) {'
+    mutate "probe: an ISO file with unlisted brands refused" MediaProbe.java \
+        'if (extractor == null && n >= 12 && ascii(head, 4, 4).equals("ftyp")) {' 'if (false) {'
+    mutate "probe: Opus at the stream's own rate" MediaProbe.java \
+        's.sampleRate = "opus".equals(s.codecName) ? 48000 : Math.max(0, f.sampleRate);' 's.sampleRate = Math.max(0, f.sampleRate);'
+    mutate "probe: Dolby Vision always HEVC" CodecNames.java \
+        'if (c.startsWith("dvav") || c.startsWith("dva1")) {' 'if (false) {'
+    mutate "probe: a VBR MP3's duration from its first frame" MediaProbe.java \
+        'output.measureGuess = extractor instanceof Mp3Extractor;' 'output.measureGuess = false;'
+    mutate "probe: an ID3 tag counted as audio" MediaProbe.java \
+        'res.durationUs = (res.length - output.firstDataPosition) * 8L' 'res.durationUs = (res.length) * 8L'
+    mutate "probe: a second probe fetches the AES key again" MediaProbe.java \
+        'byte[] k = KeyCache.get(key.uri);' 'byte[] k = null;'
+    mutate "probe: a TIFF's directory past the head not read" MediaProbe.java \
+        '(isJpeg(head) || isTiff(head))' '(isJpeg(head))'
+    mutate "probe: a master playlist read as media" MediaProbe.java \
+        'if (playlist.master) {' 'if (false) {'
+    mutate "probe: Matroska named as WebM" MediaProbe.java \
+        'return "matroska".equals(ebmlDocType(head, n)) ? "matroska" : "matroska,webm";' 'return "matroska,webm";'
+    mutate "probe: a JSON or HTML answer read as media" MediaProbe.java \
+        'if (n > 0 && looksLikeText(head, n)) {' 'if (false) {'
+    mutate "probe: stop() not passed to the reader" MediaProbe.java \
+        '        if (r != null) {
+            r.stop();
+        }
+    }' '    }'
+    mutate "probe: a picture's dHash from unaveraged pixels" DHash.java \
+        'double wy = Math.min(y1, y + 1) - Math.max(y0, y);' 'double wy = y == (int) y0 ? 1 : 0;' \
+        'double wx = Math.min(x1, x + 1) - Math.max(x0, x);' 'double wx = x == (int) x0 ? 1 : 0;'
+    mutate "probe: the probe stops at the first seek map" MediaProbe.java \
+        'if (wantSamples > 0 && ((measureGuess && durationGuessed) || durationUs == C.TIME_UNSET)) {' 'if (false) {'
+    mutate "probe: the ftyp brand not read" MediaProbe.java \
+        'res.majorBrand = ascii(head, 8, 4).trim();' 'res.majorBrand = null;'
+    mutate "probe: a Range-ignoring answer retried as an outage" HttpReader.java \
+        'catch (HlsDownloader.HttpStatusException | RangeIgnoredException e) {' 'catch (HlsDownloader.HttpStatusException e) {'
+    mutate "probe: a far seek read through past the budget" HttpReader.java \
+        'if (offset > maxSkip) {' 'if (false) {'
+    mutate "probe: no deadline inside the reader" HttpReader.java \
+        'deadline = nanoTime == 0 ? 1 : nanoTime;' 'deadline = 0;'
+    mutate "probe: SAMPLE-AES stream types not read" MediaProbe.java \
+        'streamType = SampleAes.clearStreamType(streamType);' 'streamType = streamType;'
+    mutate "probe: a live playlist read from its oldest segment" MediaProbe.java \
+        'int from = res.live ? Math.max(0, playlist.segments.size() - LIVE_EDGE_SEGMENTS) : 0;' 'int from = 0;'
+    mutate "probe: DASH looked for in the first 512 characters" MediaProbe.java \
+        'MediaFileKind.of(Arrays.copyOf(head, n)).route == MediaFileKind.Route.DASH' 'text.toLowerCase(Locale.ROOT).contains("<mpd")'
+    mutate "probe: an FLV with no duration not read at its end" MediaProbe.java \
+        'long last = flvLastTimestampUs(reader, res.length);' 'long last = 0;'
+    mutate "probe: an animated WebP named as a still one" ImageHeaders.java \
+        'new Info("webp_anim", "webp_anim", w, h, true, null)' 'new Info("webp_pipe", "webp", w, h, true, null)'
 fi
 exit $status

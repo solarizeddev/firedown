@@ -9,7 +9,8 @@ import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.entity.FFmpegTagEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
-import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
+import com.solarized.firedown.ffmpegutils.MetadataReader;
+import com.solarized.firedown.ffmpegutils.MetadataReaders;
 import com.solarized.firedown.ffmpegutils.FFmpegStreamInfo;
 import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.utils.FileUriHelper;
@@ -188,7 +189,7 @@ public class VariantProcessor {
         String audioUrl = first.getStreamAudioUrl();
         boolean hasAudioUrl = !TextUtils.isEmpty(audioUrl);
 
-        FFmpegMetaDataReader reader = new FFmpegMetaDataReader();
+        MetadataReader reader = MetadataReaders.create("variant");
         if (mProbeRegistry != null) {
             mProbeRegistry.setActiveReader(reader);
         }
@@ -264,7 +265,7 @@ public class VariantProcessor {
         for (FFmpegEntity variant : variants) {
             if (variant.isAudioOnly() || variant.getHeight() > 0) continue;
             if (cancelled.getAsBoolean() || opened++ >= MAX_MEASURED) return;
-            FFmpegMetaDataReader reader = new FFmpegMetaDataReader();
+            MetadataReader reader = MetadataReaders.create("measure");
             if (mProbeRegistry != null) mProbeRegistry.setActiveReader(reader);
             try {
                 FFmpegMetaData metadata = reader.getStreamInfo(variant.getStreamUrl(), mHeaders, false);
