@@ -311,13 +311,21 @@ final class ClearKeyHarness {
         check("clearkey DASH, a Laurl in the mp4protection element: encrypted (" + r + "), never asked",
                 r.equals("encrypted") && hitsOf("/ck/ok") == okBefore);
 
-        // A Widevine pssh in the init beside ClearKey: refused as DRM, no request.
+        // A Widevine pssh in the init beside ClearKey (multi-DRM packaging):
+        // the manifest chose ClearKey, its key opens the track.
         Files.write(w.resolve(cenc + "init_wv.mp4"), withWidevinePssh(Files.readAllBytes(w.resolve(cenc + "init.mp4"))));
         Files.writeString(w.resolve(cenc + "ck_psshwv.mpd"), mpd("cenc", clearKeyElements(base + "ck/ok"), "init_wv.mp4"));
         Path psshwv = w.resolve("ck_psshwv.mp4");
         r = dash(cenc + "ck_psshwv.mpd", psshwv, downloader(headers));
-        check("clearkey DASH, a Widevine pssh in the init: DRM (" + r + "), no license request, no file",
-                r.equals("drm") && hitsOf("/ck/ok") == okBefore && !Files.exists(psshwv));
+        check("clearkey DASH, a Widevine pssh in the init beside ClearKey: decrypted (" + r + "), one request",
+                r.equals("ok") && want.equals(hash(psshwv)) && hitsOf("/ck/ok") == okBefore + 1);
+        okBefore = hitsOf("/ck/ok");
+        // The same init with no key to be had: DRM, no file.
+        Files.writeString(w.resolve(cenc + "ck_psshwv_nourl.mpd"), mpd("cenc", clearKeyElements(null), "init_wv.mp4"));
+        Path psshNo = w.resolve("ck_psshwv_nourl.mp4");
+        r = dash(cenc + "ck_psshwv_nourl.mpd", psshNo, downloader(headers));
+        check("clearkey DASH, a Widevine pssh and no license URL: DRM (" + r + "), no file",
+                r.equals("drm") && !Files.exists(psshNo));
 
         // The license URL as a data: JWK set: no request.
         String jwk = "{\"keys\":[{\"kty\":\"oct\",\"kid\":\"" + kidB64(HlsHarness.CENC_KID) + "\",\"k\":\""

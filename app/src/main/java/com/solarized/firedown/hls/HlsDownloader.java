@@ -2314,8 +2314,7 @@ public final class HlsDownloader {
     /**
      * A SAMPLE-AES segment's key and IV, for the remuxer to decrypt its
      * samples; for ClearKey the keys of its KIDs, or null when the segment
-     * needs none (a clear init) or a DRM system guards it (its pssh), which
-     * the remuxer then refuses.
+     * needs none (a clear init).
      */
     @Nullable
     private SampleAes sampleAes(Job job, HlsMediaPlaylist.Segment seg, @Nullable byte[] init)
@@ -2341,14 +2340,10 @@ public final class HlsDownloader {
     private SampleAes clearKeySampleAes(Job job, HlsMediaPlaylist.Segment seg, @Nullable byte[] init)
             throws IOException {
         HlsMediaPlaylist.Key key = seg.key;
+        // A DRM system's pssh beside the ClearKey one does not stop it: the
+        // manifest chose ClearKey, and its key opens the track (the user's
+        // call: "the key is open anyway").
         ClearKeys.InitInfo info = ClearKeys.inspect(init);
-        for (String system : info.systems) {
-            if (isDrmSystemId(system)) {
-                // A DRM system guards the track, ClearKey beside it or not:
-                // no key is asked for, and the remuxer refuses it.
-                return null;
-            }
-        }
         if (init != null && info.schemes.isEmpty() && info.kids.isEmpty()) {
             return null; // a clear track: nothing to ask for
         }
@@ -2373,7 +2368,6 @@ public final class HlsDownloader {
             sa = new SampleAes(keys, HlsMediaPlaylist.METHOD_CLEARKEY.equals(key.method) && isHttp(key.uri)
                     ? kid -> rotationKey(job, key, kid) : null);
         }
-        sa.markClearKey();
         return sa;
     }
 
@@ -2542,13 +2536,6 @@ public final class HlsDownloader {
 
     private static boolean isHttp(@Nullable String uri) {
         return uri != null && (uri.startsWith("https://") || uri.startsWith("http://"));
-    }
-
-    /** A pssh system id (lowercase hex) that is a DRM system: not ClearKey, not the common id, not nil. */
-    static boolean isDrmSystemId(String system) {
-        return !system.equals(ClearKeys.COMMON_SYSTEM)
-                && !system.equals("e2719d58a985b3c9781ab030af78d30e")
-                && !system.equals("00000000000000000000000000000000");
     }
 
     /** A license request: its headers, JSON body and client. */

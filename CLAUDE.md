@@ -1088,9 +1088,15 @@ visible delay, the user's call; Gecko's persistent-listener priming
 `*.video.pscp.tv`, which the catcher captures with the page's title and
 no picture. BroadcastQuery (in the document's JSON scripts and as
 `graphql/<hash>/BroadcastQuery`) names it: `broadcast_by_rest_id
-{media_key, status (the title), image_url, user_results}`; a Space the
-same under `audioSpace.metadata {media_key, title, creator_results}` (that
-shape is not yet checked on a real Space). `live_video_stream/status/
+{media_key, status (the title), image_url, user_results}`; a Space by
+every GraphQL operation with "space" in its name, whatever the case: the
+one that carries both media_key and title is `spaceDockSessionQuery`
+(`audio_space_by_rest_id.metadata {media_key, title, creator_results}`,
+sent when the Space's player opens; checked on a real recorded Space),
+while `AudioSpaceById`, sent for every Space card, has no media_key. A
+Space has no picture of its own: its host's avatar
+(`creator_results.result.avatar.image_url`, `_normal` asked as
+`_400x400`) stands in. `live_video_stream/status/
 <media_key>` answers the master's URL (`source.location`,
 `noRedirectPlaybackUrl`). Both are remembered (`MetaCache`s of 256, the
 walk 20 000 nodes and 30 levels deep, a `media_key` with no words naming
@@ -14157,10 +14163,12 @@ MP4):
   one the site hands out openly; DRM is not touched.
   - **Only ClearKey, and a DRM system beside it refuses.** A Widevine,
     PlayReady, FairPlay or other `urn:uuid` ContentProtection at any level
-    refuses as before, ClearKey element beside it or not; so does a DRM
-    system's pssh in the init (`clearKeySampleAes` returns null before any
-    request, and `HlsRemuxer` refuses an init naming one when the key is
-    ClearKey's, `SampleAes.isClearKey`). In HLS, consecutive `EXT-X-KEY`
+    refuses as before, ClearKey element beside it or not. A DRM system's
+    pssh in the init beside ClearKey does NOT refuse (multi-DRM packaging;
+    the user's call, "the key is open anyway"): the key opens the track.
+    With no key at all such an init is still DRM. The remuxer knows the
+    segment's key before a new extractor reads the init (`Lane.incomingKey`):
+    without it, the init's pssh was judged as if no key came. In HLS, consecutive `EXT-X-KEY`
     tags are one key in several formats: one naming a DRM KEYFORMAT wins
     whatever the order (`keyGroupOpen`). No request ever goes to a DRM
     licence server: a Laurl is read only inside the ClearKey element.

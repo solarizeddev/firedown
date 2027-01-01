@@ -253,6 +253,8 @@ public final class HlsRemuxer implements Closeable {
         final List<TsPayloadReader> endOfStreamReaders = new ArrayList<>();
         /** The fMP4 init section's tracks, for a codec written with the source's entry. */
         List<SourceSampleEntry.Track> initTracks = Collections.emptyList();
+        /** The segment being fed comes with a key (set before its init is read). */
+        boolean incomingKey;
         /** The init section's schm names cbc1 or cens, which are not decrypted here. */
         @Nullable String unsupportedScheme;
         /** Video PIDs of the current TS sequence, for the closing packets (see {@link TsTail}). */
@@ -473,6 +475,9 @@ public final class HlsRemuxer implements Closeable {
         if (init != null) {
             init = SegmentBytes.unwrap(init);
         }
+        // Known before a new extractor reads the init: a key beside a DRM
+        // system's pssh opens the track.
+        l.incomingKey = sampleAes != null;
         int container = sniff(init != null ? init : data);
         if (container == 0) {
             container = sniff(data);
@@ -1716,9 +1721,10 @@ public final class HlsRemuxer implements Closeable {
         @Override
         public void format(Format format) {
             drmInit = format.drmInitData;
-            if ((lane.sampleAes == null || lane.sampleAes.isClearKey()) && isDrmSystem(drmInit)) {
-                // Refused at the init section, before a clear lead is written;
-                // a ClearKey key beside a DRM system's pssh does not open it.
+            if (lane.sampleAes == null && !lane.incomingKey && isDrmSystem(drmInit)) {
+                // Refused at the init section, before a clear lead is written.
+                // With a key (identity, ClearKey) a DRM system's pssh beside
+                // it is packaging: the key opens the track.
                 throw new UnsupportedRuntime(HlsUnsupportedException.encrypted(true, "an init section naming a DRM system"));
             }
             String scheme = drmInit != null && drmInit.schemeType != null

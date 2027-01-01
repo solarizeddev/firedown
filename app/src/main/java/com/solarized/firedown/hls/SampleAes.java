@@ -54,8 +54,6 @@ public final class SampleAes {
     @Nullable private final Map<String, SecretKeySpec> keysByKid;
     /** ClearKey: asked for a KID met only in a sample (key rotation); null = none. */
     @Nullable private final MissingKey missing;
-    /** The key is ClearKey's (not the playlist's identity key). */
-    private volatile boolean clearKey;
     private final byte[] iv;
     private final Cipher cipher;
     private byte[] chainIv;
@@ -100,16 +98,6 @@ public final class SampleAes {
     /** Whether this holds a key per KID (ClearKey) rather than the playlist's one key. */
     public boolean keyed() {
         return keysByKid != null;
-    }
-
-    /** Marks the key as ClearKey's: a DRM system's pssh beside it then refuses the track. */
-    public void markClearKey() {
-        clearKey = true;
-    }
-
-    /** Whether the key is ClearKey's. */
-    public boolean isClearKey() {
-        return clearKey;
     }
 
     /** The key of a KID no key was fetched for yet, or null. */

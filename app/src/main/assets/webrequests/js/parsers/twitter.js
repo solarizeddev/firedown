@@ -978,7 +978,9 @@ function collectTwitterJsonBodies(html) {
 // way (AudioSpaceById: metadata {media_key, title, creator_results}).
 // The two are tied by the media key, and the catcher asks this namer
 // (registerClipNamer) when it sends the capture.
-const TWITTER_LIVE_QUERY_RE = /\/graphql\/[^/]+\/(?:Broadcast|AudioSpace)\w*/;
+// BroadcastQuery, and every Space operation: spaceDockSessionQuery (sent
+// when the player opens, the one with media_key and title), AudioSpaceById.
+const TWITTER_LIVE_QUERY_RE = /\/graphql\/[^/]+\/(?:Broadcast\w*|\w*space\w*)(?:[?#]|$)/i;
 const liveMeta = new MetaCache(256);       // media_key -> { name, img, description }
 const livePlaylists = new MetaCache(256);  // playlist URL, no query -> media_key
 const LIVE_WALK_NODES = 20000;
@@ -1001,9 +1003,13 @@ function rememberLiveMeta(root) {
             if (name) {
                 const user = node.user_results?.result || node.creator_results?.result;
                 const screen = user?.core?.screen_name || user?.legacy?.screen_name;
+                // A broadcast has its own picture; a Space has none, its host's avatar stands in.
+                const avatar = user?.avatar?.image_url || user?.legacy?.profile_image_url_https;
+                const img = typeof node.image_url === "string" && node.image_url ? node.image_url
+                    : typeof avatar === "string" && avatar ? avatar.replace(/_normal(\.\w+)$/, "_400x400$1") : undefined;
                 liveMeta.set(node.media_key, {
                     name,
-                    img: typeof node.image_url === "string" && node.image_url ? node.image_url : undefined,
+                    img,
                     description: screen ? `@${screen}` : undefined
                 });
                 found++;

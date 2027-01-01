@@ -2502,6 +2502,19 @@ const micro = async (n) => { for (let i = 0; i < n; i++) await null; };
     const sp = common.nameClip(spaceUrl);
     check("twitter-live: a Space is named by its title and credited to its host",
         !!sp && sp.name === "Launch chat" && sp.description === "@host", JSON.stringify(sp));
+    // A recorded Space: spaceDockSessionQuery carries media_key and title; the host's avatar is its picture.
+    const dock = { data: { audio_space_by_rest_id: { metadata: { media_key: "28_2100", title: "Recorded Space",
+        state: "Ended", creator_results: { result: { avatar: { image_url: "https://pbs.twimg.com/profile_images/1/a_normal.jpg" },
+            core: { screen_name: "recorder" } } } } } } };
+    await drive("https://api.x.com/graphql/Dk/spaceDockSessionQuery?variables=%7B%7D", "xmlhttprequest", 93, "twSpaceDock",
+        JSON.stringify(dock));
+    const dockUrl = "https://prod-fastly-eu-west-1.video.pscp.tv/Transcoding/v1/hls/dk/transcode/eu-west-1/audio-space/playlist_2.m3u8";
+    await drive("https://api.x.com/1.1/live_video_stream/status/28_2100", "xmlhttprequest", 93, "twSpaceDockStatus",
+        JSON.stringify({ source: { location: dockUrl + "?type=replay" } }));
+    const dk = common.nameClip(dockUrl);
+    check("twitter-live: a recorded Space is named from spaceDockSessionQuery, pictured by its host's avatar",
+        !!dk && dk.name === "Recorded Space" && dk.description === "@recorder"
+            && dk.img === "https://pbs.twimg.com/profile_images/1/a_400x400.jpg", JSON.stringify(dk));
     check("twitter-live: a tweet's media entity (a media_key with no words) names nothing",
         tw.rememberLiveMeta({ media: { media_key: "3_1", id_str: "1" } }) === 0);
 }

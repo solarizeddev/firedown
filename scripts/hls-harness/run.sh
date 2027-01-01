@@ -687,9 +687,8 @@ PY
         'return r.set.urlQuery != null ? withQuery(a, r.set.urlQuery) : a;' 'return a;'
     mutate "encryption: a partial file kept after clear samples" HlsDownloader.java \
         'if (remuxer.samplesWritten() == 0 || (e.encrypted && !live)) {' 'if (remuxer.samplesWritten() == 0) {'
-    mutate "clearkey: a DRM pssh beside a ClearKey key not refused" HlsDownloader.java \
-        'if (isDrmSystemId(system)) {' 'if (false) {' \
-        @HlsRemuxer.java '(lane.sampleAes == null || lane.sampleAes.isClearKey()) && isDrmSystem(drmInit)' 'lane.sampleAes == null && isDrmSystem(drmInit)'
+    mutate "clearkey: a DRM pssh beside a ClearKey key refused" HlsRemuxer.java \
+        'if (lane.sampleAes == null && !lane.incomingKey && isDrmSystem(drmInit)) {' 'if (isDrmSystem(drmInit)) {'
     mutate "clearkey: a Laurl read in another scheme's element" DashManifest.java \
         'if (scheme == null || !CLEARKEY_SCHEME.equalsIgnoreCase(scheme.trim())) {' 'if (scheme == null) {'
     mutate "clearkey: cookies sent to another origin" HlsDownloader.java \
