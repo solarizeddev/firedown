@@ -653,7 +653,12 @@ PY
     mutate "probe: thumb: a VOD's keyframe from its first segment" MediaProbe.java \
         'segmentAt(playlist, Math.min(PLAYLIST_FRAME_US, res.durationUs / 10))' '0'
     mutate "probe: thumb: an MP4 not seeked to its keyframe 3 s in" MediaProbe.java \
-        'long seekTo = e instanceof Mp4Extractor || e instanceof FragmentedMp4Extractor ? at : 0;' 'long seekTo = 0;'
+        'output = drive(extractor, reader, input, res.length, o, o.keyframeAfterUs, -1);' 'output = drive(extractor, reader, input, res.length, o, 0, -1);'
+    mutate "probe: thumb: an MP4 read for its facts, then again for its frame" MediaProbe.java \
+        'boolean mp4Frame = keyframeBytes > 0 && extractor instanceof Mp4Extractor;' 'boolean mp4Frame = false;'
+    mutate "probe: thumb: the last frame of a file not taken at its end" MediaProbe.java \
+        '                output.inputWasWhole();
+                stopReason = "eof";' '                stopReason = "eof";'
     mutate "probe: thumb: a TS seeked mid-GOP" MediaProbe.java \
         'long seekTo = e instanceof Mp4Extractor || e instanceof FragmentedMp4Extractor ? at : 0;' 'long seekTo = at;'
     mutate "probe: thumb: SAMPLE-AES pictures taken" MediaProbe.java \

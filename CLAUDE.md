@@ -16799,12 +16799,52 @@ either). Consequences, accepted:
   the A42). `metadatareader.c` reports a stream with
   `AV_DISPOSITION_ATTACHED_PIC` as an attachment (no size, no frame rate),
   so the file stays audio. On-device unverified at write time.
-- **The Captured sheet reads no frame from a stream**: a video or audio capture
-  the page gave no poster is the glyph (`GlideHelper.load(BrowserDownloadEntity…)`
-  and `preloadBrowser` short-circuit it), and a poster that fails is the glyph
-  too (no frame decode chained as `.error()`). Reading a frame cost requests to
-  the media host on every bind and could spend a stream's single-use key. The
-  long-press menu shows no frame for a `<video>` either.
+- **A poster-less video capture gets ONE frame, read when it is captured**
+  (branch `claude/java-hls-experiment`, with the Java probe; designed and
+  reviewed with Fable, 2026-12). Never at bind: a tile on screen costs no
+  request. Rules:
+  - The probe (`MediaProbe.setWantKeyframe(bytes)`) keeps the first video
+    keyframe it meets, and counts it only once it is proven WHOLE: the next
+    sample of its track starts after it, or the input really ended (a whole
+    segment, a file's end). A frame cut by the byte bound is never taken.
+  - Where it comes from: a TS playlist's keyframe comes from the segment the
+    facts already read (no extra request); an fMP4 playlist's from one more
+    segment head after the init. A VOD playlist reads the segment holding
+    min(10 s, a tenth of its length); a live one, the edge. A generic master
+    reads its smallest video rendition (Authorization dropped off-host). A
+    progressive MP4's keyframe comes from the SAME read as its facts, with
+    its sample tables, by a seek to min(3 s, a tenth of its length); any
+    other file is read forward to that time.
+  - Bounds: at most 1 MB of segment or file for the frame, half that on a
+    metered network, where a plain file gets no extra probe. 8 frames per
+    tab visit (`GeckoInspectTask.claimFrame`).
+  - No key is ever fetched for a thumbnail (`setFetchKeys(false)`: an
+    AES-128 playlist gets a frame only when `KeyCache` already holds its
+    key). SAMPLE-AES, DRM and the parsers' masters get none.
+  - Decoding: the keyframe is wrapped in a one-frame MP4 (`KeyframeClip`,
+    through `Mp4FileWriter`, a temp file in `cache/clip-frames` only while
+    written, swept at boot) and decoded by MediaMetadataRetriever from memory
+    (`glide/ClipFrame`), rotated, checked flat, 320 px wide, JPEG 80.
+  - Storage: memory only (`data/CaptureFrameStore`, 6 MB LRU, dropped with
+    the tab and on clear). The capture's thumbnail becomes
+    `capture-frame:<tab>:<uid>`, loaded by `GlideHelper` as bytes with
+    `DiskCacheStrategy.NONE`; an evicted frame shows the glyph and is never
+    read again. Only a capture with no thumbnail takes one
+    (`BrowserDownloadRepository.setCaptureFrame`).
+  - Not covered: DASH (waits for a Java DASH reader), VP8, a TS whose video
+    has only recovery-point I-frames.
+- **A download the retriever cannot open gets the same clip**
+  (`VideoFrameDecoder`): when MMR fails (AVI, FLV, MPEG-PS, a TS some phones
+  refuse), the file's keyframe near the asked position is read by the probe
+  (`ClipFrame.fromFile`) and decoded from its one-frame MP4. A file struck by
+  `ThumbnailStrikes` tries the clip FIRST, since the retriever is what
+  crashed. Never for a Safe Folder file.
+  - Verify: `HLS_ONLY=probe sh scripts/hls-harness/run.sh` (`Keyframes.java`:
+    each clip's frame is one of the source's own frames by framemd5, over 15
+    containers locally and over HTTP, plus the request counts, the bounds,
+    the keys, one-frame files, a big moov, a high-bitrate MP4's seek). Its
+    12 `probe: thumb:` mutants each fail it. On-device unverified at write
+    time.
 - **The backup preview** (`VaultThumbnail`) has no FFmpeg either: a clip MMR
   cannot open is stored with no preview.
 

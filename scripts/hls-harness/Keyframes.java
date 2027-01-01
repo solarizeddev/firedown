@@ -67,6 +67,32 @@ final class Keyframes {
                 r != null && r.keyframe != null && r.keyframe.timeUs >= 1_000_000L);
         r = probe(client, "gen/audio/a.m4a", true, 1 << 20, true);
         HlsHarness.check("an audio file gives no keyframe", r != null && r.keyframe == null);
+        // A high-bitrate MP4: the 3 s keyframe is megabytes in; a seek reaches it, reading on does not.
+        long at3 = Files.size(out.resolve("hibit.mp4")) / 10;
+        r = probe(client, "kf/hibit.mp4", true, 1 << 20, true);
+        HlsHarness.check("a high-bitrate MP4's 3 s keyframe by a seek (" + (r != null ? r.bytesRead : -1)
+                        + " bytes read, the 3 s point about " + at3 + " in)",
+                r != null && r.keyframe != null && r.keyframe.timeUs == 3_000_000L && r.bytesRead < at3 / 2);
+        if (r != null && r.keyframe != null) {
+            checkClip("kf/hibit.mp4 (http)", r.keyframe, out.resolve("hibit.mp4"));
+        }
+        // A moov larger than the frame's budget: facts and frame from one read of it.
+        for (boolean http : new boolean[]{false, true}) {
+            r = probe(client, "kf/bigmoov.mp4", http, 64 << 10, true);
+            HlsHarness.check("a " + (Files.size(out.resolve("bigmoov.mp4")) >> 10) + " KB MP4 with a big moov, "
+                            + "a 64 KB frame budget" + (http ? " (http)" : "") + ": a keyframe ("
+                            + (r != null ? r.keyframe : null) + ")",
+                    r != null && r.keyframe != null && r.durationUs > 0);
+        }
+        // One frame in all: the last sample is whole at the input's end.
+        for (String one : new String[]{"kf/one.mkv", "kf/one.mp4", "kf/one.ts"}) {
+            r = probe(client, one, false, 1 << 20, true);
+            HlsHarness.check("a one-frame file " + one + ": its keyframe (" + (r != null ? r.keyframe : null) + ")",
+                    r != null && r.keyframe != null);
+            if (r != null && r.keyframe != null) {
+                checkClip(one, r.keyframe, out.resolve(one.substring(3)));
+            }
+        }
 
         playlists(client);
     }
@@ -129,6 +155,10 @@ final class Keyframes {
         HlsHarness.check("SAMPLE-AES: streams named, no picture", r != null && r.hasVideo() && r.keyframe == null);
         r = probeUrl(client, "hls/audio/index.m3u8", 1 << 20, false);
         HlsHarness.check("a packed-audio playlist: no keyframe", r != null && r.keyframe == null);
+        // Byte-range segments of one frame each: a range read whole is a whole segment.
+        r = probeUrl(client, "kf/br/index.m3u8", 1 << 20, false);
+        HlsHarness.check("byte-range segments of one frame: a keyframe (" + (r != null ? r.keyframe : null) + ")",
+                r != null && r.keyframe != null);
     }
 
     static ProbeResult probeUrl(OkHttpClient client, String rel, int bytes, boolean fetchKeys) throws Exception {
@@ -222,6 +252,18 @@ final class Keyframes {
         Files.writeString(kf.resolve("aes/key.info"), "key.bin\n" + kf.resolve("aes/key.bin") + "\n");
         ff(kf, v + " -t 12 " + x264 + " -g 50 -f hls -hls_time 4 -hls_key_info_file aes/key.info "
                 + "-hls_playlist_type vod aes/index.m3u8");
+        // High bitrate: lossless 640x360, a keyframe every second, 30 s.
+        ff(kf, "-f lavfi -i testsrc2=size=640x360:rate=25 -t 30 -c:v libx264 -preset ultrafast -qp 0 "
+                + "-pix_fmt yuv420p -g 25 -movflags +faststart hibit.mp4");
+        // 90 000 tiny frames: a moov of several hundred KB before the media.
+        ff(kf, "-f lavfi -i color=c=red:size=16x16:rate=100 -t 900 -c:v libx264 -preset ultrafast "
+                + "-pix_fmt yuv420p -g 250 -bf 0 -movflags +faststart bigmoov.mp4");
+        ff(kf, v + " -frames:v 1 " + x264 + " one.mkv");
+        ff(kf, v + " -frames:v 1 " + x264 + " one.mp4");
+        ff(kf, v + " -frames:v 1 " + x264 + " one.ts");
+        Files.createDirectories(kf.resolve("br"));
+        ff(kf, "-f lavfi -i testsrc2=size=320x180:rate=1 -t 6 " + x264 + " -g 1 -f hls -hls_time 1 "
+                + "-hls_flags single_file -hls_playlist_type vod br/index.m3u8");
         Files.writeString(kf.resolve(".done"), "");
     }
 

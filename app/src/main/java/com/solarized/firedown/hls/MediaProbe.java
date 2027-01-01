@@ -489,8 +489,21 @@ public final class MediaProbe {
         if (res.formatName.equals(MP4_NAME) && n >= 12 && ascii(head, 4, 4).equals("ftyp")) {
             res.majorBrand = ascii(head, 8, 4).trim();
         }
-        Output output = drive(extractor, reader, input, res.length);
-        if (extractor instanceof Mp4Extractor && output.declaredWithoutFormat()) {
+        // A keyframe wanted of an MP4: one read with its sample tables, the
+        // facts and the frame (a seek to its sync sample 3 s in) together.
+        // The metadata mode would need a second read of the whole moov.
+        boolean mp4Frame = keyframeBytes > 0 && extractor instanceof Mp4Extractor;
+        Output output;
+        if (mp4Frame) {
+            extractor = mp4(false);
+            Output o = new Output();
+            o.keyframeAfterUs = keyframeAtUs > 0 ? keyframeAtUs : FILE_FRAME_US;
+            o.keyframeAtTenth = keyframeAtUs <= 0;
+            output = drive(extractor, reader, input, res.length, o, o.keyframeAfterUs, -1);
+        } else {
+            output = drive(extractor, reader, input, res.length);
+        }
+        if (!mp4Frame && extractor instanceof Mp4Extractor && output.declaredWithoutFormat()) {
             // MPEG audio and DTS in an MP4: Media3 tells their codec from the
             // first sample, which the metadata mode never reads.
             reader.open(0);
@@ -550,7 +563,9 @@ public final class MediaProbe {
                 res.durationUs = (res.length - output.firstDataPosition) * 8L * 1_000_000L / bitrate;
             }
         }
-        if (keyframeBytes > 0 && res.hasVideo() && !rangeIgnored(reader)) {
+        if (mp4Frame) {
+            res.keyframe = output.keyframe();
+        } else if (keyframeBytes > 0 && res.hasVideo() && !rangeIgnored(reader)) {
             res.keyframe = fileKeyframe(extractor, reader, res);
         }
         return res;
@@ -674,8 +689,43 @@ public final class MediaProbe {
                 throw e;
             }
             if (result == Extractor.RESULT_END_OF_INPUT) {
+                // The file's real end: its last frame is whole.
+                output.inputWasWhole();
                 stopReason = "eof";
                 break;
+            }
+            if (!seeked && output.seekMap != null && output.tracksEnded) {
+                // A keyframe near a time: once the file can seek, go there
+                // (before any seek the extractor asked for: that one is moot).
+                seeked = true;
+                if (keyframeBytes > 0 && budgetEnd < 0) {
+                    // The facts are read: the frame gets the keyframe budget, no more.
+                    budgetEnd = consumed(reader) + 4L * keyframeBytes;
+                }
+                if (output.seekMap.isSeekable()) {
+                    long target = seekToUs;
+                    long d = output.seekMap.getDurationUs();
+                    if (output.keyframeAtTenth && d != C.TIME_UNSET && d > 0) {
+                        target = Math.min(target, d / 10);
+                    }
+                    SeekMap.SeekPoints points = output.seekMap.getSeekPoints(target);
+                    long to = points.first.position;
+                    if (++opens > maxOpens) {
+                        stopReason = "opens";
+                        break;
+                    }
+                    extractor.seek(to, points.first.timeUs);
+                    capSkip(reader, budget);
+                    try {
+                        reader.open(to);
+                    } catch (HttpReader.RangeIgnoredException e) {
+                        stopReason = "range ignored";
+                        break;
+                    }
+                    input = new DefaultExtractorInput(reader, to, length);
+                    output.acceptNextKeyframe();
+                    continue;
+                }
             }
             if (result == Extractor.RESULT_SEEK) {
                 long to = seek.position;
@@ -700,28 +750,6 @@ public final class MediaProbe {
                         break;
                     }
                     input = new DefaultExtractorInput(reader, to, length);
-                }
-            }
-            if (!seeked && output.seekMap != null && output.tracksEnded) {
-                // A keyframe near a time: once the file can seek, go there.
-                seeked = true;
-                if (output.seekMap.isSeekable()) {
-                    SeekMap.SeekPoints points = output.seekMap.getSeekPoints(seekToUs);
-                    long to = points.first.position;
-                    if (++opens > maxOpens) {
-                        stopReason = "opens";
-                        break;
-                    }
-                    extractor.seek(to, points.first.timeUs);
-                    capSkip(reader, budget);
-                    try {
-                        reader.open(to);
-                    } catch (HttpReader.RangeIgnoredException e) {
-                        stopReason = "range ignored";
-                        break;
-                    }
-                    input = new DefaultExtractorInput(reader, to, length);
-                    output.acceptNextKeyframe();
                 }
             }
         }
@@ -934,7 +962,7 @@ public final class MediaProbe {
                 byte[] head = fetchBytes(first.uri, first.byteOffset, first.byteLength,
                         first.key, first.mediaSequence, want, res, asked);
                 if (head != null && head.length > 0) {
-                    whole = head.length + 16 < want;
+                    whole = head.length + 16 < want || (first.byteLength > 0 && first.byteLength <= want);
                     byte[] both = Arrays.copyOf(data, data.length + head.length);
                     System.arraycopy(head, 0, both, data.length, head.length);
                     data = both;
@@ -943,7 +971,7 @@ public final class MediaProbe {
         } else {
             data = fetchBytes(first.uri, first.byteOffset, first.byteLength,
                     first.key, first.mediaSequence, want, res, asked);
-            whole = data != null && data.length + 16 < want;
+            whole = data != null && (data.length + 16 < want || (first.byteLength > 0 && first.byteLength <= want));
         }
         if (data == null || data.length == 0) {
             stopReason = "segment unreadable";
@@ -1580,6 +1608,8 @@ public final class MediaProbe {
         boolean measureGuess;
         /** A video keyframe is wanted this far in (-1: none wanted). */
         long keyframeAfterUs = -1;
+        /** The keyframe's time is at most a tenth of the file (the default, not a Regenerate's). */
+        boolean keyframeAtTenth;
         @Nullable SeekMap seekMap;
 
         @Override
