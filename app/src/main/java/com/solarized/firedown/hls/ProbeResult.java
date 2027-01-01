@@ -52,6 +52,10 @@ public final class ProbeResult {
     @Nullable public String majorBrand;
     /** One video keyframe, when the probe was asked for one ({@link MediaProbe#setWantKeyframe}). */
     @Nullable public Keyframe keyframe;
+    /** Bytes were read for the keyframe alone ({@link MediaProbe#setKeyframeExtraReads}). */
+    public boolean keyframeExtra;
+    /** Why no keyframe came when one was wanted. */
+    @Nullable public String keyframeMiss;
     /** {@link DHash} of a picture; 0 none. */
     public long pHash;
     /** The file's length in bytes when known, else -1. */

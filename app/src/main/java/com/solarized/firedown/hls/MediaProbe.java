@@ -152,6 +152,8 @@ public final class MediaProbe {
     static final long PLAYLIST_FRAME_US = 10_000_000L;
     /** A keyframe larger than this is not kept (no picture of a tile needs it). */
     static final int KEYFRAME_MAX_BYTES = 4 << 20;
+    /** Seeks a segment held in memory may ask for before its read is given up. */
+    private static final int MAX_SEGMENT_SEEKS = 4;
     /** The dHash's picture is decoded at about this multiple of its 9x8 grid. */
     static final int HASH_DECODE_MIN_W = 72;
     static final int HASH_DECODE_MIN_H = 64;
@@ -169,6 +171,10 @@ public final class MediaProbe {
     private int keyframeBytes;
     /** Whether an AES-128 key may be fetched; else only {@link KeyCache}'s. */
     private boolean fetchKeys = true;
+    /** Whether bytes may be read for the keyframe alone (else only from what the facts read). */
+    private boolean keyframeExtraReads = true;
+    /** A read for the keyframe alone was made (kept when the probe then fails). */
+    private volatile boolean keyframeExtraSpent;
     /** Where a file's keyframe is wanted (a Regenerate's position); 0: the default. */
     private long keyframeAtUs;
     /** Why the last probe stopped reading: complete, budget, eof, deadline. */
@@ -193,6 +199,22 @@ public final class MediaProbe {
      */
     public void setWantKeyframe(int maxBytes) {
         keyframeBytes = Math.max(0, maxBytes);
+    }
+
+    /**
+     * Whether the keyframe may cost reads of its own: an fMP4 playlist's
+     * segment head, an MP4's sample tables, a file read to its frame. Off,
+     * only a keyframe from the bytes the facts read anyway is taken (a TS
+     * playlist's segment). {@link ProbeResult#keyframeExtra} says whether
+     * such a read was made.
+     */
+    public void setKeyframeExtraReads(boolean allowed) {
+        keyframeExtraReads = allowed;
+    }
+
+    /** Whether any probe of this instance read bytes for the keyframe alone, failed ones included. */
+    public boolean keyframeExtraSpent() {
+        return keyframeExtraSpent;
     }
 
     /**
@@ -308,6 +330,11 @@ public final class MediaProbe {
                 out.bytesRead += consumed(reader);
                 if (reader instanceof HttpReader) {
                     out.requests += ((HttpReader) reader).requests();
+                }
+                if (keyframeBytes > 0 && out.keyframe == null && out.keyframeMiss == null) {
+                    out.keyframeMiss = out.masterText != null ? "master"
+                            : !out.hasVideo() ? "no video"
+                            : "none in the bytes read (" + stopReason + ")";
                 }
             }
             return out;
@@ -492,7 +519,11 @@ public final class MediaProbe {
         // A keyframe wanted of an MP4: one read with its sample tables, the
         // facts and the frame (a seek to its sync sample 3 s in) together.
         // The metadata mode would need a second read of the whole moov.
-        boolean mp4Frame = keyframeBytes > 0 && extractor instanceof Mp4Extractor;
+        boolean mp4Frame = keyframeBytes > 0 && keyframeExtraReads && extractor instanceof Mp4Extractor;
+        if (mp4Frame) {
+            res.keyframeExtra = true;
+            keyframeExtraSpent = true;
+        }
         Output output;
         if (mp4Frame) {
             extractor = mp4(false);
@@ -565,7 +596,11 @@ public final class MediaProbe {
         }
         if (mp4Frame) {
             res.keyframe = output.keyframe();
+        } else if (keyframeBytes > 0 && res.hasVideo() && !keyframeExtraReads) {
+            res.keyframeMiss = "a file's frame needs a read of its own";
         } else if (keyframeBytes > 0 && res.hasVideo() && !rangeIgnored(reader)) {
+            res.keyframeExtra = true;
+            keyframeExtraSpent = true;
             res.keyframe = fileKeyframe(extractor, reader, res);
         }
         return res;
@@ -946,10 +981,16 @@ public final class MediaProbe {
         }
         if (first == null) {
             stopReason = "no segment";
+            if (keyframeBytes > 0 && res.keyframeMiss == null) {
+                res.keyframeMiss = stopReason;
+            }
             return res;
         }
         // SAMPLE-AES leaves the headers clear but not the pictures.
         boolean frame = keyframeBytes > 0 && !first.isSampleAes();
+        if (keyframeBytes > 0 && first.isSampleAes()) {
+            res.keyframeMiss = "SAMPLE-AES";
+        }
         int want = frame ? Math.min(segmentHeadBytes, keyframeBytes) : segmentHeadBytes;
         byte[] data;
         // A head shorter than asked for is the whole segment: its last frame is whole.
@@ -957,8 +998,12 @@ public final class MediaProbe {
         if (first.init != null) {
             data = fetchBytes(first.init.uri, first.init.offset, first.init.length,
                     first.init.key, first.init.sequence, segmentHeadBytes, res, asked);
-            if (frame && data != null && data.length > 0) {
+            if (frame && data != null && data.length > 0 && !keyframeExtraReads) {
+                res.keyframeMiss = "an fMP4 segment needs a read of its own";
+            } else if (frame && data != null && data.length > 0) {
                 // An init section holds no picture: the segment's head after it.
+                res.keyframeExtra = true;
+                keyframeExtraSpent = true;
                 byte[] head = fetchBytes(first.uri, first.byteOffset, first.byteLength,
                         first.key, first.mediaSequence, want, res, asked);
                 if (head != null && head.length > 0) {
@@ -975,6 +1020,9 @@ public final class MediaProbe {
         }
         if (data == null || data.length == 0) {
             stopReason = "segment unreadable";
+            if (keyframeBytes > 0 && res.keyframeMiss == null) {
+                res.keyframeMiss = stopReason;
+            }
             return res;
         }
         data = SegmentBytes.unwrap(data);
@@ -1029,6 +1077,8 @@ public final class MediaProbe {
         }
         extractor.init(output);
         PositionHolder seek = new PositionHolder();
+        int seeks = 0;
+        boolean seekBroke = false;
         while (!output.complete()) {
             if (stopped) {
                 throw new InterruptedIOException("stopped");
@@ -1044,7 +1094,20 @@ public final class MediaProbe {
                 }
                 throw e;
             }
-            if (r == Extractor.RESULT_END_OF_INPUT || r == Extractor.RESULT_SEEK) {
+            if (r == Extractor.RESULT_SEEK) {
+                // The segment is in memory: a seek is a new position in it
+                // (the fMP4 reader goes back to the first moof after two sidx).
+                if (++seeks > MAX_SEGMENT_SEEKS || seek.position < 0 || seek.position > data.length) {
+                    seekBroke = true;
+                    break;
+                }
+                // A sample after the seek proves nothing about one before it.
+                output.forgetPending();
+                bytes.pos = (int) seek.position;
+                input = new DefaultExtractorInput(bytes, seek.position, C.LENGTH_UNSET);
+                continue;
+            }
+            if (r == Extractor.RESULT_END_OF_INPUT) {
                 break;
             }
         }
@@ -1052,10 +1115,13 @@ public final class MediaProbe {
         fill(res, output, extractor);
         res.durationUs = durationUs;
         if (frame) {
-            if (whole) {
+            if (whole && !seekBroke) {
                 output.inputWasWhole();
             }
             res.keyframe = output.keyframe();
+            if (res.keyframe == null && seekBroke && res.keyframeMiss == null) {
+                res.keyframeMiss = "a seek past the bytes read";
+            }
         }
         // A playlist's streams carry no bitrate (FFmpeg's do not either).
         for (ProbeResult.Stream s : res.streams) {
@@ -1079,6 +1145,7 @@ public final class MediaProbe {
             if (!fetchKeys && KeyCache.get(key.uri) == null) {
                 // A thumbnail spends no key (a single-use key's second fetch
                 // is a decoy): not even the segment is asked for.
+                res.keyframeMiss = "AES-128 key not read yet";
                 return null;
             }
         }
@@ -1498,6 +1565,12 @@ public final class MediaProbe {
             pendingLength += n;
         }
 
+        /** After a seek inside a segment: nothing cut before it counts as whole. */
+        void forgetPending() {
+            unconfirmed = null;
+            pendingLength = 0;
+        }
+
         /** After a seek: the next keyframe is the one. */
         void acceptNext() {
             keyframeAfterUs = 0;
@@ -1659,6 +1732,12 @@ public final class MediaProbe {
         void acceptNextKeyframe() {
             for (Track t : tracks) {
                 if (t.capturing) t.acceptNext();
+            }
+        }
+
+        void forgetPending() {
+            for (Track t : tracks) {
+                if (t.capturing) t.forgetPending();
             }
         }
 

@@ -175,7 +175,13 @@ public final class JavaMetadataReader implements MetadataReader {
         p.setFetchKeys(false);
         try {
             ProbeResult r = p.probeUrl(url);
-            return r != null ? r.keyframe : null;
+            if (r == null) {
+                log("keyframe: none, not media (" + p.stopReason() + ") " + url);
+                return null;
+            }
+            log("keyframe: " + (r.keyframe != null ? r.keyframe : "none: " + r.keyframeMiss)
+                    + " read=" + r.bytesRead + " requests=" + r.requests + " " + url);
+            return r.keyframe;
         } catch (IOException | RuntimeException | OutOfMemoryError e) {
             log("keyframe failed " + e.getClass().getSimpleName() + " " + url);
             return null;
@@ -201,10 +207,31 @@ public final class JavaMetadataReader implements MetadataReader {
 
     /** Bytes a keyframe may cost when the capture wants one ({@link #wantKeyframe}); 0: none. */
     private int keyframeBytes;
+    /** Whether the keyframe may cost reads of its own. */
+    private boolean keyframeExtraReads;
 
     @Override
-    public void wantKeyframe(int maxBytes) {
+    public void wantKeyframe(int maxBytes, boolean extraReads) {
         keyframeBytes = maxBytes;
+        keyframeExtraReads = extraReads;
+    }
+
+    @Override
+    public boolean keyframeCostExtra() {
+        // The probe's own flag: a read for the frame alone counts even when
+        // the probe failed after it.
+        MediaProbe p = probe;
+        return p != null && p.keyframeExtraSpent();
+    }
+
+    @Nullable
+    @Override
+    public String keyframeMiss() {
+        ProbeResult r = result;
+        if (delegate != null) {
+            return "read by FFmpeg";
+        }
+        return r != null ? r.keyframeMiss : "not media";
     }
 
     @Override
@@ -226,6 +253,7 @@ public final class JavaMetadataReader implements MetadataReader {
             // The capture's own probe: its facts may fetch a key (as FFmpeg
             // would), and the keyframe comes from the same bytes.
             p.setWantKeyframe(keyframeBytes);
+            p.setKeyframeExtraReads(keyframeExtraReads);
         }
         probe = p;
         if (stopped) {
@@ -307,8 +335,13 @@ public final class JavaMetadataReader implements MetadataReader {
         if (r == null) {
             return "not media (" + (p != null ? p.stopReason() : "") + ") " + ms + "ms";
         }
+        String frame = "";
+        if (keyframeBytes > 0) {
+            frame = " frame=" + (r.keyframe != null ? r.keyframe + (r.keyframeExtra ? " (own read)" : " (free)")
+                    : "none: " + r.keyframeMiss);
+        }
         return r + " read=" + r.bytesRead + " requests=" + r.requests + " stop="
-                + (p != null ? p.stopReason() : "") + " " + ms + "ms";
+                + (p != null ? p.stopReason() : "") + frame + " " + ms + "ms";
     }
 
     private static boolean isPath(String uri) {

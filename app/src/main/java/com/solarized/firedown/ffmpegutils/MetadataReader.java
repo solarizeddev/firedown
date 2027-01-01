@@ -37,10 +37,24 @@ public interface MetadataReader {
 
     /**
      * Before the probe: also hand over one video keyframe (a Captured tile's
-     * picture) from the bytes the probe reads anyway, at most {@code maxBytes}
-     * of a segment. Only the Java reader can; FFmpeg's ignores it.
+     * picture), at most {@code maxBytes} of a segment. With
+     * {@code extraReads} false only from the bytes the probe reads anyway (a
+     * TS playlist's segment); true, it may also read for it alone (an fMP4
+     * segment head, an MP4's sample tables). Only the Java reader can;
+     * FFmpeg's ignores it.
      */
-    default void wantKeyframe(int maxBytes) {
+    default void wantKeyframe(int maxBytes, boolean extraReads) {
+    }
+
+    /** Whether the probe read bytes for the keyframe alone. */
+    default boolean keyframeCostExtra() {
+        return false;
+    }
+
+    /** Why no keyframe came when one was wanted, or null. */
+    @Nullable
+    default String keyframeMiss() {
+        return null;
     }
 
     /** Whether this reader read the file itself with a keyframe wanted: its answer is final. */

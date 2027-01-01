@@ -655,7 +655,18 @@ PY
     mutate "probe: thumb: an MP4 not seeked to its keyframe 3 s in" MediaProbe.java \
         'output = drive(extractor, reader, input, res.length, o, o.keyframeAfterUs, -1);' 'output = drive(extractor, reader, input, res.length, o, 0, -1);'
     mutate "probe: thumb: an MP4 read for its facts, then again for its frame" MediaProbe.java \
-        'boolean mp4Frame = keyframeBytes > 0 && extractor instanceof Mp4Extractor;' 'boolean mp4Frame = false;'
+        'boolean mp4Frame = keyframeBytes > 0 && keyframeExtraReads && extractor instanceof Mp4Extractor;' 'boolean mp4Frame = false;'
+    mutate "probe: thumb: an MP4's frame read with no extra reads allowed" MediaProbe.java \
+        'boolean mp4Frame = keyframeBytes > 0 && keyframeExtraReads && extractor instanceof Mp4Extractor;' 'boolean mp4Frame = keyframeBytes > 0 && extractor instanceof Mp4Extractor;'
+    mutate "probe: thumb: an fMP4 segment read with no extra reads allowed" MediaProbe.java \
+        'if (frame && data != null && data.length > 0 && !keyframeExtraReads) {' 'if (frame && data != null && data.length > 0 && false) {'
+    mutate "probe: thumb: an own read not reported" MediaProbe.java \
+        '                res.keyframeExtra = true;
+                keyframeExtraSpent = true;
+                byte[] head' '                byte[] head'
+    mutate "probe: thumb: a segment's in-memory seek taken as its end" MediaProbe.java \
+        '                bytes.pos = (int) seek.position;' '                if (seeks > 0) break;
+                bytes.pos = (int) seek.position;'
     mutate "probe: thumb: the last frame of a file not taken at its end" MediaProbe.java \
         '                output.inputWasWhole();
                 stopReason = "eof";' '                stopReason = "eof";'

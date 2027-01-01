@@ -16816,8 +16816,29 @@ either). Consequences, accepted:
     its sample tables, by a seek to min(3 s, a tenth of its length); any
     other file is read forward to that time.
   - Bounds: at most 1 MB of segment or file for the frame, half that on a
-    metered network, where a plain file gets no extra probe. 8 frames per
-    tab visit (`GeckoInspectTask.claimFrame`).
+    metered network, where a plain file gets no extra probe. At most 8 READS
+    OF THEIR OWN per tab visit (`GeckoInspectTask.claimFrame`); a frame from
+    bytes the facts read anyway (a TS playlist's segment) is not counted.
+    The share is claimed BEFORE the capture's probe (parallel probes keep
+    the bound exact), the probe may read for the frame alone only with it
+    (`MediaProbe.setKeyframeExtraReads`), and it is given back when nothing
+    was spent (`keyframeExtraSpent`, kept when the probe then fails). It was
+    claimed after the probe and counted free frames: the 8 went to the first
+    captures, the newest are listed first, and on a page of 20 playlists
+    the tiles on screen kept the glyph (A42).
+  - A segment held in memory follows the extractor's seeks: an fMP4 segment
+    of `styp, sidx, sidx, moof` (FFmpeg's HLS muxer) makes Media3 seek back
+    to the first `moof`, which the probe took as the end of input, before
+    any sample (the glyph on a device). A frame cut before a seek never
+    counts as whole.
+  - Why a tile has no picture: `adb logcat -s CaptureFrame:* JavaProbe:*`
+    (debug builds). CaptureFrame logs one line per tile (the JPEG, or the
+    reason); JavaProbe's line says `frame=... (own read|free)` or
+    `frame=none: <reason>` (`ProbeResult.keyframeMiss`).
+  - Release builds (FFmpeg probe, `MetadataReaders.JAVA` false): no frame
+    is free there, each is a separate read at capture time (a TS playlist:
+    the playlist again and a segment), bounded by the 8 and the metered
+    rule only.
   - No key is ever fetched for a thumbnail (`setFetchKeys(false)`: an
     AES-128 playlist gets a frame only when `KeyCache` already holds its
     key). SAMPLE-AES, DRM and the parsers' masters get none.
@@ -16842,8 +16863,9 @@ either). Consequences, accepted:
   - Verify: `HLS_ONLY=probe sh scripts/hls-harness/run.sh` (`Keyframes.java`:
     each clip's frame is one of the source's own frames by framemd5, over 15
     containers locally and over HTTP, plus the request counts, the bounds,
-    the keys, one-frame files, a big moov, a high-bitrate MP4's seek). Its
-    12 `probe: thumb:` mutants each fail it. On-device unverified at write
+    the keys, one-frame files, a big moov, a high-bitrate MP4's seek, an
+    fMP4 playlist remuxed with `-c copy`, the no-extra-reads mode). Its
+    16 `probe: thumb:` mutants each fail it. On-device unverified at write
     time.
 - **The backup preview** (`VaultThumbnail`) has no FFmpeg either: a clip MMR
   cannot open is stored with no preview.

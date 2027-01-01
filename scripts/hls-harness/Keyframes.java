@@ -101,6 +101,7 @@ final class Keyframes {
         // TS playlist: the keyframe from the segment the facts read, no extra request.
         int plain = requests(client, "hls/ts/index.m3u8", 0);
         int framed = requests(client, "hls/ts/index.m3u8", 1 << 20);
+        int framed0 = framed;
         ProbeResult r = probeUrl(client, "hls/ts/index.m3u8", 1 << 20, false);
         HlsHarness.check("TS playlist: a keyframe, no extra request (" + plain + " vs " + framed + ")",
                 r != null && r.keyframe != null && framed == plain);
@@ -109,12 +110,20 @@ final class Keyframes {
         }
         // fMP4: the init section and one segment head.
         plain = requests(client, "hls/fmp4/index.m3u8", 0);
+        int fmPlain = plain;
         framed = requests(client, "hls/fmp4/index.m3u8", 1 << 20);
         r = probeUrl(client, "hls/fmp4/index.m3u8", 1 << 20, false);
         HlsHarness.check("fMP4 playlist: a keyframe, one more request (" + plain + " vs " + framed + ")",
                 r != null && r.keyframe != null && framed == plain + 1);
         if (r != null && r.keyframe != null) {
             checkClip("fMP4 playlist", r.keyframe, root.resolve("kf/fmp4_flat.mp4"));
+        }
+        // An MP4 remuxed into fMP4 HLS with -c copy, 90 s: the segment holding 9 s.
+        r = probeUrl(client, "kf/remux/index.m3u8", 1 << 20, false);
+        HlsHarness.check("an fMP4 playlist remuxed with -c copy: a keyframe (" + (r != null ? r.keyframe : null) + ")",
+                r != null && r.keyframe != null);
+        if (r != null && r.keyframe != null) {
+            checkClip("fMP4 remux playlist", r.keyframe, out.resolve("remux/src.mp4"));
         }
         // A 120 s VOD: the segment holding 10 s (4 s segments: the third).
         String seg0 = "/probe/kf/long/index0.ts";
@@ -155,6 +164,41 @@ final class Keyframes {
         HlsHarness.check("SAMPLE-AES: streams named, no picture", r != null && r.hasVideo() && r.keyframe == null);
         r = probeUrl(client, "hls/audio/index.m3u8", 1 << 20, false);
         HlsHarness.check("a packed-audio playlist: no keyframe", r != null && r.keyframe == null);
+        // No reads of its own for the frame (the page's share spent): a TS
+        // playlist's keyframe still comes, free; an fMP4's and a file's do not.
+        int tsFree = requests(client, "hls/ts/index.m3u8", 1 << 20, false);
+        r = probeUrl(client, "hls/ts/index.m3u8", 1 << 20, false, false);
+        HlsHarness.check("no extra reads: a TS playlist's keyframe, free (" + tsFree + " requests, as with them)",
+                r != null && r.keyframe != null && !r.keyframeExtra && tsFree == framed0);
+        int fmFree = requests(client, "hls/fmp4/index.m3u8", 1 << 20, false);
+        r = probeUrl(client, "hls/fmp4/index.m3u8", 1 << 20, false, false);
+        HlsHarness.check("no extra reads: an fMP4 playlist's keyframe not read (" + fmFree + " requests, "
+                        + (r != null ? r.keyframeMiss : null) + ")",
+                r != null && r.keyframe == null && !r.keyframeExtra && r.keyframeMiss != null && fmFree == fmPlain);
+        MediaProbe spent = new MediaProbe(client, new HashMap<>());
+        spent.setWantKeyframe(1 << 20);
+        spent.setFetchKeys(false);
+        r = spent.probeUrl(HlsHarness.base + "probe/hls/fmp4/index.m3u8");
+        HlsHarness.check("with extra reads: an fMP4 playlist's keyframe marked as its own read",
+                r != null && r.keyframe != null && r.keyframeExtra && spent.keyframeExtraSpent());
+        MediaProbe free = new MediaProbe(client, new HashMap<>());
+        free.setWantKeyframe(1 << 20);
+        free.setFetchKeys(false);
+        r = free.probeUrl(HlsHarness.base + "probe/hls/ts/index.m3u8");
+        HlsHarness.check("a TS playlist's keyframe spends no read of its own",
+                r != null && r.keyframe != null && !free.keyframeExtraSpent());
+        MediaProbe fp = new MediaProbe(client, new HashMap<>());
+        fp.setWantKeyframe(1 << 20);
+        fp.setKeyframeExtraReads(false);
+        r = fp.probeUrl(HlsHarness.base + "probe/kf/hibit.mp4");
+        HlsHarness.check("no extra reads: an MP4's keyframe not read (" + (r != null ? r.keyframeMiss : null) + ")",
+                r != null && r.hasVideo() && r.keyframe == null && !r.keyframeExtra && r.keyframeMiss != null);
+        r = probe(client, "kf/hibit.mp4", true, 1 << 20, true);
+        HlsHarness.check("with extra reads: an MP4's keyframe marked as its own read",
+                r != null && r.keyframe != null && r.keyframeExtra);
+        r = probeUrl(client, "hls/sa/index.m3u8", 1 << 20, false);
+        HlsHarness.check("a missing keyframe says why (" + (r != null ? r.keyframeMiss : null) + ")",
+                r != null && "SAMPLE-AES".equals(r.keyframeMiss));
         // Byte-range segments of one frame each: a range read whole is a whole segment.
         r = probeUrl(client, "kf/br/index.m3u8", 1 << 20, false);
         HlsHarness.check("byte-range segments of one frame: a keyframe (" + (r != null ? r.keyframe : null) + ")",
@@ -162,15 +206,26 @@ final class Keyframes {
     }
 
     static ProbeResult probeUrl(OkHttpClient client, String rel, int bytes, boolean fetchKeys) throws Exception {
+        return probeUrl(client, rel, bytes, fetchKeys, true);
+    }
+
+    static ProbeResult probeUrl(OkHttpClient client, String rel, int bytes, boolean fetchKeys, boolean extra)
+            throws Exception {
         MediaProbe p = new MediaProbe(client, new HashMap<>());
         p.setWantKeyframe(bytes);
         p.setFetchKeys(fetchKeys);
+        p.setKeyframeExtraReads(extra);
         return p.probeUrl(HlsHarness.base + "probe/" + rel);
     }
 
     static int requests(OkHttpClient client, String rel, int bytes) throws Exception {
+        return requests(client, rel, bytes, true);
+    }
+
+    static int requests(OkHttpClient client, String rel, int bytes, boolean extra) throws Exception {
         MediaProbe p = new MediaProbe(client, new HashMap<>());
         p.setWantKeyframe(bytes);
+        p.setKeyframeExtraReads(extra);
         ProbeResult r = p.probeUrl(HlsHarness.base + "probe/" + rel);
         return r != null ? r.requests : -1;
     }
@@ -233,6 +288,17 @@ final class Keyframes {
 
     static void fixtures() throws Exception {
         Path kf = out;
+        if (!Files.exists(kf.resolve(".done-remux"))) {
+            // A file remuxed into fMP4 HLS with -c copy (a device report): 90 s, the
+            // frame from the segment holding 9 s.
+            Files.createDirectories(kf.resolve("remux"));
+            ff(kf, "-f lavfi -i testsrc2=size=640x360:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 "
+                    + "-t 90 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 50 -c:a aac -ac 1 remux/src.mp4");
+            ff(kf, "-i remux/src.mp4 -c copy -bsf:a aac_adtstoasc -f hls -hls_time 4 -hls_playlist_type vod "
+                    + "-hls_segment_type fmp4 -hls_fmp4_init_filename finit.mp4 "
+                    + "-hls_segment_filename remux/fm%02d.m4s remux/index.m3u8");
+            Files.writeString(kf.resolve(".done-remux"), "");
+        }
         if (Files.exists(kf.resolve(".done"))) return;
         String v = "-f lavfi -i testsrc2=size=320x180:rate=25";
         String x264 = "-c:v libx264 -preset ultrafast -pix_fmt yuv420p";
