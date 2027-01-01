@@ -5,6 +5,7 @@ import androidx.annotation.NonNull;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 import okhttp3.Interceptor;
 import okhttp3.Response;
@@ -33,32 +34,41 @@ import okio.Source;
  * than that only has to finish within the window. A server that sends nothing
  * at all is still the read timeout's; uploads are bounded by the write
  * timeout, since a write blocks until the server drains it.
+ *
+ * <p>The media downloads use {@link #interceptor} with a window of their own.
  */
-final class StallGuard {
+public final class StallGuard {
 
     static final long MIN_BYTES = 16 * 1024;
     /** The progress window. A harness shortens it. */
     static volatile long windowMs = 120_000;
 
-    static final Interceptor INTERCEPTOR = chain -> {
-        Response response = chain.proceed(chain.request());
-        ResponseBody body = response.body();
-        ResponseBody guarded = ResponseBody.create(Okio.buffer(new Guarded(body.source())),
-                body.contentType(), body.contentLength());
-        return response.newBuilder().body(guarded).build();
-    };
+    static final Interceptor INTERCEPTOR = interceptor(() -> windowMs);
 
     private StallGuard() {
     }
 
+    /** The guard with another window, in ms, read once per response. */
+    public static Interceptor interceptor(@NonNull LongSupplier window) {
+        return chain -> {
+            Response response = chain.proceed(chain.request());
+            ResponseBody body = response.body();
+            ResponseBody guarded = ResponseBody.create(
+                    Okio.buffer(new Guarded(body.source(), window.getAsLong())),
+                    body.contentType(), body.contentLength());
+            return response.newBuilder().body(guarded).build();
+        };
+    }
+
     private static final class Guarded extends ForwardingSource {
-        private final long window = TimeUnit.MILLISECONDS.toNanos(windowMs);
+        private final long window;
         /** Time spent waiting on the server since the last MIN_BYTES. */
         private long waited;
         private long since;
 
-        Guarded(@NonNull Source delegate) {
+        Guarded(@NonNull Source delegate, long windowMs) {
             super(delegate);
+            window = TimeUnit.MILLISECONDS.toNanos(windowMs);
         }
 
         @Override

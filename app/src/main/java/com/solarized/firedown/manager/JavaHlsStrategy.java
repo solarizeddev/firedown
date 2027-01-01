@@ -281,11 +281,14 @@ public class JavaHlsStrategy implements DownloadStrategy {
         // followed again); the capture's duration sizes the index's reserve.
         final String url = e.askedUrl;
         long expectedUs = Math.max(0, request.getDurationTime());
+        // Neither a length nor a duration: a live stream, or a file made on
+        // the fly. The downloader finds out by how fast it comes.
+        boolean openEnded = e.contentLength < 0 && expectedUs == 0;
         if (BuildConfig.DEBUG) {
             Log.d(TAG, "file: remux " + url + " expectedUs=" + expectedUs);
         }
         transfer(d, out, false, true, e.contentLength,
-                listener -> d.downloadFile(url, expectedUs, out, listener),
+                listener -> d.downloadFile(url, expectedUs, openEnded, out, listener),
                 request, context, callback);
     }
 
@@ -376,6 +379,14 @@ public class JavaHlsStrategy implements DownloadStrategy {
                     callback.onProcessing();
                 }
             }
+
+            @Override
+            public void onLive() {
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG, "file: comes as it happens, recorded as live");
+                }
+                callback.onLiveStream(true);
+            }
         };
         HlsDownloader.Result result;
         try {
@@ -423,7 +434,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
                     + " subtitleCues=" + result.subtitleCues
                     + (result.subtitleError != null ? " (" + result.subtitleError + ")" : "")
                     + " stopped=" + result.stopped + " -> " + file);
-            if (live) {
+            if (result.liveEnd != null) {
                 Log.d(TAG, "live: end=" + result.liveEnd + " skipped=" + result.liveSkipped
                         + " missed=" + result.liveMissed + " restarts=" + result.liveRestarts,
                         result.liveError);

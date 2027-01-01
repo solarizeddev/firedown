@@ -260,7 +260,7 @@ final class SingleFiles {
                         });
                         t.start();
                         try {
-                            dl.downloadFile(HlsHarness.base + "files/plain.ts", 0, cut.toFile(), null);
+                            dl.downloadFile(HlsHarness.base + "files/plain.ts", 0, false, cut.toFile(), null);
                         } finally {
                             t.join();
                             HlsHarness.stallAt.clear();
@@ -360,7 +360,7 @@ final class SingleFiles {
         // Stopped halfway: the partial file plays.
         HlsDownloader stopper = HlsHarness.downloader();
         File stopped = HlsHarness.work.resolve("files_stopped.mp4").toFile();
-        HlsDownloader.Result r = stopper.downloadFile(HlsHarness.base + "files/plain.ts", 0, stopped,
+        HlsDownloader.Result r = stopper.downloadFile(HlsHarness.base + "files/plain.ts", 0, false, stopped,
                 new HlsDownloader.Listener() {
                     @Override
                     public void onProgress(long doneUs, long totalUs, long bytes) {
@@ -391,7 +391,7 @@ final class SingleFiles {
 
     static Path download(String file, String name, long expectedUs, HlsDownloader.Listener l) throws Exception {
         Path out = HlsHarness.work.resolve(name);
-        HlsHarness.downloader().downloadFile(HlsHarness.base + file, expectedUs, out.toFile(), l);
+        HlsHarness.downloader().downloadFile(HlsHarness.base + file, expectedUs, false, out.toFile(), l);
         return out;
     }
 

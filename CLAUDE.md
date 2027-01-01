@@ -11722,7 +11722,7 @@ receive, the Rename dialog), `replaceIllegalChars` +
 bug:
 
 - **Non-BMP is REAL TEXT — do not "strip what filesystems can't cope with".**
-  A `[^ -￿]` rule in `stripInvisible` deleted every code point above
+  A `[^\u0000-\uFFFF]` rule in `stripInvisible` deleted every code point above
   U+FFFF, which is emoji, CJK Extension B and the **Mathematical Alphanumerics**
   (U+1D400) that styled titles are written in. On-device a bilibili capture
   titled `𝙒𝙊𝙉𝘿𝙀𝙍𝙁𝙐𝙇 𝙉𝙄𝙂𝙃𝙏𝙈𝘼𝙍𝙀 | bilibili` saved as **`bilibili.mp4`** — the
@@ -13541,10 +13541,15 @@ playlist:` names a single file's route. The rules, each pinned by `sh scripts/hl
     remux as complete). The Java path calls it back with the backstop off,
     so an mpegurl-typed TS cannot loop. These routing rules have no harness
     check (the harness compiles hls/ only); check them on a device.
-  - Not built: a LIVE single file (an endless TS with no length) is streamed
-    until Finish with no percentage, as FFmpeg did, but with no live flag,
-    no checkpoints, and a dropped connection asks a Range (a live server's
-    200 is then skipped through).
+  - **A single file with no length may be a live stream, and only its pace says
+    so** (`Pace`, agreed with Fable): a file made on the fly has no length
+    either. Over 60 s (the first 10 left out) the media received is 0.8 to 1.25
+    of the time passed: `onLive` → `onLiveStream(true)`, so the 6 h timeout
+    seals it FINISHED and a Retry keeps the file. From there a drop ends it as
+    recorded (opened again it would go on elsewhere, or start over); before, it
+    is opened again with a Range as any file. Its clean end is its end.
+    Checkpoints run from the start, and what is held is written every 20 s
+    of media too (4 MB of radio is minutes). Pinned by `LiveFile.java`.
 
 - **Content decides, never names.** The playlist is parsed whatever its URL
   or type says (`stream.txt` works); a segment is TS or fMP4 by its bytes,
@@ -13896,6 +13901,18 @@ MP4):
     no total (`-1`), so the row reads as live.
   - A discontinuity right at a reload's boundary counts: the first new
     segment is compared with our last one as the reload lists it.
+  - **What a bad server can and cannot do to it** (`HLS_ONLY=bounds`, a minute):
+    a body that drips (under 16 KB in 30 s of waiting, 120 s for a VOD;
+    `sync/StallGuard` on the downloader's client) or a request never answered
+    costs its segment, after two tries (`Patience.live`, timed from the
+    request, not from the first failure). OkHttp's timeout IS an
+    InterruptedIOException: `Patience` hands it on as a plain IOException, or
+    it reads as a stop. A failed init section costs its segment too, the next
+    one asks again (it ended the recording). 429 on everything ends it after
+    ten in a row.
+  - **It ends while there is room** (`Space`): at 500 MB free (half of what was
+    free at the start when that is less), or 3 times the index, `liveEnd`
+    "storage low", FINISHED. A full disk lost the index. No length limit.
   - **A live PAIR** (video + audio playlists, `recordPair`, from
     `JavaMergeStrategy`; Fable's design, 2026-12): the video starts at its
     edge, the audio at the segment holding the same moment, by

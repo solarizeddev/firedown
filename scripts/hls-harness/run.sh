@@ -140,7 +140,7 @@ mkdir -p "$OUT/rt" "$OUT/cls"
 javac -nowarn -d "$OUT/rt" $(find "$HERE/stub/runtime" -name '*.java') -cp "$CP" \
     2>&1 | grep -v 'Picked up' || true
 javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/cls" \
-    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$HERE/Interlaced.java" "$HERE/DashHarness.java" "$HERE/ClearKeyHarness.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
+    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$APP/sync/StallGuard.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$HERE/Interlaced.java" "$HERE/LiveFile.java" "$HERE/DashHarness.java" "$HERE/ClearKeyHarness.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
     2>&1 | grep -v 'Picked up\|^Note:' || true
 [ -f "$OUT/cls/HlsHarness.class" ] || { echo "harness compile failed" >&2; exit 1; }
 
@@ -186,12 +186,13 @@ for p, s in files.items():
     open(p, "w").write(s)
 PY
         javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/mut/cls" \
-            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$HERE/Interlaced.java" "$HERE/DashHarness.java" "$HERE/ClearKeyHarness.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
+            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$APP/sync/StallGuard.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$HERE/Interlaced.java" "$HERE/LiveFile.java" "$HERE/DashHarness.java" "$HERE/ClearKeyHarness.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
             2>&1 | grep -v 'Picked up\|^Note:' || true
         rm -rf "$OUT/mutwork" && mkdir -p "$OUT/mutwork"
         # The single huge segment (small heap) only for the streaming mutants.
         case "$name" in *streamed*) huge=1 ;; *) huge=0 ;; esac
-        if HLS_LONG=0 HLS_HUGE=$huge java -cp "$OUT/rt:$OUT/mut/cls:$M3CLS:$CP" HlsHarness "$OUT/mutwork" >"$OUT/mut.log" 2>&1; then
+        case "$name" in *"4 GB"*) long=only ;; *) long=0 ;; esac
+        if HLS_LONG=$long HLS_HUGE=$huge java -cp "$OUT/rt:$OUT/mut/cls:$M3CLS:$CP" HlsHarness "$OUT/mutwork" >"$OUT/mut.log" 2>&1; then
             echo "MUTANT SURVIVED: $name"
             status=1
         else
@@ -444,6 +445,36 @@ PY
         'if (behind > MAX_BEHIND) {' 'if (false) {'
     mutate "live: playlist 404s waited out" HlsDownloader.java \
         'if (++goneReloads >= 2) {' 'if (++goneReloads >= 2000) {'
+    mutate "live: a dripping body waited for" HlsDownloader.java \
+        'recordLive ? liveStallMs : stallMs' 'stallMs'
+    mutate "live: a timeout taken for a stop" Patience.java \
+        'throw error instanceof InterruptedIOException' 'throw false'
+    mutate "live: a segment never answered tried four times" Patience.java \
+        'p.attempts = 2;' ''
+    mutate "live: the disk filled to the end" HlsDownloader.java \
+        'if (live && committed && space.low(remuxer)) {' 'if (false) {'
+    mutate "live: failures in a row not counted" HlsDownloader.java \
+        'failedInARow++;' ''
+    mutate "live file: told by its missing length alone" HlsDownloader.java \
+        'if (mediaUs >= tookUs * 0.8 && mediaUs <= tookUs * 1.25) {' 'if (true) {'
+    mutate "past 4 GB with 32-bit offsets" Mp4FileWriter.java \
+        'boolean co64 = mdatEnd > 0xFFFFFFFFL;
+            long moovSize' 'boolean co64 = false;
+            long moovSize'
+    mutate "live file: never told" HlsDownloader.java \
+        'if (mediaUs >= tookUs * 0.8 && mediaUs <= tookUs * 1.25) {' 'if (false) {'
+    mutate "live file: a drop opened again" HlsDownloader.java \
+        'reader.endOnDrop();' ''
+    mutate "live file: no checkpoint" HlsDownloader.java \
+        'if (live || sources[0].openEnded) {' 'if (live) {'
+    mutate "live file: held until 4 MB" HlsRemuxer.java \
+        'longEnough = openEnded &&' 'longEnough = false &&'
+    mutate "live: an init section failing once ends it" HlsDownloader.java \
+        'init = segment.init != null ? initSection(this, segment.init) : null;' 'try {
+                init = segment.init != null ? initSection(this, segment.init) : null;
+            } catch (IOException e) {
+                throw new LiveReloadException("init", e);
+            }'
     mutate "live pair: no watermark" HlsDownloader.java \
         'if (start > frontier + slack) {' 'if (false) {'
     mutate "live pair: lane clocks not aligned" HlsDownloader.java \
