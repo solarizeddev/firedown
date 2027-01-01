@@ -675,6 +675,16 @@ PY
         'if (drmSystem) {
                 return true;
             }' ''
+    mutate "dash: a Pattern's pE ignored" DashManifest.java \
+        'pe = (int) Math.floorMod(parseLong(s.attr("pE"), 0), (long) pat.length);' 'pe = 0;'
+    mutate "dash: the pattern property left unknown" DashManifest.java \
+        'case "urn:mpeg:dash:pattern:2024":' ''
+    mutate "dash: a live pattern skipped by its first duration" DashManifest.java \
+        '            if (pat == null) {
+                return t + n * d;' '            if (true) {
+                return t + n * d;'
+    mutate "dash: the manifest's query not passed to the segments" DashManifest.java \
+        'return r.set.urlQuery != null ? withQuery(a, r.set.urlQuery) : a;' 'return a;'
     mutate "live: a pair's sound before its first picture kept" HlsRemuxer.java \
         'if (trimLeadSound && both && !anySequenceAnchored) {' 'if (false) {'
     mutate "dash: the sound before a Period kept" HlsRemuxer.java \

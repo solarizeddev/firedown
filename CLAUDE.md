@@ -14173,6 +14173,21 @@ mutants):
   searched in its first 64 KB; WebM or no sidx is one whole segment).
   BaseURLs nest and resolve. The last `@duration` segment is `optional`
   (rounded up; a 404 for it ends the Period, not the download).
+  - **Duration patterns** (`urn:mpeg:dash:pattern:2024`, 6th edition): a
+    SegmentTimeline's `<Pattern id><P d r/></Pattern>` is a cycle of
+    durations, and an `S` naming it by `@p` (no `@d`) gives its k-th segment
+    the entry `(pE + k) mod length`: sound whose frames do not divide the
+    video's segment duration (livesim2's `segtimeline_pattern`). `r="-1"`
+    repeats it to the next S, the Period's end or, live, to now, skipping
+    whole cycles to the newest segments so the phase holds. An S naming no
+    Pattern that exists is an error. Reading the property as harmless
+    without this would place the sound wrongly.
+  - **URL parameters** (`urn:mpeg:dash:urlparam:2014`, Annex I): a set's
+    `UrlQueryInfo queryTemplate="$querypart$" useMPDUrlQuery="true"` (plus
+    its `queryString`) puts the manifest URL's query on every segment and
+    init URL (`addressing` → `withQuery`). Any other form (named
+    parameters, xlink, ExtUrlQueryInfo, header parameters) leaves the set
+    unknown, so it is refused, as is `urn:mpeg:dash:ssr:2023`.
 - **Choice** (`DashResolver`): the video by the asked frame size as for an
   HLS master (exact, ±16 rows, the rung below, else the smallest above;
   H.264 first, then bandwidth), among the Role main sets when any say so

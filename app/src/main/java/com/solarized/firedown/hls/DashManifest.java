@@ -192,6 +192,8 @@ public final class DashManifest {
         public final boolean unknownEssential;
         /** The first such scheme, for a refusal to name. */
         @Nullable public final String unknownScheme;
+        /** Annex I URL parameters: the query every segment URL takes, null when none. */
+        @Nullable final String urlQuery;
         public final boolean protectedContent;
         public final List<Representation> representations = new ArrayList<>();
         final Node node;
@@ -231,10 +233,13 @@ public final class DashManifest {
             boolean trick = false;
             boolean unknown = false;
             String unknownScheme = null;
+            String urlQuery = null;
             for (Node e : node.children("EssentialProperty")) {
                 String scheme = e.attr("schemeIdUri");
                 if ("http://dashif.org/guidelines/trickmode".equals(scheme)) {
                     trick = true;
+                } else if ("urn:mpeg:dash:urlparam:2014".equals(scheme) && mpdQuery(e, period) != null) {
+                    urlQuery = mpdQuery(e, period);
                 } else if (!knownEssential(scheme)) {
                     unknown = true;
                     if (unknownScheme == null) {
@@ -249,6 +254,7 @@ public final class DashManifest {
             this.trickOrImages = trick;
             this.unknownEssential = unknown;
             this.unknownScheme = unknownScheme;
+            this.urlQuery = urlQuery;
             this.protectedContent = period.drm || drmSystem(node, period.protectionRefs, false);
             this.type = typeOf(node.attr("mimeType"), node.attr("codecs"), node.attr("contentType"));
         }
@@ -267,10 +273,13 @@ public final class DashManifest {
         final boolean drm;
         /** The MPD's ContentProtection definitions by @refId: their scheme, for an @ref to name. */
         final Map<String, String> protectionRefs;
+        /** The manifest URL's query, "" when it has none. */
+        final String manifestQuery;
 
         Period(Node node, int index, long startUs, long durationUs, String baseUrl, boolean mpdDrm,
-               Map<String, String> protectionRefs) {
+               Map<String, String> protectionRefs, String manifestQuery) {
             this.node = node;
+            this.manifestQuery = manifestQuery;
             this.protectionRefs = protectionRefs;
             this.drm = mpdDrm || drmSystem(node, protectionRefs, false);
             this.index = index;
@@ -399,7 +408,8 @@ public final class DashManifest {
             if (duration == 0) {
                 continue; // an empty period is skipped
             }
-            Period period = new Period(p, periods.size(), start, duration, resolve(mpdBase, p), mpdDrm, protectionRefs);
+            Period period = new Period(p, periods.size(), start, duration, resolve(mpdBase, p), mpdDrm, protectionRefs,
+                    base.encodedQuery() != null ? base.encodedQuery() : "");
             List<Node> setNodes = p.children("AdaptationSet");
             for (int k = 0; k < setNodes.size(); k++) {
                 Node s = setNodes.get(k);
@@ -519,6 +529,35 @@ public final class DashManifest {
      * {@code timeShiftUs} when it is known.
      */
     public static Addressing addressing(Representation r, long nowUs, long timeShiftUs) throws IOException {
+        Addressing a = addressingOf(r, nowUs, timeShiftUs);
+        return r.set.urlQuery != null ? withQuery(a, r.set.urlQuery) : a;
+    }
+
+    /**
+     * Every URL of an addressing with {@code query} appended (Annex I URL
+     * parameters: the manifest URL's query passed on to the segments).
+     */
+    private static Addressing withQuery(Addressing a, String query) {
+        List<Seg> segs = new ArrayList<>(a.segments.size());
+        for (Seg g : a.segments) {
+            segs.add(new Seg(appendQuery(g.url, query), g.offset, g.length, g.startUs, g.durationUs, g.optional,
+                    g.computed));
+        }
+        return new Addressing(a.initUrl != null ? appendQuery(a.initUrl, query) : null, a.initOffset, a.initLength,
+                segs, a.fileUrl != null ? appendQuery(a.fileUrl, query) : null, a.indexOffset, a.indexLength);
+    }
+
+    static String appendQuery(String url, String query) {
+        if (query.isEmpty()) {
+            return url;
+        }
+        int hash = url.indexOf('#');
+        String head = hash < 0 ? url : url.substring(0, hash);
+        String tail = hash < 0 ? "" : url.substring(hash);
+        return head + (head.indexOf('?') < 0 ? "?" : "&") + query + tail;
+    }
+
+    private static Addressing addressingOf(Representation r, long nowUs, long timeShiftUs) throws IOException {
         Node[] levels = {r.set.period.node, r.set.node, r.node};
         Period period = r.set.period;
         if (has(levels, "SegmentList")) {
@@ -682,6 +721,7 @@ public final class DashManifest {
             return null;
         }
         long pto = parseLong(merged(levels, kind, null, "presentationTimeOffset"), 0);
+        Map<String, long[]> patterns = patterns(tl);
         List<Node> ss = tl.children("S");
         List<Long[]> out = new ArrayList<>();
         long t = 0;
@@ -691,10 +731,27 @@ public final class DashManifest {
             if (s.attr("t") != null) {
                 t = parseLong(s.attr("t"), t);
             }
-            long d = parseLong(s.attr("d"), 0);
-            if (d <= 0) {
-                throw new IOException("a timeline S with no duration");
+            // A duration pattern (urn:mpeg:dash:pattern:2024): the S names a
+            // Pattern by @p, and its k-th segment lasts the pattern's entry
+            // (pE + k) mod its length, @d left out (sound whose frames do not
+            // divide the video's segment duration).
+            long[] pat = null;
+            int pe = 0;
+            long d;
+            if (s.attr("p") != null) {
+                pat = patterns.get(s.attr("p"));
+                if (pat == null) {
+                    throw new IOException("a timeline S naming an unknown Pattern " + s.attr("p"));
+                }
+                pe = (int) Math.floorMod(parseLong(s.attr("pE"), 0), (long) pat.length);
+                d = pat[pe];
+            } else {
+                d = parseLong(s.attr("d"), 0);
+                if (d <= 0) {
+                    throw new IOException("a timeline S with no duration");
+                }
             }
+            Durations durs = new Durations(d, pat, pe);
             long repeat = parseLong(s.attr("r"), 0);
             if (repeat < 0) {
                 long end;
@@ -707,17 +764,18 @@ public final class DashManifest {
                         upTo = Math.min(upTo, period.durationUs);
                     }
                     end = pto + usToTicks(Math.max(0, upTo), timescale);
-                    repeat = end - t < d ? -1 : (end - t) / d - 1;
-                    if (repeat >= MAX_LIVE_WINDOW) {
+                    long count = durs.countEndingBy(t, end);
+                    if (count > MAX_LIVE_WINDOW) {
                         // Hours of repeats before the window: only the newest are read.
-                        long skip = repeat + 1 - MAX_LIVE_WINDOW;
-                        t += skip * d;
+                        long skip = count - MAX_LIVE_WINDOW;
+                        t = durs.skip(t, skip);
                         index += skip;
-                        repeat -= skip;
+                        count -= skip;
                     }
-                    for (long k = 0; k <= repeat; k++) {
-                        out.add(new Long[]{t, d, index++});
-                        t += d;
+                    for (long k = 0; k < count; k++) {
+                        long dk = durs.next();
+                        out.add(new Long[]{t, dk, index++});
+                        t += dk;
                         if (out.size() > MAX_SEGMENTS) {
                             throw new IOException("more than " + MAX_SEGMENTS + " segments");
                         }
@@ -728,17 +786,131 @@ public final class DashManifest {
                 } else {
                     throw new IOException("an open-ended timeline in a period of unknown length");
                 }
-                repeat = Math.max(0, (end - t + d - 1) / d - 1);
+                repeat = Math.max(0, durs.countStartingBefore(t, end) - 1);
             }
             for (long k = 0; k <= repeat; k++) {
-                out.add(new Long[]{t, d, index++});
-                t += d;
+                long dk = durs.next();
+                out.add(new Long[]{t, dk, index++});
+                t += dk;
                 if (out.size() > MAX_SEGMENTS) {
                     throw new IOException("more than " + MAX_SEGMENTS + " segments");
                 }
             }
         }
         return out;
+    }
+
+    /** The longest pattern read (expanded): a pattern is a few segments; this bounds a hostile one. */
+    private static final int MAX_PATTERN = 10_000;
+
+    /** A SegmentTimeline's Patterns, by @id: each P's @d repeated 1 + @r times. */
+    private static Map<String, long[]> patterns(Node tl) throws IOException {
+        Map<String, long[]> out = new HashMap<>();
+        for (Node pn : tl.children("Pattern")) {
+            String id = pn.attr("id");
+            if (id == null) {
+                continue;
+            }
+            List<Long> durs = new ArrayList<>();
+            for (Node p : pn.children("P")) {
+                long d = parseLong(p.attr("d"), 0);
+                long r = parseLong(p.attr("r"), 0);
+                if (d <= 0 || r < 0) {
+                    throw new IOException("a Pattern entry with no duration");
+                }
+                for (long k = 0; k <= r; k++) {
+                    if (durs.size() >= MAX_PATTERN) {
+                        throw new IOException("a Pattern longer than " + MAX_PATTERN);
+                    }
+                    durs.add(d);
+                }
+            }
+            if (durs.isEmpty()) {
+                throw new IOException("an empty Pattern " + id);
+            }
+            long[] a = new long[durs.size()];
+            for (int k = 0; k < a.length; k++) {
+                a[k] = durs.get(k);
+            }
+            out.put(id, a);
+        }
+        return out;
+    }
+
+    /** The durations of one S: a constant, or a pattern walked from pE. */
+    private static final class Durations {
+        final long d;
+        @Nullable final long[] pat;
+        int at;
+        final long cycle;
+
+        Durations(long d, @Nullable long[] pat, int pe) {
+            this.d = d;
+            this.pat = pat;
+            this.at = pe;
+            long sum = 0;
+            if (pat != null) {
+                for (long v : pat) {
+                    sum += v;
+                }
+            }
+            this.cycle = pat != null ? sum : d;
+        }
+
+        long next() {
+            if (pat == null) {
+                return d;
+            }
+            long v = pat[at];
+            at = (at + 1) % pat.length;
+            return v;
+        }
+
+        /** How many segments from {@code t} have ended by {@code end}; does not move. */
+        long countEndingBy(long t, long end) {
+            return count(t, end, false);
+        }
+
+        /** How many segments from {@code t} start before {@code end}; does not move. */
+        long countStartingBefore(long t, long end) {
+            return count(t, end, true);
+        }
+
+        private long count(long t, long end, boolean starting) {
+            if (end <= t) {
+                return 0;
+            }
+            if (pat == null) {
+                return starting ? (end - t + d - 1) / d : (end - t) / d;
+            }
+            long full = (end - t) / cycle;
+            long n = full * pat.length;
+            long at2 = at;
+            long u = t + full * cycle;
+            for (int k = 0; k < pat.length; k++) {
+                long v = pat[(int) ((at2 + k) % pat.length)];
+                if (starting ? u < end : u + v <= end) {
+                    n++;
+                    u += v;
+                } else {
+                    break;
+                }
+            }
+            return n;
+        }
+
+        /** Moves past {@code n} segments from {@code t}: the new start time. */
+        long skip(long t, long n) {
+            if (pat == null) {
+                return t + n * d;
+            }
+            long cycles = n / pat.length;
+            t += cycles * cycle;
+            for (long k = 0; k < n % pat.length; k++) {
+                t += next();
+            }
+            return t;
+        }
     }
 
     private static final Pattern IDENTIFIER = Pattern.compile("\\$(RepresentationID|Number|Time|Bandwidth|SubNumber)?(%0(\\d{1,2})d)?\\$");
@@ -861,6 +1033,36 @@ public final class DashManifest {
         return OTHER;
     }
 
+    /**
+     * The query an Annex I urlparam property passes on, when it is the form
+     * read here: UrlQueryInfo with useMPDUrlQuery and a queryTemplate of
+     * "$querypart$" (the whole manifest query), plus its own queryString.
+     * Null for any other form (a template of named parameters, xlink, an
+     * ExtUrlQueryInfo), which leaves the set unknown.
+     */
+    @Nullable
+    private static String mpdQuery(Node property, Period period) {
+        if (property.children.size() != 1) {
+            return null;
+        }
+        Node info = property.children.get(0);
+        if (!"UrlQueryInfo".equals(info.name) || info.attr("http://www.w3.org/1999/xlink:href") != null
+                || info.attr("href") != null) {
+            return null;
+        }
+        String template = info.attr("queryTemplate");
+        boolean useMpd = "true".equals(info.attr("useMPDUrlQuery"));
+        String own = info.attr("queryString") != null ? info.attr("queryString") : "";
+        if (template == null || !(template.equals("$querypart$") || template.isEmpty())) {
+            return null;
+        }
+        String q = useMpd && template.equals("$querypart$") ? period.manifestQuery : "";
+        if (!own.isEmpty()) {
+            q = q.isEmpty() ? own : q + "&" + own;
+        }
+        return q;
+    }
+
     /** EssentialProperty schemes that change nothing this reads. */
     private static boolean knownEssential(@Nullable String scheme) {
         if (scheme == null) {
@@ -871,6 +1073,8 @@ public final class DashManifest {
             case "urn:mpeg:mpegB:cicp:TransferCharacteristics":
             case "urn:mpeg:mpegB:cicp:MatrixCoefficients":
             case "urn:mpeg:dash:adaptation-set-switching:2016":
+            // SegmentTimeline duration patterns, read by timeline().
+            case "urn:mpeg:dash:pattern:2024":
             case "http://dashif.org/guidelines/last-segment-number":
                 return true;
             default:
