@@ -1892,7 +1892,10 @@ public final class HlsDownloader {
                         remuxer.feed(data, init, seg.discontinuitySequence + liveBump, item.sampleAes);
                     }
                 } catch (HlsUnsupportedException e) {
-                    if (remuxer.samplesWritten() == 0) {
+                    // Encrypted samples with no key: a VOD can never be
+                    // completed, so it leaves no partial file; a live recording
+                    // keeps what it recorded before them.
+                    if (remuxer.samplesWritten() == 0 || (e.encrypted && !live)) {
                         throw e;
                     }
                     // Committed: half a file in Java and the rest in FFmpeg
@@ -2446,7 +2449,8 @@ public final class HlsDownloader {
             if (job.halted()) {
                 throw new InterruptedIOException("stopped");
             }
-            Request.Builder rb = new Request.Builder().url(url).headers(SafeHeaders.of(headers));
+            Request.Builder rb = new Request.Builder().url(url).headers(SafeHeaders.of(headers))
+                    .tag(EngineRequest.class, EngineRequest.INSTANCE);
             if (offset >= 0) {
                 String end = length >= 0 ? String.valueOf(offset + length - 1) : "";
                 rb.header("Range", "bytes=" + offset + "-" + end);

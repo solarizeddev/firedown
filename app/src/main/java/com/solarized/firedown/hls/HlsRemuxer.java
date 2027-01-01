@@ -1708,7 +1708,7 @@ public final class HlsRemuxer implements Closeable {
             drmInit = format.drmInitData;
             if (lane.sampleAes == null && isDrmSystem(drmInit)) {
                 // Refused at the init section, before a clear lead is written.
-                throw new UnsupportedRuntime(HlsUnsupportedException.drm("an init section naming a DRM system"));
+                throw new UnsupportedRuntime(HlsUnsupportedException.encrypted(true, "an init section naming a DRM system"));
             }
             if (MimeTypes.VIDEO_MPEG2.equals(format.sampleMimeType) && mpeg2 == null) {
                 mpeg2 = new Mpeg2Times();
@@ -1797,8 +1797,8 @@ public final class HlsRemuxer implements Closeable {
                 // playlist's own key; without one it is DRM.
                 if (lane.sampleAes == null || cryptoData == null) {
                     throw new UnsupportedRuntime(isDrmSystem(drmInit)
-                            ? HlsUnsupportedException.drm("samples protected by a DRM system")
-                            : new HlsUnsupportedException("encrypted samples with no key"));
+                            ? HlsUnsupportedException.encrypted(true, "samples protected by a DRM system")
+                            : HlsUnsupportedException.encrypted(false, "encrypted samples with no key"));
                 }
                 int sample = lane.sampleAes.decryptCommon(data, start, size,
                         cryptoData.cryptoMode == C.CRYPTO_MODE_AES_CTR,

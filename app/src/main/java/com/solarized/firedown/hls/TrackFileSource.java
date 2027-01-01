@@ -785,7 +785,9 @@ final class TrackFileSource implements Closeable {
                 return;
             }
             if (cryptoData != null || (flags & C.BUFFER_FLAG_ENCRYPTED) != 0) {
-                throw new Unsupported(new HlsUnsupportedException("encrypted samples"));
+                boolean drm = HlsRemuxer.isDrmSystem(own != null ? own.drmInitData : null);
+                throw new Unsupported(HlsUnsupportedException.encrypted(drm,
+                        drm ? "samples protected by a DRM system" : "encrypted samples with no key"));
             }
             if (timeUs != C.TIME_UNSET) {
                 int from = start;

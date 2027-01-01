@@ -685,6 +685,8 @@ PY
                 return t + n * d;'
     mutate "dash: the manifest's query not passed to the segments" DashManifest.java \
         'return r.set.urlQuery != null ? withQuery(a, r.set.urlQuery) : a;' 'return a;'
+    mutate "encryption: a partial file kept after clear samples" HlsDownloader.java \
+        'if (remuxer.samplesWritten() == 0 || (e.encrypted && !live)) {' 'if (remuxer.samplesWritten() == 0) {'
     mutate "cover: the picture not written" Mp4Tags.java \
         'return 13;' 'return 0;'
     mutate "live: a pair's sound before its first picture kept" HlsRemuxer.java \

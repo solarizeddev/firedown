@@ -116,7 +116,8 @@ final class HttpReader implements TrackBytes {
     }
 
     private void connect(long offset, boolean ranged) throws IOException {
-        Request.Builder rb = new Request.Builder().url(url).headers(SafeHeaders.of(headers));
+        Request.Builder rb = new Request.Builder().url(url).headers(SafeHeaders.of(headers))
+                .tag(EngineRequest.class, EngineRequest.INSTANCE);
         if (ranged) {
             rb.header("Range", "bytes=" + offset + "-");
         }

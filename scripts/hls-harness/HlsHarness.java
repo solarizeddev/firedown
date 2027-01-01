@@ -2546,6 +2546,46 @@ public final class HlsHarness {
             check("fixture: FFmpeg decrypts the " + scheme + " fixture to the clear frames",
                     frameHashes(byFfmpeg).equals(frameHashes(clearFrames)));
         }
+        // Encrypted samples with no key AFTER clear ones (a clear sequence,
+        // then an encrypted init and segments with no EXT-X-KEY: the shape of
+        // a ClearKey stream): refused, and no partial file left behind.
+        List<String> lines = Files.readAllLines(work.resolve("cn/index.m3u8"));
+        StringBuilder mix = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-PLAYLIST-TYPE:VOD\n");
+        for (String line : lines) {
+            if (line.startsWith("#EXT-X-TARGETDURATION")) mix.append(line).append('\n');
+        }
+        mix.append("#EXT-X-MAP:URI=\"../cn/init.mp4\"\n");
+        boolean firstSeg = true;
+        String extinf = null;
+        for (String line : lines) {
+            if (line.startsWith("#EXTINF")) {
+                extinf = line;
+            } else if (!line.startsWith("#") && !line.isBlank()) {
+                if (firstSeg) {
+                    mix.append(extinf).append("\n../cn/").append(line.trim()).append('\n');
+                    mix.append("#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"../cn_cenc/init.mp4\"\n");
+                    firstSeg = false;
+                } else {
+                    mix.append(extinf).append("\n../cn_cenc/").append(line.trim()).append('\n');
+                }
+            }
+        }
+        mix.append("#EXT-X-ENDLIST\n");
+        Files.createDirectories(work.resolve("cn_nokey"));
+        Files.writeString(work.resolve("cn_nokey/index.m3u8"), mix.toString());
+        Path nokey = work.resolve("cn_nokey.mp4");
+        HlsDownloader dk = downloader();
+        String refused = "none";
+        try {
+            dk.download(dk.load(base + "cn_nokey/index.m3u8"), nokey.toFile(), null);
+        } catch (HlsUnsupportedException e) {
+            refused = e.encrypted ? "encrypted" : e.getMessage();
+        } catch (IOException e) {
+            refused = "io: " + e.getMessage();
+        }
+        check("encrypted samples with no key after clear ones: refused, no partial file (" + refused + ", "
+                + (Files.exists(nokey) ? Files.size(nokey) + " bytes left" : "no file") + ")",
+                refused.equals("encrypted") && !Files.exists(nokey));
     }
 
     // ---- packed audio -------------------------------------------------------
