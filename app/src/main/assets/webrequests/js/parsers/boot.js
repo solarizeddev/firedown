@@ -20,18 +20,5 @@ async function handleExistingTabs() {
     }
 }
 
-// Cold-start diagnosis: whether Gecko started this extension from its
-// installed copy (runtime.onStartup) or installed / upgraded it on this boot
-// (runtime.onInstalled, with its reason). Primed webRequest listeners hold a
-// page's first request only in the first case. The events fire before the
-// debug flag is known, so they are kept with their time and logged once it is.
-const bootEvents = [];
-const loadedAt = Date.now();
-browser.runtime.onStartup?.addListener(() => bootEvents.push({ event: "onStartup", at: Date.now() }));
-browser.runtime.onInstalled?.addListener((d) => bootEvents.push({ event: "onInstalled", reason: d?.reason, previous: d?.previousVersion, at: Date.now() }));
-setTimeout(() => {
-    log("INIT", "boot events", { loadedAt, events: bootEvents.length ? bootEvents : "none" });
-}, 5000);
-
 log("INIT", `Video parser extension loaded (Instagram, Facebook, Twitter/X, Vimeo, Kick, Twitch, Dailymotion)`);
 handleExistingTabs();
