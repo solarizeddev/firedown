@@ -1,5 +1,6 @@
 import com.solarized.firedown.hls.HlsUnsupportedException;
 import com.solarized.firedown.hls.TrackMerger;
+import com.solarized.firedown.hls.Uninterruptible;
 import com.solarized.firedown.sabr.Fmp4Muxer;
 
 import java.io.File;
@@ -72,6 +73,55 @@ final class SabrRemux {
         check(pcmBytes(out) == pcmBytes(inline), "sabr whole: the sound decodes to the same length, priming skipped ("
                 + pcmBytes(out) + " vs " + pcmBytes(inline) + ")");
 
+        check(offset(out, "moov") < offset(out, "mdat"), "sabr whole: the index before the media");
+
+        // 1b. Interrupted all along (a Finish, the system timeout): a read
+        // through a FileChannel would be closed under it.
+        Path intOut = dir.resolve("interrupted-remux.mp4");
+        TrackMerger mi = merger();
+        Thread worker = Thread.currentThread();
+        Thread storm = new Thread(() -> {
+            while (!Thread.currentThread().isInterrupted()) {
+                worker.interrupt();
+                try {
+                    Thread.sleep(1);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        });
+        storm.start();
+        String intError = null;
+        try {
+            // As SabrStrategy runs it: Media3's reads throw on an interrupted thread.
+            intError = Uninterruptible.run("sabr-finish", () -> {
+                mi.remuxFile(inline.toFile(), intOut.toFile(), null);
+                return null;
+            }, "the remux threw");
+        } finally {
+            storm.interrupt();
+            storm.join();
+            Thread.interrupted();
+        }
+        check(intError == null && HlsHarness.framesQuiet(intOut, "v:0") == vIn,
+                "sabr interrupted: every frame written all the same ("
+                        + (intError != null ? intError : HlsHarness.framesQuiet(intOut, "v:0") + " of " + vIn) + ")");
+
+        // 1c. The download ended before the first audio fragment: the video alone.
+        Path noAudio = dir.resolve("noaudio.mp4");
+        muxVideoOnly(noAudio, dir, video);
+        Path noAudioOut = dir.resolve("noaudio-remux.mp4");
+        String naError = null;
+        try {
+            merger().remuxFile(noAudio.toFile(), noAudioOut.toFile(), null);
+        } catch (Exception e) {
+            naError = e.toString();
+        }
+        check(naError == null && HlsHarness.framesQuiet(noAudioOut, "v:0") == vIn
+                        && HlsHarness.framesQuiet(noAudioOut, "a:0") == 0,
+                "sabr no audio: the video written alone (" + (naError != null ? naError
+                        : HlsHarness.framesQuiet(noAudioOut, "v:0") + " frames") + ")");
+
         // 2. The file ends inside a fragment: what came before is kept.
         Path cut = dir.resolve("cut.mp4");
         Files.copy(inline, cut, StandardCopyOption.REPLACE_EXISTING);
@@ -91,6 +141,9 @@ final class SabrRemux {
         check(vCut > vIn / 3 && vCut < vIn, "sabr cut: the frames before the break ("
                 + vCut + " of " + vIn + ")");
         check(HlsHarness.decodeErrors(cutOut).isEmpty(), "sabr cut: decodes clean");
+        double cutV = streamDuration(cutOut, "v:0");
+        double cutA = streamDuration(cutOut, "a:0");
+        check(Math.abs(cutV - cutA) < 0.1, "sabr cut: the tracks end together (video " + cutV + ", audio " + cutA + ")");
 
         // 3. The muxer gave up on a torn fragment after its header.
         Path gaveUp = dir.resolve("gaveup.mp4");
@@ -165,6 +218,49 @@ final class SabrRemux {
     /** Two seconds a fragment, the last of the 11 s clip one. */
     private static long lengthMs(int i) {
         return Math.min(2000, 11_000 - i * 2000L);
+    }
+
+    /** The video alone: the audio's init given, no audio fragment. */
+    private static void muxVideoOnly(Path output, Path dir, List<Path> video) throws IOException {
+        Files.deleteIfExists(output);
+        Fmp4Muxer mux = new Fmp4Muxer(output.toFile(), 11_000);
+        mux.onSegment(false, true, 0, Files.readAllBytes(dir.resolve("init-0.m4s")));
+        mux.onSegment(true, true, 0, Files.readAllBytes(dir.resolve("init-1.m4s")));
+        for (int i = 0; i < video.size(); i++) {
+            mux.onSegment(false, false, lengthMs(i), Files.readAllBytes(video.get(i)));
+        }
+        mux.close();
+    }
+
+    private static double streamDuration(Path f, String t) throws Exception {
+        List<Double> p = HlsHarness.ptsList(f, t);
+        if (p.isEmpty()) return 0;
+        return Collections.max(p) - Collections.min(p);
+    }
+
+    /** The first top-level box of this type, or Long.MAX_VALUE. */
+    private static long offset(Path f, String type) throws IOException {
+        try (RandomAccessFile r = new RandomAccessFile(f.toFile(), "r")) {
+            long pos = 0;
+            byte[] h = new byte[16];
+            while (pos + 8 <= r.length()) {
+                r.seek(pos);
+                r.readFully(h, 0, 8);
+                long size = ((h[0] & 0xFFL) << 24) | ((h[1] & 0xFFL) << 16) | ((h[2] & 0xFFL) << 8) | (h[3] & 0xFFL);
+                String t = new String(h, 4, 4, StandardCharsets.ISO_8859_1);
+                if (size == 1) {
+                    r.readFully(h, 8, 8);
+                    size = 0;
+                    for (int i = 8; i < 16; i++) size = (size << 8) | (h[i] & 0xFFL);
+                } else if (size == 0) {
+                    size = r.length() - pos;
+                }
+                if (t.equals(type)) return pos;
+                if (size < 8) return Long.MAX_VALUE;
+                pos += size;
+            }
+            return Long.MAX_VALUE;
+        }
     }
 
     private static List<Path> chunks(Path dir, String id) throws IOException {

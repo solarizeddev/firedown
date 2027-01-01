@@ -44,6 +44,7 @@ import com.solarized.firedown.utils.CredentialHeaders;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.io.RandomAccessFile;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -262,7 +263,18 @@ public final class MediaProbe {
         }
     }
 
-    /** A file on the phone, or null when it is not media this reads. */
+    /** A file on the phone by its path, or null when it is not media this reads. */
+    @Nullable
+    public ProbeResult probeFile(RandomAccessFile file) throws IOException {
+        LocalBytes reader = new LocalBytes(file);
+        try {
+            return probe(reader, false);
+        } finally {
+            reader.close();
+        }
+    }
+
+    /** A file on the phone by its descriptor, or null when it is not media this reads. */
     @Nullable
     public ProbeResult probeFile(FileChannel channel) throws IOException {
         LocalBytes reader = new LocalBytes(channel);

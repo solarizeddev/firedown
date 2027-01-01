@@ -17,6 +17,7 @@ import com.solarized.firedown.data.Download;
 import com.solarized.firedown.geckoview.PoTokenGenerator;
 import com.solarized.firedown.hls.HlsUnsupportedException;
 import com.solarized.firedown.hls.TrackMerger;
+import com.solarized.firedown.hls.Uninterruptible;
 import com.solarized.firedown.ffmpegutils.FFmpegEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
 import com.solarized.firedown.ffmpegutils.MetadataReader;
@@ -363,16 +364,24 @@ public class SabrStrategy implements DownloadStrategy {
         // to try: an unusable result is an ERROR row, never a FINISHED row over
         // a broken file.
         muxer.close();
-        long inlineDuration = 0;
-        if (muxer.isHeaderWritten() && file.exists() && file.length() > 0) {
-            inlineDuration = probePlayableDuration(file);
-        }
-        if (inlineDuration <= 0 && muxer.hasHeader() && !isDeleted()
-                && file.exists() && file.length() > 0) {
-            Log.w(TAG, "Inline fMP4 " + (muxer.isFailed() ? "muxer gave up" : "failed the probe")
-                    + " — remuxing it");
-            inlineDuration = remuxInline(file);
-        }
+        // The check and the repair run on a thread of their own: a Finish or
+        // the system timeout interrupts this one, and Media3's reads throw on
+        // an interrupted thread, which would read as a broken file. A Delete
+        // stops them through stop().
+        final File written = file;
+        long inlineDuration = Uninterruptible.run("sabr-finish", () -> {
+            long d = 0;
+            if (muxer.isHeaderWritten() && written.exists() && written.length() > 0) {
+                d = probePlayableDuration(written);
+            }
+            if (d <= 0 && muxer.hasHeader() && !isDeleted()
+                    && written.exists() && written.length() > 0) {
+                Log.w(TAG, "Inline fMP4 " + (muxer.isFailed() ? "muxer gave up" : "failed the probe")
+                        + " — remuxing it");
+                d = remuxInline(written);
+            }
+            return d;
+        }, 0L);
 
         // Delete arrived during the download or the validation
         if (isDeleted()) {

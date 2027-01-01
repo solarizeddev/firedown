@@ -820,8 +820,6 @@ final class ProbeHarness {
                 "a 10x12 test track whose tkhd and SPS disagree");
         DEVIATIONS.put("m3/mp4/sample_with_fake_auxiliary_tracks_interleaved_with_primary_video_tracks.mp4",
                 "a 10x12 test track whose tkhd and SPS disagree");
-        DEVIATIONS.put("m3/ogg/vorbis_header",
-                "a Vorbis header and no audio: FFmpeg gives up, Java reads the header");
         DEVIATIONS.put("m3/ts/sample.ac4",
                 "FFmpeg 9.1 has no AC-4 decoder, so no sample rate");
         DEVIATIONS.put("m3/ts/sample_ac4.ts",

@@ -2346,8 +2346,19 @@ the 16-bit `reference_count` unchecked):
   MP4 as `.<name>.sabr-remux.mp4` beside it (same directory on purpose: the
   final move is a rename, never a copy across the public-folder/cache
   mounts); a file that ends inside a fragment keeps what came before (the
-  IOException comes with the index written); the copy is probed the same
+  IOException comes with the index written), its tracks ended together and
+  its sound not trimmed (`Mp4FileWriter.endedEarly`: the gapless edit keeps
+  the delay, drops the padding and the length cap); a file whose audio never
+  got a fragment is written as video alone; the copy is probed the same
   way and replaces the original; a Delete stops it (`TrackMerger.stop`).
+  **The check and the repair run on a thread of their own**
+  (`hls/Uninterruptible`): the engine interrupts a download's thread for a
+  Finish and for the system timeout, which both want the file, and Media3's
+  extractor input throws InterruptedIOException on an interrupted thread,
+  which read as a broken file (the download deleted) or as a cut (a short
+  file kept as FINISHED). FFmpeg's native copy ignored interrupts. Local
+  paths are read through a RandomAccessFile (`LocalBytes`), since an
+  interrupt also closes a FileChannel.
   FFmpeg stream-copied it until 2027-01, the last FFmpeg use in the YouTube
   path. The source's audio edit is kept (`keepGapless` in `TrackMerger`, for
   every merge): the inline file skips AAC's 1024 priming samples with an edit
@@ -2355,8 +2366,10 @@ the 16-bit `reference_count` unchecked):
   sh scripts/hls-harness/run.sh`: the real `Fmp4Muxer` fed FFmpeg-made DASH
   segments, then every frame of both tracks, the duration, the A/V offset and
   the decoded audio length against the inline file, a clean decode, the
-  tags, a file cut at 60%, a muxer that gave up on a torn fragment, a stop;
-  two mutants. Nothing else is left to try: an unusable result DELETES the
+  tags, the index before the media, an interrupt storm through the
+  uninterruptible runner, a file with no audio fragment, a file cut at 60%
+  (tracks ending together), a muxer that gave up on a torn fragment, a
+  stop; five mutants. Reviewed by Fable, whose four findings these are. Nothing else is left to try: an unusable result DELETES the
   file and errors —
   for a user finish, whose task is already sealed FINISHED and whose
   `onError` is a no-op, the missing file is what makes `onRunComplete`

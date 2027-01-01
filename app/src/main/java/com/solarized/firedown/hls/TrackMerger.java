@@ -10,9 +10,8 @@ import androidx.media3.muxer.FiredownBoxes;
 import androidx.media3.muxer.Mp4Muxer;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
-import java.nio.channels.FileChannel;
+import java.io.RandomAccessFile;
 import java.util.List;
 import java.util.Map;
 
@@ -114,7 +113,7 @@ public final class TrackMerger {
     public Result merge(String videoUrl, String audioUrl, File output, @Nullable Listener listener)
             throws IOException, HlsUnsupportedException {
         return merge(new TrackFileSource(client, headers, videoUrl, C.TRACK_TYPE_VIDEO),
-                new TrackFileSource(client, headers, audioUrl, C.TRACK_TYPE_AUDIO), output, listener);
+                new TrackFileSource(client, headers, audioUrl, C.TRACK_TYPE_AUDIO), output, listener, false);
     }
 
     /**
@@ -125,20 +124,23 @@ public final class TrackMerger {
      *
      * <p>A file that ends inside a fragment ends there: the IOException is
      * thrown with what came before it written and indexed
-     * ({@link #indexWritten()}), so the caller keeps that.
+     * ({@link #indexWritten()}), so the caller keeps that. A track with no
+     * samples (the download ended before its first fragment) is left out and
+     * the other written alone. Read through a RandomAccessFile: a thread
+     * interrupt (a Finish, the system timeout) would close a FileChannel under
+     * the read.
      */
     public Result remuxFile(File input, File output, @Nullable Listener listener)
             throws IOException, HlsUnsupportedException {
-        try (FileInputStream in = new FileInputStream(input)) {
-            // One channel, read by position, for both tracks.
-            FileChannel channel = in.getChannel();
-            return merge(new TrackFileSource(new LocalBytes(channel), C.TRACK_TYPE_VIDEO, true),
-                    new TrackFileSource(new LocalBytes(channel), C.TRACK_TYPE_AUDIO, true), output, listener);
+        try (RandomAccessFile in = new RandomAccessFile(input, "r")) {
+            // One file, read by position, for both tracks.
+            return merge(new TrackFileSource(new LocalBytes(in), C.TRACK_TYPE_VIDEO, true),
+                    new TrackFileSource(new LocalBytes(in), C.TRACK_TYPE_AUDIO, true), output, listener, true);
         }
     }
 
-    private Result merge(TrackFileSource v, TrackFileSource a, File output, @Nullable Listener listener)
-            throws IOException, HlsUnsupportedException {
+    private Result merge(TrackFileSource v, TrackFileSource a, File output, @Nullable Listener listener,
+                         boolean oneTrackOk) throws IOException, HlsUnsupportedException {
         indexWritten = false;
         video = v;
         audio = a;
@@ -167,41 +169,49 @@ public final class TrackMerger {
             }
             Format vf = v.format();
             Format af = a.format();
-            if (vf == null || v.peek() == null) {
+            boolean hasVideo = vf != null && v.peek() != null;
+            boolean hasAudio = af != null && a.peek() != null;
+            if (!hasVideo && !(oneTrackOk && hasAudio)) {
                 throw new HlsUnsupportedException("no video track in the video file");
             }
-            if (af == null || a.peek() == null) {
+            if (!hasAudio && !(oneTrackOk && hasVideo)) {
                 throw new HlsUnsupportedException("no audio track in the audio file");
             }
             // A codec no writer here builds (Dolby Vision, 24-bit PCM, DTS,
             // AC-4...) is written with the source's own entry, as for HLS.
-            byte[] vEntry = SourceSampleEntry.handles(vf.sampleMimeType) ? v.sourceEntryReadingEnd() : null;
-            byte[] aEntry = SourceSampleEntry.handles(af.sampleMimeType) ? a.sourceEntryReadingEnd() : null;
-            if (vEntry == null) {
+            byte[] vEntry = hasVideo && SourceSampleEntry.handles(vf.sampleMimeType) ? v.sourceEntryReadingEnd() : null;
+            byte[] aEntry = hasAudio && SourceSampleEntry.handles(af.sampleMimeType) ? a.sourceEntryReadingEnd() : null;
+            if (hasVideo && vEntry == null) {
                 check(vf, Mp4Muxer.SUPPORTED_VIDEO_SAMPLE_MIME_TYPES);
             }
-            if (aEntry == null) {
+            if (hasAudio && aEntry == null) {
                 check(af, Mp4Muxer.SUPPORTED_AUDIO_SAMPLE_MIME_TYPES);
             }
             // HDR static metadata the built entry would drop: the MP4 source's
             // boxes, else a Matroska source's MasteringMetadata.
             byte[] hdr = null;
-            if (vEntry == null) {
+            if (hasVideo && vEntry == null) {
                 byte[] built = mayCarryHdr(vf) ? v.sourceEntryReadingEnd() : v.sourceEntry();
                 hdr = built != null ? SourceSampleEntry.hdrBoxes(built)
                         : SourceSampleEntry.hdrBoxes(vf.colorInfo);
             }
             File scratch = scratchDir != null ? scratchDir : output.getAbsoluteFile().getParentFile();
-            writer = new Mp4FileWriter(output, scratch, 0);
+            // The stated length sizes the index's reserve: the moov goes first.
+            long stated = Math.max(hasVideo ? v.durationUs() : C.TIME_UNSET, hasAudio ? a.durationUs() : C.TIME_UNSET);
+            writer = new Mp4FileWriter(output, scratch, stated > 0 ? stated : 0);
             writer.setTags(tags);
-            int vTrack;
-            int aTrack;
+            int vTrack = -1;
+            int aTrack = -1;
             try {
-                vTrack = vEntry != null ? writer.addTrack(vf, vEntry)
-                        : writer.addTrack(FiredownBoxes.withCsdFromSample(vf, v.peek().data), null, hdr);
-                aTrack = aEntry != null ? writer.addTrack(af, aEntry)
-                        : writer.addTrack(HlsRemuxer.fixAacMain(af));
-                if (af.encoderDelay > 0 || af.encoderPadding > 0) {
+                if (hasVideo) {
+                    vTrack = vEntry != null ? writer.addTrack(vf, vEntry)
+                            : writer.addTrack(FiredownBoxes.withCsdFromSample(vf, v.peek().data), null, hdr);
+                }
+                if (hasAudio) {
+                    aTrack = aEntry != null ? writer.addTrack(af, aEntry)
+                            : writer.addTrack(HlsRemuxer.fixAacMain(af));
+                }
+                if (hasAudio && (af.encoderDelay > 0 || af.encoderPadding > 0)) {
                     // The source's edit skipped the encoder's priming (AAC's
                     // 1024 samples): written back, or the sound plays that
                     // much late (FFmpeg's copy keeps the edit too).
@@ -211,10 +221,11 @@ public final class TrackMerger {
             } catch (IllegalArgumentException e) {
                 throw new HlsUnsupportedException("MP4 writer refused a track: " + e.getMessage());
             }
-            long origin = Math.min(v.peek().timeUs, a.peek().timeUs);
-            Lane vl = new Lane(v, writer, vTrack, true, origin);
-            Lane al = new Lane(a, writer, aTrack, false, origin);
-            if (af.sampleRate > 0) {
+            long origin = !hasAudio ? v.peek().timeUs : !hasVideo ? a.peek().timeUs
+                    : Math.min(v.peek().timeUs, a.peek().timeUs);
+            Lane vl = new Lane(v, writer, vTrack, true, origin, hasVideo);
+            Lane al = new Lane(a, writer, aTrack, false, origin, hasAudio);
+            if (hasAudio && af.sampleRate > 0) {
                 al.defaultStepUs = (MimeTypes.AUDIO_OPUS.equals(af.sampleMimeType) ? 960 : 1024)
                         * 1_000_000L / af.sampleRate;
             }
@@ -250,6 +261,8 @@ public final class TrackMerger {
             if (stopped) {
                 // The interrupt that came with the stop is ours.
                 Thread.interrupted();
+                writer.endedEarly();
+                writer.endTracksTogether();
             }
             if (writer.samplesWritten() == 0) {
                 if (stopped) {
@@ -292,6 +305,8 @@ public final class TrackMerger {
                     deleteQuietly(output);
                     return new Result(true, 0, 0);
                 }
+                writer.endedEarly();
+                writer.endTracksTogether();
                 writer.close();
                 return new Result(true, samples, 0);
             }
@@ -310,7 +325,10 @@ public final class TrackMerger {
         } finally {
             if (!ok && writer != null) {
                 try {
-                    // The index is still written: what was merged plays.
+                    // The index is still written: what was merged plays,
+                    // its tracks ending together and the sound not trimmed.
+                    writer.endedEarly();
+                    writer.endTracksTogether();
                     writer.close();
                 } catch (IOException | RuntimeException ignored) {
                     // The error being thrown wins.
@@ -359,7 +377,12 @@ public final class TrackMerger {
         long defaultStepUs = 21_333;
         private boolean clamped;
 
-        Lane(TrackFileSource source, Mp4FileWriter writer, int track, boolean isVideo, long origin) {
+        /** False for a track the file does not have (remuxFile only): done at once. */
+        final boolean present;
+
+        Lane(TrackFileSource source, Mp4FileWriter writer, int track, boolean isVideo, long origin,
+             boolean present) {
+            this.present = present;
             this.source = source;
             this.writer = writer;
             this.track = track;
@@ -368,7 +391,7 @@ public final class TrackMerger {
         }
 
         boolean done() {
-            return source.ended();
+            return !present || source.ended();
         }
 
         /** The next sample's time on the output clock (call when not done). */

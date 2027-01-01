@@ -550,10 +550,24 @@ PY
         'if (zeros >= 2 && b == 3) {' 'if (false) {'
     # The SABR repair (HLS_ONLY=sabr MUTANT_ONLY=^sabr runs only these, quickly).
     mutate "sabr: the priming edit dropped in a merge" TrackMerger.java \
-        'if (af.encoderDelay > 0 || af.encoderPadding > 0) {' 'if (false) {'
+        'if (hasAudio && (af.encoderDelay > 0 || af.encoderPadding > 0)) {' 'if (false) {'
+    mutate "sabr: the finish work run on the interrupted thread" Uninterruptible.java \
+        'Thread t = new Thread(task, name);
+        t.start();' 'task.run();'
+    mutate "sabr: a file with one track refused" TrackMerger.java \
+        'output, listener, true);' 'output, listener, false);'
+    mutate "sabr: the tracks of a cut file not ended together" TrackMerger.java \
+        '                    writer.endedEarly();
+                    writer.endTracksTogether();
+                    writer.close();
+                } catch (IOException | RuntimeException ignored) {' '                    writer.close();
+                } catch (IOException | RuntimeException ignored) {'
     mutate "sabr: a file cut in a fragment written with no index" TrackMerger.java \
-        '                    // The index is still written: what was merged plays.
-                    writer.close();' '                    writer.abandon();'
+        '                    writer.endedEarly();
+                    writer.endTracksTogether();
+                    writer.close();
+                } catch (IOException | RuntimeException ignored) {' '                    writer.abandon();
+                } catch (RuntimeException ignored) {'
     # The audio extraction (HLS_ONLY=extract MUTANT_ONLY=extract runs only these, quickly).
     mutate "extract: Opus granule miscounted" AudioExtractor.java \
         'granule += n;' 'granule += n + 1;'

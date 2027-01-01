@@ -481,6 +481,17 @@ final class Mp4FileWriter implements Closeable {
     }
 
     /**
+     * The file ended early (a stop, a Finish, a source cut short): the audio's
+     * last sample is not the stream's end, so a gapless edit keeps the encoder
+     * delay but no longer leaves out the padding or caps the length.
+     */
+    void endedEarly() {
+        for (TrackState t : tracks) {
+            t.endedEarly = true;
+        }
+    }
+
+    /**
      * At close, cuts every track at the time the earliest one ends: a pair
      * of renditions stopped (or ended live) while one lane is a segment
      * ahead of the other. The cut samples' bytes stay in mdat, unreferenced.
@@ -817,11 +828,12 @@ final class Mp4FileWriter implements Closeable {
                     // edit starts after the delay and ends before the padding,
                     // as the source's own edit did (ticks are samples here).
                     long delay = Math.round(t.format.encoderDelay * (double) timescale / t.format.sampleRate);
-                    long padding = Math.round(t.format.encoderPadding * (double) timescale / t.format.sampleRate);
+                    long padding = t.endedEarly ? 0
+                            : Math.round(t.format.encoderPadding * (double) timescale / t.format.sampleRate);
                     if (delay >= 0 && padding >= 0 && delay + padding < mediaDurationTicks) {
                         delayTicks = delay;
                         presentedDurationTicks = mediaDurationTicks - delay - padding;
-                        if (t.gaplessPresentedUs > 0) {
+                        if (t.gaplessPresentedUs > 0 && !t.endedEarly) {
                             // The source's edit length: its last frame's own
                             // (shorter) duration is not in the sample times.
                             presentedDurationTicks = Math.max(1,
@@ -1356,6 +1368,8 @@ final class Mp4FileWriter implements Closeable {
         boolean gapless;
         /** With {@link #gapless}: the presented length the source stated, or 0. */
         long gaplessPresentedUs;
+        /** {@link #endedEarly()}: the padding is not trimmed, the length not capped. */
+        boolean endedEarly;
         /** The mdcv and clli boxes found in SEI so far. */
         final byte[][] hdrFound = new byte[2][];
         final IndexFile index;
