@@ -216,22 +216,6 @@ final class ClearKeyHarness {
         throw new IllegalStateException("no moov");
     }
 
-    static byte[] replace(byte[] data, String from, String to) {
-        byte[] f = from.getBytes(StandardCharsets.ISO_8859_1);
-        byte[] t = to.getBytes(StandardCharsets.ISO_8859_1);
-        byte[] out = data.clone();
-        for (int i = 0; i + f.length <= out.length; i++) {
-            boolean m = true;
-            for (int j = 0; j < f.length && m; j++) {
-                m = out[i + j] == f[j];
-            }
-            if (m) {
-                System.arraycopy(t, 0, out, i, t.length);
-            }
-        }
-        return out;
-    }
-
     static void check(String m, boolean c) {
         HlsHarness.check(m, c);
     }
@@ -284,15 +268,17 @@ final class ClearKeyHarness {
         check("clearkey DASH, no license URL: encrypted, no file, no request (" + r + ")",
                 r.equals("encrypted") && !Files.exists(nourl) && hitsOf("/ck/ok") + hitsOf("/ck/other") == all);
 
-        // A DRM system beside ClearKey: refused, and the Laurl never asked.
+        // A DRM system beside ClearKey: the ClearKey key opens it; the DRM
+        // system's own server is never asked.
         int okBefore = hitsOf("/ck/ok");
         String widevine = "<ContentProtection schemeIdUri=\"urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed\">"
-                + "<dashif:Laurl>" + base + "ck/ok</dashif:Laurl></ContentProtection>";
+                + "<dashif:Laurl>" + base + "ck/drm</dashif:Laurl></ContentProtection>";
         Files.writeString(w.resolve(cenc + "ck_wv.mpd"), mpd("cenc", clearKeyElements(base + "ck/ok") + widevine, "init.mp4"));
         Path wv = w.resolve("ck_wv.mp4");
         r = dash(cenc + "ck_wv.mpd", wv, downloader(headers));
-        check("clearkey DASH, Widevine beside it: DRM (" + r + "), no license request",
-                r.equals("drm") && hitsOf("/ck/ok") == okBefore && !Files.exists(wv));
+        check("clearkey DASH, Widevine beside it: decrypted with ClearKey (" + r + "), the Widevine server never asked",
+                r.equals("ok") && want.equals(hash(wv)) && hitsOf("/ck/ok") == okBefore + 1 && hitsOf("/ck/drm") == 0);
+        okBefore = hitsOf("/ck/ok");
 
         // A Laurl inside the Widevine element only: never read.
         Files.writeString(w.resolve(cenc + "ck_wvonly.mpd"), mpd("cenc",
@@ -344,12 +330,14 @@ final class ClearKeyHarness {
         check("clearkey DASH, a redirecting license URL: refused (" + r + "), the target not asked, no file",
                 !r.equals("ok") && hitsOf("/ck/ok") == okBefore && !Files.exists(redir));
 
-        // cbc1: refused, no file.
-        Files.write(w.resolve("cn_cbcs/init_cbc1.mp4"), replace(Files.readAllBytes(w.resolve("cn_cbcs/init.mp4")), "cbcs", "cbc1"));
-        Files.writeString(w.resolve("cn_cbcs/ck_cbc1.mpd"), mpd("cbcs", clearKeyElements(base + "ck/ok"), "init_cbc1.mp4"));
-        Path cbc1 = w.resolve("ck_cbc1.mp4");
-        r = dash("cn_cbcs/ck_cbc1.mpd", cbc1, downloader(headers));
-        check("clearkey DASH, scheme cbc1: refused (" + r + "), no file", !r.equals("ok") && !Files.exists(cbc1));
+        // cens and cbc1, through ClearKey too.
+        for (String scheme : new String[]{"cens", "cbc1"}) {
+            Files.writeString(w.resolve("cn_" + scheme + "/ck.mpd"), mpd(scheme, clearKeyElements(base + "ck/ok"), "init.mp4"));
+            Path o = w.resolve("ck_dash_" + scheme + ".mp4");
+            r = dash("cn_" + scheme + "/ck.mpd", o, downloader(headers));
+            check("clearkey DASH " + scheme + ": every packet as in the clear stream (" + r + ")",
+                    r.equals("ok") && want.equals(hash(o)));
+        }
 
         // One file (SegmentBase, one Period): through the segment reader, not the merge.
         ByteArrayOutputStream whole = new ByteArrayOutputStream();
@@ -443,12 +431,19 @@ final class ClearKeyHarness {
             check("clearkey HLS, " + v.getKey() + ": every packet as in the clear stream (" + r + ")",
                     r.equals("ok") && want.equals(hash(o)));
         }
-        int keyHits = HlsHarness.hits.getOrDefault("/cn_cenc/key.bin", new AtomicInteger()).get();
         String[][] drm = {
                 {"ClearKey then Widevine", String.format(ck, "key.bin") + "\n" + wvLine},
                 {"Widevine then ClearKey", wvLine + "\n" + String.format(ck, "key.bin")},
                 {"identity then Widevine", idLine + "\n" + wvLine},
         };
+        StringBuilder wvOnly = new StringBuilder();
+        for (String line : lines) {
+            wvOnly.append(line.equals(idLine) ? wvLine : line).append('\n');
+        }
+        Files.writeString(w.resolve(cenc + "ck_wvonly.m3u8"), wvOnly.toString());
+        Path wvo = w.resolve("hls_ck_wvonly.mp4");
+        r = hls(cenc + "ck_wvonly.m3u8", wvo, downloader(headers));
+        check("clearkey HLS, Widevine alone: DRM (" + r + "), no file", r.equals("drm") && !Files.exists(wvo));
         for (String[] v : drm) {
             String name = "ck_drm_" + v[0].replaceAll("[^a-zA-Z]", "") + ".m3u8";
             StringBuilder pl = new StringBuilder();
@@ -458,9 +453,8 @@ final class ClearKeyHarness {
             Files.writeString(w.resolve(cenc + name), pl.toString());
             Path o = w.resolve("hls_" + name + ".mp4");
             r = hls(cenc + name, o, downloader(headers));
-            check("clearkey HLS, " + v[0] + ": DRM (" + r + "), no key asked, no file",
-                    r.equals("drm") && !Files.exists(o)
-                            && HlsHarness.hits.getOrDefault("/cn_cenc/key.bin", new AtomicInteger()).get() == keyHits);
+            check("clearkey HLS, " + v[0] + ": the open key wins, every packet as in the clear stream (" + r + ")",
+                    r.equals("ok") && want.equals(hash(o)));
         }
     }
 }

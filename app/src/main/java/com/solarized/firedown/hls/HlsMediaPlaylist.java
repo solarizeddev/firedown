@@ -422,9 +422,9 @@ public final class HlsMediaPlaylist {
                 } else if (line.startsWith("#EXT-X-KEY:")) {
                     Key k = parseKey(line.substring(11), baseUrl);
                     // Several EXT-X-KEY tags in a row are one key offered in
-                    // several formats: one naming a DRM system guards the
-                    // segments whatever the others say.
-                    if (!(keyGroupOpen && key != null && key.isDrm())) {
+                    // several formats: one that can be had (identity,
+                    // ClearKey) wins over a DRM system's, whatever the order.
+                    if (!(keyGroupOpen && key != null && !key.isDrm() && k.isDrm())) {
                         key = k;
                     }
                     keyGroupOpen = true;

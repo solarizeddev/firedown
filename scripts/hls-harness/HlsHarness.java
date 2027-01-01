@@ -2349,7 +2349,7 @@ public final class HlsHarness {
                 videoTrack.put(id, handler.equals("vide"));
             }
         }
-        for (String scheme : new String[]{"cenc", "cbcs"}) {
+        for (String scheme : new String[]{"cenc", "cbcs", "cens", "cbc1"}) {
             Path dir = work.resolve("cn_" + scheme);
             Files.createDirectories(dir);
             Files.write(dir.resolve("key.bin"), CENC_KEY);
@@ -2373,6 +2373,11 @@ public final class HlsHarness {
                     ByteBuffer tenc;
                     if (scheme.equals("cenc")) {
                         tenc = ByteBuffer.allocate(4 + 4 + 16).putInt(0).put(new byte[]{0, 0, 1, 8}).put(CENC_KID);
+                    } else if (scheme.equals("cens")) {
+                        byte pattern = (byte) (video ? 0x19 : 0x00);
+                        tenc = ByteBuffer.allocate(4 + 4 + 16).putInt(0x01000000).put(new byte[]{0, pattern, 1, 8}).put(CENC_KID);
+                    } else if (scheme.equals("cbc1")) {
+                        tenc = ByteBuffer.allocate(4 + 4 + 16).putInt(0).put(new byte[]{0, 0, 1, 16}).put(CENC_KID);
                     } else {
                         byte pattern = (byte) (video ? 0x19 : 0x00);
                         tenc = ByteBuffer.allocate(4 + 4 + 16 + 1 + 16).putInt(0x01000000)
@@ -2384,7 +2389,7 @@ public final class HlsHarness {
                 }
             }
             Files.write(dir.resolve("init.mp4"), serialize(boxes));
-            String method = scheme.equals("cenc") ? "SAMPLE-AES-CTR" : "SAMPLE-AES";
+            String method = scheme.equals("cenc") || scheme.equals("cens") ? "SAMPLE-AES-CTR" : "SAMPLE-AES";
             StringBuilder pl = new StringBuilder();
             for (String line : Files.readAllLines(work.resolve("cn/index.m3u8"))) {
                 if (line.startsWith("#EXT-X-MAP")) {
@@ -2403,6 +2408,8 @@ public final class HlsHarness {
     static byte[] encryptFragments(byte[] seg, String scheme, Map<Integer, Boolean> videoTrack) throws Exception {
         byte[] data = seg.clone();
         boolean cenc = scheme.equals("cenc");
+        boolean cens = scheme.equals("cens");
+        boolean cbc1 = scheme.equals("cbc1");
         Random rnd = new Random(seg.length);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         int off = 0;
@@ -2449,11 +2456,14 @@ public final class HlsHarness {
                 int p = off + dataOffset;
                 for (int i = 0; i < count; i++) {
                     byte[] iv = new byte[16];
-                    if (cenc) {
+                    if (cenc || cens) {
                         byte[] iv8 = new byte[8];
                         rnd.nextBytes(iv8);
                         System.arraycopy(iv8, 0, iv, 0, 8);
                         senc.writeBytes(iv8);
+                    } else if (cbc1) {
+                        rnd.nextBytes(iv);
+                        senc.writeBytes(iv);
                     } else {
                         iv = CBCS_IV.clone();
                     }
@@ -2463,6 +2473,10 @@ public final class HlsHarness {
                         while (q + 4 <= p + sizes[i]) {
                             int len = ByteBuffer.wrap(data, q, 4).getInt();
                             int clear = 4 + Math.min(len, 32);
+                            if (cbc1) {
+                                // cbc1: whole blocks only in a protected range.
+                                clear += (4 + len - clear) % 16;
+                            }
                             subs.add(new int[]{clear, 4 + len - clear});
                             q += 4 + len;
                         }
@@ -2474,16 +2488,37 @@ public final class HlsHarness {
                         subs.add(new int[]{0, sizes[i]});
                     }
                     Cipher ctr = null;
-                    if (cenc) {
+                    if (cenc || cens) {
                         ctr = Cipher.getInstance("AES/CTR/NoPadding");
                         ctr.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(CENC_KEY, "AES"), new IvParameterSpec(iv));
                     }
+                    byte[] chain1 = iv.clone();
                     int q = p;
                     for (int[] s2 : subs) {
                         q += s2[0];
-                        if (cenc) {
+                        if (cenc || (cens && !video)) {
                             byte[] enc = ctr.update(data, q, s2[1]);
                             if (enc != null) System.arraycopy(enc, 0, data, q, enc.length);
+                        } else if (cens) {
+                            // 1:9 pattern, the keystream over the encrypted blocks only.
+                            int r = q;
+                            int end = q + s2[1];
+                            while (end - r >= 16) {
+                                byte[] enc = ctr.update(data, r, 16);
+                                System.arraycopy(enc, 0, data, r, 16);
+                                r += 16;
+                                r += Math.min(9 * 16, end - r);
+                            }
+                        } else if (cbc1) {
+                            // The chain runs on across the sample's subsamples.
+                            int r = q;
+                            int end = q + s2[1];
+                            while (end - r >= 16) {
+                                byte[] c = cbcEncrypt(CENC_KEY, chain1, Arrays.copyOfRange(data, r, r + 16));
+                                System.arraycopy(c, 0, data, r, 16);
+                                chain1 = c;
+                                r += 16;
+                            }
                         } else {
                             byte[] chain = CBCS_IV.clone();
                             int r = q;
@@ -2523,8 +2558,8 @@ public final class HlsHarness {
     static void commonEncryption() throws Exception {
         Path clear = download("cn/index.m3u8", "cn_clear.mp4");
         String want = exec("ffmpeg", "-v", "error", "-i", clear.toString(), "-map", "0", "-c", "copy", "-f", "streamhash", "-hash", "md5", "-");
-        for (String scheme : new String[]{"cenc", "cbcs"}) {
-            String label = "fMP4 " + scheme + " (" + (scheme.equals("cenc") ? "SAMPLE-AES-CTR" : "SAMPLE-AES") + ")";
+        for (String scheme : new String[]{"cenc", "cbcs", "cens", "cbc1"}) {
+            String label = "fMP4 " + scheme + " (" + (scheme.equals("cenc") || scheme.equals("cens") ? "SAMPLE-AES-CTR" : "SAMPLE-AES") + ")";
             Path out = download("cn_" + scheme + "/index.m3u8", "cn_" + scheme + ".mp4");
             String got = exec("ffmpeg", "-v", "error", "-i", out.toString(), "-map", "0", "-c", "copy", "-f", "streamhash", "-hash", "md5", "-");
             check(label + ": every packet as in the clear stream (" + got.trim().replace('\n', ' ') + ")", !want.isBlank() && want.equals(got));
@@ -2534,7 +2569,7 @@ public final class HlsHarness {
         }
         // Both fixtures checked by another decryptor: FFmpeg's mp4 demuxer.
         String clearFrames = exec("ffmpeg", "-v", "error", "-i", clear.toString(), "-map", "0", "-f", "framemd5", "-");
-        for (String scheme : new String[]{"cenc", "cbcs"}) {
+        for (String scheme : new String[]{"cenc", "cbcs", "cens", "cbc1"}) {
             Path joined = work.resolve("cn_" + scheme + "_joined.mp4");
             ByteArrayOutputStream all = new ByteArrayOutputStream();
             all.writeBytes(Files.readAllBytes(work.resolve("cn_" + scheme + "/init.mp4")));

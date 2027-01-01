@@ -697,12 +697,14 @@ PY
         'if (!wanted.isEmpty() && !wanted.contains(hex)) {' 'if (false) {'
     mutate "clearkey: license redirects followed" HlsDownloader.java \
         'followRedirects(false).followSslRedirects(false)' 'followRedirects(true).followSslRedirects(true)'
-    mutate "clearkey: cbc1 decrypted as cbcs" HlsRemuxer.java \
-        'l.unsupportedScheme = scheme;' 'l.unsupportedScheme = null;'
+    mutate "clearkey: cbc1's chain restarted at each subsample" HlsRemuxer.java \
+        '&& !C.CENC_TYPE_cbc1.equals(cencScheme())' ''
+    mutate "clearkey: a DRM system beside ClearKey refused" DashManifest.java \
+        '&& clearKeyUrl == null;' ';'
     mutate "clearkey: a single file through the merge" DashLoader.java \
         'if (vFile && aFile && !clearKey) {' 'if (vFile && aFile) {'
-    mutate "clearkey: an HLS DRM key beside ClearKey dropped" HlsMediaPlaylist.java \
-        'if (!(keyGroupOpen && key != null && key.isDrm())) {' 'if (true) {'
+    mutate "clearkey: an HLS DRM key line wins over an open one" HlsMediaPlaylist.java \
+        'if (!(keyGroupOpen && key != null && !key.isDrm() && k.isDrm())) {' 'if (true) {'
     mutate "clearkey: a rotated KID asked for every sample" SampleAes.java \
         'keysByKid.put(h, k);' ''
     mutate "clearkey: a LAN license address allowed" HlsDownloader.java \

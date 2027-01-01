@@ -129,9 +129,10 @@ public final class DashManifest {
         @Nullable public final String mimeType;
         /**
          * A DRM system (Widevine, PlayReady, FairPlay) names this
-         * representation, its set, Period or the MPD. A marker alone
-         * (mp4protection), ClearKey or segment AES does not: whether such a
-         * stream is encrypted is for its init section to say.
+         * representation, its set, Period or the MPD, and no ClearKey
+         * license URL opens it. A marker alone (mp4protection), ClearKey or
+         * segment AES does not: whether such a stream is encrypted is for its
+         * init section to say.
          */
         public final boolean protectedContent;
         /** An enhancement layer (@dependencyId): not a picture of its own. */
@@ -159,11 +160,15 @@ public final class DashManifest {
             this.height = (int) parseLong(inherited("height"), 0);
             this.codecs = inherited("codecs");
             this.mimeType = inherited("mimeType");
-            this.protectedContent = set.protectedContent || drmSystem(node, set.period.protectionRefs, false);
             this.dependent = node.attr("dependencyId") != null;
             Node[] levels = {node, set.node};
             this.clearKeyUrl = clearKeyUrl(levels, set.period.protectionDefs, baseUrl);
             this.defaultKids = defaultKids(levels, set.period.protectionDefs);
+            // A DRM system beside ClearKey: the ClearKey key opens the track
+            // (the user's call), so only a track with no ClearKey license URL
+            // is DRM's. The DRM system's own server is never asked.
+            this.protectedContent = (set.protectedContent || drmSystem(node, set.period.protectionRefs, false))
+                    && clearKeyUrl == null;
         }
 
         @Nullable

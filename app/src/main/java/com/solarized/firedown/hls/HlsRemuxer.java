@@ -255,8 +255,8 @@ public final class HlsRemuxer implements Closeable {
         List<SourceSampleEntry.Track> initTracks = Collections.emptyList();
         /** The segment being fed comes with a key (set before its init is read). */
         boolean incomingKey;
-        /** The init section's schm names cbc1 or cens, which are not decrypted here. */
-        @Nullable String unsupportedScheme;
+        /** The init section's schm scheme type (cenc, cbcs, cens, cbc1), or null. */
+        @Nullable String cencScheme;
         /** Video PIDs of the current TS sequence, for the closing packets (see {@link TsTail}). */
         Map<Integer, Integer> tsVideoPids = Collections.emptyMap();
         final List<SegmentTrack> segmentTracks = new ArrayList<>();
@@ -812,12 +812,10 @@ public final class HlsRemuxer implements Closeable {
         l.extractorInit = init;
         l.initTracks = container == CONTAINER_FMP4 && init != null
                 ? SourceSampleEntry.tracks(init) : Collections.emptyList();
-        l.unsupportedScheme = null;
+        l.cencScheme = null;
         if (container == CONTAINER_FMP4 && init != null) {
             for (String scheme : ClearKeys.inspect(init).schemes) {
-                if (scheme.equals(C.CENC_TYPE_cbc1) || scheme.equals(C.CENC_TYPE_cens)) {
-                    l.unsupportedScheme = scheme;
-                }
+                l.cencScheme = scheme;
             }
         }
         if (container == CONTAINER_FMP4 && init != null) {
@@ -1727,14 +1725,6 @@ public final class HlsRemuxer implements Closeable {
                 // it is packaging: the key opens the track.
                 throw new UnsupportedRuntime(HlsUnsupportedException.encrypted(true, "an init section naming a DRM system"));
             }
-            String scheme = drmInit != null && drmInit.schemeType != null
-                    ? drmInit.schemeType : lane.unsupportedScheme;
-            if (scheme != null && (scheme.equals(C.CENC_TYPE_cbc1) || scheme.equals(C.CENC_TYPE_cens))) {
-                // cbc1 chains across subsamples with a per-sample IV, cens is
-                // CTR with a pattern: neither is what the decryption does.
-                throw new UnsupportedRuntime(HlsUnsupportedException.encrypted(false,
-                        "Common Encryption scheme " + scheme));
-            }
             if (MimeTypes.VIDEO_MPEG2.equals(format.sampleMimeType) && mpeg2 == null) {
                 mpeg2 = new Mpeg2Times();
             }
@@ -1769,6 +1759,12 @@ public final class HlsRemuxer implements Closeable {
                     }
                 }
             }
+        }
+
+        /** The track's Common Encryption scheme: the format's, else the init's schm. */
+        @Nullable
+        private String cencScheme() {
+            return drmInit != null && drmInit.schemeType != null ? drmInit.schemeType : lane.cencScheme;
         }
 
         /** The first init-section track of this type: the one {@code claim} feeds. */
@@ -1830,7 +1826,9 @@ public final class HlsRemuxer implements Closeable {
                     sample = lane.sampleAes.decryptCommon(data, start, size,
                             cryptoData.cryptoMode == C.CRYPTO_MODE_AES_CTR,
                             cryptoData.encryptedBlocks, cryptoData.clearBlocks,
-                            cryptoData.cryptoMode == C.CRYPTO_MODE_AES_CBC, cryptoData.encryptionKey);
+                            // cbcs starts the chain over at each subsample, cbc1 runs it on.
+                            cryptoData.cryptoMode == C.CRYPTO_MODE_AES_CBC
+                                    && !C.CENC_TYPE_cbc1.equals(cencScheme()), cryptoData.encryptionKey);
                 } catch (SampleAes.NoKeyException e) {
                     throw new UnsupportedRuntime(HlsUnsupportedException.encrypted(false,
                             "encrypted samples of KID " + e.kid + " with no ClearKey key"));
