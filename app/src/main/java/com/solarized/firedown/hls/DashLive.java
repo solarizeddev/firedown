@@ -103,7 +103,7 @@ public final class DashLive implements HlsDownloader.LivePlaylists {
     /** The renditions chosen, for the log and the strategy (audio only, a pair). */
     public DashResolver.Choice choice() throws HlsUnsupportedException {
         if (choice == null) {
-            choice = DashResolver.resolve(manifest, resolution, language);
+            choice = DashResolver.resolve(manifest, resolution, language, true);
         }
         return choice;
     }
@@ -117,6 +117,10 @@ public final class DashLive implements HlsDownloader.LivePlaylists {
             clockSynced = true;
         }
         rebuild();
+        if (live.endUs >= 0 && live.nowUs != DashManifest.NOT_LIVE && live.nowUs >= live.endUs) {
+            // Started inside the Period that cannot be read: refused, as a download would be.
+            DashResolver.resolve(manifest, resolution, language, false);
+        }
         return new HlsMediaPlaylist[] {c.video != null ? built[0] : null, c.audio != null ? built[1] : null};
     }
 
@@ -260,7 +264,7 @@ public final class DashLive implements HlsDownloader.LivePlaylists {
             return false;
         }
         try {
-            DashResolver.Choice c = DashResolver.resolve(m, resolution, language);
+            DashResolver.Choice c = DashResolver.resolve(m, resolution, language, true);
             DashLoader.Live probe = live.copy();
             for (int lane = 0; lane < 2; lane++) {
                 List<DashManifest.Representation> reps = lane == 0 ? c.video : c.audio;
@@ -305,6 +309,7 @@ public final class DashLive implements HlsDownloader.LivePlaylists {
         live.nowUs = m.availabilityStartMs != DashManifest.NOT_LIVE
                 ? (nowMs() - m.availabilityStartMs) * 1000 : DashManifest.NOT_LIVE;
         live.timeShiftUs = m.timeShiftBufferDepthUs;
+        live.endUs = c.endPeriod >= 0 ? m.periods.get(c.endPeriod).startUs : -1;
         live.numberPeriods(m);
         built[0] = loader.livePlaylist(m, c.video, live, 0);
         built[1] = loader.livePlaylist(m, c.audio, live, 1);

@@ -38,12 +38,18 @@ public final class DashResolver {
         /** The same for audio; null when the video carries it (muxed) or there is none. */
         @Nullable public final List<DashManifest.Representation> audio;
         public final String why;
+        /**
+         * A live recording: the first Period this cannot read (protected, or
+         * nothing readable), where the recording ends; -1 when none.
+         */
+        public final int endPeriod;
 
         Choice(@Nullable List<DashManifest.Representation> video,
-               @Nullable List<DashManifest.Representation> audio, String why) {
+               @Nullable List<DashManifest.Representation> audio, String why, int endPeriod) {
             this.video = video;
             this.audio = audio;
             this.why = why;
+            this.endPeriod = endPeriod;
         }
 
         public boolean audioOnly() {
@@ -61,7 +67,18 @@ public final class DashResolver {
      */
     public static Choice resolve(DashManifest m, @Nullable String resolution, @Nullable String language)
             throws HlsUnsupportedException {
+        return resolve(m, resolution, language, false);
+    }
+
+    /**
+     * @param live a recording: a Period this cannot read after one it can ends
+     *             the recording there ({@link Choice#endPeriod}) instead of
+     *             refusing it; a live manifest lists a Period before it starts
+     */
+    public static Choice resolve(DashManifest m, @Nullable String resolution, @Nullable String language,
+                                 boolean live) throws HlsUnsupportedException {
         boolean sawProtected = false;
+        int endPeriod = -1;
         List<DashManifest.Representation> video = new ArrayList<>();
         List<DashManifest.Representation> audio = new ArrayList<>();
         boolean anyVideo = false;
@@ -71,19 +88,45 @@ public final class DashResolver {
         int[] wanted = HlsMasterResolver.parseSize(resolution);
         String why = "";
         for (DashManifest.Period p : m.periods) {
+            if (endPeriod >= 0) {
+                video.add(null);
+                audio.add(null);
+                continue;
+            }
             List<DashManifest.Representation> vCands = new ArrayList<>();
             List<DashManifest.AdaptationSet> aSets = new ArrayList<>();
+            // What the Period lists, choosable or not: a track it lists that
+            // none of its Representations can give is refused, never lost
+            // silently (a protected programme between clear ads, protected
+            // video beside clear audio, a set behind an unknown property).
+            boolean listsVideo = false;
+            boolean listsAudio = false;
+            boolean videoProtected = false;
+            boolean audioProtected = false;
+            boolean mainProtected = false;
+            String unknown = null;
             for (DashManifest.AdaptationSet s : p.sets) {
-                if (s.trickOrImages || s.unknownEssential) {
+                if (s.trickOrImages) {
                     continue;
                 }
                 boolean setHasAudio = false;
                 for (DashManifest.Representation r : s.representations) {
-                    if (r.protectedContent) {
-                        sawProtected = true;
+                    int t = r.type();
+                    listsVideo |= t == DashManifest.VIDEO && !r.dependent;
+                    listsAudio |= t == DashManifest.AUDIO;
+                    if (s.unknownEssential || r.dependent) {
+                        if (s.unknownEssential && unknown == null) {
+                            unknown = s.unknownScheme;
+                        }
                         continue;
                     }
-                    int t = r.type();
+                    if (r.protectedContent) {
+                        sawProtected = true;
+                        videoProtected |= t == DashManifest.VIDEO;
+                        audioProtected |= t == DashManifest.AUDIO;
+                        mainProtected |= t == DashManifest.VIDEO && s.roles.contains("main");
+                        continue;
+                    }
                     if (t == DashManifest.VIDEO) {
                         vCands.add(r);
                     } else if (t == DashManifest.AUDIO) {
@@ -93,6 +136,37 @@ public final class DashResolver {
                 if (setHasAudio) {
                     aSets.add(s);
                 }
+            }
+            List<DashManifest.Representation> main = mainSets(vCands);
+            HlsUnsupportedException refused = null;
+            if (main.isEmpty() && mainProtected) {
+                // The programme is protected: never an alternate camera or sign language instead.
+                refused = HlsUnsupportedException.drm("a DASH Period whose main video is DRM-protected");
+            } else if (!main.isEmpty()) {
+                vCands = main;
+            }
+            if (refused == null && listsVideo && vCands.isEmpty()) {
+                refused = videoProtected
+                        ? HlsUnsupportedException.drm("a DASH Period whose video is DRM-protected")
+                        : new HlsUnsupportedException("a DASH Period whose video this cannot read" + because(unknown));
+            }
+            boolean muxedVideo = false;
+            for (DashManifest.Representation r : vCands) {
+                muxedVideo |= r.muxed();
+            }
+            if (refused == null && listsAudio && aSets.isEmpty() && !muxedVideo) {
+                refused = audioProtected
+                        ? HlsUnsupportedException.drm("a DASH Period whose sound is DRM-protected")
+                        : new HlsUnsupportedException("a DASH Period whose sound this cannot read" + because(unknown));
+            }
+            if (refused != null) {
+                if (live && (anyVideo || anyAudio)) {
+                    endPeriod = p.index;
+                    video.add(null);
+                    audio.add(null);
+                    continue;
+                }
+                throw refused;
             }
             DashManifest.Representation v = null;
             if (!vCands.isEmpty()) {
@@ -135,7 +209,31 @@ public final class DashResolver {
             }
             throw new HlsUnsupportedException("a DASH manifest with no video or audio this reads");
         }
-        return new Choice(anyVideo ? video : null, anyAudio ? audio : null, why);
+        return new Choice(anyVideo ? video : null, anyAudio ? audio : null, why, endPeriod);
+    }
+
+    private static String because(@Nullable String unknownScheme) {
+        return unknownScheme != null ? " (EssentialProperty " + unknownScheme + ")" : "";
+    }
+
+    /** The candidates in sets that say Role main (several such sets are one pool). */
+    static List<DashManifest.Representation> mainSets(List<DashManifest.Representation> cands) {
+        List<DashManifest.Representation> main = new ArrayList<>();
+        for (DashManifest.Representation r : cands) {
+            if (r.set().roles.contains("main")) {
+                main.add(r);
+            }
+        }
+        return main;
+    }
+
+    /**
+     * When several video sets are listed and some say Role main, only those:
+     * the programme, not a sign-language or camera-angle set.
+     */
+    static List<DashManifest.Representation> mainSetsFirst(List<DashManifest.Representation> cands) {
+        List<DashManifest.Representation> main = mainSets(cands);
+        return main.isEmpty() ? cands : main;
     }
 
     /** The Representation of {@code prev}'s track in another Period: the same ids, then the same set position. */
@@ -249,6 +347,9 @@ public final class DashResolver {
                 }
                 boolean setHasAudio = false;
                 for (DashManifest.Representation r : s.representations) {
+                    if (r.dependent) {
+                        continue;
+                    }
                     if (r.protectedContent) {
                         sawProtected = true;
                         continue;
@@ -264,7 +365,7 @@ public final class DashResolver {
                 }
             }
             if (firstVideo == null && !vCands.isEmpty()) {
-                firstVideo = vCands;
+                firstVideo = mainSetsFirst(vCands);
                 if (firstAudio == null && !aSets.isEmpty()) {
                     firstAudio = aSets;
                 }

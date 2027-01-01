@@ -14141,10 +14141,34 @@ mutants):
   (rounded up; a 404 for it ends the Period, not the download).
 - **Choice** (`DashResolver`): the video by the asked frame size as for an
   HLS master (exact, ±16 rows, the rung below, else the smallest above;
-  H.264 first, then bandwidth); the audio by the phone's language, else Role
-  main, else the first, never a description or commentary; trick play,
-  images and an unknown EssentialProperty never. Only protected
-  Representations left → `DRM`.
+  H.264 first, then bandwidth), among the Role main sets when any say so
+  (only `urn:mpeg:dash:role:2011` Roles count); the audio by the phone's
+  language, else Role main, else the first, a description or commentary
+  only when nothing else is there; trick play, images, an unknown
+  EssentialProperty and a `@dependencyId` layer never. A Representation's
+  kind is read from its codecs first (mp4a under video/mp4 is sound, stpp
+  is never video), then its mime type.
+- **DRM, and no track lost silently** (reviewed with Fable; "ignore copy
+  protection unless DRM"):
+  - DRM is a ContentProtection naming any `urn:uuid` system except ClearKey
+    (`e2719d58-…`) and the W3C common id (`1077efec-…`), on the
+    Representation, its set, Period or the MPD. An MPD-level element with
+    `@refId` is only a definition: it counts where a set names it by `@ref`.
+    An mp4protection marker alone says nothing: the init section decides.
+  - The same test on the init section's pssh (`HlsRemuxer.isDrmSystem`)
+    refuses it as DRM before a sample is written; encrypted samples with no
+    key and no such pssh are "encrypted, no key" (unsupported).
+  - A Period that lists video or sound none of its Representations can give
+    is refused, never downloaded without it: DRM when protection is why,
+    else unsupported (naming the unknown EssentialProperty's scheme). So a
+    protected programme between clear ads is refused, not saved as the ads.
+    A Period that lists no sound at all (an ad) is fine. A protected main
+    set is DRM, never swapped for a clear alternate.
+  - Live: a Period that trips this after one that doesn't ends the
+    recording where it starts (`Choice.endPeriod`, `Live.endUs`): a live
+    manifest announces a Period before it starts, so the clear segments
+    still to come are recorded, then the playlist is finished (a FINISHED
+    row). Started inside such a Period, it is refused.
 - **Periods are discontinuity sequences**: an ad Period with no sound, ids
   that move, other codecs, as HLS splices. A single Period of SegmentBase
   files goes to the two-file merge (`TrackMerger`, which reads WebM).

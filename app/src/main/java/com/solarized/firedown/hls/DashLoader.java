@@ -134,6 +134,13 @@ public final class DashLoader {
         /** Presentation time now, µs since availabilityStartTime, or {@link DashManifest#NOT_LIVE}. */
         public long nowUs = DashManifest.NOT_LIVE;
         public long timeShiftUs = -1;
+        /**
+         * Where the recording ends: the start of the first Period this cannot
+         * read ({@link DashResolver.Choice#endPeriod}), -1 when none. Once the
+         * clock passes it every earlier segment is listed and the playlist is
+         * finished.
+         */
+        public long endUs = -1;
         /** The newest 4096 Periods: hours of ad breaks, the oldest long gone from every manifest. */
         private final Map<String, Integer> periods = new LinkedHashMap<String, Integer>(64, 0.75f, false) {
             @Override
@@ -160,6 +167,7 @@ public final class DashLoader {
             Live c = new Live();
             c.nowUs = nowUs;
             c.timeShiftUs = timeShiftUs;
+            c.endUs = endUs;
             c.periods.putAll(periods);
             c.nextPeriod = nextPeriod;
             c.nominalUs[0] = nominalUs[0];
@@ -247,6 +255,11 @@ public final class DashLoader {
             target = 2_000_000;
         }
         long duration = finished && m.durationUs > 0 ? m.durationUs : -1;
+        if (!finished && live.endUs >= 0 && live.nowUs != DashManifest.NOT_LIVE
+                && live.nowUs >= live.endUs + DashManifest.LIVE_MARGIN_US) {
+            // Every segment before the Period that cannot be read is listed: the end.
+            return HlsMediaPlaylist.finished(segments, -1, target);
+        }
         return finished ? HlsMediaPlaylist.finished(segments, duration, target)
                 : HlsMediaPlaylist.live(segments, duration, target);
     }

@@ -651,6 +651,30 @@ PY
     mutate "dash: avc3 / hev1 parameter sets not read from the stream" InbandParameterSets.java \
         '        return (MimeTypes.VIDEO_H264.equals(mime) || MimeTypes.VIDEO_H265.equals(mime))
                 && f.initializationData.isEmpty();' '        return false;'
+    mutate "dash: ClearKey counted as DRM" DashManifest.java \
+        'if (n.equals(uuid)) {' 'if (false) {'
+    mutate "dash: a Period's unreadable video dropped, not refused" DashResolver.java \
+        'if (refused == null && listsVideo && vCands.isEmpty()) {' 'if (false) {'
+    mutate "dash: a Period's unreadable sound dropped, not refused" DashResolver.java \
+        'if (refused == null && listsAudio && aSets.isEmpty() && !muxedVideo) {' 'if (false) {'
+    mutate "dash: a @dependencyId Representation chosen" DashManifest.java \
+        'this.dependent = node.attr("dependencyId") != null;' 'this.dependent = false;'
+    mutate "dash: an MPD @refId definition applied everywhere" DashManifest.java \
+        'if (definitions && c.attr("refId") != null) {' 'if (false) {'
+    mutate "dash: a protected main set swapped for an alternate" DashResolver.java \
+        'if (main.isEmpty() && mainProtected) {' 'if (false) {'
+    mutate "dash: a live protected Period refused, not the end" DashResolver.java \
+        'if (live && (anyVideo || anyAudio)) {' 'if (false) {'
+    mutate "dash: a live recording past the protected Period's start not ended" DashLoader.java \
+        '&& live.nowUs >= live.endUs + DashManifest.LIVE_MARGIN_US) {' '&& false) {'
+    mutate "dash: the mime type before the codecs" DashManifest.java \
+        '            if (kind != OTHER) {
+                return kind;
+            }' ''
+    mutate "dash: an init section's DRM pssh not refused" HlsRemuxer.java \
+        'if (drmSystem) {
+                return true;
+            }' ''
     mutate "live: a pair's sound before its first picture kept" HlsRemuxer.java \
         'if (trimLeadSound && both && !anySequenceAnchored) {' 'if (false) {'
     mutate "dash: the sound before a Period kept" HlsRemuxer.java \

@@ -4,6 +4,7 @@ import com.solarized.firedown.hls.DashManifest;
 import com.solarized.firedown.hls.DashResolver;
 import com.solarized.firedown.hls.HlsDownloader;
 import com.solarized.firedown.hls.HlsMediaPlaylist;
+import com.solarized.firedown.hls.HlsRemuxer;
 import com.solarized.firedown.hls.HlsUnsupportedException;
 import com.solarized.firedown.hls.TrackMerger;
 
@@ -18,12 +19,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 
 import com.sun.net.httpserver.HttpExchange;
+
+import androidx.media3.common.DrmInitData;
 
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -508,10 +512,113 @@ final class DashHarness {
         }
         check(refused, "refusal: Widevine only is DRM");
         String mixed = base + "<Representation id=\"p\" codecs=\"avc1.640028\" bandwidth=\"5000000\" width=\"1920\" height=\"1080\">"
-                + "<ContentProtection schemeIdUri=\"urn:mpeg:dash:mp4protection:2011\" value=\"cenc\"/></Representation>"
+                + WIDEVINE + "</Representation>"
                 + rep("c", "avc1.42c01e", 800000, 640, 360) + "</AdaptationSet></Period></MPD>";
         check(DashResolver.resolve(parse(mixed), null, null).video.get(0).id.equals("c"),
                 "refusal: a clear Representation beside a protected one is chosen");
+        // A marker alone, or ClearKey, says nothing: the init section decides.
+        String marker = base + "<ContentProtection schemeIdUri=\"urn:mpeg:dash:mp4protection:2011\" value=\"cenc\"/>"
+                + "<ContentProtection schemeIdUri=\"urn:uuid:e2719d58-a985-b3c9-781a-b030af78d30e\"/>"
+                + rep("m", "avc1.42c01e", 800000, 640, 360) + "</AdaptationSet></Period></MPD>";
+        check(DashResolver.resolve(parse(marker), null, null).video.get(0).id.equals("m"),
+                "refusal: an mp4protection marker and ClearKey are not DRM");
+        String upper = base + "<ContentProtection schemeIdUri=\"URN:UUID:9A04F079-9840-4286-AB92-E65BE0885F95\"/>"
+                + rep("v", "avc1.42c01e", 800000, 640, 360) + "</AdaptationSet></Period></MPD>";
+        check(isDrm(upper), "refusal: PlayReady named in capitals is DRM");
+        String onMpd = header("PT10S") + WIDEVINE
+                + "<Period duration=\"PT10S\"><AdaptationSet contentType=\"video\" mimeType=\"video/mp4\">"
+                + rep("v", "avc1.42c01e", 800000, 640, 360) + "</AdaptationSet></Period></MPD>";
+        check(isDrm(onMpd), "refusal: DRM named on the MPD protects every Period");
+        // A protected programme between clear ads: never the ads alone.
+        String clear = "<AdaptationSet contentType=\"video\" mimeType=\"video/mp4\">" + rep("v", "avc1.42c01e", 800000, 640, 360)
+                + "</AdaptationSet>" + audioSet("a", "en", "");
+        String locked = "<AdaptationSet contentType=\"video\" mimeType=\"video/mp4\">" + WIDEVINE
+                + rep("v", "avc1.42c01e", 800000, 640, 360) + "</AdaptationSet>"
+                + audioSet("a", "en", WIDEVINE);
+        String ads = header("PT30S") + "<Period id=\"ad\" duration=\"PT5S\">" + clear + "</Period>"
+                + "<Period id=\"show\" duration=\"PT20S\">" + locked + "</Period>"
+                + "<Period id=\"ad2\" duration=\"PT5S\">" + clear + "</Period></MPD>";
+        check(isDrm(ads), "refusal: a protected programme between clear ads is DRM, not the ads alone");
+        String half = header("PT10S") + "<Period duration=\"PT10S\"><AdaptationSet contentType=\"video\" mimeType=\"video/mp4\">"
+                + WIDEVINE + rep("v", "avc1.42c01e", 800000, 640, 360) + "</AdaptationSet>" + audioSet("a", "en", "")
+                + "</Period></MPD>";
+        check(isDrm(half), "refusal: protected video beside clear sound is DRM");
+        String hidden = header("PT10S") + "<Period duration=\"PT10S\">" + "<AdaptationSet contentType=\"video\" mimeType=\"video/mp4\">"
+                + rep("v", "avc1.42c01e", 800000, 640, 360) + "</AdaptationSet>"
+                + audioSet("a", "en", "<EssentialProperty schemeIdUri=\"urn:example:unknown\"/>") + "</Period></MPD>";
+        check(refusedKind(hidden) == HlsUnsupportedException.Kind.UNSUPPORTED,
+                "refusal: sound only behind an unknown property is refused, not dropped");
+        // A live manifest ends the recording at the protected Period instead of refusing it.
+        DashResolver.Choice liveChoice = DashResolver.resolve(parse(ads), null, null, true);
+        check(liveChoice.endPeriod == 1 && liveChoice.video.get(0) != null && liveChoice.video.get(1) == null
+                        && liveChoice.video.get(2) == null,
+                "refusal: live, the recording ends where the protected Period starts");
+        // An ad Period that lists no sound at all is still downloaded.
+        String silentAd = header("PT15S") + "<Period id=\"ad\" duration=\"PT5S\"><AdaptationSet contentType=\"video\" mimeType=\"video/mp4\">"
+                + rep("v", "avc1.42c01e", 800000, 640, 360) + "</AdaptationSet></Period>"
+                + "<Period id=\"show\" duration=\"PT10S\">" + clear + "</Period></MPD>";
+        check(refusedKind(silentAd) == null, "refusal: an ad Period with no sound listed is downloaded");
+        // An enhancement layer is never the picture; Role main wins among sets.
+        String layered = header("PT10S") + "<Period duration=\"PT10S\"><AdaptationSet contentType=\"video\" mimeType=\"video/mp4\">"
+                + rep("base", "avc1.42c01e", 800000, 1280, 720)
+                + "<Representation id=\"lcevc\" dependencyId=\"base\" codecs=\"lvc1\" bandwidth=\"3000000\" width=\"1920\" height=\"1080\"/>"
+                + "</AdaptationSet></Period></MPD>";
+        check(DashResolver.resolve(parse(layered), null, null).video.get(0).id.equals("base")
+                        && DashResolver.resolve(parse(layered), "1920x1080", null).video.get(0).id.equals("base"),
+                "refusal: a @dependencyId Representation is never chosen");
+        String roles = header("PT10S") + "<Period duration=\"PT10S\">"
+                + "<AdaptationSet id=\"s\" contentType=\"video\" mimeType=\"video/mp4\"><Role schemeIdUri=\"urn:mpeg:dash:role:2011\" value=\"sign\"/>"
+                + rep("sign", "avc1.42c01e", 5000000, 1920, 1080) + "</AdaptationSet>"
+                + "<AdaptationSet id=\"m\" contentType=\"video\" mimeType=\"video/mp4\"><Role schemeIdUri=\"urn:mpeg:dash:role:2011\" value=\"main\"/>"
+                + rep("main", "avc1.42c01e", 800000, 1280, 720) + "</AdaptationSet></Period></MPD>";
+        check(DashResolver.resolve(parse(roles), null, null).video.get(0).id.equals("main"),
+                "refusal: the Role main set is the picture, not a higher sign-language one");
+        // Every system but ClearKey and the common id is DRM (Marlin here).
+        check(isDrm(base + "<ContentProtection schemeIdUri=\"urn:uuid:5e629af5-38da-4063-8977-97ffbd9902d4\"/>"
+                        + rep("v", "avc1.42c01e", 800000, 640, 360) + "</AdaptationSet></Period></MPD>"),
+                "refusal: Marlin is DRM, not only the three big systems");
+        check(!isDrm(base + "<ContentProtection schemeIdUri=\"urn:uuid:1077efec-c0b2-4d02-ace3-3c1e52e2fb4b\"/>"
+                        + rep("v", "avc1.42c01e", 800000, 640, 360) + "</AdaptationSet></Period></MPD>"),
+                "refusal: the common system id is not DRM");
+        // An MPD definition (@refId) applies only where a set names it by @ref.
+        String defined = header("PT20S") + "<ContentProtection refId=\"w\" schemeIdUri=\"urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed\"/>";
+        String adPeriod = "<Period id=\"ad\" duration=\"PT5S\">" + clearSets() + "</Period>";
+        check(refusedKind(defined + adPeriod + "</MPD>") == null,
+                "refusal: an MPD @refId definition nothing names protects nothing");
+        check(isDrm(defined + adPeriod + "<Period id=\"show\" duration=\"PT15S\"><AdaptationSet contentType=\"video\" mimeType=\"video/mp4\">"
+                        + "<ContentProtection ref=\"w\"/>" + rep("v", "avc1.42c01e", 800000, 640, 360) + "</AdaptationSet>"
+                        + audioSet("a", "en", "") + "</Period></MPD>"),
+                "refusal: a set naming the MPD's Widevine by @ref is DRM");
+        // The codecs say the kind: mp4a under video/mp4 is sound, stpp is never video.
+        DashResolver.Choice kinds = DashResolver.resolve(parse(header("PT10S") + "<Period duration=\"PT10S\">"
+                + "<AdaptationSet id=\"v\" mimeType=\"video/mp4\">" + rep("v", "avc1.42c01e", 800000, 640, 360) + "</AdaptationSet>"
+                + "<AdaptationSet id=\"s\" mimeType=\"video/mp4\" lang=\"en\"><Representation id=\"snd\" codecs=\"mp4a.40.2\" bandwidth=\"96000\"/></AdaptationSet>"
+                + "<AdaptationSet id=\"t\" mimeType=\"application/mp4\"><Representation id=\"sub\" codecs=\"stpp\" bandwidth=\"9000000\" width=\"1920\" height=\"1080\"/></AdaptationSet>"
+                + "</Period></MPD>"), null, "en");
+        check(kinds.video.get(0).id.equals("v") && kinds.audio != null && kinds.audio.get(0).id.equals("snd"),
+                "refusal: mp4a under video/mp4 is the sound, stpp is never the picture");
+        // A protected main set is never swapped for a clear alternate.
+        check(isDrm(header("PT10S") + "<Period duration=\"PT10S\">"
+                        + "<AdaptationSet id=\"m\" contentType=\"video\" mimeType=\"video/mp4\"><Role schemeIdUri=\"urn:mpeg:dash:role:2011\" value=\"main\"/>"
+                        + WIDEVINE + rep("main", "avc1.42c01e", 800000, 1280, 720) + "</AdaptationSet>"
+                        + "<AdaptationSet id=\"s\" contentType=\"video\" mimeType=\"video/mp4\"><Role schemeIdUri=\"urn:mpeg:dash:role:2011\" value=\"sign\"/>"
+                        + rep("sign", "avc1.42c01e", 800000, 640, 360) + "</AdaptationSet></Period></MPD>"),
+                "refusal: a protected main set is DRM, not the clear sign-language set");
+        // A Role of another scheme is not the DASH role.
+        check(DashResolver.resolve(parse(header("PT10S") + "<Period duration=\"PT10S\">"
+                        + "<AdaptationSet id=\"x\" contentType=\"video\" mimeType=\"video/mp4\"><Role schemeIdUri=\"urn:example:roles\" value=\"main\"/>"
+                        + rep("x", "avc1.42c01e", 500000, 640, 360) + "</AdaptationSet>"
+                        + "<AdaptationSet id=\"y\" contentType=\"video\" mimeType=\"video/mp4\">"
+                        + rep("y", "avc1.42c01e", 900000, 1280, 720) + "</AdaptationSet></Period></MPD>"), null, null)
+                        .video.get(0).id.equals("y"),
+                "refusal: a Role of another scheme does not make a set main");
+        // The init section's pssh: Widevine is DRM, ClearKey is a missing key.
+        check(HlsRemuxer.isDrmSystem(new DrmInitData(new DrmInitData.SchemeData(
+                        UUID.fromString("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"), "video/mp4", new byte[]{1})))
+                        && !HlsRemuxer.isDrmSystem(new DrmInitData(new DrmInitData.SchemeData(
+                        UUID.fromString("e2719d58-a985-b3c9-781a-b030af78d30e"), "video/mp4", new byte[]{1})))
+                        && !HlsRemuxer.isDrmSystem(null),
+                "refusal: an init section's Widevine pssh is DRM, ClearKey's is not");
         boolean doctype = false;
         try {
             parse("<?xml version=\"1.0\"?><!DOCTYPE MPD [<!ENTITY x \"y\">]>" + header("PT1S") + "</MPD>");
@@ -658,6 +765,27 @@ final class DashHarness {
     static DashManifest manifest(String path) throws Exception {
         HlsDownloader.Document doc = HlsHarness.downloader().fetchDocument(HlsHarness.base + "dash/" + path);
         return DashManifest.parse(doc.bytes, doc.url);
+    }
+
+    static String clearSets() {
+        return "<AdaptationSet contentType=\"video\" mimeType=\"video/mp4\">" + rep("v", "avc1.42c01e", 800000, 640, 360)
+                + "</AdaptationSet>" + audioSet("a", "en", "");
+    }
+
+    static final String WIDEVINE = "<ContentProtection schemeIdUri=\"urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed\"/>";
+
+    static boolean isDrm(String mpd) throws IOException {
+        return refusedKind(mpd) == HlsUnsupportedException.Kind.DRM;
+    }
+
+    /** The kind the resolver refuses a manifest with, or null when it resolves. */
+    static HlsUnsupportedException.Kind refusedKind(String mpd) throws IOException {
+        try {
+            DashResolver.resolve(parse(mpd), null, null);
+            return null;
+        } catch (HlsUnsupportedException e) {
+            return e.kind;
+        }
     }
 
     static DashManifest parse(String text) throws IOException {
@@ -909,6 +1037,9 @@ final class DashHarness {
         int periodAt;
         /** minimumUpdatePeriod, seconds. */
         int mupSec = 1;
+        /** The second Period is protected, and listed this many chunks before it starts. */
+        boolean drmSecond;
+        int announceAhead;
         /** The Representations are protected (and the manifest names a UTCTiming). */
         boolean drm;
         final AtomicInteger timeHits = new AtomicInteger();
@@ -1079,7 +1210,7 @@ final class DashHarness {
                     .append(HlsHarness.base).append("dlive/").append(s.name).append("/time\"/>");
         }
         long boundary = s.q0 + s.periodAt - 1;
-        boolean second = s.periodAt > 0 && endQ > boundary;
+        boolean second = s.periodAt > 0 && endQ > boundary - s.announceAhead;
         b.append("<Period id=\"p0\" start=\"PT0S\"")
                 .append(second ? " duration=\"PT" + boundary + "S\"" : "").append(">");
         sets(b, s, tok, firstQ, endQ, "");
@@ -1094,7 +1225,8 @@ final class DashHarness {
     }
 
     static void sets(StringBuilder b, Sim s, String tok, long firstQ, long endQ, String prefix) {
-        String protect = s.drm ? "<ContentProtection schemeIdUri=\"urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed\"/>" : "";
+        String protect = s.drm || (s.drmSecond && prefix.equals("p1-"))
+                ? "<ContentProtection schemeIdUri=\"urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed\"/>" : "";
         if (!s.audioOnly) {
             b.append("<AdaptationSet id=\"0\" contentType=\"video\" mimeType=\"video/mp4\">").append(protect)
                     .append(template(s, "v", tok, firstQ, endQ).replace("$Number$", prefix + "$Number$"))
@@ -1303,6 +1435,24 @@ final class DashHarness {
         Sim periods = new Sim("periods");
         periods.periodAt = 7;
         cases.add(periods);
+        // A protected Period announced before it starts: the clear one is
+        // recorded to its end, then the recording ends (not at the announcement,
+        // and not 6 s later by the quiet-time rule).
+        Sim locked = new Sim("lockedperiod");
+        locked.periodAt = 7;
+        locked.drmSecond = true;
+        locked.announceAhead = 4;
+        locked.total = 14;
+        try {
+            HlsDownloader.Result r = record(locked, dir.resolve("live-lockedperiod.mp4"));
+            double v = HlsHarness.duration(dir.resolve("live-lockedperiod.mp4"));
+            check(r.liveError == null && v > 3.5 && v < 7.5 && locked.recordMs < 7_000,
+                    "live lockedperiod: recorded to the protected Period, then ended (" + v + " s in "
+                            + locked.recordMs + " ms, " + r.liveError + ")");
+        } catch (Exception e) {
+            e.printStackTrace();
+            check(false, "live lockedperiod: recorded (" + e + ")");
+        }
         for (Sim s : cases) {
             Path out = dir.resolve("live-" + s.name + ".mp4");
             HlsDownloader.Result r;

@@ -127,8 +127,15 @@ public final class DashManifest {
         public final int height;
         @Nullable public final String codecs;
         @Nullable public final String mimeType;
-        /** Content protection on this representation or its set. */
+        /**
+         * A DRM system (Widevine, PlayReady, FairPlay) names this
+         * representation, its set, Period or the MPD. A marker alone
+         * (mp4protection), ClearKey or segment AES does not: whether such a
+         * stream is encrypted is for its init section to say.
+         */
         public final boolean protectedContent;
+        /** An enhancement layer (@dependencyId): not a picture of its own. */
+        public final boolean dependent;
         final Node node;
         final AdaptationSet set;
         final String baseUrl;
@@ -143,7 +150,8 @@ public final class DashManifest {
             this.height = (int) parseLong(inherited("height"), 0);
             this.codecs = inherited("codecs");
             this.mimeType = inherited("mimeType");
-            this.protectedContent = set.protectedContent || node.child("ContentProtection") != null;
+            this.protectedContent = set.protectedContent || drmSystem(node, set.period.protectionRefs, false);
+            this.dependent = node.attr("dependencyId") != null;
         }
 
         @Nullable
@@ -182,6 +190,8 @@ public final class DashManifest {
         public final boolean trickOrImages;
         /** An EssentialProperty whose scheme this does not know: the set must be skipped. */
         public final boolean unknownEssential;
+        /** The first such scheme, for a refusal to name. */
+        @Nullable public final String unknownScheme;
         public final boolean protectedContent;
         public final List<Representation> representations = new ArrayList<>();
         final Node node;
@@ -197,7 +207,9 @@ public final class DashManifest {
             boolean description = false;
             for (Node r : node.children("Role")) {
                 String v = r.attr("value");
-                if (v != null) {
+                String scheme = r.attr("schemeIdUri");
+                // Only the DASH role scheme's values mean main, description...
+                if (v != null && (scheme == null || "urn:mpeg:dash:role:2011".equals(scheme))) {
                     roles.add(v.toLowerCase(Locale.ROOT));
                     if (v.equalsIgnoreCase("description")) {
                         description = true;
@@ -218,12 +230,16 @@ public final class DashManifest {
             this.description = description;
             boolean trick = false;
             boolean unknown = false;
+            String unknownScheme = null;
             for (Node e : node.children("EssentialProperty")) {
                 String scheme = e.attr("schemeIdUri");
                 if ("http://dashif.org/guidelines/trickmode".equals(scheme)) {
                     trick = true;
                 } else if (!knownEssential(scheme)) {
                     unknown = true;
+                    if (unknownScheme == null) {
+                        unknownScheme = scheme;
+                    }
                 }
             }
             String mime = node.attr("mimeType");
@@ -232,7 +248,8 @@ public final class DashManifest {
             }
             this.trickOrImages = trick;
             this.unknownEssential = unknown;
-            this.protectedContent = node.child("ContentProtection") != null;
+            this.unknownScheme = unknownScheme;
+            this.protectedContent = period.drm || drmSystem(node, period.protectionRefs, false);
             this.type = typeOf(node.attr("mimeType"), node.attr("codecs"), node.attr("contentType"));
         }
     }
@@ -246,9 +263,16 @@ public final class DashManifest {
         public final List<AdaptationSet> sets = new ArrayList<>();
         final Node node;
         final String baseUrl;
+        /** A DRM system named on the Period or the MPD. */
+        final boolean drm;
+        /** The MPD's ContentProtection definitions by @refId: their scheme, for an @ref to name. */
+        final Map<String, String> protectionRefs;
 
-        Period(Node node, int index, long startUs, long durationUs, String baseUrl) {
+        Period(Node node, int index, long startUs, long durationUs, String baseUrl, boolean mpdDrm,
+               Map<String, String> protectionRefs) {
             this.node = node;
+            this.protectionRefs = protectionRefs;
+            this.drm = mpdDrm || drmSystem(node, protectionRefs, false);
             this.index = index;
             this.id = node.attr("id");
             this.startUs = startUs;
@@ -336,6 +360,18 @@ public final class DashManifest {
         boolean dynamic = "dynamic".equals(root.attr("type"));
         long total = parseDurationUs(root.attr("mediaPresentationDuration"));
         String mpdBase = resolve(base.toString(), root);
+        // ContentProtection on the MPD with @refId is only a definition (5th
+        // edition): it applies to the sets whose ContentProtection names it by
+        // @ref. One with no @refId applies to everything.
+        Map<String, String> protectionRefs = new HashMap<>();
+        for (Node c : root.children("ContentProtection")) {
+            String refId = c.attr("refId");
+            String scheme = c.attr("schemeIdUri");
+            if (refId != null && scheme != null) {
+                protectionRefs.put(refId, scheme);
+            }
+        }
+        boolean mpdDrm = drmSystem(root, protectionRefs, true);
         List<Node> periodNodes = root.children("Period");
         List<Period> periods = new ArrayList<>();
         boolean remote = false;
@@ -363,7 +399,7 @@ public final class DashManifest {
             if (duration == 0) {
                 continue; // an empty period is skipped
             }
-            Period period = new Period(p, periods.size(), start, duration, resolve(mpdBase, p));
+            Period period = new Period(p, periods.size(), start, duration, resolve(mpdBase, p), mpdDrm, protectionRefs);
             List<Node> setNodes = p.children("AdaptationSet");
             for (int k = 0; k < setNodes.size(); k++) {
                 Node s = setNodes.get(k);
@@ -405,6 +441,59 @@ public final class DashManifest {
      */
     public static Addressing addressing(Representation r) throws IOException {
         return addressing(r, NOT_LIVE, -1);
+    }
+
+    /**
+     * The systems a ContentProtection may name that are NOT a DRM: ClearKey,
+     * and the W3C common system id (the pssh that goes with it). Every other
+     * urn:uuid scheme is a DRM system (Widevine, PlayReady, FairPlay, Marlin,
+     * WisePlay, Nagra, Primetime...).
+     */
+    static final String[] NOT_DRM_SYSTEMS = {
+            "e2719d58-a985-b3c9-781a-b030af78d30e",
+            "1077efec-c0b2-4d02-ace3-3c1e52e2fb4b",
+    };
+
+    /** A ContentProtection scheme that names a DRM system. */
+    static boolean isDrmScheme(@Nullable String scheme) {
+        if (scheme == null) {
+            return false;
+        }
+        String s = scheme.trim().toLowerCase(Locale.ROOT);
+        if (!s.startsWith("urn:uuid:")) {
+            return false; // urn:mpeg:dash:mp4protection:2011 says only "encrypted"
+        }
+        String uuid = s.substring("urn:uuid:".length());
+        for (String n : NOT_DRM_SYSTEMS) {
+            if (n.equals(uuid)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * A ContentProtection of a DRM system directly under {@code node}; an
+     * @ref names its scheme through the MPD's definitions. On the MPD itself
+     * ({@code definitions}) an element with @refId is only a definition.
+     */
+    static boolean drmSystem(@Nullable Node node, Map<String, String> refs, boolean definitions) {
+        if (node == null) {
+            return false;
+        }
+        for (Node c : node.children("ContentProtection")) {
+            if (definitions && c.attr("refId") != null) {
+                continue;
+            }
+            String scheme = c.attr("schemeIdUri");
+            if (scheme == null && c.attr("ref") != null) {
+                scheme = refs.get(c.attr("ref"));
+            }
+            if (isDrmScheme(scheme)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -726,6 +815,24 @@ public final class DashManifest {
                 default: break;
             }
         }
+        // The codecs first: mp4a under video/mp4 is sound, stpp under
+        // application/mp4 is text. Then the mime type.
+        if (codecs != null) {
+            // Muxed ("mp4a.40.2,avc1...") is video whatever the order.
+            int kind = OTHER;
+            for (String part : codecs.toLowerCase(Locale.ROOT).split(",")) {
+                int k = codecKind(part.trim());
+                if (k == VIDEO) {
+                    return VIDEO;
+                }
+                if (kind == OTHER) {
+                    kind = k;
+                }
+            }
+            if (kind != OTHER) {
+                return kind;
+            }
+        }
         if (mime != null) {
             String m = mime.toLowerCase(Locale.ROOT);
             if (m.startsWith("video/")) return VIDEO;
@@ -733,17 +840,23 @@ public final class DashManifest {
             if (m.startsWith("text/") || m.contains("ttml") || m.contains("vtt")) return TEXT;
             if (m.startsWith("image/")) return OTHER;
         }
-        if (codecs != null) {
-            String c = codecs.toLowerCase(Locale.ROOT);
-            if (c.startsWith("stpp") || c.startsWith("wvtt")) return TEXT;
-            if (c.startsWith("avc") || c.startsWith("hev") || c.startsWith("hvc") || c.startsWith("av01")
-                    || c.startsWith("vp09") || c.startsWith("vp9") || c.startsWith("vp8") || c.startsWith("dvh")) {
-                return VIDEO;
-            }
-            if (c.startsWith("mp4a") || c.startsWith("opus") || c.startsWith("ac-3") || c.startsWith("ec-3")
-                    || c.startsWith("flac") || c.startsWith("vorbis")) {
-                return AUDIO;
-            }
+        return OTHER;
+    }
+
+    private static int codecKind(String c) {
+        if (c.startsWith("stpp") || c.startsWith("wvtt")) {
+            return TEXT;
+        }
+        if (c.startsWith("avc") || c.startsWith("hev") || c.startsWith("hvc") || c.startsWith("av01")
+                || c.startsWith("vp09") || c.startsWith("vp9") || c.startsWith("vp8") || c.startsWith("dvh")
+                || c.startsWith("dva") || c.startsWith("dav1") || c.startsWith("vvc") || c.startsWith("vvi")
+                || c.startsWith("lvc1")) {
+            return VIDEO;
+        }
+        if (c.startsWith("mp4a") || c.startsWith("opus") || c.startsWith("ac-3") || c.startsWith("ec-3")
+                || c.startsWith("ac-4") || c.startsWith("flac") || c.startsWith("vorbis") || c.startsWith("alac")
+                || c.startsWith("mha") || c.startsWith("mhm") || c.startsWith("dts")) {
+            return AUDIO;
         }
         return OTHER;
     }

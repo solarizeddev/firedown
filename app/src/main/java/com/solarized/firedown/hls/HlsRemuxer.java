@@ -6,6 +6,7 @@ import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.media3.common.C;
 import androidx.media3.common.DataReader;
+import androidx.media3.common.DrmInitData;
 import androidx.media3.common.Format;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.util.ParsableByteArray;
@@ -43,6 +44,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Turns HLS segments into one MP4, with no FFmpeg: each segment is read by
@@ -1371,6 +1373,32 @@ public final class HlsRemuxer implements Closeable {
         return false;
     }
 
+    /**
+     * An init section's pssh naming a DRM system: any system but ClearKey and
+     * the W3C common id ({@link DashManifest#NOT_DRM_SYSTEMS}).
+     */
+    public static boolean isDrmSystem(@Nullable DrmInitData drm) {
+        if (drm == null) {
+            return false;
+        }
+        for (int i = 0; i < drm.schemeDataCount; i++) {
+            UUID u = drm.get(i).uuid;
+            if (u == null || C.UUID_NIL.equals(u)) {
+                continue;
+            }
+            boolean drmSystem = true;
+            for (String n : DashManifest.NOT_DRM_SYSTEMS) {
+                if (UUID.fromString(n).equals(u)) {
+                    drmSystem = false;
+                }
+            }
+            if (drmSystem) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean sameInitData(Format a, Format b) {
         if (a.initializationData.size() != b.initializationData.size()) {
             return false;
@@ -1661,6 +1689,8 @@ public final class HlsRemuxer implements Closeable {
         @Nullable private Format awaitingSets;
         @Nullable private InbandParameterSets.Collector sets;
         private int samplesWithoutSets;
+        /** The init section's pssh boxes: which system an encrypted sample with no key is for. */
+        @Nullable private DrmInitData drmInit;
 
         final Lane lane;
         final int trackType;
@@ -1675,6 +1705,11 @@ public final class HlsRemuxer implements Closeable {
 
         @Override
         public void format(Format format) {
+            drmInit = format.drmInitData;
+            if (lane.sampleAes == null && isDrmSystem(drmInit)) {
+                // Refused at the init section, before a clear lead is written.
+                throw new UnsupportedRuntime(HlsUnsupportedException.drm("an init section naming a DRM system"));
+            }
             if (MimeTypes.VIDEO_MPEG2.equals(format.sampleMimeType) && mpeg2 == null) {
                 mpeg2 = new Mpeg2Times();
             }
@@ -1761,7 +1796,9 @@ public final class HlsRemuxer implements Closeable {
                 // Common Encryption in fMP4 (SAMPLE-AES, SAMPLE-AES-CTR) with the
                 // playlist's own key; without one it is DRM.
                 if (lane.sampleAes == null || cryptoData == null) {
-                    throw new UnsupportedRuntime(new HlsUnsupportedException("encrypted samples"));
+                    throw new UnsupportedRuntime(isDrmSystem(drmInit)
+                            ? HlsUnsupportedException.drm("samples protected by a DRM system")
+                            : new HlsUnsupportedException("encrypted samples with no key"));
                 }
                 int sample = lane.sampleAes.decryptCommon(data, start, size,
                         cryptoData.cryptoMode == C.CRYPTO_MODE_AES_CTR,
