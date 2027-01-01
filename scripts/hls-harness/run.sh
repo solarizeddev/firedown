@@ -140,7 +140,7 @@ mkdir -p "$OUT/rt" "$OUT/cls"
 javac -nowarn -d "$OUT/rt" $(find "$HERE/stub/runtime" -name '*.java') -cp "$CP" \
     2>&1 | grep -v 'Picked up' || true
 javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/cls" \
-    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$APP/sync/StallGuard.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$HERE/Interlaced.java" "$HERE/LiveFile.java" "$HERE/DashHarness.java" "$HERE/ClearKeyHarness.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
+    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$APP/sync/StallGuard.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$HERE/Interlaced.java" "$HERE/LiveFile.java" "$HERE/FileCopyCheck.java" "$HERE/Stills.java" "$HERE/DashHarness.java" "$HERE/ClearKeyHarness.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
     2>&1 | grep -v 'Picked up\|^Note:' || true
 [ -f "$OUT/cls/HlsHarness.class" ] || { echo "harness compile failed" >&2; exit 1; }
 
@@ -186,7 +186,7 @@ for p, s in files.items():
     open(p, "w").write(s)
 PY
         javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/mut/cls" \
-            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$APP/sync/StallGuard.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$HERE/Interlaced.java" "$HERE/LiveFile.java" "$HERE/DashHarness.java" "$HERE/ClearKeyHarness.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
+            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$APP/sync/StallGuard.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$HERE/Interlaced.java" "$HERE/LiveFile.java" "$HERE/FileCopyCheck.java" "$HERE/Stills.java" "$HERE/DashHarness.java" "$HERE/ClearKeyHarness.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
             2>&1 | grep -v 'Picked up\|^Note:' || true
         rm -rf "$OUT/mutwork" && mkdir -p "$OUT/mutwork"
         # The single huge segment (small heap) only for the streaming mutants.
@@ -199,6 +199,89 @@ PY
             echo "mutant killed: $name ($(grep -c '^FAIL' "$OUT/mut.log") checks fail)"
         fi
     }
+    mutate "stills: field DCT taken as frame DCT" IntraMpeg2.java \
+        '!field && !framePredFrameDct && b.flag()' '!field && !framePredFrameDct && b.flag() && false'
+    mutate "stills: the alternate scan ignored" IntraMpeg2.java \
+        'alternateScan ? IntraPicture.ALTERNATE : IntraPicture.ZIGZAG' 'IntraPicture.ZIGZAG'
+    mutate "stills: MPEG-4 field DCT taken as frame DCT" IntraMpeg4.java \
+        'interlaced && b.flag();' 'interlaced && b.flag() && false;'
+    mutate "stills: MPEG-4 alternate scan ignored" IntraMpeg4.java \
+        'alternateVertical ? IntraPicture.ALTERNATE' 'false ? IntraPicture.ALTERNATE'
+    mutate "stills: MPEG-4 DC predicted from the left only" IntraMpeg4.java \
+        'Math.abs(dcA - dcB) < Math.abs(dcB - dcC)' 'false'
+    mutate "stills: MPEG-4 AC prediction unscaled" IntraMpeg4.java \
+        'divide(kept[from + k - 1] * theirs, quant)' 'kept[from + k - 1]'
+    mutate "stills: prediction across video packets" IntraMpeg4.java \
+        'return packets[macroblockOf(bx, by, across)] == packets[mb];' 'return true;'
+    mutate "stills: no WebP around a VP8 frame" KeyframeStill.java \
+        'b.put(ascii("RIFF")).putInt(12 + padded)' 'b.put(ascii("RIFX")).putInt(12 + padded)'
+    mutate "stills: Motion JPEG left without its tables" KeyframeStill.java \
+        'System.arraycopy(HUFFMAN_TABLES, 0, out, pos - start, HUFFMAN_TABLES.length);' ''
+    mutate "stills: the AVIF item a byte off" KeyframeStill.java \
+        '.putInt(offset).putInt(item.length)' '.putInt(offset + 1).putInt(item.length)'
+    mutate "stills: a broadcast TS with no IDR gives none" MediaProbe.java \
+        't.earlier != null ? t.earlier : t.recovery' 't.earlier'
+    mutate "stills: an I picture taken before the IDR" MediaProbe.java \
+        'if (slices == INTRA) {' 'if (false) {'
+    mutate "stills: a picture half refreshed taken for one" MediaProbe.java \
+        'found = MIXED;' ''
+    mutate "stills: a frame cut by its bytes not said" MediaProbe.java \
+        'res.keyframe == null && !whole && output.wantsKeyframe()' 'false'
+    mutate "yuv: PQ shown as it is" YuvFrame.java \
+        'out[o++] = pq ? toned' 'out[o++] = false ? toned'
+    mutate "yuv: P010 read from its low bytes" YuvFrame.java \
+        '(plane.get(at + 1) & 0xFF) + (plane.get(at) & 0xFF) / 256f' 'plane.get(at) & 0xFF'
+    mutate "stills: a later frame not further in" MediaProbe.java \
+        'int k = keyframeLater ? LATER : 1;' 'int k = 1;'
+    mutate "stills: MPEG-1 system streams not read" MediaProbe.java \
+        'if (Mpeg1System.sniff(head, n)) {' 'if (false) {'
+    mutate "stills: a MOV of an unknown codec not listed" MediaProbe.java \
+        'told |= unknownVideo(res, reader, network);' ''
+    mutate "copy: a 206 for other bytes accepted" HttpReader.java \
+        'if (start != offset && (start >= 0 || offset > 0)) {' 'if (false) {'
+    mutate "copy: a server that refuses every Range not asked without one" RangeRules.java \
+        'return r.code() == 416 && ' 'return false && '
+    mutate "copy: a 416 from a shorter file read whole for nothing" RangeRules.java \
+        '!(total >= 0 && total <= offset)' 'true'
+    mutate "copy: what a server needs asked anew for each segment" RangeRules.java \
+        'if (rule(url) == Rule.UNKNOWN) {' 'if (false) {'
+    mutate "copy: segments refused without a Range not asked with one" HlsDownloader.java \
+        'rules.doubtsRange(url, code) : rules.askRanged(url, code)' 'rules.doubtsRange(url, code) : false'
+    mutate "copy: a byte range refused not cut out of the whole file" HlsDownloader.java \
+        ': ranged && rules.askBare(url, r, offset))) {' ': false)) {'
+    mutate "copy: a few bytes an answer followed for ever" HttpReader.java \
+        '++poorAnswers > MAX_POOR_ANSWERS' 'false'
+    mutate "copy: a file read from its start at every drop" HttpReader.java \
+        '++fullReads > MAX_FULL_READS' 'false'
+    mutate "copy: 425 an error" HlsDownloader.java \
+        'if (code == 429 || code == 425 || code >= 500) {' 'if (code == 429 || code >= 500) {'
+    mutate "copy: a playlist refused by the rule its segments taught" RangeRules.java \
+        'return code >= 400 && code < 500 && rule(url) == Rule.REQUIRED;' 'return false;'
+    mutate "copy: a page's own range kept" HlsDownloader.java \
+        'post.headers : SafeHeaders.ofWhole(headers)' 'post.headers : SafeHeaders.of(headers)'
+    mutate "copy: a shorter file read again and again" FileCopy.java \
+        'throw total < 0 ? drop : new ChangedException(total, e.length);' 'throw total < 0 ? drop : e;'
+    mutate "copy: a mixed server asked twice for what it has not, each time" RangeRules.java \
+        'refusedBothWays.add(url.toString());' ''
+    mutate "copy: compressed bytes appended" HttpReader.java \
+        'if (offset > 0 && isCompressed(r.header("Content-Encoding"))) {' 'if (false) {'
+    mutate "copy: a resume that does not say which bytes" FileCopy.java \
+        'return start != offset;' 'return start >= 0 && start != offset;'
+    mutate "copy: pieces waited between as if they were drops" HttpReader.java \
+        'if (position > openedAt && !endOnDrop) {' 'if (false) {'
+    mutate "copy: an outage not waited out" FileCopy.java \
+        'rest.waitOutages();' ''
+    mutate "copy: another file spliced on" FileCopy.java \
+        'if (rest.length() != C.LENGTH_UNSET && total >= 0 && rest.length() != total) {
+                throw new ChangedException(total, rest.length());
+            }
+            if (total < 0) {' 'if (total < 0) {' \
+        '// The read may have opened the file again: its length is checked before its bytes count.
+            if (rest.length() != C.LENGTH_UNSET && total >= 0 && rest.length() != total) {' 'if (false) {'
+    mutate "copy: a dropped stream of no stated length read anew" FileCopy.java \
+        'rest.setMaxSkip(0);' ''
+    mutate "copy: a short file reported whole" FileCopy.java \
+        'if (drop == null && total < 0 || total >= 0 && done >= total) {' 'if (drop == null || total >= 0 && done >= total) {'
     mutate "FLAC: sample size fixed at 16 bits" ExtraSampleEntries.java \
         'return audioEntry("fLaC", format, flacBitsPerSample(format), dfLa(format));' 'return audioEntry("fLaC", format, 16, dfLa(format));'
     mutate "single-use key: the probe's copy never tried" HlsDownloader.java \
@@ -379,9 +462,10 @@ PY
     mutate "merge: no common time origin" TrackMerger.java \
         'long origin = Math.min(v.peek().timeUs, a.peek().timeUs);' 'long origin = 0;'
     mutate "merge: a dropped connection not reopened" HttpReader.java \
-        'closeBody();
-                patience.failed(e);' 'closeBody();
-                throw e;'
+        'if (wasOpen) {
+                    countEnd();
+                }
+                patience.failed(e);' 'throw e;'
     mutate "merge: an extractor seek ignored" TrackFileSource.java \
         'seekTo(seek.position);' 'ended = true;'
     mutate "Media3's little-endian dOps" FiredownBoxes.java \
@@ -390,8 +474,8 @@ PY
         'if ((flags & C.BUFFER_FLAG_HAS_SUPPLEMENTAL_DATA) != 0 && size >= 4) {' 'if (false) {'
     mutate "merge: Opus from MP4 swapped" FiredownBoxes.java \
         'if (head[8] == 0) {' 'if (false) {'
-    mutate "merge: no Range retry for a range-only server" HttpReader.java \
-        'if (offset == 0 && (e.code == 403 || e.code == 404 || e.code == 416)) {' 'if (false) {'
+    mutate "merge: no Range retry for a range-only server" RangeRules.java \
+        'return (code == 403 || code == 404 || code == 416) && (r' 'return false && (r'
     mutate "merge: a file cut mid-box taken as its end" TrackFileSource.java \
         'throw new IOException("track file cut short at " + reader.position(), eof);' 'ended = true; break;'
     mutate "first segment written before codecs are checked" HlsRemuxer.java \
@@ -675,7 +759,7 @@ PY
         '                    remember(key, e);
                     throw e;' '                    throw e;'
     mutate "dash: xlink cookie to any origin" HlsDownloader.java \
-        'new LicensePost(originHeaders(url, manifest), null, remoteClient(manifest))' 'new LicensePost(SafeHeaders.of(headers), null, client)'
+        'new LicensePost(originHeaders(url, manifest), null, remoteClient(manifest))' 'new LicensePost(SafeHeaders.ofWhole(headers), null, client)'
     mutate "dash: xlink body start kept" DashManifest.java \
         'f.attrs.put("start", durationText(slotStart));' 'f.attrs.putIfAbsent("start", durationText(slotStart));'
     mutate "dash: xlink a removed slot shifts the timeline" DashManifest.java \
@@ -896,8 +980,10 @@ PY
         'if (wantSamples > 0 && ((measureGuess && durationGuessed) || durationUs == C.TIME_UNSET)) {' 'if (false) {'
     mutate "probe: the ftyp brand not read" MediaProbe.java \
         'res.majorBrand = ascii(head, 8, 4).trim();' 'res.majorBrand = null;'
+    mutate "probe: a refused connection waited out" HttpReader.java \
+        'if (refusedIsFinal && (e' 'if (false && (e'
     mutate "probe: a Range-ignoring answer retried as an outage" HttpReader.java \
-        'catch (HlsDownloader.HttpStatusException | RangeIgnoredException e) {' 'catch (HlsDownloader.HttpStatusException e) {'
+        'HttpStatusException | RangeIgnoredException | ShorterException' 'HttpStatusException | ShorterException'
     mutate "probe: a far seek read through past the budget" HttpReader.java \
         'if (offset > maxSkip) {' 'if (false) {'
     mutate "probe: no deadline inside the reader" HttpReader.java \

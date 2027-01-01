@@ -77,6 +77,13 @@ public final class HlsHarness {
     static final Set<String> stall = ConcurrentHashMap.newKeySet();
     /** Answers 416 to a GET with no Range (a range-only streaming endpoint). */
     static final Set<String> rangeOnly = ConcurrentHashMap.newKeySet();
+    /** Under this directory a GET without a Range is refused with this status (0: no such directory). */
+    static volatile String needsRangeDir = "";
+    static volatile int needsRangeStatus;
+    /** Under this directory every Range is refused with a 416. */
+    static volatile String noRangeDir = "";
+    /** Paths answered 425 this many times more. */
+    static final Map<String, AtomicInteger> tooEarly = new ConcurrentHashMap<>();
     /** Sends the first half with no length and closes cleanly, on every request. */
     static final Set<String> cutClean = ConcurrentHashMap.newKeySet();
     /** Paths answered as a slow internet radio stream: icy-* headers, 2 KB, then a long wait. */
@@ -148,6 +155,10 @@ public final class HlsHarness {
             fetchPolicy();
             return;
         }
+        if ("copy".equals(System.getenv("HLS_ONLY"))) {
+            FileCopyCheck.run();
+            return;
+        }
         if ("exotic".equals(System.getenv("HLS_ONLY"))) {
             // Its own fixtures (Media3's test streams, a few FFmpeg ones).
             section("exotic");
@@ -158,6 +169,13 @@ public final class HlsHarness {
             // The Java metadata probe against ffprobe.
             section("probe");
             ProbeHarness.run();
+            return;
+        }
+        if ("stills".equals(System.getenv("HLS_ONLY"))) {
+            Path stills = work.resolve("probe");
+            Files.createDirectories(stills);
+            Keyframes.out = stills;
+            Stills.run(new OkHttpClient(), stills);
             return;
         }
         if ("dash".equals(System.getenv("HLS_ONLY"))) {
@@ -1324,6 +1342,19 @@ public final class HlsHarness {
             return;
         }
         byte[] b = Files.readAllBytes(f);
+        boolean bare = ex.getRequestHeaders().getFirst("Range") == null;
+        boolean needs = needsRangeStatus != 0 && path.startsWith(needsRangeDir) && bare;
+        if (needs || !noRangeDir.isEmpty() && path.startsWith(noRangeDir) && !bare) {
+            ex.sendResponseHeaders(needs ? needsRangeStatus : 416, -1);
+            ex.close();
+            return;
+        }
+        AtomicInteger early = tooEarly.get(path);
+        if (early != null && early.getAndDecrement() > 0) {
+            ex.sendResponseHeaders(425, -1);
+            ex.close();
+            return;
+        }
         if (rangeOnly.contains(path) && ex.getRequestHeaders().getFirst("Range") == null) {
             ex.sendResponseHeaders(416, -1);
             ex.close();
@@ -2260,7 +2291,8 @@ public final class HlsHarness {
         // The init section of what comes after an ad missing once: one segment, not the recording.
         LiveSim init = new LiveSim("initgone").addFmp4("lf", 8).addFmp4("lg", 8);
         init.window = 16;
-        init.initGone.put(8, 1);
+        // Twice: a 404 is asked about once more, with a Range.
+        init.initGone.put(8, 2);
         HlsDownloader.Result ir = record(init, "live_init.mp4", downloader());
         Path ip = work.resolve("live_init.mp4");
         check("live: an init section missing once costs a segment (" + ir.liveSkipped + ", " + frames(ip, "v") + " / 350, "

@@ -361,7 +361,7 @@ public class WebUtils {
         try {
 
             Request request = new Request.Builder()
-                    .headers(SafeHeaders.of(headers))
+                    .headers(SafeHeaders.ofWhole(headers))
                     .url(url)
                     .build();
 
@@ -467,7 +467,7 @@ public class WebUtils {
         try {
 
             Request request = new Request.Builder()
-                    .headers(SafeHeaders.of(headers))
+                    .headers(SafeHeaders.ofWhole(headers))
                     .url(url)
                     .build();
 
@@ -583,7 +583,7 @@ public class WebUtils {
             }
 
             Request request = new Request.Builder()
-                    .headers(SafeHeaders.of(headers))
+                    .headers(SafeHeaders.ofWhole(headers))
                     .url(url)
                     .post(reqbody)
                     .header("Content-Length", String.valueOf(reqbody.contentLength()))

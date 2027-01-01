@@ -7,7 +7,6 @@ import com.solarized.firedown.data.di.RepositoryEntryPoint;
 import com.solarized.firedown.data.repository.GeckoStateDataRepository;
 import com.solarized.firedown.data.repository.IncognitoStateRepository;
 import com.solarized.firedown.geckoview.GeckoState;
-import com.solarized.firedown.utils.BrowserHeaders;
 import com.solarized.firedown.utils.DataUris;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.MessageHelper;
@@ -22,8 +21,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.util.HashMap;
-import java.util.Map;
 
 import dagger.hilt.android.EntryPointAccessors;
 import com.solarized.firedown.okhttp.SafeHeaders;
@@ -125,11 +122,9 @@ public class GeckoStreamStrategy implements DownloadStrategy {
                 // Strip any inherited Range header so we don't download the
                 // tiny slice the original player request was asking for; we
                 // want the whole file from byte 0.
-                Map<String, String> headers = new HashMap<>(context.getHeaders());
-                headers.remove(BrowserHeaders.RANGES);
                 Request httpRequest = new Request.Builder()
                         .url(request.getUrl())
-                        .headers(SafeHeaders.of(headers))
+                        .headers(SafeHeaders.ofWhole(context.getHeaders()))
                         .build();
 
                 httpResponse = context.getOkHttpClient().newCall(httpRequest).execute();

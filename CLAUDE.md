@@ -11955,22 +11955,56 @@ time.
 `GalleryPublisherTest` pins `mediaTypeFor` and, with the switch on, lands a
 PNG in MediaStore (skipped where the download folder is not shared storage).
 
-- **Progressive HTTP — `HttpDownloadStrategy`.** Default request sends **no
-  Range** (some servers require a range, others reject one). It **reacts to
-  partial content**: if the body ends short of `Content-Length` — thrown
-  "unexpected end of stream" *or* a clean early EOF — it re-requests
-  `Range: bytes=<have>-` and appends until complete (bails on no-progress / a
-  resume cap). It **also reacts to a rejected plain GET**: a fresh no-Range
-  request answered with **403/404/416** is retried **once** with
-  `Range: bytes=0-`, for streaming endpoints that *only* serve ranged requests
-  (e.g. a `/play/video/<token>` streaming host — the browser plays it
-  with `Range: bytes=0-` → 206, a plain GET is refused). Reactive on purpose: it
-  fires only after the plain GET was rejected, so a range-**hostile** server
-  (which answered the plain GET) is never sent a Range. One mechanism for CDN
-  anti-leech truncation (e.g. Bilibili `upos/bilivideo` caps a plain 200 at
-  ~1 MiB but serves 206 in full), chunked short reads, mid-stream disconnects,
-  and range-required endpoints. Don't reintroduce an unconditional Range default
-  — it's site-specific thinking and breaks range-hostile servers.
+- **Progressive HTTP — `HttpDownloadStrategy`, its bytes written by
+  `hls/FileCopy`.** Default request sends **no Range** (some servers require a
+  range, others reject one). A plain GET answered **403/404/416** is asked
+  **once** more with `Range: bytes=0-`, for endpoints that serve only ranged
+  requests. Don't reintroduce an unconditional Range default: it breaks
+  range-hostile servers. When the body stops short of its length (a dropped
+  connection, a CDN that truncates a plain GET), `FileCopy` takes the rest
+  through `HttpReader` by `Range: bytes=<have>-`:
+  - an outage is waited out as for HLS (`Patience`: 3 minutes without a byte);
+    it used to fail at the first refused connect;
+  - a 206 must start where asked, and its total must still be the file's: else
+    the file changed and is started over, never spliced;
+  - a server that answers in pieces is asked for the next at once; one that
+    ignores Range (200) is read through to the place; **one that refuses every
+    Range (416 mid-file) is asked without it and read through too**
+    (`FFmpegOkhttp` did that for FFmpeg), unless its `bytes */N` says the file
+    ends before the place;
+  - no stated length and a drop: the rest only from a server that answers a
+    206. ICY: a drop is its end. A full disk asks the server nothing.
+  - a Retry whose Range is answered 416, or with another range, asks for the
+    whole file: the same length as on disk = complete, else it starts over. It
+    used to seal any 416 as FINISHED.
+  - `stop()` cancels the request in flight.
+  Pinned by `HLS_ONLY=copy sh scripts/hls-harness/run.sh` (`FileCopyCheck`, a
+  server that misbehaves on purpose; the `copy:` mutants). The strategy
+  itself is checked on a device.
+- **A page's own request headers never carry its slice or its conditions into
+  a download** (`SafeHeaders.ofWhole`: Range, If-Range, If-None-Match and the
+  rest, in any case). A script wrote `range` in lower case, the map's
+  `remove("Range")` missed it, and a 129 MB film was saved as 123 KB and
+  FINISHED. Every request for a whole resource with a capture's headers is
+  built with it; a fresh 206 that starts past 0 is refused.
+- **Range, for every Java request of media: `hls/RangeRules`** (design agreed
+  with Fable, 2027-01; the two retries `FFmpegOkhttp` made). One per download
+  or probe, keyed by server (host and port), so a question is asked once, not
+  per segment. Not an OkHttp interceptor: an answer without the Range starts
+  at another byte, which only the reader that asked can put right.
+  - A bare GET answered 403/404/416 is asked once more with `bytes=0-`; served,
+    the rest of that server's files go out with it.
+  - A Range answered 416 is asked once more without, and read through to the
+    place, unless `bytes */N` says the file ends before it.
+  - `bytes=0-` sent because of the rule and refused is asked once without;
+    served, the server is MIXED: each file is asked for itself, and one refused
+    both ways is not asked both ways again (a live segment polled until there).
+  - Keys and licenses never use the rules: a second request may be a decoy.
+  - A probe takes a refused connection for its answer (`refusedIsFinal`): a
+    blocker refuses dozens of pictures a page, and waiting each out took 7 s.
+  - What ends a retry: `Patience` (3 minutes without a byte), 64 answers in a
+    row under 64 KB, 8 whole re-reads after drops, a file shorter than the
+    place, a compressed rest. 425 is asked again after 250 ms or more.
 - **Streams (HLS/DASH/segments) — ffmpeg via `FFmpegOkhttp`.** ffmpeg's HTTP is
   **not** native `http.c`; it's bridged to our OkHttp client by `FFmpegOkhttp`
   (a custom AVIO handler). It does Range/206 properly: accepts 206 as success,
@@ -17338,8 +17372,30 @@ either). Consequences, accepted:
   entry, entries, strips, packed bytes read and bytes unpacked are all capped, a
   JPEG strip is asked its size first, and one TIFF decodes at a time. Don't take
   libtiff or a wrapper of it for this (native code over untrusted files).
-- **A video the phone cannot decode shows its type's glyph** (AV1 before
-  Android 10, an odd container); the negative cache
+- **A keyframe the phone has no decoder for is decoded another way**
+  (`ClipFrame.decode`, captures, Downloads and the backup preview alike, for a
+  file the retriever gave nothing for; 2027-01, the owner's rule: no thumbnail,
+  always decode one; reviewed by Fable). In order:
+  1. VP8 as a WebP and Motion JPEG as a JPEG (`hls/KeyframeStill`; the standard
+     Huffman tables added when the frame names none; one field of two is
+     stretched to its height);
+  2. MPEG-1, MPEG-2 and MPEG-4 Part 2 (DivX, Xvid) intra pictures decoded in
+     Java (`hls/IntraPicture`, `IntraMpeg2`, `IntraMpeg4`): 48 dB against
+     FFmpeg's decode over 19 shapes, damaged input gives a picture or none. One
+     at a time, every n-th pixel for the width asked: a 4K one would fill a
+     small heap;
+  3. a one-frame MP4 (`KeyframeClip`) through MediaMetadataRetriever;
+  4. AV1 as an AVIF through Gecko;
+  5. the phone's video decoders asked directly (`glide/CodecFrame`): the
+     retriever makes no bitmap of 10-bit HEVC (4K HDR) on an A53 that plays it.
+     The planes come back (P010 from Android 13) and `hls/YuvFrame` makes the
+     pixels; PQ is tone mapped (203 nits white, highlights rolled off), HLG
+     shown as it is, Dolby Vision read as its base layer except profile 5.
+  Files no extractor here reads are listed and read too: MPEG-1 system streams
+  (`Mpeg1System`), and a MOV/MP4 whose codec has no Media3 name (`Mp4Tracks`:
+  ProRes, DNxHD, Motion JPEG..., from its moov; only Motion JPEG gives a frame).
+- **What still shows the glyph**: H.264 of 10 bits, 4:2:2 or 4:4:4, and HEVC or
+  VP9 profiles no decoder of the phone has; VC-1/WMV, Theora, ProRes. The negative cache
   (`isFileThumbnailUnavailable`) keeps the list from trying again on every
   scroll. A thumbnail an older build decoded with FFmpeg stays in Glide's disk
   cache until Regenerate.
@@ -17504,21 +17560,30 @@ either). Consequences, accepted:
     Period of its own); a live one's from the newest listed segment but one,
     placed by the manifest answer's own Date + Age (the phone's clock may be
     off), one request, no retry. A SegmentBase file is read from its start
-    (its moov and first fragment). WebM is not read (`keyframeMiss`
-    "DASH WebM").
-  - Not covered: VP8, a TS whose video has only recovery-point I-frames.
+    (its moov and first fragment). WebM segments are read too.
+  - **A TS with no IDR** (broadcast streams with recovery points only) gives its
+    first picture made of I slices alone; an IDR met first wins, and a picture
+    only partly of I slices (a stream refreshed a part at a time) is never
+    taken: half of it is an earlier picture's.
+  - **One flat colour is read again further in** (4 times the default place,
+    once), for captures and Downloads; flat again is the glyph.
+  - **A keyframe cut by the 1 MB is read again with 4 MB, for a tile on screen
+    only**, and only when the probe says it was cut (`ProbeResult.keyframeCut`),
+    never for a file that has none.
 - **A download the retriever cannot open gets the same clip**
   (`VideoFrameDecoder`): when MMR fails (AVI, FLV, MPEG-PS, a TS some phones
   refuse), the file's keyframe near the asked position is read by the probe
   (`ClipFrame.fromFile`) and decoded from its one-frame MP4. A file struck by
   `ThumbnailStrikes` tries the clip FIRST, since the retriever is what
-  crashed. Never for a Safe Folder file.
+  crashed. For a Safe Folder file only what needs no file on disk (steps 1 and
+  2 above, and AVIF).
   - Verify: `HLS_ONLY=probe sh scripts/hls-harness/run.sh` (`Keyframes.java`:
     each clip's frame is one of the source's own frames by framemd5, over 15
     containers locally and over HTTP, plus the request counts, the bounds,
     the keys, one-frame files, a big moov, a high-bitrate MP4's seek, an
     fMP4 playlist remuxed with `-c copy`, the no-extra-reads mode, and DASH:
-    VOD, pre-roll, SegmentBase, live, WebM). Its 19 `probe: thumb:` mutants
+    VOD, pre-roll, SegmentBase, live, WebM). `HLS_ONLY=stills` runs the decoders' part
+    (`Stills.java`, its `stills:` mutants). The 19 `probe: thumb:` mutants
     each fail it. On-device unverified at write
     time.
 - **A TS piece behind a picture is a piece** (`SegmentBytes.coversTs`, asked

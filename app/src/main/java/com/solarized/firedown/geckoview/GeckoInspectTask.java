@@ -25,6 +25,7 @@ import com.solarized.firedown.media.JavaMetadataReader;
 import com.solarized.firedown.media.MetadataReader;
 import com.solarized.firedown.media.MetadataReaders;
 import com.solarized.firedown.glide.ClipFrame;
+import com.solarized.firedown.glide.FlatFrame;
 import com.solarized.firedown.hls.Keyframe;
 import com.solarized.firedown.hls.PageClearKeys;
 import com.solarized.firedown.manager.MegaCrypto;
@@ -521,6 +522,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
 
     /** A Captured tile's keyframe costs at most this much of a segment. */
     private static final int FRAME_BYTES = 1 << 20;
+    /** And this much once the first read did not hold a whole one (a 4K intra frame). */
+    private static final int LARGE_FRAME_BYTES = 4 << 20;
     /** A Captured tile's picture is this wide at most. */
     private static final int FRAME_WIDTH = 320;
     /**
@@ -629,8 +632,12 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             return;
         }
         Bitmap frame = ClipFrame.decode(k, context.getCacheDir(), FRAME_WIDTH);
-        if (frame == null) {
-            logFrame("none: the clip did not decode (" + k + ") " + url);
+        if (frame == null || FlatFrame.is(frame)) {
+            logFrame("none: " + (frame == null ? "it did not decode" : "one colour") + " (" + k + ") " + url);
+            job.later = frame != null;
+            if (frame != null) {
+                frame.recycle();
+            }
             DeferredFrames.park(job);
             return;
         }
@@ -691,6 +698,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             final BrowserDownloadRepository repository;
             /** Its renditions were searched for a key ({@link #withKey}): once per capture. */
             boolean keyTried;
+            /** Its first frame was one flat colour: the next read takes one further in. */
+            boolean later;
             /** A master's video renditions, the smallest first, for a frame that wants a key. */
             List<StreamEntity> renditions = Collections.emptyList();
             /** The picture its tile failed to show (null: it had none). */
@@ -923,9 +932,11 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
             Keyframe k;
             try {
                 Map<String, String> pageKeys = PageClearKeys.forTab(job.tabId);
-                k = reader.keyframe(job.url, job.headers, FRAME_BYTES, pageKeys, false);
+                k = reader.keyframe(job.url, job.headers, FRAME_BYTES, pageKeys, false, job.later);
                 if (k == null && shown && !job.keyTried && reader.keyframeNeedsKey()) {
                     k = withKey(reader, job, pageKeys);
+                } else if (k == null && shown && reader.keyframeCut()) {
+                    k = reader.keyframe(job.url, job.headers, LARGE_FRAME_BYTES, pageKeys, false, job.later);
                 }
             } catch (RuntimeException e) {
                 k = null;
@@ -937,8 +948,20 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                 return;
             }
             Bitmap frame = ClipFrame.decode(k, context.getCacheDir(), FRAME_WIDTH);
+            if (frame != null && FlatFrame.is(frame)) {
+                logFrame("one colour (" + k + ") " + job.url);
+                frame.recycle();
+                frame = null;
+                if (!job.later) {
+                    job.later = true;
+                    if (shown) {
+                        read(job, true);
+                    }
+                    return;
+                }
+            }
             if (frame == null) {
-                logFrame("none: the clip did not decode (" + k + ") " + job.url);
+                logFrame("none: it did not decode (" + k + ") " + job.url);
                 return;
             }
             byte[] jpeg = ClipFrame.jpeg(frame);

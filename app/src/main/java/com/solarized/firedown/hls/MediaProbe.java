@@ -162,6 +162,7 @@ public final class MediaProbe {
     static final int HASH_DECODE_MIN_W = 72;
     static final int HASH_DECODE_MIN_H = 64;
 
+    private final RangeRules ranges = new RangeRules();
     private final OkHttpClient client;
     private final Map<String, String> headers;
     @Nullable private PixelDecoder pixels;
@@ -185,8 +186,13 @@ public final class MediaProbe {
     private volatile boolean keyframeExtraSpent;
     /** Where a file's keyframe is wanted (a Regenerate's position); 0: the default. */
     private long keyframeAtUs;
+    /** The default place gave one flat colour (a fade from black, a slate): further in. */
+    private boolean keyframeLater;
+    private static final int LATER = 4;
     /** Why the last probe stopped reading: complete, budget, eof, deadline. */
     private String stopReason = "";
+    private static final String BUDGET = "budget";
+    private static final String RANGE_IGNORED = "range ignored";
 
     public MediaProbe(OkHttpClient client, Map<String, String> headers) {
         // No single request may outlive the probe's own deadline.
@@ -245,6 +251,17 @@ public final class MediaProbe {
         keyframeAtUs = Math.max(0, timeUs);
     }
 
+    /** The keyframe is wanted further in than by default. */
+    public void setKeyframeLater(boolean later) {
+        keyframeLater = later;
+    }
+
+    /** {@code defaultUs} in, at most a tenth of a length that is known (not 0); four times that for a later one. */
+    private long frameTarget(long defaultUs, long durationUs) {
+        int k = keyframeLater ? LATER : 1;
+        return durationUs > 0 ? Math.min(defaultUs * k, durationUs * k / 10) : defaultUs * k;
+    }
+
     /** Why the last probe stopped reading (for the shadow log). */
     public String stopReason() {
         return stopReason;
@@ -267,7 +284,7 @@ public final class MediaProbe {
      */
     @Nullable
     public ProbeResult probeUrl(String url) throws IOException {
-        HttpReader reader = new HttpReader(client, headers, url);
+        HttpReader reader = new HttpReader(client, headers, url, ranges).refusedIsFinal();
         reader.setMaxSkip(maxRangeSkip);
         try {
             return probe(reader, true);
@@ -468,6 +485,9 @@ public final class MediaProbe {
                 return ogg(res, reader, ogg, head, n);
             }
         }
+        if (Mpeg1System.sniff(head, n)) {
+            return mpeg1(res, reader, network);
+        }
         if (OldContainers.read(head, n, res.length, res)) {
             stopReason = "complete";
             return res;
@@ -478,6 +498,67 @@ public final class MediaProbe {
             return null;
         }
         return av(res, reader, input, head, n, network);
+    }
+
+    // ---------------------------------------------------------------- MPEG-1 system streams
+
+    /** Enough for a sequence header, its picture and the audio's first frames. */
+    private static final int MPEG1_HEAD_BYTES = 512 << 10;
+    private static final int MPEG1_TAIL_BYTES = 128 << 10;
+
+    /** An .mpg of the MPEG-1 kind, which no extractor here reads ({@link Mpeg1System}). */
+    @Nullable
+    private ProbeResult mpeg1(ProbeResult res, TrackBytes reader, boolean network) throws IOException {
+        res.formatName = "mpeg";
+        reader.open(0);
+        byte[] first = readUpTo(reader, MPEG1_HEAD_BYTES);
+        Mpeg1System s = Mpeg1System.of(first, first.length);
+        s.streams(res);
+        if (res.streams.isEmpty()) {
+            stopReason = "no stream in the MPEG-1 file";
+            return null;
+        }
+        boolean far = res.length != C.LENGTH_UNSET && res.length > first.length && !rangeIgnored(reader);
+        long lastUs = s.lastUs;
+        if (far) {
+            byte[] tail = at(reader, res.length - Math.min(res.length, MPEG1_TAIL_BYTES), MPEG1_TAIL_BYTES);
+            lastUs = Math.max(lastUs, Mpeg1System.of(tail, tail.length).lastUs);
+        }
+        res.durationUs = s.firstUs >= 0 ? Math.max(0, lastUs - s.firstUs) : 0;
+        stopReason = "complete";
+        if (keyframeBytes > 0 && res.hasVideo()) {
+            ProbeResult.Stream v = res.streams.get(0);
+            long wantedUs = keyframeAtUs > 0 ? keyframeAtUs : frameTarget(FILE_FRAME_US, res.durationUs);
+            if (far && res.durationUs > 0 && wantedUs > 0 && !rangeIgnored(reader)
+                    && (!network || keyframeExtraReads)) {
+                if (network) {
+                    res.keyframeExtra = true;
+                    keyframeExtraSpent = true;
+                }
+                // Close to the time: such files run at a constant rate.
+                long from = (long) ((double) wantedUs / res.durationUs * res.length);
+                byte[] there = at(reader, Math.min(from, res.length), keyframeBytes);
+                res.keyframe = Mpeg1System.of(there, there.length).keyframe(v);
+            }
+            if (res.keyframe == null) {
+                res.keyframe = s.keyframe(v);
+            }
+        }
+        return res;
+    }
+
+    /** Up to {@code max} bytes from {@code offset} on; none when they can't be had. */
+    private byte[] at(TrackBytes reader, long offset, int max) throws IOException {
+        capSkip(reader, avBudget);
+        try {
+            reader.open(offset);
+            return readUpTo(reader, max);
+        } catch (IOException e) {
+            if (stopped) {
+                throw e;
+            }
+            return new byte[0];
+        }
     }
 
     // ---------------------------------------------------------------- Ogg
@@ -667,8 +748,9 @@ public final class MediaProbe {
         if (mp4Frame) {
             extractor = mp4(false);
             Output o = new Output();
-            o.keyframeAfterUs = keyframeAtUs > 0 ? keyframeAtUs : FILE_FRAME_US;
+            o.keyframeAfterUs = keyframeAtUs > 0 ? keyframeAtUs : frameTarget(FILE_FRAME_US, 0);
             o.keyframeAtTenth = keyframeAtUs <= 0;
+            o.tenths = keyframeLater ? LATER : 1;
             output = drive(extractor, reader, input, res.length, o, o.keyframeAfterUs, -1);
         } else {
             output = drive(extractor, reader, input, res.length);
@@ -680,8 +762,18 @@ public final class MediaProbe {
             Extractor full = mp4(false);
             output = drive(full, reader, new DefaultExtractorInput(reader, 0, res.length), res.length);
         }
-        if (!fill(res, output, extractor)) {
+        boolean told = fill(res, output, extractor);
+        if (extractor instanceof Mp4Extractor && !res.hasVideo() && !stopReason.equals(RANGE_IGNORED)
+                && (!told || res.majorBrand == null || res.majorBrand.equals("qt"))) {
+            // A codec the extractor has no name for, left out as if the file
+            // had no picture (or nothing at all).
+            told |= unknownVideo(res, reader, network);
+        }
+        if (!told) {
             return null;
+        }
+        if (res.keyframe != null) {
+            return res;
         }
         if (extractor instanceof FragmentedMp4Extractor && !rangeIgnored(reader)
                 && (!network || res.durationUs == 0 || !(contains(head, n, "mehd") || contains(head, n, "sidx")))) {
@@ -735,6 +827,7 @@ public final class MediaProbe {
         }
         if (mp4Frame) {
             res.keyframe = output.keyframe();
+            res.keyframeCut = res.keyframe == null && BUDGET.equals(stopReason) && output.wantsKeyframe();
         } else if (keyframeBytes > 0 && res.hasVideo() && !keyframeExtraReads) {
             res.keyframeMiss = "a file's frame needs a read of its own";
         } else if (keyframeBytes > 0 && res.hasVideo() && !rangeIgnored(reader)) {
@@ -743,6 +836,61 @@ public final class MediaProbe {
             res.keyframe = fileKeyframe(extractor, reader, res);
         }
         return res;
+    }
+
+    /** The moov's size this reads at most. */
+    private static final int MOOV_MAX_BYTES = 8 << 20;
+    /** Boxes looked at for it, a small request each. */
+    private static final int MAX_TOP_BOXES = 8;
+
+    /** The video tracks no extractor names ({@link Mp4Tracks}), and a Motion JPEG frame. */
+    private boolean unknownVideo(ProbeResult res, TrackBytes reader, boolean network) throws IOException {
+        byte[] moov = null;
+        long pos = 0;
+        for (int i = 0; i < MAX_TOP_BOXES && moov == null && !rangeIgnored(reader); i++) {
+            byte[] h = at(reader, pos, 16);
+            if (h.length < 16) {
+                break;
+            }
+            long size = (h[0] & 0xFFL) << 24 | (h[1] & 0xFF) << 16 | (h[2] & 0xFF) << 8 | h[3] & 0xFF;
+            if (size == 1) {
+                size = 0;
+                for (int k = 8; k < 16; k++) {
+                    size = size << 8 | h[k] & 0xFF;
+                }
+            }
+            if (ascii(h, 4, 4).equals("moov") && size <= MOOV_MAX_BYTES) {
+                moov = at(reader, pos, (int) size);
+            } else if (size < 8) {
+                break;
+            }
+            pos += size;
+        }
+        if (moov == null || moov.length < 16) {
+            return false;
+        }
+        List<Mp4Tracks.Track> tracks = Mp4Tracks.video(moov, keyframeLater ? 0.4 : 0.1);
+        for (Mp4Tracks.Track t : tracks) {
+            ProbeResult.Stream s = new ProbeResult.Stream(ProbeResult.VIDEO, t.codecName);
+            s.width = t.width;
+            s.height = t.height;
+            res.streams.add(0, s);
+            res.durationUs = Math.max(res.durationUs, t.durationUs);
+            if (keyframeBytes > 0 && "mjpeg".equals(t.codecName) && t.sampleSize > 0
+                    && res.keyframe == null && (!network || keyframeExtraReads)) {
+                res.keyframeExtra = true;
+                keyframeExtraSpent = true;
+                byte[] frame = at(reader, t.sampleAt, t.sampleSize);
+                if (frame.length == t.sampleSize) {
+                    res.keyframe = new Keyframe(new Format.Builder().setSampleMimeType(MimeTypes.VIDEO_MJPEG)
+                            .setWidth(t.width).setHeight(t.height).build(), frame, 0);
+                }
+            }
+        }
+        if (!tracks.isEmpty()) {
+            singleFileBitrates(res);
+        }
+        return !tracks.isEmpty();
     }
 
     /**
@@ -758,7 +906,7 @@ public final class MediaProbe {
             return null;
         }
         long at = keyframeAtUs > 0 ? keyframeAtUs
-                : res.durationUs > 0 ? Math.min(FILE_FRAME_US, res.durationUs / 10) : FILE_FRAME_US;
+                : frameTarget(FILE_FRAME_US, res.durationUs);
         Output o = new Output();
         o.keyframeAfterUs = at;
         // An MP4's seek points are its sync samples; elsewhere (a TS or PS
@@ -775,8 +923,10 @@ public final class MediaProbe {
             }
             // No picture; the facts stand.
         }
+        Keyframe k = o.keyframe();
+        res.keyframeCut = k == null && BUDGET.equals(stopReason) && o.wantsKeyframe();
         stopReason = reason;
-        return o.keyframe();
+        return k;
     }
 
     /** A new extractor of the same kind, with an MP4's sample tables. */
@@ -825,6 +975,7 @@ public final class MediaProbe {
         PositionHolder seek = new PositionHolder();
         boolean mp4 = extractor instanceof Mp4Extractor;
         boolean ts = extractor instanceof TsExtractor;
+        output.ts = ts;
         int opens = 0;
         boolean seeked = seekToUs <= 0;
         while (true) {
@@ -842,7 +993,7 @@ public final class MediaProbe {
             long budget = budgetEnd >= 0 ? budgetEnd
                     : mp4 ? mp4Budget : ts && output.videoWithoutFormat() ? tsVideoBudget : avBudget;
             if (consumed(reader) > budget) {
-                stopReason = "budget";
+                stopReason = BUDGET;
                 break;
             }
             int result;
@@ -880,7 +1031,7 @@ public final class MediaProbe {
                     long target = seekToUs;
                     long d = output.seekMap.getDurationUs();
                     if (output.keyframeAtTenth && d != C.TIME_UNSET && d > 0) {
-                        target = Math.min(target, d / 10);
+                        target = Math.min(target, d * output.tenths / 10);
                     }
                     SeekMap.SeekPoints points = output.seekMap.getSeekPoints(target);
                     long to = points.first.position;
@@ -893,7 +1044,7 @@ public final class MediaProbe {
                     try {
                         reader.open(to);
                     } catch (HttpReader.RangeIgnoredException e) {
-                        stopReason = "range ignored";
+                        stopReason = RANGE_IGNORED;
                         break;
                     }
                     input = new DefaultExtractorInput(reader, to, length);
@@ -920,7 +1071,7 @@ public final class MediaProbe {
                     } catch (HttpReader.RangeIgnoredException e) {
                         // A server that sends the whole file for every seek:
                         // what was read stands.
-                        stopReason = "range ignored";
+                        stopReason = RANGE_IGNORED;
                         break;
                     }
                     input = new DefaultExtractorInput(reader, to, length);
@@ -1162,7 +1313,7 @@ public final class MediaProbe {
      * Period (a pre-roll ad is a Period of its own); a live one's from the
      * newest segment but one, placed by the manifest answer's own clock
      * (the phone's may be off). A SegmentBase file is read from its start:
-     * its moov and first fragment. WebM is not read.
+     * its moov and first fragment.
      */
     private void dashKeyframe(DashManifest m, DashResolver.Qualities q, String url, long serverMs,
                               ProbeResult res) throws IOException, HlsUnsupportedException {
@@ -1184,11 +1335,6 @@ public final class MediaProbe {
         int pi = dashFramePeriod(m, c.video);
         DashManifest.Representation r = c.video.get(pi);
         DashManifest.Period period = m.periods.get(pi);
-        String mime = r.mimeType != null ? r.mimeType : "";
-        if (mime.contains("webm")) {
-            res.keyframeMiss = "DASH WebM";
-            return;
-        }
         DashManifest.Addressing a;
         if (m.dynamic) {
             if (m.availabilityStartMs == DashManifest.NOT_LIVE) {
@@ -1221,7 +1367,7 @@ public final class MediaProbe {
             seg = a.segments.get(Math.max(0, a.segments.size() - 2));
         } else {
             long periodUs = period.durationUs > 0 ? period.durationUs : Math.max(0, m.durationUs - period.startUs);
-            long target = Math.min(PLAYLIST_FRAME_US, periodUs / 10);
+            long target = frameTarget(PLAYLIST_FRAME_US, Math.max(1, periodUs));
             seg = a.segments.get(a.segments.size() - 1);
             for (DashManifest.Seg s : a.segments) {
                 if (s.startUs + s.durationUs > target) {
@@ -1287,6 +1433,7 @@ public final class MediaProbe {
         ProbeResult tmp = new ProbeResult();
         segmentStreams(tmp, data, true, whole, pageKeys.isEmpty() ? null : new SampleAes(pageKeys, null));
         res.keyframe = tmp.keyframe;
+        res.keyframeCut = tmp.keyframeCut;
         if (tmp.keyframe == null) {
             res.keyframeMiss = tmp.keyframeMiss != null ? tmp.keyframeMiss : "none in the DASH segment";
         }
@@ -1339,7 +1486,7 @@ public final class MediaProbe {
         // A thumbnail of a VOD comes from 10 s in (or a tenth): past a fade
         // from black, a bumper.
         int from = res.live ? Math.max(0, playlist.segments.size() - LIVE_EDGE_SEGMENTS)
-                : keyframeBytes > 0 ? segmentAt(playlist, Math.min(PLAYLIST_FRAME_US, res.durationUs / 10)) : 0;
+                : keyframeBytes > 0 ? segmentAt(playlist, frameTarget(PLAYLIST_FRAME_US, Math.max(1, res.durationUs))) : 0;
         for (int i = from; i < playlist.segments.size(); i++) {
             HlsMediaPlaylist.Segment s = playlist.segments.get(i);
             if (!s.gap) {
@@ -1434,6 +1581,7 @@ public final class MediaProbe {
             output.cbc1 = ClearKeys.inspect(data).schemes.contains(C.CENC_TYPE_cbc1);
             output.tsReaders = tsReaders;
         }
+        output.ts = extractor instanceof TsExtractor;
         extractor.init(output);
         PositionHolder seek = new PositionHolder();
         int seeks = 0;
@@ -1478,6 +1626,7 @@ public final class MediaProbe {
                 output.inputWasWhole();
             }
             res.keyframe = output.keyframe();
+            res.keyframeCut = res.keyframe == null && !whole && output.wantsKeyframe();
             if (res.keyframe == null && seekBroke && res.keyframeMiss == null) {
                 res.keyframeMiss = "a seek past the bytes read";
             }
@@ -1510,7 +1659,7 @@ public final class MediaProbe {
                 return null;
             }
         }
-        HttpReader r = new HttpReader(client, headersFor(uri, playlistUrl), uri);
+        HttpReader r = new HttpReader(client, headersFor(uri, playlistUrl), uri, ranges).refusedIsFinal();
         r.setMaxSkip(maxRangeSkip);
         watch(r);
         byte[] data;
@@ -1583,7 +1732,7 @@ public final class MediaProbe {
 
     @Nullable
     private byte[] fetchKey(HlsMediaPlaylist.Key key, ProbeResult res, String playlistUrl) throws IOException {
-        HttpReader r = new HttpReader(client, headersFor(key.uri, playlistUrl), key.uri);
+        HttpReader r = new HttpReader(client, headersFor(key.uri, playlistUrl), key.uri).refusedIsFinal();
         watch(r);
         try {
             r.open(0);
@@ -1610,8 +1759,9 @@ public final class MediaProbe {
     @Nullable
     private static Extractor segmentReader(byte[] data, ProbeTsReaders tsReaders) throws IOException {
         DefaultExtractorInput input = new DefaultExtractorInput(new ByteReader(data), 0, C.LENGTH_UNSET);
-        for (Extractor e : new Extractor[] {fragmentedMp4(), ts(tsReaders), new Ac3Extractor(), new Mp3Extractor(),
-                new AdtsExtractor()}) {
+        for (Extractor e : new Extractor[] {fragmentedMp4(), ts(tsReaders),
+                new MatroskaExtractor(SubtitleParser.Factory.UNSUPPORTED, MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES),
+                new Ac3Extractor(), new Mp3Extractor(), new AdtsExtractor()}) {
             try {
                 if (e.sniff(input)) {
                     return e;
@@ -1767,7 +1917,7 @@ public final class MediaProbe {
                     h.put(e.getKey(), e.getValue());
                 }
             }
-            HttpReader r = new HttpReader(remoteClient(manifest), h, url.toString());
+            HttpReader r = new HttpReader(remoteClient(manifest), h, url.toString()).refusedIsFinal();
             watch(r);
             try {
                 r.open(0);
@@ -1829,7 +1979,8 @@ public final class MediaProbe {
      */
     private static final class ProbeTsReaders implements TsPayloadReader.Factory {
         private final DefaultTsPayloadReaderFactory delegate = new DefaultTsPayloadReaderFactory(
-                DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS);
+                DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS
+                        | DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES);
         /** The H.264 stream's pictures are encrypted (SAMPLE-AES). */
         boolean h264Encrypted;
 
@@ -2090,6 +2241,12 @@ public final class MediaProbe {
          */
         @Nullable private Keyframe unconfirmed;
         private boolean unconfirmedInTime;
+        /**
+         * The first I picture that is no IDR (broadcast streams with only
+         * recovery points have no other): later pictures may lean on ones
+         * before it, it does not. Second choice.
+         */
+        @Nullable Keyframe recovery;
         private byte[] pending = new byte[0];
         private int pendingLength;
         private long firstSampleUs = C.TIME_UNSET;
@@ -2130,7 +2287,13 @@ public final class MediaProbe {
                 return;
             }
             unconfirmed = null;
-            if (unconfirmedInTime) {
+            int slices = output.ts ? slices(k) : IDR;
+            if (slices == INTRA) {
+                recovery = recovery != null ? recovery : k;
+            } else if (slices == MIXED) {
+                // Half of it is an earlier picture's.
+                return;
+            } else if (unconfirmedInTime) {
                 keyframe = k;
                 capturing = false;
                 pending = new byte[0];
@@ -2143,6 +2306,39 @@ public final class MediaProbe {
         /** At the end of an input that was not cut (a whole segment): the last frame is whole too. */
         void inputWasWhole() {
             confirm();
+        }
+
+        private static final int IDR = 0;
+        private static final int INTRA = 1;
+        private static final int MIXED = 2;
+
+        /**
+         * What an H.264 picture flagged in a TS is: an IDR picture, one of I
+         * slices only, or one whose first slice alone is (a stream refreshed
+         * a part of the picture at a time).
+         */
+        private static int slices(Keyframe k) {
+            if (!MimeTypes.VIDEO_H264.equals(k.format.sampleMimeType)) {
+                return IDR;
+            }
+            byte[] d = k.data;
+            int found = INTRA;
+            for (int i = IntraPicture.startCode(d, 0); i + 3 < d.length; i = IntraPicture.startCode(d, i + 3)) {
+                int type = d[i + 3] & 0x1F;
+                if (type == 5) {
+                    return IDR;
+                }
+                if (type == 1 || type == 2) {
+                    // first_mb_in_slice, then slice_type: 2, 4, 7 and 9 are I and SI.
+                    IntraPicture.Bits b = new IntraPicture.Bits(d, i + 4, Math.min(d.length, i + 20));
+                    b.ue();
+                    int slice = b.ue() % 5;
+                    if (slice != 2 && slice != 4) {
+                        found = MIXED;
+                    }
+                }
+            }
+            return found;
         }
 
         private boolean decrypts(CryptoData crypto) {
@@ -2256,11 +2452,14 @@ public final class MediaProbe {
         long keyframeAfterUs = -1;
         /** The keyframe's time is at most a tenth of the file (the default, not a Regenerate's). */
         boolean keyframeAtTenth;
+        int tenths = 1;
         @Nullable SeekMap seekMap;
         /** What decrypts the samples (SAMPLE-AES, ClearKey), how cbc1 chains, and what the TS says. */
         @Nullable SampleAes sampleKeys;
         boolean cbc1;
         @Nullable ProbeTsReaders tsReaders;
+        /** MPEG-TS, whose reader flags any picture of I slices ({@link Track#recovery}). */
+        boolean ts;
 
         @Override
         public TrackOutput track(int id, int type) {
@@ -2285,7 +2484,7 @@ public final class MediaProbe {
         Keyframe keyframe() {
             for (Track t : tracks) {
                 if (t.type == C.TRACK_TYPE_VIDEO) {
-                    return t.keyframe != null ? t.keyframe : t.earlier;
+                    return t.keyframe != null ? t.keyframe : t.earlier != null ? t.earlier : t.recovery;
                 }
             }
             return null;

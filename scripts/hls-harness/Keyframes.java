@@ -104,13 +104,14 @@ final class Keyframes {
 
         playlists(client);
         dash(client);
+        Stills.run(client, probeRoot);
     }
 
     /**
      * DASH: the init section and one segment head of the smallest clear
      * video Representation; a VOD's from min(10 s, a tenth) into its longest
      * Period, a live one's from the newest segment but one by the clock, a
-     * SegmentBase file from its start; WebM not read.
+     * SegmentBase file from its start.
      */
     static void dash(OkHttpClient client) throws Exception {
         String d = "/probe/kf/dash/";
@@ -174,8 +175,8 @@ final class Keyframes {
                         + (r != null ? r.keyframe + ", " + r.keyframeMiss : null) + ")",
                 r != null && r.live && r.keyframe != null && asked >= 17 && asked <= 20);
         r = probeUrl(client, "kf/dash/webm/m.mpd", 1 << 20, false);
-        HlsHarness.check("DASH WebM: no keyframe, said why (" + (r != null ? r.keyframeMiss : null) + ")",
-                r != null && r.keyframe == null && r.keyframeMiss != null && r.keyframeMiss.contains("WebM"));
+        HlsHarness.check("DASH WebM: a keyframe of its init and segment (" + (r != null ? r.keyframe : null) + ")",
+                r != null && r.keyframe != null && "video/x-vnd.on2.vp9".equals(r.keyframe.format.sampleMimeType));
     }
 
     static void playlists(OkHttpClient client) throws Exception {

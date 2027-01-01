@@ -56,6 +56,8 @@ public final class ProbeResult {
     public boolean keyframeExtra;
     /** Why no keyframe came when one was wanted. */
     @Nullable public String keyframeMiss;
+    /** The bytes allowed ran out before the keyframe ended: more of them may bring it. */
+    public boolean keyframeCut;
     /** It took a key no one has read yet, and this probe may not fetch it ({@link MediaProbe#setFetchKeys}). */
     public boolean keyframeNeedsKey;
     /** {@link DHash} of a picture; 0 none. */

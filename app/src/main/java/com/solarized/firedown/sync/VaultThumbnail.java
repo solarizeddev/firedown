@@ -9,12 +9,15 @@ import android.os.ParcelFileDescriptor;
 import android.util.Base64;
 
 import com.solarized.firedown.data.RestoredFileAccess;
+import com.solarized.firedown.glide.ClipFrame;
 import com.solarized.firedown.glide.FlatFrame;
 import com.solarized.firedown.glide.FrameSearch;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 
 /**
  * Generates a tiny base64 JPEG preview for a local file, stored inside the
@@ -152,6 +155,9 @@ public final class VaultThumbnail {
             } else if (mime.startsWith("audio/")) {
                 bmp = decodeAudioArt(context, path);
             }
+            if (bmp == null && mime.startsWith("video/")) {
+                bmp = decodeKeyframe(context, path, frameUs, maxDim);
+            }
             if (bmp == null) {
                 return null;
             }
@@ -225,8 +231,25 @@ public final class VaultThumbnail {
         return pfd;
     }
 
+    /** What the platform's reader could not open or decode, as the Downloads list does it. */
+    private static Bitmap decodeKeyframe(Context context, String path, long frameUs, int maxDim) {
+        if (context == null) {
+            return null;
+        }
+        try (ParcelFileDescriptor pfd = RestoredFileAccess.openReadOnly(context, path)) {
+            if (pfd == null) {
+                return null;
+            }
+            // Not closed: the descriptor is.
+            FileChannel channel = new FileInputStream(pfd.getFileDescriptor()).getChannel();
+            return ClipFrame.fromFile(channel, context.getCacheDir(), maxDim * 2, Math.max(0, frameUs));
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
     private static Bitmap decodeVideoFrame(Context context, String path, long frameUs,
-                                          int maxDim) throws IOException {
+                                          int maxDim) {
         MediaMetadataRetriever mmr = new MediaMetadataRetriever();
         ParcelFileDescriptor pfd = null;
         try {
@@ -268,17 +291,14 @@ public final class VaultThumbnail {
             }
             // A short clip with no keyframe past the offset — take the head frame.
             frame = mmr.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-            if (frame != null) {
-                return frame;
-            }
+            return frame;
+        } catch (IOException | RuntimeException e) {
+            // A container or codec the platform does not read: decodeKeyframe's.
+            return null;
         } finally {
             releaseQuietly(mmr);
             closeQuietly(pfd);
         }
-        // The platform cannot decode this clip (a codec the phone lacks): no
-        // stored preview, and the Backups row shows the type's glyph, as the
-        // Downloads list does.
-        return null;
     }
 
     /** ~3s in, but never past the clip's midpoint, so a short clip still resolves

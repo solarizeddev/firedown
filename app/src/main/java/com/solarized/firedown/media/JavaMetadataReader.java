@@ -148,18 +148,29 @@ public final class JavaMetadataReader implements MetadataReader {
      * the page gave its player ({@code pageKeys}); {@code fetchKey}: else it is
      * fetched, and kept for the download. Null when there is none, or anything
      * failed; {@link #keyframeNeedsKey} when only the key was missing.
+     * {@code later}: further in than by default (that one was blank).
      */
     @Nullable
     public Keyframe keyframe(String url, Map<String, String> headers, int maxBytes, Map<String, String> pageKeys,
                              boolean fetchKey) {
+        return keyframe(url, headers, maxBytes, pageKeys, fetchKey, false);
+    }
+
+    @Nullable
+    public Keyframe keyframe(String url, Map<String, String> headers, int maxBytes, Map<String, String> pageKeys,
+                             boolean fetchKey, boolean later) {
         keyframeNeedsKey = false;
+        result = null;
         MediaProbe p = newProbe(headers);
         p.setPageKeys(pageKeys);
         p.setPixelDecoder(null);
         p.setWantKeyframe(maxBytes);
         p.setFetchKeys(fetchKey);
+        p.setKeyframeLater(later);
         try {
             ProbeResult r = p.probeUrl(url);
+            // For keyframeMiss(): this reader is asked for nothing else.
+            result = r;
             if (r == null) {
                 log("keyframe: none, not media (" + p.stopReason() + ") " + url);
                 return null;
@@ -191,6 +202,12 @@ public final class JavaMetadataReader implements MetadataReader {
     /** The last {@link #keyframe} gave none for want of a key (or the one it fetched opened nothing). */
     public boolean keyframeNeedsKey() {
         return keyframeNeedsKey;
+    }
+
+    /** The last {@link #keyframe} gave none because its bytes ran out first. */
+    public boolean keyframeCut() {
+        ProbeResult r = result;
+        return r != null && r.keyframe == null && r.keyframeCut;
     }
 
     /** Bytes a keyframe may cost when the capture wants one ({@link #wantKeyframe}); 0: none. */

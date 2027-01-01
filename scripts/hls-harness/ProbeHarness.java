@@ -598,6 +598,24 @@ final class ProbeHarness {
             HlsHarness.check(rel + ": reads at most 6 MB beyond a moov",
                     r != null && r.bytesRead <= Math.max(6L << 20, size / 2));
         }
+        // A blocker refuses the connection: no waiting for it, a page has dozens of these.
+        int shut;
+        try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) {
+            shut = ss.getLocalPort();
+        }
+        // The app's own pauses, not the harness's short ones.
+        HlsHarness.setStatic("backoffBaseMs", 1000);
+        long r0 = System.nanoTime();
+        IOException refused = null;
+        try {
+            new MediaProbe(client, new HashMap<>()).probeUrl("http://127.0.0.1:" + shut + "/poster.jpg");
+        } catch (IOException e) {
+            refused = e;
+        }
+        HlsHarness.setStatic("backoffBaseMs", 50);
+        long rms = (System.nanoTime() - r0) / 1_000_000;
+        HlsHarness.check("a refused connection is the probe's answer at once (" + rms + " ms, " + refused + ")",
+                refused != null && rms < 400);
         // A server that ignores Range: a moov at the end is reached by reading through.
         HlsHarness.ignoreRange = true;
         try {

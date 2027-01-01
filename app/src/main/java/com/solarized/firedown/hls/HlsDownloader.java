@@ -224,9 +224,12 @@ public final class HlsDownloader {
     static final long MAX_PAUSE_MS = 30_000;
     /** Backoff before retry n (1-based), ms. Mutable for the harness. */
     static long backoffBaseMs = 1000;
+    /** The shortest wait after a 425: what was asked for is not there yet. */
+    private static final long TOO_EARLY_MS = 250;
 
     private final OkHttpClient client;
     private final Map<String, String> headers;
+    private final RangeRules ranges = new RangeRules();
     /** A sample has been written: an outage is waited out ({@link Patience}). */
     private volatile boolean committed;
     /** The file being read turned out to be a live stream ({@link Pace}). */
@@ -2171,7 +2174,7 @@ public final class HlsDownloader {
                                @Nullable Listener listener, long totalUs, long bytesBefore)
             throws IOException, HlsUnsupportedException {
         HlsMediaPlaylist.Segment seg = item.segment;
-        HttpReader r = new HttpReader(client, headers, seg.uri);
+        HttpReader r = new HttpReader(client, headers, seg.uri, ranges);
         streaming = r;
         if (stopped) {
             r.stop();
@@ -2605,7 +2608,7 @@ public final class HlsDownloader {
         }
         if (!HlsMediaPlaylist.METHOD_CLEARKEY.equals(key.method)) {
             // HLS: the key itself, raw or as a JWK set.
-            return ClearKeys.keysFrom(fetch(job, url, -1, -1, ClearKeys.MAX_ANSWER_BYTES).bytes, kids);
+            return ClearKeys.keysFrom(fetchKey(job, url, ClearKeys.MAX_ANSWER_BYTES).bytes, kids);
         }
         if (kids.isEmpty()) {
             throw new IOException("ClearKey: no KID to ask for");
@@ -2645,8 +2648,7 @@ public final class HlsDownloader {
         boolean sameOrigin = source != null && source.scheme().equals(url.scheme())
                 && source.host().equalsIgnoreCase(url.host()) && source.port() == url.port();
         if (sameOrigin) {
-            b.addAll(SafeHeaders.of(headers));
-            b.removeAll("Range");
+            b.addAll(SafeHeaders.ofWhole(headers));
         } else {
             Headers all = SafeHeaders.of(headers);
             for (String name : new String[]{"User-Agent", "Accept-Language"}) {
@@ -2860,7 +2862,7 @@ public final class HlsDownloader {
                     if (url == null) {
                         throw new IOException("bad key URL");
                     }
-                    k = fetch(job, url, -1, -1, key.clearKey ? ClearKeys.MAX_ANSWER_BYTES : 1024).bytes;
+                    k = fetchKey(job, url, key.clearKey ? ClearKeys.MAX_ANSWER_BYTES : 1024).bytes;
                 }
                 if (key.clearKey && k.length != 16) {
                     // ClearKey: a JWK set of one key is the segment's key.
@@ -2973,12 +2975,23 @@ public final class HlsDownloader {
      */
     private Fetched fetch(Job job, HttpUrl url, long offset, long length, long max,
                           boolean sniffPlaylist) throws IOException {
-        return fetch(job, url, offset, length, max, sniffPlaylist, null);
+        return fetch(job, url, offset, length, max, sniffPlaylist, null, ranges);
     }
 
-    /** {@link #fetch(Job, HttpUrl, long, long, long, boolean)}, or with {@code post} a license request. */
+    /** A key: never asked for by Range, whatever the server's media needs. */
+    private Fetched fetchKey(Job job, HttpUrl url, long max) throws IOException {
+        return fetch(job, url, -1, -1, max, false, null, null);
+    }
+
+    /** With {@code post} a license request. */
     private Fetched fetch(Job job, HttpUrl url, long offset, long length, long max,
                           boolean sniffPlaylist, @Nullable LicensePost post) throws IOException {
+        return fetch(job, url, offset, length, max, sniffPlaylist, post, null);
+    }
+
+    /** With {@code rules} a refusal may be asked about once more, the other way round ({@link RangeRules}). */
+    private Fetched fetch(Job job, HttpUrl url, long offset, long length, long max, boolean sniffPlaylist,
+                          @Nullable LicensePost post, @Nullable RangeRules rules) throws IOException {
         Source s = post == null ? job.source : null;
         byte[] whole = offset >= 0 && s != null ? s.whole(url.toString(), offset, length) : null;
         if (whole != null) {
@@ -2989,6 +3002,10 @@ public final class HlsDownloader {
                 : new Patience(committed, job::halted);
         // A server that answers, but not what was asked: waiting changes nothing.
         Patience wrongAnswer = new Patience(false, job::halted);
+        // The one more try, the other way round, and how the first was refused.
+        boolean turned = false;
+        boolean turnedRanged = false;
+        HttpStatusException refused = null;
         while (true) {
             IOException last;
             long retryAfterMs = 0;
@@ -2996,14 +3013,20 @@ public final class HlsDownloader {
                 throw new InterruptedIOException("stopped");
             }
             Request.Builder rb = new Request.Builder().url(url)
-                    .headers(post != null ? post.headers : SafeHeaders.of(headers))
+                    .headers(post != null ? post.headers : SafeHeaders.ofWhole(headers))
                     .tag(EngineRequest.class, EngineRequest.INSTANCE);
             if (post != null && post.body != null) {
                 rb.post(RequestBody.create(post.body, JSON));
             }
-            if (offset >= 0) {
+            // As the rules say (a whole file bare, a part by Range, or not), then the other way.
+            boolean byRule = offset >= 0 ? rules == null || !rules.refusesRange(url)
+                    : rules != null && rules.needsRange(url);
+            boolean ranged = turned ? turnedRanged : byRule;
+            if (ranged && offset >= 0) {
                 String end = length >= 0 ? String.valueOf(offset + length - 1) : "";
                 rb.header("Range", "bytes=" + offset + "-" + end);
+            } else if (ranged) {
+                rb.header("Range", "bytes=0-");
             }
             Call call = (post != null ? post.client : client).newCall(rb.build());
             job.call = call;
@@ -3028,10 +3051,35 @@ public final class HlsDownloader {
                     slowed.incrementAndGet();
                     gate.slowDown(retryAfterMs);
                 }
-                if (code == 429 || code >= 500) {
+                if (code == 425) {
+                    // Too early: a live segment past the edge.
+                    retryAfterMs = Math.max(TOO_EARLY_MS,
+                            retryAfterMs(r.header("Retry-After"), System.currentTimeMillis()));
+                }
+                if (turned && refused != null && !(code == 429 || code >= 500)) {
+                    boolean served = code >= 200 && code < 300;
+                    if (turnedRanged) {
+                        rules.ranged(url, served);
+                    } else if (served && offset < 0) {
+                        rules.servedBareToo(url);
+                    }
+                    if (!served) {
+                        throw refused;
+                    }
+                    refused = null;
+                }
+                if (code == 429 || code == 425 || code >= 500) {
                     last = new IOException("HTTP " + code + " for " + url);
                 } else if (code < 200 || code >= 300) {
-                    throw new HttpStatusException(code, url);
+                    refused = new HttpStatusException(code, url);
+                    if (rules != null && !turned && (offset < 0
+                            ? ranged ? rules.doubtsRange(url, code) : rules.askRanged(url, code)
+                            : ranged && rules.askBare(url, r, offset))) {
+                        turned = true;
+                        turnedRanged = !ranged;
+                        continue;
+                    }
+                    throw refused;
                 } else {
                     ResponseBody body = r.body();
                     if (sniffPlaylist) {
@@ -3047,11 +3095,18 @@ public final class HlsDownloader {
                         throw new TooLargeException(declared, url);
                     }
                     byte[] bytes = readCapped(body, max, url);
+                    if (offset < 0 && code == 206 && HttpReader.rangeTotal(r.header("Content-Range")) > bytes.length) {
+                        // Only a piece of it: read as a stream, piece by piece.
+                        throw new TooLargeException(HttpReader.rangeTotal(r.header("Content-Range")), url);
+                    }
                     if (offset >= 0 && code == 200) {
                         // Range ignored: cut the slice out of the whole
                         // resource, and keep it for the next ranges.
                         if (length >= 0 && offset + length > bytes.length) {
                             throw new WrongRangeException("resource shorter than its byte range");
+                        }
+                        if (turned) {
+                            rules.servedBare(url);
                         }
                         if (s != null) {
                             s.keepWhole(url.toString(), bytes);

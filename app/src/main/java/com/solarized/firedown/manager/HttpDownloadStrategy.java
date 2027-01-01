@@ -6,6 +6,7 @@ import android.util.Log;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.di.NetworkModule;
+import com.solarized.firedown.hls.FileCopy;
 import com.solarized.firedown.media.MediaEngine;
 import com.solarized.firedown.utils.BrowserHeaders;
 import com.solarized.firedown.utils.DataUris;
@@ -29,6 +30,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import com.solarized.firedown.okhttp.SafeHeaders;
+import okhttp3.Call;
 import okhttp3.Headers;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -48,12 +50,15 @@ public class HttpDownloadStrategy implements DownloadStrategy {
     private static final String TRACE_TAG = "DownloadTrace";
     private static final boolean TRACE = BuildConfig.DEBUG || BuildConfig.DIAGNOSTIC;
     private static final long TRACE_BODY_BYTES = 512;
-    private static final int BYTE_SIZE = 8192;
     private volatile boolean stopped;
     private long downloadedLength;
     // Set when the response turns out to be an HLS/DASH manifest and we hand off
     // to ffmpeg mid-execute; stop() must forward cancellation to it.
     private volatile DownloadStrategy mDelegate;
+    /** The bytes being copied, for stop(). */
+    private volatile FileCopy mCopy;
+    /** The request in flight, or the answer being read, for stop(). */
+    private volatile Call mCall;
     /**
      * Off when the Java HLS path sent this file here: it already read the
      * body as no playlist, and handing it back on a Content-Type alone (an
@@ -115,13 +120,26 @@ public class HttpDownloadStrategy implements DownloadStrategy {
                     + " transferEncoding=" + httpResponse.header("Transfer-Encoding")
                     + " contentEncoding=" + httpResponse.header("Content-Encoding"));
 
-            // A 416 with bytes already on disk means we asked to resume past the
-            // end of the resource — the local file is already complete.
-            if (status == 416 && downloadedLength > 0) {
-                Log.d(TAG, "execute: 416 on resume — file already complete at " + downloadedLength);
-                callback.onFileSizeKnown(file.length());
-                callback.onStatusChanged(Download.FINISHED);
-                return;
+            if (isResume && (status == 416 || FileCopy.isOfAnotherFile(httpResponse, downloadedLength))) {
+                // 416: the file is all there, or it is another one by now, or the
+                // server refuses every Range. Another range than asked: nothing to
+                // append. Only the length tells, so the whole file is asked for.
+                long onDisk = downloadedLength;
+                long total = FileCopy.total(httpResponse);
+                closeQuietly(null, null, null, httpResponse);
+                downloadedLength = 0;
+                if (status != 416 || total != onDisk) {
+                    httpResponse = makeRequest(context, downloadUrl, false, false);
+                    status = httpResponse.code();
+                    total = httpResponse.isSuccessful() ? httpResponse.body().contentLength() : -1;
+                }
+                if (total == onDisk) {
+                    Log.d(TAG, "execute: nothing left to fetch, the file is complete at " + onDisk);
+                    callback.onFileSizeKnown(onDisk);
+                    callback.onStatusChanged(Download.FINISHED);
+                    return;
+                }
+                Log.w(TAG, "execute: the rest from " + onDisk + " can't be had — starting the file over");
             }
 
             // Some streaming endpoints reject a plain GET and ONLY serve a ranged
@@ -132,8 +150,8 @@ public class HttpDownloadStrategy implements DownloadStrategy {
             // with a zero-offset Range before giving up. Reactive — it fires only
             // after the plain GET was rejected, so a range-HOSTILE server (which
             // answered the plain GET) is never sent a Range.
-            if (!isResume && downloadedLength == 0
-                    && (status == 403 || status == 404 || status == 416)) {
+            if (downloadedLength == 0
+                    && (status == 403 || status == 404 || status == 416 || FileCopy.startsLater(httpResponse))) {
                 Log.w(TAG, "execute: plain GET rejected status=" + status
                         + " — retrying with Range: bytes=0-");
                 closeQuietly(null, null, null, httpResponse);
@@ -153,6 +171,12 @@ public class HttpDownloadStrategy implements DownloadStrategy {
                 return;
             }
 
+            if (downloadedLength == 0 && FileCopy.startsLater(httpResponse)) {
+                // A later part of the file both times: never saved as the file.
+                callback.onError(416);
+                return;
+            }
+
             body = httpResponse.body();
             // A resume answered 200 is the whole resource from byte 0 (the
             // server ignored the Range): appended to the partial it would make
@@ -162,7 +186,10 @@ public class HttpDownloadStrategy implements DownloadStrategy {
                 Log.w(TAG, "execute: resume answered 200 (Range ignored) — starting the file over");
                 downloadedLength = 0;
             }
-            long totalLength = body.contentLength() + downloadedLength;
+            // The whole file's length: a 206 says it, and may itself be only a part.
+            long totalLength = status == HttpURLConnection.HTTP_PARTIAL && FileCopy.total(httpResponse) >= 0
+                    ? FileCopy.total(httpResponse)
+                    : body.contentLength() >= 0 ? body.contentLength() + downloadedLength : -1;
 
             // Backstop: if the body is actually an HLS/DASH manifest, this URL is
             // not a progressive file — saving the playlist text as the "video"
@@ -231,102 +258,53 @@ public class HttpDownloadStrategy implements DownloadStrategy {
                 file = new File(resolvedPath);
             }
 
-            // Resume-on-partial download loop.
-            //
-            // The first request carried no Range (makeRequest). If the body ends
-            // short of Content-Length — whether by a thrown "unexpected end of
-            // stream" or a clean early EOF — we re-request the remaining bytes
-            // with "Range: bytes=<downloadedLength>-" and keep appending. This is
-            // fully site-agnostic: it reacts to "received < advertised length",
-            // not to any host, and recovers from CDN anti-leech truncation,
-            // chunked short reads, and mid-stream disconnects. A clean short
-            // read is never reported as FINISHED.
+            // The body as it comes; when it stops short of its length (a dropped
+            // connection, a CDN that truncates a plain GET), the rest by Range from
+            // there, an outage waited out. Never FINISHED with bytes missing.
             Log.d(TAG, "execute: starting copy file=" + file.getAbsolutePath()
                     + " startAt=" + downloadedLength
                     + " totalLength=" + totalLength);
 
             output = new BufferedOutputStream(new FileOutputStream(file, downloadedLength > 0));
-
-            final boolean knownLength = totalLength > 0;
-            int resumeAttempts = 0;
-            final int MAX_RESUME_ATTEMPTS = 64;
-
-            while (true) {
-                final long passStart = downloadedLength;
-                try {
-                    input = new BufferedInputStream(body.byteStream());
-                    byte[] data = new byte[BYTE_SIZE];
-                    int count;
-                    while ((count = input.read(data)) != -1) {
-                        if (stopped || context.isInterrupted()) {
-                            Log.w(TAG, "execute: loop aborted stopped=" + stopped
-                                    + " interrupted=" + context.isInterrupted()
-                                    + " downloadedLength=" + downloadedLength
-                                    + " totalLength=" + totalLength);
-                            return;
-                        }
-                        downloadedLength += count;
-                        output.write(data, 0, count);
-                        reportProgress(callback, downloadedLength, totalLength);
-                    }
-                } catch (IOException e) {
-                    // Premature disconnect mid-body. Resume only if we can —
-                    // known length, made progress, not user-stopped; otherwise
-                    // it's a genuine failure, so rethrow to the outer handler.
-                    if (!knownLength || stopped || context.isInterrupted()) throw e;
-                    Log.w(TAG, "execute: disconnect at " + downloadedLength + "/" + totalLength
-                            + " — attempting resume", e);
-                } finally {
-                    closeQuietly(input, null, null, null);
-                    input = null;
-                }
-
-                // Done: got everything, or a live/unknown-length stream whose EOF
-                // is the natural end, or the user stopped us.
-                if (!knownLength || downloadedLength >= totalLength) break;
-                if (stopped || context.isInterrupted()) return;
-
-                // Still short. Guard against stalls / pathological loops.
-                if (downloadedLength <= passStart) {
-                    throw new IOException("download stalled at " + downloadedLength + "/" + totalLength);
-                }
-                if (++resumeAttempts > MAX_RESUME_ATTEMPTS) {
-                    throw new IOException("exceeded resume attempts at "
-                            + downloadedLength + "/" + totalLength);
-                }
-
-                // Re-request the remainder with a Range header.
-                closeQuietly(null, null, body, httpResponse);
+            input = new BufferedInputStream(body.byteStream());
+            FileCopy copy = copyOf(context, downloadUrl, !isIcyStream(httpResponse));
+            try {
+                copy.copy(input, output, downloadedLength, totalLength, (done, total) -> {
+                    downloadedLength = done;
+                    reportProgress(callback, done, total);
+                });
+            } catch (FileCopy.ChangedException e) {
+                // Another file behind the URL since the download began: this one, whole.
+                Log.w(TAG, "execute: " + e.getMessage() + " — starting the file over");
+                closeQuietly(input, output, body, httpResponse);
+                input = null;
+                output = null;
                 body = null;
-                httpResponse = null;
-                Log.d(TAG, "execute: resuming Range bytes=" + downloadedLength + "- (attempt "
-                        + resumeAttempts + ")");
-                httpResponse = makeRequest(context, downloadUrl, true, false);
-                int rst = httpResponse.code();
-                if (rst == 416) {
-                    // Offset is past the end — we already have the whole file.
-                    Log.d(TAG, "execute: resume got 416 — complete at " + downloadedLength);
-                    break;
+                copy.close();
+                downloadedLength = 0;
+                httpResponse = makeRequest(context, downloadUrl, false, false);
+                int again = httpResponse.code();
+                if (again == 403 || again == 404 || again == 416) {
+                    // As at the start: a server that serves only ranged requests.
+                    closeQuietly(null, null, null, httpResponse);
+                    httpResponse = makeRequest(context, downloadUrl, false, true);
                 }
-                if (rst >= HttpURLConnection.HTTP_BAD_REQUEST
-                        && rst <= HttpURLConnection.HTTP_VERSION) {
-                    Log.w(TAG, "execute: resume HTTP error status=" + rst + ", aborting");
-                    callback.onError(rst);
+                if (!httpResponse.isSuccessful()) {
+                    callback.onError(httpResponse.code());
                     return;
                 }
                 body = httpResponse.body();
-                if (rst == HttpURLConnection.HTTP_OK) {
-                    // Server ignored the Range and is resending from byte 0.
-                    // Truncate and restart so we don't append onto our bytes.
-                    Log.w(TAG, "execute: resume got 200 (Range ignored) — restarting from 0");
-                    output.flush();
-                    output.close();
-                    output = new BufferedOutputStream(new FileOutputStream(file, false));
-                    downloadedLength = 0;
-                    long t = body.contentLength();
-                    if (t > 0) totalLength = t;
-                }
-                // 206 (or 200-restart): loop and append the next span.
+                totalLength = FileCopy.total(httpResponse) >= 0
+                        ? FileCopy.total(httpResponse) : body.contentLength();
+                input = new BufferedInputStream(body.byteStream());
+                output = new BufferedOutputStream(new FileOutputStream(file, false));
+                copy = copyOf(context, downloadUrl, true);
+                copy.copy(input, output, 0, totalLength, (done, total) -> {
+                    downloadedLength = done;
+                    reportProgress(callback, done, total);
+                });
+            } finally {
+                copy.close();
             }
 
             output.flush();
@@ -348,6 +326,18 @@ public class HttpDownloadStrategy implements DownloadStrategy {
             callback.onStatusChanged(Download.FINISHED);
 
         } catch (IOException e) {
+            if (stopped || context.isInterrupted()) {
+                // A stop ends the request in flight with an exception: the
+                // user's Finish or Delete, not a failure.
+                Log.w(TAG, "execute: stopped at downloadedLength=" + downloadedLength);
+                return;
+            }
+            int refused = FileCopy.status(e);
+            if (refused > 0) {
+                Log.w(TAG, "execute: the rest refused at " + downloadedLength + " status=" + refused);
+                callback.onError(refused);
+                return;
+            }
             // Include the URL alongside the failure: "unexpected end of stream
             // at downloadedLength=1048576" is often a CDN truncating because
             // Referer is missing/wrong (see the makeRequest header log above).
@@ -374,12 +364,32 @@ public class HttpDownloadStrategy implements DownloadStrategy {
         Log.d(TAG, "stop: invoked at downloadedLength=" + downloadedLength
                 + " by " + Thread.currentThread().getName(), new Throwable("stop trace"));
         stopped = true;
+        FileCopy copy = mCopy;
+        if (copy != null) {
+            copy.stop();
+        }
+        Call call = mCall;
+        if (call != null) {
+            // A server that holds the answer back would hold the stop too.
+            call.cancel();
+        }
         // If we handed the download off to ffmpeg (manifest backstop), forward
         // the cancellation — DownloadRunnable only holds this strategy.
         DownloadStrategy delegate = mDelegate;
         if (delegate != null) {
             delegate.stop();
         }
+    }
+
+    private FileCopy copyOf(DownloadContext context, String url, boolean mayReopen) {
+        Map<String, String> headers = new HashMap<>(context.getHeaders());
+        headers.remove(BrowserHeaders.RANGES);
+        FileCopy copy = new FileCopy(context.getOkHttpClient(), headers, url, mayReopen);
+        mCopy = copy;
+        if (stopped) {
+            copy.stop();
+        }
+        return copy;
     }
 
     /**
@@ -429,28 +439,22 @@ public class HttpDownloadStrategy implements DownloadStrategy {
      *   <li>a fresh no-Range GET rejected 403/404/416 is retried ONCE with
      *       {@code Range: bytes=0-} ({@code forceRange}) — the range-REQUIRED
      *       endpoint;</li>
-     *   <li>416 on a RESUME means our offset is past the end, i.e. the local
-     *       file is already complete;</li>
+     *   <li>416 on a RESUME is asked again without the Range: the length then
+     *       says whether the file is complete;</li>
      *   <li>200 on a resume means the server ignored the Range and is
      *       resending from byte 0, so the file is truncated and restarted.</li>
      * </ul>
-     *
-     * <p>(This previously claimed the method retried a 416 "without the Range
-     * header" and reset {@link #downloadedLength}. It never did either — the
-     * retry above adds a Range rather than dropping one, and nothing here
-     * touches downloadedLength.)
+     * A drop mid-body is {@link FileCopy}'s.
      */
     private Response makeRequest(DownloadContext context, String url, boolean isResume, boolean forceRange) throws IOException {
         OkHttpClient client = context.getOkHttpClient();
 
-        Map<String, String> perCallHeaders = new HashMap<>(context.getHeaders());
-        // Strip any inherited Range header. context.getHeaders() carries the
-        // headers from the original request that GeckoView intercepted, which
-        // for a video element is typically a partial-range request from the
-        // player (e.g. bytes=4068494-4358829). Without this we'd download the
-        // tiny slice the player was streaming and report success at EOF —
-        // exactly the "first bytes only" truncation we were chasing.
-        perCallHeaders.remove(BrowserHeaders.RANGES);
+        // context.getHeaders() is the request GeckoView made, which for a player
+        // is a part of the file (bytes=4068494-4358829, or "range" in a page's
+        // own script): ofWhole drops that, or its slice would be saved as the file.
+        Request.Builder builder = new Request.Builder()
+                .url(url)
+                .headers(SafeHeaders.ofWhole(context.getHeaders()));
         // Send a Range only when resuming — i.e. we already have bytes on disk,
         // or a previous pass in execute() came up short of Content-Length. A
         // FRESH download goes out with NO Range header: some servers require a
@@ -459,24 +463,25 @@ public class HttpDownloadStrategy implements DownloadStrategy {
         // re-requesting the remainder with a Range. (The inherited player Range
         // was already stripped above, so we never grab just the <video> slice.)
         if (downloadedLength > 0) {
-            perCallHeaders.put(BrowserHeaders.RANGES, "bytes=" + downloadedLength + "-");
+            builder.header(BrowserHeaders.RANGES, "bytes=" + downloadedLength + "-");
+            // The offsets are the file's, not those of a compressed copy.
+            builder.header(BrowserHeaders.ACCEPT_ENCODING, "identity");
         } else if (forceRange) {
             // A fresh request the caller wants ranged: a server that rejected the
             // plain GET only serves ranged requests (see execute()'s range-retry).
-            perCallHeaders.put(BrowserHeaders.RANGES, "bytes=0-");
+            builder.header(BrowserHeaders.RANGES, "bytes=0-");
         }
 
-        Request request = new Request.Builder()
-                .url(url)
-                .headers(SafeHeaders.of(perCallHeaders))
-                .build();
-        Response response = client.newCall(request).execute();
+        Call call = client.newCall(builder.build());
+        mCall = call;
+        if (stopped) {
+            call.cancel();
+        }
+        Response response = call.execute();
         if (TRACE) {
             traceExchange(response, isResume, forceRange);
         }
 
-        // 416 is interpreted by the caller (execute): on a resume request it
-        // means our offset is past the end — the file is already complete.
         return response;
     }
 

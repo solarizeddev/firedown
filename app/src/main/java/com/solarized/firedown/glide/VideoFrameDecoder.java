@@ -81,8 +81,7 @@ public final class VideoFrameDecoder implements ResourceDecoder<MediaFile, Bitma
             // A container the platform's reader cannot open (FLV, AVI, a TS it
             // refuses), or a file it reads no frame of: the Java probe finds a
             // keyframe and the retriever reads it from a one-frame MP4 of ours.
-            Bitmap frame = source.clipAllowed() && !source.clipFirst()
-                    ? clipFrame(source, width, positionUs) : null;
+            Bitmap frame = source.clipFirst() ? null : clipFrame(source, width, positionUs);
             if (frame != null) {
                 return BitmapResource.obtain(frame, mPool);
             }
@@ -100,7 +99,8 @@ public final class VideoFrameDecoder implements ResourceDecoder<MediaFile, Bitma
         // Not closed: the descriptor is the MediaFile's.
         FileChannel channel = new FileInputStream(source.descriptor().getFileDescriptor()).getChannel();
         int maxWidth = width > 0 && width != Target.SIZE_ORIGINAL ? width : 0;
-        return ClipFrame.fromFile(channel, mCacheDir, maxWidth, positionUs);
+        // A Safe Folder file's frame is not written to the cache folder, not for a moment.
+        return ClipFrame.fromFile(channel, source.clipAllowed() ? mCacheDir : null, maxWidth, positionUs);
     }
 
     private Resource<Bitmap> decodeWithRetriever(@NonNull MediaFile source, int width, int height,

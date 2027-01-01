@@ -72,7 +72,7 @@ public class TimedTextStrategy implements DownloadStrategy {
 
             Request httpRequest = new Request.Builder()
                     .url(downloadUrl)
-                    .headers(SafeHeaders.of(context.getHeaders()))
+                    .headers(SafeHeaders.ofWhole(context.getHeaders()))
                     .build();
 
             httpResponse = context.getOkHttpClient().newCall(httpRequest).execute();

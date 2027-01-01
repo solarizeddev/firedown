@@ -170,7 +170,7 @@ public class HlsSubtitleStrategy implements DownloadStrategy {
         for (int i = 0; i < TRIES && !stopped; i++) {
             try {
                 if (i > 0) Thread.sleep(500L * i);
-                Request request = new Request.Builder().url(url).headers(SafeHeaders.of(headers)).build();
+                Request request = new Request.Builder().url(url).headers(SafeHeaders.ofWhole(headers)).build();
                 try (Response response = context.getOkHttpClient().newCall(request).execute()) {
                     int code = response.code();
                     ResponseBody body = response.body();

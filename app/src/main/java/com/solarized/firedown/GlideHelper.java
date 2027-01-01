@@ -52,6 +52,7 @@ import com.solarized.firedown.glide.GeckoImageFallback;
 import com.solarized.firedown.glide.ThumbnailStrikes;
 import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.utils.BrowserHeaders;
+import com.solarized.firedown.okhttp.SafeHeaders;
 import com.solarized.firedown.utils.CredentialHeaders;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.Utils;
@@ -1448,7 +1449,8 @@ public class GlideHelper {
         // host (Drive's is on lh3.googleusercontent.com) is fetched without it.
         boolean credentialsAllowed = CredentialHeaders.sameHost(source, entity.getFileUrl());
         for (Map.Entry<String, String> entry : headers.entrySet()) {
-            if (!credentialsAllowed && CredentialHeaders.isCredential(entry.getKey())) {
+            if (!credentialsAllowed && CredentialHeaders.isCredential(entry.getKey())
+                    || SafeHeaders.isPartial(entry.getKey())) {
                 continue;
             }
             builder.addHeader(entry.getKey(), entry.getValue());

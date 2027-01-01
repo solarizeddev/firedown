@@ -67,6 +67,34 @@ public final class SafeHeaders {
         return builder.build();
     }
 
+    /** Headers that ask for a part of a file, or for it only under a condition. */
+    private static final String[] PARTIAL = {"Range", "If-Range", "If-None-Match", "If-Modified-Since",
+            "If-Match", "If-Unmodified-Since"};
+
+    /**
+     * {@link #of} for a request that wants the whole resource: what the page's
+     * own request asked for (a player's slice, a cached copy's validator) does
+     * not carry over, however it was spelled. A slice answered is a file cut
+     * short that looks whole.
+     */
+    public static Headers ofWhole(@NonNull Map<String, String> headers) {
+        Headers.Builder builder = of(headers).newBuilder();
+        for (String name : PARTIAL) {
+            builder.removeAll(name);
+        }
+        return builder.build();
+    }
+
+    /** Whether a header asks for a part, or under a condition (any case). */
+    public static boolean isPartial(@NonNull String name) {
+        for (String p : PARTIAL) {
+            if (p.equalsIgnoreCase(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * RFC 7230 token: 1+ chars from
      * {@code !#$%&'*+-.^_`|~0-9A-Za-z}. okhttp accepts the same set;
