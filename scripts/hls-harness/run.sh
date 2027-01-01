@@ -642,13 +642,14 @@ PY
     }'
     mutate "dash: microseconds to ticks as a plain product" DashManifest.java \
         'return us / 1_000_000 * timescale + (us % 1_000_000) * timescale / 1_000_000;' 'return us * timescale / 1_000_000;'
-    mutate "dash: a Period's sound not cut at its end" HlsRemuxer.java \
-        'if (t == audio && (l.periodCut || at + halfFrame >= limit)) {' 'if (false) {'
-    mutate "dash: a Period's cut carried into the next sequence" HlsRemuxer.java \
-        '            l.limitPending = true;
-            l.periodCut = false;' '            l.limitPending = true;'
+    mutate "dash: a Period's sound not cut to it" HlsRemuxer.java \
+        'if (!l.dashPeriod || l.windowOff || !l.has(audio) || l.held.isEmpty()) {' 'if (true) {'
+    mutate "dash: a Period's offset not subtracted" HlsRemuxer.java \
+        'timeUs -= lane.periodPtoUs;' 'timeUs -= 0;'
     mutate "dash: a Period's sound cut by the frame's start" HlsRemuxer.java \
-        'long halfFrame = audio.frameUs != Long.MAX_VALUE && audio.frameUs > 0 ? audio.frameUs / 2 : 0;' 'long halfFrame = 0;'
+        'long half = frame / 2;' 'long half = 0;'
+    mutate "dash: the sound before a Period kept" HlsRemuxer.java \
+        'return periodUs + half < 0 && !(firstOfFile && periodUs >= -frame);' 'return false;'
     # The audio extraction (HLS_ONLY=extract MUTANT_ONLY=extract runs only these, quickly).
     mutate "extract: Opus granule miscounted" AudioExtractor.java \
         'granule += n;' 'granule += n + 1;'

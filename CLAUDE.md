@@ -14148,20 +14148,24 @@ mutants):
 - **Periods are discontinuity sequences**: an ad Period with no sound, ids
   that move, other codecs, as HLS splices. A single Period of SegmentBase
   files goes to the two-file merge (`TrackMerger`, which reads WebM).
-- **A Period's sound stops at the Period's end** (`Segment.remainingUs`,
-  `HlsRemuxer.periodEnd`): a packager's audio segments can run past the
-  Period (1.962 s segments, 128 of them for a 250 s Period), and kept, the
-  next Period was anchored after the sound, leaving a 2 s hole in the
-  picture. The end is the sequence's first segment's own first sample plus
-  its time to the Period's end, the later of the two lanes on one clock
-  (the sound's AAC priming starts 21 ms before the picture); a frame whose
-  middle is past it is dropped (MSE's appendWindowEnd drops even more), and
-  so is everything after it in that sequence. Sound only: a video frame
-  past the end can be another's reference. An end shorter than its segment
-  is a wrong manifest and ignored; a live Period that states its length
-  only later gets it from the first segment that does. A lane on its own
-  clock (a pair by time) measures from its own first frame, so its end can
-  be a frame early. Samples before a Period's start are kept.
+- **Samples are placed by their time in their Period, and sound outside
+  it is not played** (`Segment.periodPtoUs` / `periodDurationUs`,
+  `HlsRemuxer.periodWindow`, the MSE append window; agreed with Fable). Every
+  sample has its Representation's presentationTimeOffset subtracted, so two
+  Representations with different offsets line up (nomor's video PTO of 0.083 s,
+  its two frames of composition delay, was an 83 ms A/V offset). Audio frames
+  outside [0, duration) of their Period go, by the frame's middle at both ends,
+  so at a join of one stream each frame belongs to one Period: a packager's
+  audio segments can run past the Period's end (1.962 s segments, 128 of them
+  for a 250 s Period) and the next Period's first segment can start before its
+  start; kept, the next Period was anchored on that sound and the picture
+  stood still (2 s, then 0.87 s). The file's first frame may lie wholly within
+  a frame before the start (the AAC priming); at a join the previous Period's
+  last frame does that job. Only a Period that is followed by another has an
+  end here (the last keeps its tail, as FFmpeg does); a live Period's
+  @duration is read at every segment. Video is never cut. When a sequence's
+  first segment's sound lies wholly outside its Period, the manifest and the
+  media disagree and the window is off for that sequence.
   `Result.periodTrimmedSamples`, logged as `periodTrimmed=`.
 - **Live** (`DashLive`, `HlsDownloader.recordLive`): a dynamic manifest
   with a minimumUpdatePeriod, or with no mediaPresentationDuration. A

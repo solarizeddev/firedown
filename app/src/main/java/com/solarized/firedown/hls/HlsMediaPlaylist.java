@@ -131,12 +131,16 @@ public final class HlsMediaPlaylist {
          */
         public final boolean computed;
         /**
-         * A DASH segment: from its start to its Period's end, in playlist
-         * time, or -1 (HLS, or a Period of unknown length). Samples past the
-         * end are not the Period's (a packager's last audio segment runs
-         * over it); players drop them (MSE's appendWindowEnd).
+         * A DASH segment's Period: where it starts on the segment's own media
+         * clock (the Representation's presentationTimeOffset, µs), and how
+         * long it lasts (-1 unknown). {@link #periodDurationUs} -1 and 0 for
+         * HLS. A sample is placed by its time in the Period, and sound
+         * outside the Period is not played (MSE's append window).
          */
-        public final long remainingUs;
+        public final long periodPtoUs;
+        public final long periodDurationUs;
+        /** A DASH segment (it has a Period). */
+        public final boolean dash;
 
         Segment(String uri, long durationUs, long startUs, long mediaSequence,
                 int discontinuitySequence, long byteOffset, long byteLength,
@@ -165,14 +169,16 @@ public final class HlsMediaPlaylist {
                 @Nullable Key key, @Nullable InitSection init, boolean gap, long dateMs, boolean optional,
                 @Nullable String id, boolean computed) {
             this(uri, durationUs, startUs, mediaSequence, discontinuitySequence, byteOffset, byteLength,
-                    key, init, gap, dateMs, optional, id, computed, -1);
+                    key, init, gap, dateMs, optional, id, computed, false, 0, -1);
         }
 
         Segment(String uri, long durationUs, long startUs, long mediaSequence,
                 int discontinuitySequence, long byteOffset, long byteLength,
                 @Nullable Key key, @Nullable InitSection init, boolean gap, long dateMs, boolean optional,
-                @Nullable String id, boolean computed, long remainingUs) {
-            this.remainingUs = remainingUs;
+                @Nullable String id, boolean computed, boolean dash, long periodPtoUs, long periodDurationUs) {
+            this.dash = dash;
+            this.periodPtoUs = periodPtoUs;
+            this.periodDurationUs = periodDurationUs;
             this.computed = computed;
             this.id = id;
             this.optional = optional;
@@ -203,7 +209,8 @@ public final class HlsMediaPlaylist {
         /** This segment placed on another timeline: a live recording's own clock and splices. */
         Segment rebased(long startUs, int discontinuitySequence) {
             return new Segment(uri, durationUs, startUs, mediaSequence, discontinuitySequence,
-                    byteOffset, byteLength, key, init, gap, dateMs, optional, id, computed, remainingUs);
+                    byteOffset, byteLength, key, init, gap, dateMs, optional, id, computed, dash,
+                    periodPtoUs, periodDurationUs);
         }
     }
 

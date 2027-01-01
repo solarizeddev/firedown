@@ -187,8 +187,8 @@ final class DashHarness {
         // Each Period's sound up to its end: an AAC tail frame (mostly padding)
         // whose middle is past the Period's end is not played (MSE's
         // appendWindowEnd drops it too).
-        int a0 = keptBefore(dir.resolve("p0"), 6.0);
-        int a1 = keptBefore(dir.resolve("p1"), 4.0);
+        int a0 = keptIn(dir.resolve("p0"), 6.0, 0, true);
+        int a1 = keptIn(dir.resolve("p1"), 1e9, 0, false);
         int aOut = HlsHarness.framesQuiet(out, "a:0");
         check(aOut == a0 + a1, "periods: every audio frame of both (" + aOut + " of " + (a0 + a1) + ")");
         check(Math.abs(HlsHarness.duration(out) - 10.0) < 0.15, "periods: 10 s (" + HlsHarness.duration(out) + ")");
@@ -248,8 +248,8 @@ final class DashHarness {
         // The source's sound: the frames whose middle is before the Period's
         // end, 6 s after the picture starts, are kept.
         List<Double> src = HlsHarness.sorted(listed(d, "1"), "a:0");
-        int kept = keptBefore(d, 6.0);
-        int a1 = keptBefore(dir.resolve("p1"), 4.0);
+        int kept = keptIn(d, 6.0, 0, true);
+        int a1 = keptIn(dir.resolve("p1"), 1e9, 0, false);
         int aOut = HlsHarness.framesQuiet(out, "a:0");
         check(aOut == kept + a1, "overrun: the sound cut at the Period's end, by the frame's middle ("
                 + aOut + " of " + (kept + a1) + ")");
@@ -263,27 +263,86 @@ final class DashHarness {
         List<Double> ap = HlsHarness.sorted(out, "a:0");
         double p2Video = vp.get(v0);
         double p2Audio = ap.get(kept);
-        double refOff = HlsHarness.firstPts(listed(dir.resolve("p1"), "1"), "a:0")
+        double refOff = firstKept(dir.resolve("p1"), 0, false)
                 - HlsHarness.firstPts(listed(dir.resolve("p1"), "0"), "v:0");
-        check(Math.abs((p2Audio - p2Video) - refOff) < 0.03, "overrun: Period 2's sound starts with its picture ("
+        check(Math.abs((p2Audio - p2Video) - refOff) < 0.005, "overrun: Period 2's sound starts with its picture ("
                 + (p2Audio - p2Video) + " vs " + refOff + ")");
         check(HlsHarness.decodeErrors(out).isEmpty(), "overrun: decodes clean");
+
+        // Period 2's first audio segment starts before the Period (its
+        // presentationTimeOffset 0.5 s into it): that sound is not played,
+        // and the picture follows Period 1's with no hole.
+        String early = withPto(p1, "audio", 0.5);
+        Files.writeString(dir.resolve("early.mpd"), header("PT10S")
+                + periodFrom("p0/m.mpd", "a", "PT0S", "PT6S", "p0/", false) + early + "</MPD>");
+        Path outE = download("early.mpd", "early.mp4");
+        List<Double> ve = HlsHarness.sorted(outE, "v:0");
+        double gapE = 0;
+        for (int i = 1; i < ve.size(); i++) {
+            gapE = Math.max(gapE, ve.get(i) - ve.get(i - 1));
+        }
+        int v0e = HlsHarness.framesQuiet(listed(dir.resolve("p0"), "0"), "v:0");
+        check(gapE < 0.07 && ve.size() == v0e + v1, "early: no hole in the picture at the join (" + gapE
+                + " s, " + ve.size() + " frames)");
+        int e0 = keptIn(dir.resolve("p0"), 6.0, 0, true);
+        int e1 = keptIn(dir.resolve("p1"), 1e9, 0.5, false);
+        int aE = HlsHarness.framesQuiet(outE, "a:0");
+        check(aE == e0 + e1, "early: the sound before Period 2's start dropped (" + aE + " of " + (e0 + e1) + ")");
+        List<Double> ae = HlsHarness.sorted(outE, "a:0");
+        double want = (firstKept(dir.resolve("p1"), 0.5, false) - 0.5)
+                - HlsHarness.firstPts(listed(dir.resolve("p1"), "0"), "v:0");
+        double got = ae.get(e0) - ve.get(v0e);
+        check(Math.abs(got - want) < 0.005, "early: Period 2's sound placed by its Period time (" + got + " vs "
+                + want + ")");
+        check(HlsHarness.decodeErrors(outE).isEmpty(), "early: decodes clean");
     }
 
     /**
-     * A DASH fixture's audio frames whose middle is before its Period's end,
-     * {@code periodS} after its picture starts.
+     * A Period's text with a presentationTimeOffset of {@code seconds} on
+     * the SegmentTemplate of its set of {@code contentType}.
      */
-    static int keptBefore(Path d, double periodS) throws Exception {
-        double end = HlsHarness.firstPts(listed(d, "0"), "v:0") + periodS;
-        double frame = 1024 / 48000.0;
+    static String withPto(String period, String contentType, double seconds) {
+        int set = period.indexOf("contentType=\"" + contentType + "\"");
+        int tmpl = period.indexOf("<SegmentTemplate", set);
+        int ts = period.indexOf("timescale=\"", tmpl) + "timescale=\"".length();
+        long timescale = Long.parseLong(period.substring(ts, period.indexOf('"', ts)));
+        long ticks = Math.round(seconds * timescale);
+        return period.substring(0, tmpl) + "<SegmentTemplate presentationTimeOffset=\"" + ticks + "\""
+                + period.substring(tmpl + "<SegmentTemplate".length());
+    }
+
+    /**
+     * A DASH fixture's audio frames inside a Period of {@code periodS}
+     * starting {@code ptoS} into the media: by the frame's middle at both
+     * ends; the file's first Period keeps a frame wholly within a frame
+     * before its start (the AAC priming).
+     */
+    static int keptIn(Path d, double periodS, double ptoS, boolean first) throws Exception {
         int kept = 0;
         for (double t : HlsHarness.sorted(listed(d, "1"), "a:0")) {
-            if (t + frame / 2 < end) {
+            if (inPeriod(t - ptoS, periodS, first)) {
                 kept++;
             }
         }
         return kept;
+    }
+
+    /** The first such frame's media time. */
+    static double firstKept(Path d, double ptoS, boolean first) throws Exception {
+        for (double t : HlsHarness.sorted(listed(d, "1"), "a:0")) {
+            if (inPeriod(t - ptoS, 1e9, first)) {
+                return t;
+            }
+        }
+        return Double.NaN;
+    }
+
+    static boolean inPeriod(double periodS, double durationS, boolean first) {
+        double frame = 1024 / 48000.0;
+        if (periodS + frame / 2 >= durationS) {
+            return false;
+        }
+        return !(periodS + frame / 2 < 0 && !(first && periodS >= -frame - 1e-6));
     }
 
     /** Audio starting 100 ms after video keeps that offset. */
@@ -297,6 +356,18 @@ final class DashHarness {
         double off = HlsHarness.firstPts(out, "a:0") - HlsHarness.firstPts(out, "v:0");
         check(refOff > 0.05 && Math.abs(off - refOff) < 0.03, "offset: the audio's 100 ms kept (" + off
                 + " vs the files' " + refOff + ")");
+        // A presentationTimeOffset on the video (nomor: two frames of
+        // composition delay): the video placed by its Period time, 80 ms
+        // earlier against the sound.
+        String text = Files.readString(d.resolve("m.mpd"));
+        int a = text.indexOf("<Period");
+        int b = text.indexOf("</Period>") + "</Period>".length();
+        String period = withPto(text.substring(a, b), "video", 0.08);
+        Files.writeString(d.resolve("pto.mpd"), text.substring(0, a) + period + text.substring(b));
+        Path outP = download("offset/pto.mpd", "offset-pto.mp4");
+        double offP = HlsHarness.firstPts(outP, "a:0") - HlsHarness.firstPts(outP, "v:0");
+        check(Math.abs(offP - (refOff + 0.08)) < 0.02, "offset: the video's presentationTimeOffset subtracted ("
+                + offP + " vs " + (refOff + 0.08) + ")");
     }
 
     /** A @duration template whose length rounds up to a segment that does not exist. */

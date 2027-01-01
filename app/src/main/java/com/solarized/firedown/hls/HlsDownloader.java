@@ -1860,7 +1860,9 @@ public final class HlsDownloader {
                 }
                 IOException fed = null;
                 remuxer.setSegmentPosition(seg.byteLength >= 0 ? seg.byteOffset : 0);
-                remuxer.setSegmentRemaining(seg.remainingUs, seg.durationUs);
+                if (seg.dash) {
+                    remuxer.setSegmentPeriod(seg.periodPtoUs, seg.periodDurationUs);
+                }
                 try {
                     if (item.streamed) {
                         bytes += streamSegment(item, remuxer, pair,

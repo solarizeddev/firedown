@@ -41,7 +41,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -168,33 +167,26 @@ public final class HlsRemuxer implements Closeable {
         segmentPosition = Math.max(0, position);
     }
 
-    /** From the next segment's start to its DASH Period's end ({@link #setSegmentRemaining}). */
-    private long segmentRemainingUs = -1;
-    private long segmentDurationUs;
+    /** The next segment's DASH Period ({@link #setSegmentPeriod}). */
+    private boolean segmentDash;
+    private long segmentPtoUs;
+    private long segmentPeriodDurationUs = -1;
     private long periodTrimmedSamples;
-    /**
-     * Where each sequence's DASH Period ends in the file (see {@link #periodEnd}),
-     * the newest 64: one lane can be a Period ahead of the other.
-     */
-    private final Map<Long, Long> periodEnds = new LinkedHashMap<Long, Long>(16, 0.75f, false) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<Long, Long> eldest) {
-            return size() > 64;
-        }
-    };
 
     /**
-     * How long the next segment fed has until its DASH Period ends
-     * ({@link HlsMediaPlaylist.Segment#remainingUs}), -1 for none. Consumed
-     * by that segment: the first segment of a sequence sets where the
-     * sequence's sound ends.
+     * The next segment fed is DASH, of a Period that starts at {@code ptoUs}
+     * on its media's clock and lasts {@code durationUs} (-1 unknown).
+     * Consumed by that segment. Its samples are placed by their time in the
+     * Period, so two Representations with different offsets line up, and its
+     * sound outside the Period is dropped ({@link #periodWindow}).
      */
-    void setSegmentRemaining(long remainingUs, long durationUs) {
-        segmentRemainingUs = remainingUs;
-        segmentDurationUs = durationUs;
+    void setSegmentPeriod(long ptoUs, long durationUs) {
+        segmentDash = true;
+        segmentPtoUs = Math.max(0, ptoUs);
+        segmentPeriodDurationUs = durationUs;
     }
 
-    /** Audio frames dropped for running past their DASH Period's end. */
+    /** Audio frames dropped for lying outside their DASH Period. */
     public long periodTrimmedSamples() {
         return periodTrimmedSamples;
     }
@@ -207,9 +199,6 @@ public final class HlsRemuxer implements Closeable {
         this.muxer = muxer;
         lanes = pair ? new Lane[] {new Lane(video), new Lane(audio)}
                 : new Lane[] {new Lane(video, audio)};
-        for (int i = 0; i < lanes.length; i++) {
-            lanes[i].ordinalOfLane = i;
-        }
     }
 
     /** A remuxer for a video rendition and an audio rendition. */
@@ -247,10 +236,6 @@ public final class HlsRemuxer implements Closeable {
     /** One playlist's way in: its extractor and where its sequence stands. */
     private static final class Lane {
         final LogicalTrack[] tracks;
-        /** Its place in the remuxer's lanes. */
-        int ordinalOfLane;
-        /** A pair by time: this lane's sequences are on a clock of their own now. */
-        boolean ownClock;
         @Nullable Extractor extractor;
         int extractorDiscontinuity = Integer.MIN_VALUE;
         /** Discontinuity sequences seen, in order: the current one's index. */
@@ -317,14 +302,17 @@ public final class HlsRemuxer implements Closeable {
         /** A pair's segment being read: where its playlist puts it, or C.TIME_UNSET. */
         long playlistStartUs = C.TIME_UNSET;
         /**
-         * A DASH sequence's first segment: how long it had until its Period
-         * ends (-1: no end), and, once the sequence is placed, where in the
-         * file that end is: the sequence's sound stops there.
+         * The DASH Period of the segment being read: its start on the media's
+         * clock (subtracted from every sample) and its length; and whether
+         * the window is off for this sequence (its first segment's sound lay
+         * wholly outside it: the manifest and the media disagree).
          */
-        long sequenceRemainingUs = -1;
-        boolean limitPending;
-        /** The sequence's sound reached its Period's end: nothing after it is kept. */
-        boolean periodCut;
+        boolean dashPeriod;
+        long periodPtoUs;
+        long periodDurationUs = -1;
+        boolean windowOff;
+        /** The sequence is the file's first: its priming frame before the Period is kept. */
+        boolean firstOfFile;
 
         long earliestHeld() {
             long earliest = Long.MAX_VALUE;
@@ -537,21 +525,18 @@ public final class HlsRemuxer implements Closeable {
         // Only fMP4 addresses its samples by position.
         long base = container == CONTAINER_FMP4 ? segmentPosition : 0;
         segmentPosition = 0;
-        // A segment that ends past its Period is not where the end is read
-        // from: a manifest whose Period is shorter than that segment is wrong,
-        // and a wrong end must not cut real sound.
-        long remaining = segmentRemainingUs >= segmentDurationUs - 1_000 ? segmentRemainingUs : -1;
-        segmentRemainingUs = -1;
+        // Read at every segment: a live Period's @duration can come later.
+        l.dashPeriod = segmentDash;
+        l.periodPtoUs = segmentDash ? segmentPtoUs : 0;
+        l.periodDurationUs = segmentDash ? segmentPeriodDurationUs : -1;
+        segmentDash = false;
+        segmentPtoUs = 0;
+        segmentPeriodDurationUs = -1;
         if (newExtractor && !l.anchored) {
-            // A new sequence (a new init section inside a pair's keeps its end).
-            l.limitPending = true;
-            l.periodCut = false;
-            l.sequenceRemainingUs = -1;
-        }
-        if (l.limitPending && remaining > 0 && l.sequenceRemainingUs <= 0) {
-            // The first segment that states its Period's end (a live Period
-            // gets its @duration only once the next one appears).
-            l.sequenceRemainingUs = remaining;
+            l.windowOff = false;
+            // Decided when the sequence starts: the window is applied again
+            // at every segment, after the file's first sequence is placed.
+            l.firstOfFile = !anySequenceAnchored;
         }
         // What a cut stream left (cutShort) is decided by the segment fed last.
         l.cutShort = false;
@@ -963,6 +948,7 @@ public final class HlsRemuxer implements Closeable {
      * the other's place.
      */
     private void anchor(Lane l) throws HlsUnsupportedException {
+        periodWindow(l);
         if (!l.anchored) {
             if (!anySequenceAnchored && l.has(video)) {
                 // A stream that starts mid-GOP (no keyframe Media3 recognizes yet),
@@ -1015,7 +1001,6 @@ public final class HlsRemuxer implements Closeable {
             if (l.held.isEmpty()) {
                 return;
             }
-            l.ownClock = true;
             placeByTime(l);
             l.anchored = true;
             writeHeld(l);
@@ -1032,6 +1017,7 @@ public final class HlsRemuxer implements Closeable {
             writeHeld(l);
             return;
         }
+        periodWindow(other);
         long mine = l.earliestHeld();
         long theirs = both ? other.earliestHeld() : Long.MAX_VALUE;
         if (mine == Long.MAX_VALUE && theirs == Long.MAX_VALUE) {
@@ -1061,32 +1047,12 @@ public final class HlsRemuxer implements Closeable {
 
     private void writeHeld(Lane l) {
         recordAnchor(l);
-        if (l.limitPending && l.sequenceRemainingUs > 0 && !l.held.isEmpty()) {
-            // The segment's first samples are placed: its Period ends this far
-            // after where they start. Set once: from the anchor it is exact.
-            long end = l.earliestHeld() + l.sequenceOffsetUs + l.sequenceRemainingUs;
-            periodEnds.merge(periodKey(l), end, Math::max);
-            l.limitPending = false;
-        }
-        l.sequenceRemainingUs = l.limitPending ? -1 : l.sequenceRemainingUs;
-        long limit = periodEnd(l);
-        long halfFrame = audio.frameUs != Long.MAX_VALUE && audio.frameUs > 0 ? audio.frameUs / 2 : 0;
+        periodWindow(l);
         // Track by track: each track's samples of the segment are one chunk.
         for (LogicalTrack t : l.tracks) {
             for (Held h : l.held) {
                 if (h.track == t) {
-                    long at = h.timeUs + l.sequenceOffsetUs;
-                    if (t == audio && (l.periodCut || at + halfFrame >= limit)) {
-                        // Past the Period's end: a player never plays it
-                        // (MSE's appendWindowEnd), and kept it would push the
-                        // next Period later than the picture. Video is kept
-                        // whole: a frame past the end can be another's reference.
-                        // By the frame's middle: the join is off by half a frame at most.
-                        l.periodCut = true;
-                        periodTrimmedSamples++;
-                        continue;
-                    }
-                    t.writeNow(h.data, 0, h.data.length, at, h.flags);
+                    t.writeNow(h.data, 0, h.data.length, h.timeUs + l.sequenceOffsetUs, h.flags);
                 }
             }
         }
@@ -1101,22 +1067,67 @@ public final class HlsRemuxer implements Closeable {
     }
 
     /**
-     * The key of the lane's sequence's Period end. A pair on one clock shares
-     * it: each lane's own first sample plus its own segment's remainder name
-     * the same end (a first segment can start at another time than the other
-     * lane's, the sound's AAC priming before the picture), and the later cuts
-     * less. A lane alone, or on its own clock (a pair by time after the
-     * sequence both started together), has its own.
+     * A DASH sequence's sound outside its Period, dropped as a player's
+     * append window drops it: a packager's segments can run past the
+     * Period's end, and the next Period's first segment can start before
+     * its start (nomor: 1.962 s audio segments against 250 s Periods). Kept,
+     * the next Period was anchored on sound before its start, and the
+     * picture waited. A frame goes by its middle at both ends, so at a join
+     * of one stream each frame is kept by exactly one Period. The file's
+     * first frame may lie wholly within a frame before the start (the AAC
+     * priming the decoder needs); at a join the previous Period's last frame
+     * does that. Video is never cut: a frame outside can be another's
+     * reference. When a sequence's first segment's sound lies wholly outside,
+     * the manifest and the media disagree, and the window is off for it.
      */
-    private long periodKey(Lane l) {
-        long lane = isPair() && !l.ownClock ? 0 : 1 + l.ordinalOfLane;
-        return (lane << 32) | (l.extractorDiscontinuity & 0xFFFFFFFFL);
+    private void periodWindow(Lane l) {
+        if (!l.dashPeriod || l.windowOff || !l.has(audio) || l.held.isEmpty()) {
+            return;
+        }
+        TimestampAdjuster a = l.adjuster;
+        long offset = a != null ? a.getTimestampOffsetUs() : C.TIME_UNSET;
+        if (offset == C.TIME_UNSET) {
+            return;
+        }
+        long frame = audio.frameUs != Long.MAX_VALUE && audio.frameUs > 0 ? audio.frameUs : defaultAudioFrameUs();
+        long half = frame / 2;
+        long duration = l.periodDurationUs;
+        boolean firstOfFile = l.firstOfFile;
+        int outside = 0;
+        int sound = 0;
+        for (Held h : l.held) {
+            if (h.track != audio) {
+                continue;
+            }
+            sound++;
+            if (outsidePeriod(h.timeUs - offset, half, frame, duration, firstOfFile)) {
+                outside++;
+            }
+        }
+        if (outside == 0) {
+            return;
+        }
+        if (!l.anchored && outside == sound) {
+            l.windowOff = true;
+            return;
+        }
+        l.held.removeIf(h -> h.track == audio
+                && outsidePeriod(h.timeUs - offset, half, frame, duration, firstOfFile));
+        periodTrimmedSamples += outside;
     }
 
-    /** Where the lane's DASH Period ends in the file, or Long.MAX_VALUE. */
-    private long periodEnd(Lane l) {
-        Long end = periodEnds.get(periodKey(l));
-        return end != null ? end : Long.MAX_VALUE;
+    private static boolean outsidePeriod(long periodUs, long half, long frame, long durationUs, boolean firstOfFile) {
+        if (durationUs > 0 && periodUs + half >= durationUs) {
+            return true;
+        }
+        return periodUs + half < 0 && !(firstOfFile && periodUs >= -frame);
+    }
+
+    /** An audio frame's length before two frames have said it: AAC's 1024 samples. */
+    private long defaultAudioFrameUs() {
+        Format f = audio.format;
+        int rate = f != null && f.sampleRate > 0 ? f.sampleRate : 48_000;
+        return 1024L * 1_000_000 / rate;
     }
 
     /** Notes where this stretch of the video lane lands (see {@link Anchor}). */
@@ -1492,6 +1503,9 @@ public final class HlsRemuxer implements Closeable {
                 return;
             }
             timeUs += editOffsetUs;
+            // A DASH sample's time in its Period (its Representation's offset
+            // subtracted): two Representations with different offsets line up.
+            timeUs -= lane.periodPtoUs;
             if (carryOver) {
                 carryOver = false;
                 if (lane.anchored && keyframeInSequence) {

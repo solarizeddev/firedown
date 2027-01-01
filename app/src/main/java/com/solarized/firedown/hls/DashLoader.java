@@ -106,12 +106,13 @@ public final class DashLoader {
             }
             HlsMediaPlaylist.InitSection init = initUrl != null
                     ? new HlsMediaPlaylist.InitSection(initUrl, initOffset, initLength, null, sequence) : null;
-            long periodEnd = periodEndUs(m, period);
+            long periodDuration = periodDurationUs(m, period);
+            long pto = DashManifest.ptoUs(r);
             for (DashManifest.Seg s : segs) {
                 long start = period.startUs + s.startUs;
                 segments.add(new HlsMediaPlaylist.Segment(s.url, s.durationUs, start, sequence++,
                         period.index, s.offset, s.length, null, init, false, HlsMediaPlaylist.NO_DATE, s.optional,
-                        null, false, remaining(periodEnd, start)));
+                        null, false, true, pto, periodDuration));
                 target = Math.max(target, s.durationUs);
                 end = Math.max(end, start + s.durationUs);
             }
@@ -224,7 +225,8 @@ public final class DashLoader {
                 HlsMediaPlaylist.InitSection init = a.initUrl != null
                         ? new HlsMediaPlaylist.InitSection(a.initUrl, a.initOffset, a.initLength, null, 0,
                         key + "/" + r.id + "/init") : null;
-                long periodEnd = periodEndUs(m, period);
+                long periodDuration = periodDurationUs(m, period);
+                long pto = DashManifest.ptoUs(r);
                 for (DashManifest.Seg s : a.segments) {
                     long start = period.startUs + s.startUs;
                     if (live.nominalUs[lane] <= 0) {
@@ -236,7 +238,7 @@ public final class DashLoader {
                             ? m.availabilityStartMs + start / 1000 : HlsMediaPlaylist.NO_DATE;
                     segments.add(new HlsMediaPlaylist.Segment(s.url, s.durationUs, start, number, sequence,
                             s.offset, s.length, null, init, false, date, s.optional,
-                            key + "@" + Math.round(start / 1000.0), s.computed, remaining(periodEnd, start)));
+                            key + "@" + Math.round(start / 1000.0), s.computed, true, pto, periodDuration));
                     target = Math.max(target, s.durationUs);
                 }
             }
@@ -250,23 +252,17 @@ public final class DashLoader {
     }
 
     /**
-     * Where a Period ends on the manifest's timeline: its @duration, else the
-     * presentation's end for the last one; -1 when neither says.
+     * How long a Period lasts, where that matters: at a join, so the sound
+     * past it does not push the next Period's picture later. The last
+     * Period's is -1 (nothing follows it: its tail is kept, as FFmpeg keeps
+     * it), and so is one that states none.
      */
-    static long periodEndUs(DashManifest m, DashManifest.Period period) {
-        if (period.durationUs > 0) {
-            return period.startUs + period.durationUs;
-        }
+    static long periodDurationUs(DashManifest m, DashManifest.Period period) {
         boolean last = period.index == m.periods.size() - 1;
-        if (last && !m.dynamic && m.durationUs > period.startUs) {
-            return m.durationUs;
+        if (last || period.durationUs <= 0) {
+            return -1;
         }
-        return -1;
-    }
-
-    /** From a segment's start to its Period's end, or -1 (unknown, or a segment past it). */
-    private static long remaining(long periodEndUs, long startUs) {
-        return periodEndUs > startUs ? periodEndUs - startUs : -1;
+        return period.durationUs;
     }
 
     private static final class Split {

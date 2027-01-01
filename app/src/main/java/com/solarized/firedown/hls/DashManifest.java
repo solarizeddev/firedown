@@ -408,6 +408,19 @@ public final class DashManifest {
     }
 
     /**
+     * The Representation's presentationTimeOffset in microseconds: where its
+     * Period starts on its media's own clock (0 when none is stated).
+     */
+    public static long ptoUs(Representation r) {
+        Node[] levels = {r.set.period.node, r.set.node, r.node};
+        String kind = has(levels, "SegmentList") ? "SegmentList"
+                : has(levels, "SegmentTemplate") ? "SegmentTemplate" : "SegmentBase";
+        long timescale = parseLong(merged(levels, kind, null, "timescale"), 1);
+        long pto = parseLong(merged(levels, kind, null, "presentationTimeOffset"), 0);
+        return timescale > 0 && pto > 0 ? ticksToUs(pto, timescale) : 0;
+    }
+
+    /**
      * {@link #addressing(Representation)} of a live manifest at presentation
      * time {@code nowUs} (microseconds since availabilityStartTime, the
      * server's clock): a template with a {@code @duration} lists the segments
