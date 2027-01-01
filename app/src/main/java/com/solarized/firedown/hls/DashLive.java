@@ -393,7 +393,7 @@ public final class DashLive implements HlsDownloader.LivePlaylists {
     }
 
     /** What the log says about the recording's start. */
-    String describe() {
+    public String describe() {
         List<DashManifest.Period> p = manifest.periods;
         return "clock=" + clockSource + " periods=" + p.size() + " refreshMs=" + refreshMs()
                 + " reload=" + reloadUrl;
