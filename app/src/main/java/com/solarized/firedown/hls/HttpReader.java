@@ -246,6 +246,13 @@ final class HttpReader implements TrackBytes {
         return finalUrl != null ? finalUrl : url;
     }
 
+    /** A header of the answer being read, or null. */
+    @Nullable
+    String header(String name) {
+        Response r = response;
+        return r != null ? r.header(name) : null;
+    }
+
     @Override
     public long position() {
         return position;

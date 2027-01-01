@@ -780,5 +780,11 @@ PY
         'Format f = FiredownBoxes.withCsdFromSample(k.format, k.data);' 'Format f = k.format;'
     mutate "probe: thumb: MPEG-4 Part 2 without its headers" KeyframeClip.java \
         'byte[] config = mpeg4Config(k.data);' 'byte[] config = null;'
+    mutate "probe: thumb: DASH from the largest Representation" MediaProbe.java \
+        'DashManifest.Representation smallest = q.video.get(q.video.size() - 1);' 'DashManifest.Representation smallest = q.video.get(0);'
+    mutate "probe: thumb: DASH from the first Period" MediaProbe.java \
+        'return longest >= 0 ? longest : first;' 'return first;'
+    mutate "probe: thumb: DASH WebM read" MediaProbe.java \
+        'if (mime.contains("webm")) {' 'if (false) {'
 fi
 exit $status

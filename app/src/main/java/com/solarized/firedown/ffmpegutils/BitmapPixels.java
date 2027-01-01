@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory;
 import androidx.annotation.Nullable;
 
 import com.solarized.firedown.glide.AvifFallback;
+import com.solarized.firedown.glide.JxlFallback;
 import com.solarized.firedown.hls.MediaProbe;
 
 import java.nio.ByteBuffer;
@@ -15,12 +16,15 @@ import java.nio.ByteBuffer;
  * sample size that keeps the picture at about 8x the dHash's 9x8 grid (a
  * thumbnail and its full-size copy then reduce alike; Skia samples, it does
  * not average, below that). An AVIF Android cannot decode goes to libavif
- * ({@link AvifFallback}).
+ * ({@link AvifFallback}), a JPEG XL to Gecko's decoder ({@link JxlFallback}).
  */
 final class BitmapPixels implements MediaProbe.PixelDecoder {
 
     /** A decode larger than this is sampled down further, whatever the grid asks. */
     private static final long MAX_PIXELS = 1L << 20;
+
+    /** How long a JPEG XL hash waits for Gecko (a capture thread waits). */
+    private static final long JXL_TIMEOUT_MS = 2_000;
 
     @Nullable
     @Override
@@ -54,6 +58,11 @@ final class BitmapPixels implements MediaProbe.PixelDecoder {
                 direct.put(data, 0, length);
                 direct.flip();
                 b = AvifFallback.decode(direct, Math.max(1, width / sample), Math.max(1, height / sample), null);
+            }
+            if (b == null && JxlFallback.isJxl(data, Math.min(length, 256))) {
+                // A JPEG XL: Gecko's decoder, with a short wait (a capture thread waits).
+                b = JxlFallback.decode(data, length, Math.max(1, width / sample), Math.max(1, height / sample),
+                        JXL_TIMEOUT_MS);
             }
             if (b == null) {
                 return null;
