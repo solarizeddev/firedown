@@ -67,7 +67,10 @@ public final class DashLoader {
             DashManifest.Representation a = c.audio != null ? c.audio.get(0) : null;
             boolean vFile = v == null || DashManifest.addressing(v).singleFile();
             boolean aFile = a == null || DashManifest.addressing(a).singleFile();
-            if (vFile && aFile) {
+            // A ClearKey track is decrypted by the segment reader: its
+            // single file is split by its sidx, as for several Periods.
+            boolean clearKey = (v != null && v.clearKeyUrl != null) || (a != null && a.clearKeyUrl != null);
+            if (vFile && aFile && !clearKey) {
                 return new Plan(v != null ? v.baseUrl : null, a != null ? a.baseUrl : null, null, null);
             }
         }
@@ -108,10 +111,11 @@ public final class DashLoader {
                     ? new HlsMediaPlaylist.InitSection(initUrl, initOffset, initLength, null, sequence) : null;
             long periodDuration = periodDurationUs(m, period);
             long pto = DashManifest.ptoUs(r);
+            HlsMediaPlaylist.Key key = clearKey(r, period);
             for (DashManifest.Seg s : segs) {
                 long start = period.startUs + s.startUs;
                 segments.add(new HlsMediaPlaylist.Segment(s.url, s.durationUs, start, sequence++,
-                        period.index, s.offset, s.length, null, init, false, HlsMediaPlaylist.NO_DATE, s.optional,
+                        period.index, s.offset, s.length, key, init, false, HlsMediaPlaylist.NO_DATE, s.optional,
                         null, false, true, pto, periodDuration));
                 target = Math.max(target, s.durationUs);
                 end = Math.max(end, start + s.durationUs);
@@ -235,6 +239,7 @@ public final class DashLoader {
                         key + "/" + r.id + "/init") : null;
                 long periodDuration = periodDurationUs(m, period);
                 long pto = DashManifest.ptoUs(r);
+                HlsMediaPlaylist.Key segKey = clearKey(r, period);
                 for (DashManifest.Seg s : a.segments) {
                     long start = period.startUs + s.startUs;
                     if (live.nominalUs[lane] <= 0) {
@@ -245,7 +250,7 @@ public final class DashLoader {
                     long date = m.availabilityStartMs != DashManifest.NOT_LIVE
                             ? m.availabilityStartMs + start / 1000 : HlsMediaPlaylist.NO_DATE;
                     segments.add(new HlsMediaPlaylist.Segment(s.url, s.durationUs, start, number, sequence,
-                            s.offset, s.length, null, init, false, date, s.optional,
+                            s.offset, s.length, segKey, init, false, date, s.optional,
                             key + "@" + Math.round(start / 1000.0), s.computed, true, pto, periodDuration));
                     target = Math.max(target, s.durationUs);
                 }
@@ -423,5 +428,12 @@ public final class DashLoader {
 
     private static long u64(byte[] b, int off) {
         return (u32(b, off) << 32) | u32(b, off + 4);
+    }
+
+    /** A ClearKey track's key (its license URL and stated KIDs), or null. */
+    @Nullable
+    private static HlsMediaPlaylist.Key clearKey(DashManifest.Representation r, DashManifest.Period period) {
+        return r.clearKeyUrl != null
+                ? HlsMediaPlaylist.Key.dashClearKey(r.clearKeyUrl, r.defaultKids, period.manifestUrl) : null;
     }
 }

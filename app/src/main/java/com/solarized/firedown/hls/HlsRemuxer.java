@@ -253,6 +253,8 @@ public final class HlsRemuxer implements Closeable {
         final List<TsPayloadReader> endOfStreamReaders = new ArrayList<>();
         /** The fMP4 init section's tracks, for a codec written with the source's entry. */
         List<SourceSampleEntry.Track> initTracks = Collections.emptyList();
+        /** The init section's schm names cbc1 or cens, which are not decrypted here. */
+        @Nullable String unsupportedScheme;
         /** Video PIDs of the current TS sequence, for the closing packets (see {@link TsTail}). */
         Map<Integer, Integer> tsVideoPids = Collections.emptyMap();
         final List<SegmentTrack> segmentTracks = new ArrayList<>();
@@ -805,6 +807,14 @@ public final class HlsRemuxer implements Closeable {
         l.extractorInit = init;
         l.initTracks = container == CONTAINER_FMP4 && init != null
                 ? SourceSampleEntry.tracks(init) : Collections.emptyList();
+        l.unsupportedScheme = null;
+        if (container == CONTAINER_FMP4 && init != null) {
+            for (String scheme : ClearKeys.inspect(init).schemes) {
+                if (scheme.equals(C.CENC_TYPE_cbc1) || scheme.equals(C.CENC_TYPE_cens)) {
+                    l.unsupportedScheme = scheme;
+                }
+            }
+        }
         if (container == CONTAINER_FMP4 && init != null) {
             run(l, init);
         }
@@ -1706,9 +1716,18 @@ public final class HlsRemuxer implements Closeable {
         @Override
         public void format(Format format) {
             drmInit = format.drmInitData;
-            if (lane.sampleAes == null && isDrmSystem(drmInit)) {
-                // Refused at the init section, before a clear lead is written.
+            if ((lane.sampleAes == null || lane.sampleAes.isClearKey()) && isDrmSystem(drmInit)) {
+                // Refused at the init section, before a clear lead is written;
+                // a ClearKey key beside a DRM system's pssh does not open it.
                 throw new UnsupportedRuntime(HlsUnsupportedException.encrypted(true, "an init section naming a DRM system"));
+            }
+            String scheme = drmInit != null && drmInit.schemeType != null
+                    ? drmInit.schemeType : lane.unsupportedScheme;
+            if (scheme != null && (scheme.equals(C.CENC_TYPE_cbc1) || scheme.equals(C.CENC_TYPE_cens))) {
+                // cbc1 chains across subsamples with a per-sample IV, cens is
+                // CTR with a pattern: neither is what the decryption does.
+                throw new UnsupportedRuntime(HlsUnsupportedException.encrypted(false,
+                        "Common Encryption scheme " + scheme));
             }
             if (MimeTypes.VIDEO_MPEG2.equals(format.sampleMimeType) && mpeg2 == null) {
                 mpeg2 = new Mpeg2Times();
@@ -1794,16 +1813,22 @@ public final class HlsRemuxer implements Closeable {
             }
             if (cryptoData != null || (flags & C.BUFFER_FLAG_ENCRYPTED) != 0) {
                 // Common Encryption in fMP4 (SAMPLE-AES, SAMPLE-AES-CTR) with the
-                // playlist's own key; without one it is DRM.
+                // playlist's own key or a ClearKey key; without one it is DRM.
                 if (lane.sampleAes == null || cryptoData == null) {
                     throw new UnsupportedRuntime(isDrmSystem(drmInit)
                             ? HlsUnsupportedException.encrypted(true, "samples protected by a DRM system")
                             : HlsUnsupportedException.encrypted(false, "encrypted samples with no key"));
                 }
-                int sample = lane.sampleAes.decryptCommon(data, start, size,
-                        cryptoData.cryptoMode == C.CRYPTO_MODE_AES_CTR,
-                        cryptoData.encryptedBlocks, cryptoData.clearBlocks,
-                        cryptoData.cryptoMode == C.CRYPTO_MODE_AES_CBC);
+                int sample;
+                try {
+                    sample = lane.sampleAes.decryptCommon(data, start, size,
+                            cryptoData.cryptoMode == C.CRYPTO_MODE_AES_CTR,
+                            cryptoData.encryptedBlocks, cryptoData.clearBlocks,
+                            cryptoData.cryptoMode == C.CRYPTO_MODE_AES_CBC, cryptoData.encryptionKey);
+                } catch (SampleAes.NoKeyException e) {
+                    throw new UnsupportedRuntime(HlsUnsupportedException.encrypted(false,
+                            "encrypted samples of KID " + e.kid + " with no ClearKey key"));
+                }
                 // The sample is clear now, past its encryption prefix.
                 size -= sample - start;
                 start = sample;
