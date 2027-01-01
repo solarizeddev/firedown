@@ -136,6 +136,18 @@ public final class HlsHarness {
             ProbeHarness.run();
             return;
         }
+        if ("dash".equals(System.getenv("HLS_ONLY"))) {
+            // The Java DASH reader, against FFmpeg's copy of the same manifests.
+            section("dash");
+            DashHarness.run();
+            return;
+        }
+        if ("sabr".equals(System.getenv("HLS_ONLY"))) {
+            // The SABR download's repair: the real inline muxer's output rewritten in Java.
+            section("sabr remux");
+            SabrRemux.run();
+            return;
+        }
         if ("extract".equals(System.getenv("HLS_ONLY"))) {
             // The audio extraction: its own fixtures, compared with FFmpeg's copy.
             section("extract audio");
@@ -1227,6 +1239,9 @@ public final class HlsHarness {
     static void serveNow(HttpExchange ex) throws IOException {
         String path = ex.getRequestURI().getPath();
         hits.computeIfAbsent(path, k -> new AtomicInteger()).incrementAndGet();
+        if (path.startsWith("/dlive/") && DashHarness.serveLive(ex, path)) {
+            return;
+        }
         if (path.startsWith("/live/") || path.startsWith("/lsseg/")) {
             if (serveLive(ex, path)) {
                 return;

@@ -54,6 +54,33 @@ if [ -z "${FFPROBE_REF:-}" ]; then
 fi
 export FFPROBE_REF FFMPEG_REF="${FFMPEG_REF:-ffmpeg}"
 
+# The DASH section makes its fixtures with FFmpeg 9.1 and compares against
+# 9.1's own reading of each manifest: a second 9.1 build with the encoders
+# the fixtures need (libx264, so GPL) and libxml2 (its DASH demuxer). Built
+# once into the cache; FFMPEG91_BIN points at another build's bin directory.
+if [ "${HLS_ONLY:-}" = dash ] && [ -z "${FFMPEG91_BIN:-}" ]; then
+    F=$CACHE/ffmpeg-9.1-full
+    if [ ! -x "$F/inst/bin/ffmpeg" ] || ! "$F/inst/bin/ffmpeg" -hide_banner -demuxers 2>/dev/null | grep -q ' dash '; then
+        for dep in x264 libxml-2.0; do
+            pkg-config --exists "$dep" || { echo "missing: $dep development files (apt install libx264-dev libxml2-dev)" >&2; exit 2; }
+        done
+        echo "building FFmpeg $REF_FFMPEG_TAG with libx264 and libxml2 for the DASH section ..."
+        rm -rf "$F"
+        mkdir -p "$F/build"
+        git clone -q --depth 1 --branch "$REF_FFMPEG_TAG" https://github.com/FFmpeg/FFmpeg.git "$F/src"
+        (cd "$F/build" && "$F/src/configure" --prefix="$F/inst" --disable-doc --disable-ffplay \
+            --disable-debug --disable-autodetect --enable-zlib --enable-gpl --enable-libx264 \
+            --enable-libxml2 >/dev/null \
+            && make -j"$(nproc)" >/dev/null 2>&1 && make install >/dev/null 2>&1) \
+            || { echo "FFmpeg $REF_FFMPEG_TAG (DASH) build failed" >&2; exit 2; }
+    fi
+    FFMPEG91_BIN=$F/inst/bin
+fi
+if [ -n "${FFMPEG91_BIN:-}" ]; then
+    PATH=$FFMPEG91_BIN:$PATH
+    export PATH
+fi
+
 fetch() {
     g=$(echo "$1" | tr . /)
     f="$2-$3.jar"
@@ -105,13 +132,14 @@ mkdir -p "$OUT/rt" "$OUT/cls"
 javac -nowarn -d "$OUT/rt" $(find "$HERE/stub/runtime" -name '*.java') -cp "$CP" \
     2>&1 | grep -v 'Picked up' || true
 javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/cls" \
-    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" \
+    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$HERE/DashHarness.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
     2>&1 | grep -v 'Picked up\|^Note:' || true
 [ -f "$OUT/cls/HlsHarness.class" ] || { echo "harness compile failed" >&2; exit 1; }
 
 mkdir -p "$OUT/work"
 # Media3's own test streams: the exotic-codec fixtures (AC-4, DTS, MPEG-H, IAMF...).
 export MEDIA3_MEDIA="$M3/libraries/test_data/src/test/assets/media"
+export PROBE_FIXTURES="$HERE/fixtures"
 # The runtime stubs come first: android-all's Build, Log and VMRuntime reach native code.
 java -cp "$OUT/rt:$OUT/cls:$M3CLS:$CP" HlsHarness "$OUT/work" >"$OUT/run.log" 2>&1
 status=$?
@@ -150,7 +178,7 @@ for p, s in files.items():
     open(p, "w").write(s)
 PY
         javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/mut/cls" \
-            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" \
+            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$HERE/DashHarness.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
             2>&1 | grep -v 'Picked up\|^Note:' || true
         rm -rf "$OUT/mutwork" && mkdir -p "$OUT/mutwork"
         # The single huge segment (small heap) only for the streaming mutants.
@@ -547,6 +575,53 @@ PY
         'if (boxes == null || boxes.length == 0 || entry.length < VIDEO_ENTRY_HEADER' 'if (boxes != null || entry.length < VIDEO_ENTRY_HEADER'
     mutate "exotic: SEI emulation prevention kept" HdrSei.java \
         'if (zeros >= 2 && b == 3) {' 'if (false) {'
+    # The SABR repair (HLS_ONLY=sabr MUTANT_ONLY=^sabr runs only these, quickly).
+    mutate "sabr: the priming edit dropped in a merge" TrackMerger.java \
+        'if (hasAudio && (af.encoderDelay > 0 || af.encoderPadding > 0)) {' 'if (false) {'
+    mutate "sabr: the finish work run on the interrupted thread" Uninterruptible.java \
+        'Thread t = new Thread(task, name);
+        t.start();' 'task.run();'
+    mutate "sabr: a file with one track refused" TrackMerger.java \
+        'output, listener, true);' 'output, listener, false);'
+    mutate "sabr: the tracks of a cut file not ended together" TrackMerger.java \
+        '                    writer.endedEarly();
+                    writer.endTracksTogether();
+                    writer.close();
+                } catch (IOException | RuntimeException ignored) {' '                    writer.close();
+                } catch (IOException | RuntimeException ignored) {'
+    mutate "sabr: a file cut in a fragment written with no index" TrackMerger.java \
+        '                    writer.endedEarly();
+                    writer.endTracksTogether();
+                    writer.close();
+                } catch (IOException | RuntimeException ignored) {' '                    writer.abandon();
+                } catch (RuntimeException ignored) {'
+    # The DASH reader (HLS_ONLY=dash MUTANT_ONLY=^dash runs only these).
+    mutate "dash: live segments named by their URL" HlsDownloader.java \
+        'return seg.id != null ? seg.id : seg.uri + "@" + seg.byteOffset;' 'return seg.uri + "@" + seg.byteOffset;'
+    mutate "dash: a live segment not there yet skipped at once" HlsDownloader.java \
+        'if (seg.id == null || !item.source.live()) {
+            return segment(item, seg);' 'if (true) {
+            return segment(item, seg);'
+    mutate "dash: the phone clock, not the server's" DashLive.java \
+        'for (String[] timing : manifest.utcTimings) {' 'for (String[] timing : new String[0][]) {' \
+        'if (first.serverMs > 0) {' 'if (false) {'
+    mutate "dash: Periods numbered by their place in the manifest" DashLoader.java \
+        'int sequence = live.sequenceOf(period);' 'int sequence = period.index;'
+    mutate "dash: a static manifest read by the clock loses its last segment" DashLoader.java \
+        'at = Math.max(at, period.startUs + period.durationUs + DashManifest.LIVE_MARGIN_US);' 'at = at + 0;'
+    mutate "dash: the whole live window listed" DashManifest.java \
+        'long first = Math.max(0, ended - MAX_LIVE_WINDOW);' 'long first = 0;'
+    mutate "dash: the Location ignored" DashLive.java \
+        'reloadUrl = m.location != null ? m.location : doc.url.toString();' 'reloadUrl = doc.url.toString();' \
+        'this.reloadUrl = manifest.location != null ? manifest.location : first.url.toString();' 'this.reloadUrl = first.url.toString();'
+    mutate "dash: a manifest load per lane" DashLive.java \
+        '>= refreshMs() - SAME_RELOAD_MS) {' '>= 0) {'
+    mutate "dash: an open timeline not repeated up to now" DashManifest.java \
+        'long upTo = nowUs - period.startUs - LIVE_MARGIN_US;' 'long upTo = 0;'
+    mutate "dash: the last @duration segment not optional" DashManifest.java \
+        'i == n - 1 && n > 1));' 'false));'
+    mutate "dash: DRM not refused" DashResolver.java \
+        'sawProtected = true;' 'sawProtected = false;'
     # The audio extraction (HLS_ONLY=extract MUTANT_ONLY=extract runs only these, quickly).
     mutate "extract: Opus granule miscounted" AudioExtractor.java \
         'granule += n;' 'granule += n + 1;'

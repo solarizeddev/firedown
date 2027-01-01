@@ -66,8 +66,15 @@ public final class HlsMediaPlaylist {
         @Nullable public final Key key;
         /** The media sequence number of the first segment after the tag (an IV fallback). */
         public final long sequence;
+        /** What the section IS when its URI is not enough: a live DASH Period and representation. */
+        @Nullable public final String id;
 
         InitSection(String uri, long offset, long length, @Nullable Key key, long sequence) {
+            this(uri, offset, length, key, sequence, null);
+        }
+
+        InitSection(String uri, long offset, long length, @Nullable Key key, long sequence, @Nullable String id) {
+            this.id = id;
             this.uri = uri;
             this.offset = offset;
             this.length = length;
@@ -104,10 +111,55 @@ public final class HlsMediaPlaylist {
          * or carried forward by EXTINF), epoch ms, or {@link #NO_DATE}.
          */
         public final long dateMs;
+        /**
+         * A segment the manifest may only think exists: a DASH template's last
+         * one, computed by rounding the period's length up, which packagers
+         * disagree on. A 404 for it ends the period instead of the download.
+         */
+        public final boolean optional;
+        /**
+         * What the segment IS, when its URI is not enough to say so: a DASH
+         * segment's period, representation and number or time (a live
+         * manifest re-signs its URLs on every reload). Null: the URI and byte
+         * offset.
+         */
+        @Nullable public final String id;
+        /**
+         * A live DASH segment the clock says should exist (a {@code @duration}
+         * template), not one the manifest lists: a 404 or 403 for it is "not
+         * yet", and missing ones end the recording on time, not on a count.
+         */
+        public final boolean computed;
 
         Segment(String uri, long durationUs, long startUs, long mediaSequence,
                 int discontinuitySequence, long byteOffset, long byteLength,
                 @Nullable Key key, @Nullable InitSection init, boolean gap, long dateMs) {
+            this(uri, durationUs, startUs, mediaSequence, discontinuitySequence, byteOffset, byteLength,
+                    key, init, gap, dateMs, false, null);
+        }
+
+        Segment(String uri, long durationUs, long startUs, long mediaSequence,
+                int discontinuitySequence, long byteOffset, long byteLength,
+                @Nullable Key key, @Nullable InitSection init, boolean gap, long dateMs, boolean optional) {
+            this(uri, durationUs, startUs, mediaSequence, discontinuitySequence, byteOffset, byteLength,
+                    key, init, gap, dateMs, optional, null);
+        }
+
+        Segment(String uri, long durationUs, long startUs, long mediaSequence,
+                int discontinuitySequence, long byteOffset, long byteLength,
+                @Nullable Key key, @Nullable InitSection init, boolean gap, long dateMs, boolean optional,
+                @Nullable String id) {
+            this(uri, durationUs, startUs, mediaSequence, discontinuitySequence, byteOffset, byteLength,
+                    key, init, gap, dateMs, optional, id, false);
+        }
+
+        Segment(String uri, long durationUs, long startUs, long mediaSequence,
+                int discontinuitySequence, long byteOffset, long byteLength,
+                @Nullable Key key, @Nullable InitSection init, boolean gap, long dateMs, boolean optional,
+                @Nullable String id, boolean computed) {
+            this.computed = computed;
+            this.id = id;
+            this.optional = optional;
             this.dateMs = dateMs;
             this.uri = uri;
             this.durationUs = durationUs;
@@ -135,7 +187,7 @@ public final class HlsMediaPlaylist {
         /** This segment placed on another timeline: a live recording's own clock and splices. */
         Segment rebased(long startUs, int discontinuitySequence) {
             return new Segment(uri, durationUs, startUs, mediaSequence, discontinuitySequence,
-                    byteOffset, byteLength, key, init, gap, dateMs);
+                    byteOffset, byteLength, key, init, gap, dateMs, optional, id, computed);
         }
     }
 
@@ -173,6 +225,21 @@ public final class HlsMediaPlaylist {
         List<Segment> one = new ArrayList<>();
         one.add(new Segment(url, d, 0, 0, 0, 0, -1, null, null, false, NO_DATE));
         return new HlsMediaPlaylist(one, false, true, false, "VOD", d, d);
+    }
+
+    /**
+     * A finished playlist built from segments, not text: a DASH representation
+     * ({@link DashManifest}). Never reloaded.
+     */
+    static HlsMediaPlaylist finished(List<Segment> segments, long durationUs, long targetDurationUs) {
+        return new HlsMediaPlaylist(new ArrayList<>(segments), false, true, false, "VOD", durationUs,
+                targetDurationUs);
+    }
+
+    /** A playlist made from a live DASH manifest: it changes, {@link HlsDownloader.LivePlaylists} says how. */
+    static HlsMediaPlaylist live(List<Segment> segments, long durationUs, long targetDurationUs) {
+        return new HlsMediaPlaylist(new ArrayList<>(segments), false, false, false, null, durationUs,
+                targetDurationUs);
     }
 
     /** Whether the playlist will not change: ENDLIST, or PLAYLIST-TYPE:VOD. */

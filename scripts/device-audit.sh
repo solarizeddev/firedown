@@ -17,7 +17,11 @@
 # default 10000), --no-build (use what is installed), -s SERIAL (one of
 # several phones), --compare DIR (say what changed against an older run),
 # --keep-volume (leave the media volume alone; otherwise it is muted for the
-# run, pages autoplay with sound).
+# run, pages autoplay with sound), --probe shadow|java|ffmpeg (which metadata
+# probe the captures use; shadow: FFmpeg answers and the Java probe reads the
+# same input after it, one ProbeShadow line per probe in logcat.txt; every
+# probe's requests are made twice, so single-use links fail the second time),
+# --no-consent (leave consent walls alone: nothing is clicked for the user).
 #
 # The phone must be unlocked or have no secure lock (the test shows over the
 # keyguard and keeps the screen on); stay-awake is turned on for the run and
@@ -41,6 +45,8 @@ BUILD=1
 ONLY=""
 LIMIT=""
 WAIT=""
+PROBE=""
+CONSENT=1
 SITES_FILE=""
 COMPARE=""
 KEEP_VOLUME=0
@@ -52,6 +58,8 @@ while [ $# -gt 0 ]; do
         --only) ONLY="$2"; shift 2 ;;
         --limit) LIMIT="$2"; shift 2 ;;
         --wait) WAIT="$2"; shift 2 ;;
+        --probe) PROBE="$2"; shift 2 ;;
+        --no-consent) CONSENT=0; shift ;;
         --sites) SITES_FILE="$2"; shift 2 ;;
         --compare) COMPARE="$2"; shift 2 ;;
         --keep-volume) KEEP_VOLUME=1; shift ;;
@@ -102,12 +110,20 @@ EXTRA="-e class $CLASS -e out $STAMP"
 [ -n "$ONLY" ] && EXTRA="$EXTRA -e only $(q "$ONLY")"
 [ -n "$LIMIT" ] && EXTRA="$EXTRA -e limit $(q "$LIMIT")"
 [ -n "$WAIT" ] && EXTRA="$EXTRA -e wait $(q "$WAIT")"
+[ -n "$PROBE" ] && EXTRA="$EXTRA -e probe $(q "$PROBE")"
+[ "$CONSENT" = 0 ] && EXTRA="$EXTRA -e consent off"
 
 VOLUME=""
+STAYON=""
 cleanup() {
     [ -n "${LOG_PID:-}" ] && kill "$LOG_PID" 2>/dev/null || true
     [ -n "${PROGRESS_PID:-}" ] && kill "$PROGRESS_PID" 2>/dev/null || true
-    adb_ shell svc power stayon false </dev/null >/dev/null 2>&1 || true
+    # Stay-awake back to what the phone had before the run.
+    if [ -n "$STAYON" ] && [ "$STAYON" != "null" ]; then
+        adb_ shell settings put global stay_on_while_plugged_in "$STAYON" </dev/null >/dev/null 2>&1 || true
+    else
+        adb_ shell svc power stayon false </dev/null >/dev/null 2>&1 || true
+    fi
     if [ -n "$VOLUME" ]; then
         adb_ shell cmd media_session volume --stream 3 --set "$VOLUME" </dev/null >/dev/null 2>&1 || true
     fi
@@ -116,6 +132,7 @@ trap cleanup EXIT INT TERM
 
 adb_ shell input keyevent KEYCODE_WAKEUP </dev/null >/dev/null 2>&1 || true
 adb_ shell wm dismiss-keyguard </dev/null >/dev/null 2>&1 || true
+STAYON=$(adb_ shell settings get global stay_on_while_plugged_in </dev/null 2>/dev/null | tr -d '\r')
 adb_ shell svc power stayon true </dev/null >/dev/null 2>&1 || true
 if [ "$KEEP_VOLUME" = 0 ]; then
     VOLUME=$(adb_ shell cmd media_session volume --stream 3 --get </dev/null 2>/dev/null \

@@ -13,9 +13,7 @@ import com.solarized.firedown.hls.ProbeResult;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.channels.FileChannel;
-import java.nio.file.Paths;
-import java.nio.file.StandardOpenOption;
+import java.io.RandomAccessFile;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
@@ -61,8 +59,10 @@ public final class JavaMetadataReader implements MetadataReader {
         try {
             if (isPath(uri)) {
                 String path = uri.startsWith("file://") ? uri.substring(7) : uri;
-                try (FileChannel ch = FileChannel.open(Paths.get(path), StandardOpenOption.READ)) {
-                    result = p.probeFile(ch);
+                // A RandomAccessFile, not a channel: a thread interrupt (a
+                // Finish during a download's file check) closes a channel.
+                try (RandomAccessFile f = new RandomAccessFile(path, "r")) {
+                    result = p.probeFile(f);
                 }
             } else {
                 result = p.probeUrl(uri);

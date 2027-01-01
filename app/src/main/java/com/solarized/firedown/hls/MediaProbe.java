@@ -44,6 +44,7 @@ import com.solarized.firedown.utils.CredentialHeaders;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.io.RandomAccessFile;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -262,7 +263,18 @@ public final class MediaProbe {
         }
     }
 
-    /** A file on the phone, or null when it is not media this reads. */
+    /** A file on the phone by its path, or null when it is not media this reads. */
+    @Nullable
+    public ProbeResult probeFile(RandomAccessFile file) throws IOException {
+        LocalBytes reader = new LocalBytes(file);
+        try {
+            return probe(reader, false);
+        } finally {
+            reader.close();
+        }
+    }
+
+    /** A file on the phone by its descriptor, or null when it is not media this reads. */
     @Nullable
     public ProbeResult probeFile(FileChannel channel) throws IOException {
         LocalBytes reader = new LocalBytes(channel);
@@ -399,12 +411,84 @@ public final class MediaProbe {
             stopReason = "no picture header";
             return null;
         }
+        if (n >= 27 && head[0] == 'O' && head[1] == 'g' && head[2] == 'g' && head[3] == 'S') {
+            List<OggHeaders.Stream> ogg = OggHeaders.streams(head, n);
+            if (ogg != null && OggHeaders.needsOwnReader(ogg)) {
+                return ogg(res, reader, ogg, head, n);
+            }
+        }
         if (n > 0 && looksLikeText(head, n)) {
             // HTML, JSON, XML: an error page or a login wall, not media.
             stopReason = "text";
             return null;
         }
         return av(res, reader, input, head, n, network);
+    }
+
+    // ---------------------------------------------------------------- Ogg
+
+    /** The Ogg tail read for its last granules: pages are at most 64 KB apart. */
+    private static final int OGG_TAIL_BYTES = 128 << 10;
+
+    /**
+     * An Ogg file Media3 cannot read (Theora, or a Skeleton stream first):
+     * its streams from the BOS pages, how long each runs from the granule of
+     * its last page in the file's tail, as FFmpeg's ogg demuxer reports it.
+     */
+    @Nullable
+    private ProbeResult ogg(ProbeResult res, TrackBytes reader, List<OggHeaders.Stream> streams,
+                            byte[] head, int n) throws IOException {
+        res.formatName = "ogg";
+        for (OggHeaders.Stream o : streams) {
+            if (o.kind == OggHeaders.OTHER) {
+                continue;
+            }
+            ProbeResult.Stream s = new ProbeResult.Stream(
+                    o.kind == OggHeaders.THEORA ? ProbeResult.VIDEO : ProbeResult.AUDIO, o.codecName());
+            s.width = o.width;
+            s.height = o.height;
+            s.sampleRate = o.sampleRate;
+            s.channels = o.channels;
+            s.bitRate = Math.max(0, o.bitRate);
+            res.streams.add(s);
+        }
+        if (res.streams.isEmpty()) {
+            stopReason = "no stream in the Ogg file";
+            return null;
+        }
+        byte[] tail;
+        int tailLen;
+        if (res.length != C.LENGTH_UNSET && res.length <= n) {
+            tail = head;
+            tailLen = n;
+        } else if (res.length != C.LENGTH_UNSET && !rangeIgnored(reader)) {
+            capSkip(reader, avBudget);
+            long from = Math.max(0, res.length - OGG_TAIL_BYTES);
+            try {
+                reader.open(from);
+                tail = readUpTo(reader, (int) (res.length - from));
+                tailLen = tail.length;
+            } catch (IOException e) {
+                if (stopped) {
+                    throw e;
+                }
+                tail = null;
+                tailLen = 0;
+            }
+        } else {
+            tail = null;
+            tailLen = 0;
+        }
+        long durationUs = 0;
+        if (tail != null) {
+            for (OggHeaders.Stream o : streams) {
+                long us = o.granuleUs(OggHeaders.lastGranule(tail, tailLen, o.serial));
+                durationUs = Math.max(durationUs, us);
+            }
+        }
+        res.durationUs = durationUs;
+        stopReason = "complete";
+        return res;
     }
 
     // ---------------------------------------------------------------- pictures

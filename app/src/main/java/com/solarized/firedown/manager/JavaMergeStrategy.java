@@ -1,5 +1,6 @@
 package com.solarized.firedown.manager;
 
+import androidx.annotation.Nullable;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -170,6 +171,29 @@ public class JavaMergeStrategy implements DownloadStrategy {
             return;
         }
 
+        mergeLoaded(d, video, audio, videoUrl, audioUrl, null, live, request, context, callback);
+    }
+
+    /**
+     * A DASH manifest's video and audio (DashLoader), as playlists built from
+     * it: the HLS pair download, or, for a live manifest ({@code live}), the
+     * live pair recording reloading from it.
+     */
+    void executeDashPair(DownloadRequest request, HlsDownloader d, HlsMediaPlaylist video,
+                         HlsMediaPlaylist audio, @Nullable HlsDownloader.LivePlaylists live,
+                         DownloadContext context, DownloadCallback callback) throws IOException {
+        hls = d;
+        if (stopped) {
+            d.stop();
+        }
+        mergeLoaded(d, video, audio, null, null, live, live != null, request, context, callback);
+    }
+
+    private void mergeLoaded(HlsDownloader d, HlsMediaPlaylist video, HlsMediaPlaylist audio,
+                             @Nullable String videoUrl, @Nullable String audioUrl,
+                             @Nullable HlsDownloader.LivePlaylists playlists, boolean live,
+                             DownloadRequest request, DownloadContext context, DownloadCallback callback)
+            throws IOException {
         if (live) {
             // First: DownloadTask.isLive decides how the timeout seals the row.
             callback.onLiveStream(true);
@@ -207,8 +231,13 @@ public class JavaMergeStrategy implements DownloadStrategy {
         };
         HlsDownloader.Result result;
         try {
-            result = live ? d.recordPair(videoUrl, video, audioUrl, audio, file, listener)
-                    : d.downloadPair(video, audio, file, listener);
+            if (!live) {
+                result = d.downloadPair(video, audio, file, listener);
+            } else if (playlists != null) {
+                result = d.recordLive(playlists, video, audio, file, listener);
+            } else {
+                result = d.recordPair(videoUrl, video, audioUrl, audio, file, listener);
+            }
         } catch (HlsUnsupportedException e) {
             deleteQuietly(file);
             refuse("segments: ", e, request, context, callback);

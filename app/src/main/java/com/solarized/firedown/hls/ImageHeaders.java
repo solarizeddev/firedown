@@ -11,8 +11,9 @@ import java.util.Map;
  * A picture's format and size, read from its header: the probe's image half.
  * Every format keeps its size near the start, in a fixed place: PNG's IHDR,
  * JPEG's SOF segment, GIF's logical screen, WebP's VP8, VP8L or VP8X chunk,
- * BMP's info header, an ICO's first directory entry, a TIFF's first IFD, and
- * the {@code ispe} property of an AVIF/HEIF's primary item.
+ * BMP's info header, an ICO's first directory entry, a TIFF's first IFD, the
+ * {@code ispe} property of an AVIF/HEIF's primary item, and a JPEG XL's size
+ * header (bare or inside its container's {@code jxlc}/{@code jxlp} box).
  *
  * <p>The names are FFmpeg's (format "png_pipe", codec "png"), what the
  * capture code was written against. Nothing here decodes a pixel.
@@ -25,7 +26,7 @@ public final class ImageHeaders {
         public final String codecName;
         public final int width;
         public final int height;
-        /** An animated GIF, APNG or WebP. */
+        /** An animated GIF, APNG, WebP or JPEG XL. */
         public final boolean animated;
         /** The ftyp major brand of an AVIF/HEIF, else null. */
         @Nullable public final String majorBrand;
@@ -50,6 +51,13 @@ public final class ImageHeaders {
      */
     @Nullable
     public static Info read(byte[] b, int len) {
+        if (len >= 4 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0x0A) {
+            return jxlCodestream(b, 0, len);
+        }
+        if (len >= 12 && u32(b, 0) == 12 && ascii(b, 4, 4).equals("JXL ")
+                && u32(b, 8) == 0x0D0A870AL) {
+            return jxlContainer(b, len);
+        }
         if (len >= 24 && u32(b, 0) == 0x89504E47L && u32(b, 4) == 0x0D0A1A0AL) {
             return png(b, len);
         }
@@ -76,6 +84,179 @@ public final class ImageHeaders {
             return heif(b, len);
         }
         return null;
+    }
+
+    // ---------------------------------------------------------------- JPEG XL
+
+    /**
+     * A JPEG XL container (ISO/IEC 18181-2): the codestream is the payload of
+     * its {@code jxlc} box, or split over {@code jxlp} boxes whose payload
+     * starts with a 4-byte index; the size header is at the codestream's start.
+     */
+    @Nullable
+    private static Info jxlContainer(byte[] b, int len) {
+        long p = 12;
+        while (p + 8 <= len) {
+            long size = u32(b, (int) p);
+            String type = ascii(b, (int) p + 4, 4);
+            long header = 8;
+            if (size == 1) {
+                if (p + 16 > len) {
+                    return null;
+                }
+                size = (u32(b, (int) p + 8) << 32) | u32(b, (int) p + 12);
+                header = 16;
+            } else if (size == 0) {
+                size = len - p;
+            }
+            if (size < header) {
+                return null;
+            }
+            if (type.equals("jxlc")) {
+                return jxlCodestream(b, (int) (p + header), len);
+            }
+            if (type.equals("jxlp")) {
+                return jxlCodestream(b, (int) (p + header + 4), len);
+            }
+            p += size;
+        }
+        return null;
+    }
+
+    /**
+     * A JPEG XL codestream's SizeHeader and the start of its ImageMetadata
+     * (ISO/IEC 18181-1 A.3, A.6), read the way FFmpeg's jpegxl_parse.c reads
+     * them: an orientation of 5 to 8 swaps width and height, and an animation
+     * header names the format jpegxl_anim (FFmpeg's animated demuxer).
+     */
+    @Nullable
+    private static Info jxlCodestream(byte[] b, int off, int len) {
+        if (off + 2 > len || (b[off] & 0xFF) != 0xFF || (b[off + 1] & 0xFF) != 0x0A) {
+            return null;
+        }
+        Bits r = new Bits(b, off + 2, len);
+        long height;
+        long width;
+        if (r.bit()) {
+            height = (r.bits(5) + 1) << 3;
+            width = widthFromRatio(height, (int) r.bits(3));
+            if (width == 0) {
+                width = (r.bits(5) + 1) << 3;
+            }
+        } else {
+            height = 1 + r.u32(0, 0, 0, 0, 9, 13, 18, 30);
+            width = widthFromRatio(height, (int) r.bits(3));
+            if (width == 0) {
+                width = 1 + r.u32(0, 0, 0, 0, 9, 13, 18, 30);
+            }
+        }
+        if (r.overrun || width <= 0 || height <= 0 || width > (1 << 30) || height > (1 << 30)) {
+            return null;
+        }
+        boolean animated = false;
+        boolean allDefault = r.bit();
+        if (!allDefault && r.bit()) {
+            long orientation = r.bits(3);
+            if (orientation > 3) {
+                long t = width;
+                width = height;
+                height = t;
+            }
+            if (r.bit()) {
+                // The intrinsic size: read past it.
+                if (r.bit()) {
+                    r.bits(5);
+                    if (r.bits(3) == 0) {
+                        r.bits(5);
+                    }
+                } else {
+                    r.u32(0, 0, 0, 0, 9, 13, 18, 30);
+                    if (r.bits(3) == 0) {
+                        r.u32(0, 0, 0, 0, 9, 13, 18, 30);
+                    }
+                }
+            }
+            if (r.bit()) {
+                // The preview header: read past it.
+                if (r.bit()) {
+                    r.u32(16, 32, 1, 33, 0, 0, 5, 9);
+                    if (r.bits(3) == 0) {
+                        r.u32(16, 32, 1, 33, 0, 0, 5, 9);
+                    }
+                } else {
+                    r.u32(1, 65, 321, 1345, 6, 8, 10, 12);
+                    if (r.bits(3) == 0) {
+                        r.u32(1, 65, 321, 1345, 6, 8, 10, 12);
+                    }
+                }
+            }
+            animated = r.bit();
+        }
+        if (r.overrun) {
+            // The size is known; only the animation flag was past the bytes at hand.
+            animated = false;
+        }
+        int w = (int) width;
+        int h = (int) height;
+        return animated
+                ? new Info("jpegxl_anim", "jpegxl_anim", w, h, true, null)
+                : new Info("jpegxl_pipe", "jpegxl", w, h, false, null);
+    }
+
+    private static long widthFromRatio(long height, int ratio) {
+        switch (ratio) {
+            case 1: return height;
+            case 2: return height * 12 / 10;
+            case 3: return height * 4 / 3;
+            case 4: return height * 3 / 2;
+            case 5: return height * 16 / 9;
+            case 6: return height * 5 / 4;
+            case 7: return height * 2;
+            default: return 0;
+        }
+    }
+
+    /** JPEG XL's bit reader: least significant bit of each byte first. */
+    private static final class Bits {
+        private final byte[] b;
+        private final int end;
+        private long pos;
+        boolean overrun;
+
+        Bits(byte[] b, int start, int end) {
+            this.b = b;
+            this.end = Math.min(end, b.length);
+            this.pos = (long) start * 8;
+        }
+
+        boolean bit() {
+            int byteIndex = (int) (pos >> 3);
+            if (byteIndex >= end) {
+                overrun = true;
+                return false;
+            }
+            int v = (b[byteIndex] >> (int) (pos & 7)) & 1;
+            pos++;
+            return v != 0;
+        }
+
+        long bits(int n) {
+            long v = 0;
+            for (int i = 0; i < n; i++) {
+                if (bit()) {
+                    v |= 1L << i;
+                }
+            }
+            return v;
+        }
+
+        /** The spec's U32: a 2-bit selector, then that choice's constant plus its bits. */
+        long u32(long c0, long c1, long c2, long c3, int u0, int u1, int u2, int u3) {
+            int choice = (int) bits(2);
+            long[] constants = {c0, c1, c2, c3};
+            int[] extra = {u0, u1, u2, u3};
+            return constants[choice] + (extra[choice] > 0 ? bits(extra[choice]) : 0);
+        }
     }
 
     // ---------------------------------------------------------------- PNG
