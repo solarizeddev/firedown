@@ -136,6 +136,61 @@ public class M3U8ParserTest {
         return out.toString();
     }
 
+    /** niconico: one file, signed anew for each sound it is listed with. */
+    @Test
+    public void aVideoListedOncePerSoundIsOneQuality() throws Exception {
+        StringBuilder m = new StringBuilder("#EXTM3U\n"
+                + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a192\",NAME=\"Main\",DEFAULT=YES,URI=\"a192.m3u8?s=1\"\n"
+                + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a64\",NAME=\"Main\",DEFAULT=YES,URI=\"a64.m3u8?s=2\"\n");
+        int[][] sizes = {{406, 720, 3345172}, {270, 480, 2734761}, {202, 360, 1054563}, {82, 144, 293986}};
+        int signature = 10;
+        for (int[] z : sizes) {
+            for (String group : new String[]{"a64", "a192"}) {
+                m.append("#EXT-X-STREAM-INF:BANDWIDTH=").append(z[2] + (group.equals("a192") ? 177673 : 0))
+                        .append(",RESOLUTION=").append(z[0]).append('x').append(z[1])
+                        .append(",CODECS=\"avc1.4d401f,mp4a.40.2\",AUDIO=\"").append(group).append("\"\n")
+                        .append("v").append(z[1]).append(".m3u8?s=").append(signature++).append('\n');
+            }
+        }
+        JSONArray v = M3U8Parser.parseMaster(m.toString(), "https://x.example/master.m3u8");
+        assertEquals(4, v.length());
+        String[] sound = {"a192", "a192", "a64", "a64"};
+        for (int i = 0; i < 4; i++) {
+            assertEquals(sizes[i][1], v.getJSONObject(i).getInt("height"));
+            assertEquals(sizes[i][2] + 177673, v.getJSONObject(i).getInt("bitrate"));
+            assertTrue(v.getJSONObject(i).getString("audioUrl").contains(sound[i] + ".m3u8"));
+        }
+    }
+
+    /** One path, told apart by its query: several files, all kept. */
+    @Test
+    public void onePathWithSeveralFilesKeepsThem() throws Exception {
+        String head = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Main\",URI=\"a.m3u8\"\n"
+                + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"b\",NAME=\"Main\",URI=\"b.m3u8\"\n";
+        String sizes = head + "#EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1280x720,AUDIO=\"a\"\nx.tar?r=1\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360,AUDIO=\"b\"\nx.tar?r=2\n";
+        assertEquals(2, M3U8Parser.parseMaster(sizes, "https://x.example/m.m3u8").length());
+        String group = head + "#EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1280x720,AUDIO=\"a\"\nx.tar?r=1\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x720,AUDIO=\"a\"\nx.tar?r=2\n";
+        assertEquals(2, M3U8Parser.parseMaster(group, "https://x.example/m.m3u8").length());
+        // 30 and 60 frames by query alone, each with both sounds.
+        StringBuilder rates = new StringBuilder(head);
+        int bandwidth = 1;
+        for (String g : new String[]{"a", "b"}) {
+            for (String fps : new String[]{"30", "60"}) {
+                rates.append("#EXT-X-STREAM-INF:BANDWIDTH=").append(bandwidth++)
+                        .append(",RESOLUTION=1280x720,AUDIO=\"").append(g).append("\"\nx?f=").append(fps).append(g).append('\n');
+            }
+        }
+        assertEquals(4, M3U8Parser.parseMaster(rates.toString(), "https://x.example/m.m3u8").length());
+        String codecs = head + "#EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1280x720,CODECS=\"avc1.4d401f\",AUDIO=\"a\"\nx?c=1\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x720,CODECS=\"hvc1.1.6.L93\",AUDIO=\"b\"\nx?c=2\n";
+        assertEquals(2, M3U8Parser.parseMaster(codecs, "https://x.example/m.m3u8").length());
+        String unknown = head + "#EXT-X-STREAM-INF:BANDWIDTH=2,CODECS=\"avc1.4d401f\",AUDIO=\"a\"\nx.tar?r=1\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=\"avc1.4d401f\",AUDIO=\"b\"\nx.tar?r=2\n";
+        assertEquals(2, M3U8Parser.parseMaster(unknown, "https://x.example/m.m3u8").length());
+    }
+
     @Test
     public void subtitlesOnePerLanguage() {
         assertEquals("en rendition.m3u8?t=1|", subtitlesOf("TYPE=SUBTITLES,GROUP-ID=\"s\",NAME=\"English\",DEFAULT=YES,LANGUAGE=\"en\",URI=\"https://m.example/s0/rendition.m3u8?t=1\""));

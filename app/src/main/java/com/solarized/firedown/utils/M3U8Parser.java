@@ -12,6 +12,7 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -230,6 +231,7 @@ public final class M3U8Parser {
                 byUrl.put(s.url, s);
             }
         }
+        dropRepeats(byUrl);
         List<Stream> vids = new ArrayList<>(byUrl.values());
         vids.sort((a, b) -> {
             if (b.height != a.height) {
@@ -313,6 +315,42 @@ public final class M3U8Parser {
 
         log("parseMaster -> " + out.length() + " variant(s)");
         return out;
+    }
+
+    /**
+     * A master lists a video once for every sound it goes with. Where the
+     * addresses are signed (niconico) each of those has a query of its own, and
+     * the picker showed every quality twice, with the same sound. Entries with
+     * one path, one known size and one video codec are repeats of one file when
+     * each names ANOTHER audio group; the best stays. A group named twice says
+     * the path serves several files, told apart by the query (Rumble's .tar,
+     * two frame rates): then all of them are kept.
+     */
+    private static void dropRepeats(Map<String, Stream> byUrl) {
+        Map<String, List<Stream>> files = new LinkedHashMap<>();
+        for (Stream s : byUrl.values()) {
+            if (s.audioGroup == null || s.width <= 0 || s.height <= 0) {
+                continue;
+            }
+            int q = s.url.indexOf('?');
+            String file = (q < 0 ? s.url : s.url.substring(0, q)) + ' ' + s.width + 'x' + s.height
+                    + ' ' + videoCodec(s.codecs);
+            files.computeIfAbsent(file, k -> new ArrayList<>()).add(s);
+        }
+        for (List<Stream> same : files.values()) {
+            Set<String> groups = new HashSet<>();
+            Stream best = null;
+            boolean several = false;
+            for (Stream s : same) {
+                several |= !groups.add(s.audioGroup);
+                best = best == null || s.bandwidth > best.bandwidth ? s : best;
+            }
+            for (Stream s : same) {
+                if (!several && s != best) {
+                    byUrl.remove(s.url);
+                }
+            }
+        }
     }
 
     /** One language of a master's subtitles. */

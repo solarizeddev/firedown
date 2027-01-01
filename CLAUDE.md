@@ -1638,6 +1638,12 @@ visit and length, same rendition hosts and paths; not the same page: a player in
 a frame reports its own). Known limits: live streams have no length and stay two
 tiles, and two videos of one length whose rendition addresses differ only in the
 query are taken for one.
+**A video listed once per sound is one quality** (`M3U8Parser.dropRepeats`,
+2027-01). Niconico signs each STREAM-INF line, so the same playlist under two
+audio groups had two addresses: the picker showed every quality twice, and the
+sound, given out by rank, was the same in both. One path, size and video codec
+with every audio group named once is one file; a group named twice means the path
+serves several files (told apart by the query), and all stay.
 **A group's audio** is its DEFAULT rendition, else its first, an audio
 description last (`M3U8Parser`; it used to be the last in the text); a DEFAULT
 without a URI is the sound inside the video, and no other language replaces it.
