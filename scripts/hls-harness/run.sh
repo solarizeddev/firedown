@@ -856,6 +856,14 @@ PY
         'MediaFileKind.of(Arrays.copyOf(head, n)).route == MediaFileKind.Route.DASH' 'text.toLowerCase(Locale.ROOT).contains("<mpd")'
     mutate "probe: an FLV with no duration not read at its end" MediaProbe.java \
         'long last = flvLastTimestampUs(reader, res.length);' 'long last = 0;'
+    mutate "probe: a TS piece behind a picture taken for the picture" MediaProbe.java \
+        'if (image != null && SegmentBytes.coversTs(head, n)) {' 'if (false) {'
+    mutate "probe: a flat picture taken for a TS piece" SegmentBytes.java \
+        'if (packets && moves) {' 'if (packets) {'
+    mutate "probe: a master's audio playlist left out" MediaProbe.java \
+        'ProbeResult r = choice.audioUrl != null ?' 'ProbeResult r = false ?'
+    mutate "probe: a master inside a master taken for a rendition" MediaProbe.java \
+        'return r != null && r.masterText == null ? r : null;' 'return r;'
     mutate "probe: an animated WebP named as a still one" ImageHeaders.java \
         'new Info("webp_anim", "webp_anim", w, h, true, null)' 'new Info("webp_pipe", "webp", w, h, true, null)'
     mutate "probe: thumb: any sample taken, not a keyframe" MediaProbe.java \

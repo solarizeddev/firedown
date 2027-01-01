@@ -110,7 +110,7 @@ public final class MediaProbe {
         }
     }
 
-    /** A DASH manifest: its probe (and its download) is FFmpeg's. */
+    /** A DASH manifest with nothing to read: broken, empty, or protected tracks only. */
     public static final class DashException extends IOException {
         DashException() {
             super("DASH manifest");
@@ -251,7 +251,7 @@ public final class MediaProbe {
     /**
      * The file at {@code url}, or null when it is not media this reads.
      *
-     * @throws DashException for a DASH manifest
+     * @throws DashException for a DASH manifest with nothing to read
      * @throws IOException   for a failed request
      */
     @Nullable
@@ -318,6 +318,31 @@ public final class MediaProbe {
             video.requests += audio.requests;
         }
         return video;
+    }
+
+    /**
+     * The facts of a master playlist ({@code master}, a result with
+     * {@link ProbeResult#masterText}): those of the rendition a download with
+     * no quality picked takes, with its audio when that is a playlist of its
+     * own. Null when it lists nothing to play.
+     */
+    @Nullable
+    public ProbeResult probeMaster(ProbeResult master, @Nullable String language) throws IOException {
+        HttpUrl base = master.finalUrl != null ? HttpUrl.parse(master.finalUrl) : null;
+        if (master.masterText == null || base == null) {
+            return null;
+        }
+        HlsMasterResolver.Choice choice;
+        try {
+            choice = HlsMasterResolver.resolve(master.masterText, base, null, language);
+        } catch (HlsUnsupportedException e) {
+            stopReason = "master: " + e.getMessage();
+            return null;
+        }
+        ProbeResult r = choice.audioUrl != null ? probePair(choice.videoUrl, choice.audioUrl)
+                : probeUrl(choice.videoUrl);
+        // A rendition that is a master again is no rendition.
+        return r != null && r.masterText == null ? r : null;
     }
 
     @Nullable
@@ -393,6 +418,13 @@ public final class MediaProbe {
             return res;
         }
         ImageHeaders.Info image = ImageHeaders.read(head, n);
+        if (image != null && SegmentBytes.coversTs(head, n)) {
+            // A stream's piece dressed as a picture: named for what it is, so
+            // the capture drops it as it drops every piece.
+            res.formatName = "mpegts";
+            stopReason = "MPEG-TS behind a picture";
+            return res;
+        }
         if (image != null) {
             return image(res, image, input, null);
         }
@@ -1039,10 +1071,9 @@ public final class MediaProbe {
      * A DASH manifest's facts, read from the manifest alone: its length (0 and
      * live for a live one), one video stream per quality a download can take
      * ({@link DashResolver#qualities}: one per frame size, with its bandwidth)
-     * and the audio it would take. An xlink Period, a manifest this cannot
-     * read, or one of protected Representations only is FFmpeg's
-     * ({@link DashException}), as its download is. A keyframe when wanted
-     * ({@link #dashKeyframe}).
+     * and the audio it would take. A manifest this cannot read, or one of
+     * protected Representations only, has no facts ({@link DashException}).
+     * A keyframe when wanted ({@link #dashKeyframe}).
      *
      * @param serverMs the manifest answer's Date + Age, epoch ms, or -1
      */
@@ -1604,8 +1635,8 @@ public final class MediaProbe {
      * An xlink Period's remote content for the probe: at most
      * {@link #PROBE_REMOTE_FETCHES}, sent no credentials (User-Agent and
      * Accept-Language only: an ad server's answer is not the user's), never
-     * to a private address unless the manifest is on one. A 4xx, or past the
-     * count, is {@link DashManifest.RemoteRefused}: the placeholder's own
+     * to a private address unless the manifest is on one. Any failure, or past
+     * the count, is {@link DashManifest.RemoteRefused}: the placeholder's own
      * content stands in (facts, not the download).
      */
     private DashManifest.RemoteLoader remotePeriodLoader(HttpUrl manifest, ProbeResult res) {
@@ -1636,11 +1667,15 @@ public final class MediaProbe {
                 }
                 HttpUrl answered = HttpUrl.parse(r.finalUrl());
                 return new HlsDownloader.Document(body, answered != null ? answered : url, -1, 0);
-            } catch (HlsDownloader.HttpStatusException e) {
-                if (e.code >= 400 && e.code < 500) {
-                    throw new DashManifest.RemoteRefused("remote Period: HTTP " + e.code);
+            } catch (InterruptedIOException | DashManifest.RemoteRefused e) {
+                if (stopped || e instanceof DashManifest.RemoteRefused) {
+                    throw e;
                 }
-                throw e;
+                throw new DashManifest.RemoteRefused("remote Period: " + e.getMessage());
+            } catch (IOException e) {
+                // A slow ad server must not cost the capture: these are facts,
+                // the placeholder's own content gives them.
+                throw new DashManifest.RemoteRefused("remote Period: " + e.getMessage());
             } finally {
                 r.close();
             }

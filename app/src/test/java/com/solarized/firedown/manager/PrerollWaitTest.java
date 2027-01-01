@@ -81,4 +81,68 @@ public class PrerollWaitTest {
         assertEquals(PrerollWait.Outcome.FAILED, r.outcome);
         assertEquals(5_000, r.waitedMs);
     }
+
+    private static final String LIVE = "twitch-ad-then-6-live.m3u8";
+    private static final String AD = "twitch-ad-only.m3u8";
+
+    @Test
+    public void aPair_withNoAd_startsAtOnce_withoutARead() throws IOException {
+        String live = StitchedAdsTest.fixture(LIVE);
+        PrerollWait.Result r = PrerollWait.awaitPair(live, sequence("unused"), live, sequence("unused"),
+                clock, () -> false);
+        assertEquals(PrerollWait.Outcome.NO_AD, r.outcome);
+        assertEquals(0, fetches);
+        assertEquals(0, now);
+    }
+
+    @Test
+    public void aPair_waitsTheAdOut_andReadsTheAudioAgain() throws IOException {
+        String ad = StitchedAdsTest.fixture(AD);
+        String live = StitchedAdsTest.fixture(LIVE);
+        // The audio's first copy still shows the ad: it is as old as the video's.
+        PrerollWait.Result r = PrerollWait.awaitPair(ad, sequence(ad, live), ad, sequence(live),
+                clock, () -> false);
+        assertEquals(PrerollWait.Outcome.CLEARED, r.outcome);
+        assertEquals(10_000, r.waitedMs);   // the video's two polls; the fresh audio needs none
+        assertEquals(3, r.reads);
+    }
+
+    @Test
+    public void aPair_whoseAudioLags_waitsForItToo() throws IOException {
+        String ad = StitchedAdsTest.fixture(AD);
+        String live = StitchedAdsTest.fixture(LIVE);
+        PrerollWait.Result r = PrerollWait.awaitPair(live, sequence("unused"), ad, sequence(ad, live),
+                clock, () -> false);
+        assertEquals(PrerollWait.Outcome.CLEARED, r.outcome);
+        assertEquals(10_000, r.waitedMs);
+    }
+
+    @Test
+    public void aPair_whoseVideoTimesOut_doesNotWaitTwice() throws IOException {
+        String ad = StitchedAdsTest.fixture(AD);
+        PrerollWait.Result r = PrerollWait.awaitPair(ad, sequence(ad), ad, sequence(ad), clock, () -> false);
+        assertEquals(PrerollWait.Outcome.TIMED_OUT, r.outcome);
+        assertTrue("waited " + r.waitedMs, r.waitedMs <= 55_000);
+    }
+
+    @Test
+    public void aPair_waitsNoLongerThanOnePlaylistWould() {
+        String cue = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-CUE-OUT\n#EXTINF:6,\na.ts\n#EXTINF:6,\nb.ts\n#EXTINF:6,\nc.ts\n";
+        String live = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\na.ts\n#EXTINF:6,\nb.ts\n#EXTINF:6,\nc.ts\n";
+        // The video clears after 60 s; the audio's ad never ends.
+        PrerollWait.Result r = PrerollWait.awaitPair(cue, sequence(cue, cue, cue, cue, cue, cue, cue, cue, cue, live),
+                cue, () -> cue, clock, () -> false);
+        assertEquals(PrerollWait.Outcome.TIMED_OUT, r.outcome);
+        assertTrue("waited " + r.waitedMs, r.waitedMs >= PrerollWait.MAX_WAIT_MS
+                && r.waitedMs < PrerollWait.MAX_WAIT_MS + 6_000);
+    }
+
+    @Test
+    public void aPair_whoseAudioCannotBeReadAgain_startsAfterTheVideosAd() throws IOException {
+        String ad = StitchedAdsTest.fixture(AD);
+        PrerollWait.Result r = PrerollWait.awaitPair(ad, sequence(StitchedAdsTest.fixture(LIVE)), ad, () -> {
+            throw new IOException("gone");
+        }, clock, () -> false);
+        assertEquals(PrerollWait.Outcome.CLEARED, r.outcome);
+    }
 }

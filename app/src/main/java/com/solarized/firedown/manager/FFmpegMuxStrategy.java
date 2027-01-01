@@ -124,7 +124,7 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
                     Request again = httpResponse.request();
                     PrerollWait.Result waited = PrerollWait.await(media,
                             () -> fetchPlaylist(client, again),
-                            WALL, () -> stopped || context.isInterrupted());
+                            PrerollWait.WALL, () -> stopped || context.isInterrupted());
                     if (waited.outcome != PrerollWait.Outcome.NO_AD) {
                         Log.i(TAG, "preroll: " + waited);
                     }
@@ -378,19 +378,6 @@ public class FFmpegMuxStrategy implements DownloadStrategy, FFmpegListener {
 
     @Override
     public void onFinished() {}
-
-    /** The real clock for {@link PrerollWait} (monotonic); JavaHlsStrategy uses it too. */
-    static final PrerollWait.Clock WALL = new PrerollWait.Clock() {
-        @Override
-        public long now() {
-            return android.os.SystemClock.elapsedRealtime();
-        }
-
-        @Override
-        public void sleep(long ms) throws InterruptedException {
-            Thread.sleep(ms);
-        }
-    };
 
     /**
      * The probed body's text when it is a LIVE HLS media playlist (not a

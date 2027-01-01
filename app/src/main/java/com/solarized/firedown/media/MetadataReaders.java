@@ -213,7 +213,7 @@ public final class MetadataReaders {
             String network = r != null ? " read=" + r.bytesRead + " requests=" + r.requests : "";
             count(site, verdict, r != null ? r.bytesRead : -1);
             Log.i(TAG, site + " " + verdict + hash + " | ff " + ffFacts + " " + ffMs + "ms | java "
-                    + javaFacts + " " + javaMs + "ms" + network + (j.delegated() ? " delegated" : "")
+                    + javaFacts + " " + javaMs + "ms" + network
                     + " | " + what);
         }
     }

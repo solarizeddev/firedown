@@ -1,6 +1,5 @@
 package com.solarized.firedown.media;
 
-import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
@@ -17,6 +16,7 @@ import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import okhttp3.OkHttpClient;
@@ -26,10 +26,7 @@ import okhttp3.OkHttpClient;
  * reader's surface: the facts land in an {@link MediaInfo} in FFmpeg's
  * vocabulary, so everything after the probe reads them as it always did.
  *
- * <p>Two inputs go to FFmpeg's reader instead, whose download they are: a
- * DASH manifest, and a master playlist behind a URL the capture code did not
- * take for one (its stream numbers are FFmpeg's). Stream numbers are never
- * given here: the native downloader picks its own.
+ * <p>Stream numbers are never given here: the downloader picks its own.
  */
 public final class JavaMetadataReader implements MetadataReader {
 
@@ -39,8 +36,6 @@ public final class JavaMetadataReader implements MetadataReader {
     @Nullable private MediaProbe probe;
     @Nullable private MediaInfo meta;
     @Nullable private ProbeResult result;
-    /** FFmpeg's reader, for a DASH manifest or an unannounced master. */
-    @Nullable private FFmpegMetaDataReader delegate;
     /** Why the last probe failed: an IOException, or what crashed it (a bug, an OOM). */
     @Nullable private Throwable failure;
     private volatile boolean stopped;
@@ -68,16 +63,15 @@ public final class JavaMetadataReader implements MetadataReader {
             } else {
                 result = p.probeUrl(uri);
             }
-        } catch (MediaProbe.DashException e) {
-            return toMediaInfo(uri, headers, "DASH manifest");
+            if (result != null && result.masterText != null) {
+                // Not expected as a master (one inside a list of variants).
+                result = p.probeMaster(result, Locale.getDefault().getLanguage());
+            }
         } catch (IOException | RuntimeException | OutOfMemoryError e) {
             // Whatever goes wrong, the capture goes on without this probe.
             failure = e;
             log("failed " + e.getClass().getSimpleName() + " " + e.getMessage() + " " + uri);
             return null;
-        }
-        if (result != null && result.masterText != null) {
-            return toMediaInfo(uri, headers, "master playlist");
         }
         log(describe(t0) + " " + uri);
         return facts();
@@ -93,9 +87,9 @@ public final class JavaMetadataReader implements MetadataReader {
         long t0 = System.currentTimeMillis();
         try {
             result = p.probePair(urls[0], urls[1]);
-        } catch (MediaProbe.DashException e) {
-            delegate = new FFmpegMetaDataReader();
-            return delegate.getStreamInfo(urls, sharedHeaders, bitmap);
+            if (result != null && result.masterText != null) {
+                result = p.probeMaster(result, Locale.getDefault().getLanguage());
+            }
         } catch (IOException | RuntimeException | OutOfMemoryError e) {
             failure = e;
             log("pair failed " + e.getClass().getSimpleName() + " " + e.getMessage());
@@ -124,17 +118,11 @@ public final class JavaMetadataReader implements MetadataReader {
 
     @Override
     public ArrayList<StreamEntity> getStreams() {
-        if (delegate != null) {
-            return delegate.getStreams();
-        }
         return MetadataFacts.streams(meta);
     }
 
     @Override
     public String getMimeType(String contentType) {
-        if (delegate != null) {
-            return delegate.getMimeType(contentType);
-        }
         return MetadataFacts.mimeType(meta, contentType);
     }
 
@@ -145,18 +133,10 @@ public final class JavaMetadataReader implements MetadataReader {
         if (p != null) {
             p.stop();
         }
-        FFmpegMetaDataReader d = delegate;
-        if (d != null) {
-            d.stop();
-        }
     }
 
     @Override
     public void release() {
-        if (delegate != null) {
-            delegate.release();
-            delegate = null;
-        }
         meta = null;
     }
 
@@ -201,11 +181,6 @@ public final class JavaMetadataReader implements MetadataReader {
         return failure;
     }
 
-    /** The probe went to FFmpeg's reader (DASH, an unannounced master). */
-    public boolean delegated() {
-        return delegate != null;
-    }
-
     /** Bytes a keyframe may cost when the capture wants one ({@link #wantKeyframe}); 0: none. */
     private int keyframeBytes;
     /** Whether the keyframe may cost reads of its own. */
@@ -229,22 +204,19 @@ public final class JavaMetadataReader implements MetadataReader {
     @Override
     public String keyframeMiss() {
         ProbeResult r = result;
-        if (delegate != null) {
-            return "read by FFmpeg";
-        }
         return r != null ? r.keyframeMiss : "not media";
     }
 
     @Override
     public boolean readKeyframe() {
-        return keyframeBytes > 0 && delegate == null && result != null;
+        return keyframeBytes > 0 && result != null;
     }
 
     @Nullable
     @Override
     public Keyframe keyframe() {
         ProbeResult r = result;
-        return delegate == null && r != null ? r.keyframe : null;
+        return r != null ? r.keyframe : null;
     }
 
     private MediaProbe newProbe(Map<String, String> headers) {
@@ -261,15 +233,6 @@ public final class JavaMetadataReader implements MetadataReader {
             p.stop();
         }
         return p;
-    }
-
-    private MediaInfo toMediaInfo(String uri, Map<String, String> headers, String why) throws IOException {
-        log("to FFmpeg: " + why + " " + uri);
-        delegate = new FFmpegMetaDataReader();
-        if (stopped) {
-            delegate.stop();
-        }
-        return delegate.getStreamInfo(uri, headers, false);
     }
 
     /** The probe's result as FFmpeg's reader would have reported it; null when not media. */

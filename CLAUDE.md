@@ -1641,10 +1641,11 @@ query are taken for one.
 **A group's audio** is its DEFAULT rendition, else its first, an audio
 description last (`M3U8Parser`; it used to be the last in the text); a DEFAULT
 without a URI is the sound inside the video, and no other language replaces it.
-Still open to the same failure: a master INSIDE a parser's or the bridge's
-variant list (`VariantProcessor` probes it with FFmpeg) and any download whose
-URL is a master. A native fix (the webvtt demuxer, or skipping a subtitle
-rendition in hls.c) would close those. Pinned by `HlsPlaylistFactsTest`,
+In Java neither is open any more: a master INSIDE a variant list is probed
+through the rendition a download with no quality picked takes, its audio
+playlist included (`MediaProbe.probeMaster`), and a download whose URL is a
+master is resolved by `HlsMasterResolver`. On the FFmpeg path (release builds
+until the switch) both still fail on a subtitle rendition. Pinned by `HlsPlaylistFactsTest`,
 `M3U8ParserTest` and the capture harness's `text master:`, `same renditions:`
 and `parts:` checks.
 
@@ -13907,7 +13908,9 @@ MP4):
     never planned more than one of the other's target durations ahead
     (`planLivePair`); when one ends, the other is written up to where it
     ended, then cut (an unannounced stop overshoots by at most that one
-    target). A restart ends a pair. No preroll wait for pairs.
+    target). A restart ends a pair. A stitched preroll is waited out on
+    both playlists (`PrerollWait.awaitPair`: the video's, then the audio's
+    read again), then both are loaded again.
   - **A kill loses the last minute, not the recording** (index checkpoints,
     `Mp4FileWriter.enableCheckpoints`, design agreed with Fable, 2026-12). At
     a segment's end, once 60 s of media has passed (stretched by one minute
@@ -17427,6 +17430,12 @@ either). Consequences, accepted:
     VOD, pre-roll, SegmentBase, live, WebM). Its 19 `probe: thumb:` mutants
     each fail it. On-device unverified at write
     time.
+- **A TS piece behind a picture is a piece** (`SegmentBytes.coversTs`, asked
+  by the probe before it names a picture): eight MPEG-TS packets in a row
+  inside the head, whatever the cover (PNG, JPEG, GIF), is `mpegts`, which the
+  capture drops. The packet headers must differ among themselves: a flat
+  uncompressed picture lines up too. It is what makes `TSInterceptor`
+  unnecessary once FFmpeg goes.
 - **HEIF by any name is a picture** (`ImageHeaders.isImageBrand`, the one
   brand list: heic/heix/heim/heis, the hevc/hevx/hevm/hevs sequences, H.264's
   avci/avcs, mif1/msf1; names `.heic .heif .hif` with their `s` forms, `.avci
