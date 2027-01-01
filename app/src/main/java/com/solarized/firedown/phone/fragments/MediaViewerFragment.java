@@ -105,7 +105,8 @@ import com.solarized.firedown.R;
 import com.solarized.firedown.data.RestoredFileAccess;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
-import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
+import com.solarized.firedown.ffmpegutils.MetadataReader;
+import com.solarized.firedown.ffmpegutils.MetadataReaders;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.Keys;
 import com.solarized.firedown.utils.FragmentArgs;
@@ -2466,7 +2467,7 @@ public class MediaViewerFragment extends Fragment implements SubtitleSheetDialog
         //    (the caller's stored-resolution tier only covers stamped files).
         ParcelFileDescriptor pfd = RestoredFileAccess.openReadOnly(context, filePath);
         if (pfd != null) {
-            FFmpegMetaDataReader reader = new FFmpegMetaDataReader();
+            MetadataReader reader = MetadataReaders.create("viewer");
             try (InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(pfd)) {
                 FFmpegMetaData meta = reader.getStreamInfo(
                         in, filePath, pfd.getStatSize(), false);

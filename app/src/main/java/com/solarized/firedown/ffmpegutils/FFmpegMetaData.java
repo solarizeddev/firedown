@@ -284,6 +284,7 @@ public class FFmpegMetaData {
                 || mFormatName.contains("gif")  // gif, gif_pipe (incl. animated)
                 || mFormatName.contains("jpeg")
                 || mFormatName.equals("png")
+                || mFormatName.equals("apng")   // an animated PNG: FFmpeg's demuxer and Java's probe
                 || mFormatName.equals("image")
                 || mFormatName.equals("image2")
                 || mFormatName.equals("png_pipe")

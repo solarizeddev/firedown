@@ -1,0 +1,1401 @@
+package com.solarized.firedown.hls;
+
+import android.util.SparseArray;
+
+import androidx.annotation.Nullable;
+import androidx.annotation.OptIn;
+import androidx.media3.common.C;
+import androidx.media3.common.DataReader;
+import androidx.media3.common.Format;
+import androidx.media3.common.util.ParsableByteArray;
+import androidx.media3.common.util.TimestampAdjuster;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.extractor.ConstantBitrateSeekMap;
+import androidx.media3.extractor.DefaultExtractorInput;
+import androidx.media3.extractor.Extractor;
+import androidx.media3.extractor.ExtractorInput;
+import androidx.media3.extractor.ExtractorOutput;
+import androidx.media3.extractor.PositionHolder;
+import androidx.media3.extractor.SeekMap;
+import androidx.media3.extractor.TrackOutput;
+import androidx.media3.extractor.amr.AmrExtractor;
+import androidx.media3.extractor.avi.AviExtractor;
+import androidx.media3.extractor.flac.FlacExtractor;
+import androidx.media3.extractor.flv.FlvExtractor;
+import androidx.media3.extractor.mkv.MatroskaExtractor;
+import androidx.media3.extractor.mp3.Mp3Extractor;
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor;
+import androidx.media3.extractor.mp4.Mp4Extractor;
+import androidx.media3.extractor.ogg.OggExtractor;
+import androidx.media3.extractor.text.SubtitleParser;
+import androidx.media3.extractor.ts.Ac3Extractor;
+import androidx.media3.extractor.ts.Ac4Extractor;
+import androidx.media3.extractor.ts.AdtsExtractor;
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
+import androidx.media3.extractor.ts.PesReader;
+import androidx.media3.extractor.ts.PsExtractor;
+import androidx.media3.extractor.ts.TsExtractor;
+import androidx.media3.extractor.ts.TsPayloadReader;
+import androidx.media3.extractor.wav.WavExtractor;
+
+import com.google.common.collect.ImmutableList;
+import com.solarized.firedown.utils.CredentialHeaders;
+
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.MissingResourceException;
+import java.util.concurrent.TimeUnit;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
+import okhttp3.HttpUrl;
+import okhttp3.OkHttpClient;
+
+/**
+ * A media file's facts without FFmpeg: what the native metadata reader told
+ * the capture code (format, duration, streams, codecs, sizes, a picture's
+ * dHash), read with the headers only.
+ *
+ * <p>The head is sniffed first: an HLS playlist (a master is handed back as
+ * text; a media playlist is read with its first segment), a DASH manifest
+ * (left to FFmpeg, whose download it is), a WebVTT or SRT file, a picture
+ * ({@link ImageHeaders}, and its dHash from the {@link PixelDecoder}), else a
+ * container one of Media3's extractors recognizes. The extractor is driven
+ * until it has named its tracks, given each a format and said how long the
+ * file is; its seeks (an MP4's moov at the end, a TS file's last PCR, an
+ * Ogg file's last page) become ranged requests. A byte budget and a deadline
+ * bound a file that never says.
+ *
+ * <p>Names are FFmpeg's ({@link CodecNames}, the demuxer names below), so
+ * the code written against FFmpeg's answers reads these unchanged. Stream
+ * numbers are never given: the native downloader picks its own.
+ */
+@OptIn(markerClass = UnstableApi.class)
+public final class MediaProbe {
+
+    /** A picture decoder for the dHash (BitmapFactory on the phone). */
+    public interface PixelDecoder {
+        /**
+         * The picture's pixels, decoded no smaller than {@code minWidth} x
+         * {@code minHeight} where the picture is that large, or null.
+         */
+        @Nullable
+        Pixels decode(byte[] data, int length, int width, int height, int minWidth, int minHeight);
+    }
+
+    public static final class Pixels {
+        public final int[] argb;
+        public final int width;
+        public final int height;
+
+        public Pixels(int[] argb, int width, int height) {
+            this.argb = argb;
+            this.width = width;
+            this.height = height;
+        }
+    }
+
+    /** A DASH manifest: its probe (and its download) is FFmpeg's. */
+    public static final class DashException extends IOException {
+        DashException() {
+            super("DASH manifest");
+        }
+    }
+
+    /** Bytes sniffed before deciding what the file is. */
+    static int headBytes = 64 << 10;
+    /** A picture larger than this gets no dHash. */
+    static int imageMaxBytes = 8 << 20;
+    /** How far into a large picture its header is looked for. */
+    static final int IMAGE_HEADER_MAX_BYTES = 1 << 20;
+    /** Bytes an extractor may read before the probe settles for what it has. */
+    static long avBudget = 5L << 20;
+    /** A TS file whose video has not shown its format yet (its SPS) may read this far. */
+    static long tsVideoBudget = 10L << 20;
+    /** An MP4's moov is read whole, as FFmpeg does; a long film's is several MB. */
+    static long mp4Budget = 40L << 20;
+    /** A probe gives up after this long. */
+    public static long deadlineMs = 30_000;
+    /** A playlist larger than this is not read. */
+    static int playlistMaxBytes = 16 << 20;
+    /** Bytes of a segment read for its tracks. */
+    static int segmentHeadBytes = 1 << 20;
+    /** A forward seek shorter than this is read through, not a new request. */
+    static final long SKIP_LIMIT = 1L << 20;
+    /**
+     * A server that ignores Range is read through at most this far to reach an
+     * offset (a moov at the end of a file up to the moov budget; FFmpeg reads
+     * through any length).
+     */
+    public static long maxRangeSkip = 40L << 20;
+    /** New positions an extractor may open (its seeks) before the probe settles. */
+    static int maxOpens = 12;
+    /** New positions the fragment walk may open over HTTP. */
+    static int fragmentOpens = 6;
+    /** The live segment probed is this many from the playlist's end (FFmpeg's live start). */
+    static final int LIVE_EDGE_SEGMENTS = 3;
+    /** The dHash's picture is decoded at about this multiple of its 9x8 grid. */
+    static final int HASH_DECODE_MIN_W = 72;
+    static final int HASH_DECODE_MIN_H = 64;
+
+    private final OkHttpClient client;
+    private final Map<String, String> headers;
+    @Nullable private PixelDecoder pixels;
+    private volatile boolean stopped;
+    @Nullable private volatile TrackBytes active;
+    /** {@link System#nanoTime()} past which the probe stops reading. */
+    private long deadline;
+    /** A pair shares one deadline: the second file's probe keeps the first's. */
+    private boolean keepDeadline;
+    /** Why the last probe stopped reading: complete, budget, eof, deadline. */
+    private String stopReason = "";
+
+    public MediaProbe(OkHttpClient client, Map<String, String> headers) {
+        // No single request may outlive the probe's own deadline.
+        this.client = client.newBuilder().callTimeout(deadlineMs, TimeUnit.MILLISECONDS).build();
+        this.headers = headers;
+    }
+
+    public void setPixelDecoder(@Nullable PixelDecoder decoder) {
+        pixels = decoder;
+    }
+
+    /** Why the last probe stopped reading (for the shadow log). */
+    public String stopReason() {
+        return stopReason;
+    }
+
+    /** Makes a probe in progress return (throwing) as soon as it can. Any thread. */
+    public void stop() {
+        stopped = true;
+        TrackBytes r = active;
+        if (r != null) {
+            r.stop();
+        }
+    }
+
+    /**
+     * The file at {@code url}, or null when it is not media this reads.
+     *
+     * @throws DashException for a DASH manifest
+     * @throws IOException   for a failed request
+     */
+    @Nullable
+    public ProbeResult probeUrl(String url) throws IOException {
+        HttpReader reader = new HttpReader(client, headers, url);
+        reader.setMaxSkip(maxRangeSkip);
+        try {
+            return probe(reader, true);
+        } finally {
+            reader.close();
+        }
+    }
+
+    /** A file on the phone, or null when it is not media this reads. */
+    @Nullable
+    public ProbeResult probeFile(FileChannel channel) throws IOException {
+        LocalBytes reader = new LocalBytes(channel);
+        try {
+            return probe(reader, false);
+        } finally {
+            reader.close();
+        }
+    }
+
+    /**
+     * A video and its audio, two files read as one (FFmpeg's multi-input
+     * probe): the video's facts with the audio's streams added, the longer
+     * duration. Null when the video is not media.
+     */
+    @Nullable
+    public ProbeResult probePair(String videoUrl, String audioUrl) throws IOException {
+        deadline = System.nanoTime() + deadlineMs * 1_000_000L;
+        keepDeadline = true;
+        ProbeResult video;
+        ProbeResult audio;
+        try {
+            video = probeUrl(videoUrl);
+            if (video == null) {
+                return null;
+            }
+            audio = probeUrl(audioUrl);
+        } finally {
+            keepDeadline = false;
+        }
+        if (audio != null) {
+            for (ProbeResult.Stream s : audio.streams) {
+                if (s.type == ProbeResult.AUDIO) {
+                    video.streams.add(s);
+                }
+            }
+            video.durationUs = Math.max(video.durationUs, audio.durationUs);
+            video.bytesRead += audio.bytesRead;
+            video.requests += audio.requests;
+        }
+        return video;
+    }
+
+    @Nullable
+    ProbeResult probe(TrackBytes reader, boolean network) throws IOException {
+        if (stopped) {
+            throw new InterruptedIOException("stopped");
+        }
+        if (!keepDeadline) {
+            deadline = System.nanoTime() + deadlineMs * 1_000_000L;
+        }
+        watch(reader);
+        stopReason = "";
+        try {
+            reader.open(0);
+            long length = reader.length();
+            DefaultExtractorInput input = new DefaultExtractorInput(reader, 0, length);
+            byte[] head = new byte[headBytes];
+            int n = peek(input, head);
+            input.resetPeekPosition();
+            ProbeResult res = new ProbeResult();
+            res.length = length;
+            ProbeResult out = sniffed(res, reader, input, head, n, network);
+            if (out != null) {
+                out.bytesRead += consumed(reader);
+                if (reader instanceof HttpReader) {
+                    out.requests += ((HttpReader) reader).requests();
+                }
+            }
+            return out;
+        } finally {
+            active = null;
+        }
+    }
+
+    @Nullable
+    private ProbeResult sniffed(ProbeResult res, TrackBytes reader, DefaultExtractorInput input,
+                                byte[] head, int n, boolean network) throws IOException {
+        String text = leadingText(head, n);
+        if (text.startsWith("#EXTM3U")) {
+            byte[] all = readAll(input, playlistMaxBytes);
+            if (all == null) {
+                return null;
+            }
+            String url = reader instanceof HttpReader ? ((HttpReader) reader).finalUrl() : null;
+            String asked = reader instanceof HttpReader ? ((HttpReader) reader).url() : null;
+            return playlist(res, new String(all, StandardCharsets.UTF_8), url, asked);
+        }
+        if (text.startsWith("<") && MediaFileKind.of(Arrays.copyOf(head, n)).route == MediaFileKind.Route.DASH) {
+            // The root element can come after a long comment.
+            throw new DashException();
+        }
+        if (text.startsWith("WEBVTT")) {
+            res.formatName = "webvtt";
+            res.streams.add(new ProbeResult.Stream(ProbeResult.SUBTITLE, "webvtt"));
+            stopReason = "complete";
+            return res;
+        }
+        if (isSrt(text)) {
+            res.formatName = "srt";
+            res.streams.add(new ProbeResult.Stream(ProbeResult.SUBTITLE, "subrip"));
+            stopReason = "complete";
+            return res;
+        }
+        ImageHeaders.Info image = ImageHeaders.read(head, n);
+        if (image != null) {
+            return image(res, image, input, null);
+        }
+        if (n == head.length && (isJpeg(head) || isTiff(head))) {
+            // A JPEG whose EXIF or ICC segments push its SOF past the head, a
+            // TIFF whose directory follows its pixels.
+            if (res.length != C.LENGTH_UNSET && res.length <= imageMaxBytes) {
+                // Hashed anyway: read once, parsed and hashed from the one copy.
+                byte[] all = readAll(input, imageMaxBytes);
+                image = all != null ? ImageHeaders.read(all, all.length) : null;
+                if (image != null) {
+                    return image(res, image, input, all);
+                }
+            } else {
+                // Too large to hash (or of unknown length): its header only.
+                byte[] more = new byte[IMAGE_HEADER_MAX_BYTES];
+                int m = peek(input, more);
+                input.resetPeekPosition();
+                image = ImageHeaders.read(more, m);
+                if (image != null) {
+                    return image(res, image, input, null);
+                }
+            }
+            stopReason = "no picture header";
+            return null;
+        }
+        if (n > 0 && looksLikeText(head, n)) {
+            // HTML, JSON, XML: an error page or a login wall, not media.
+            stopReason = "text";
+            return null;
+        }
+        return av(res, reader, input, head, n, network);
+    }
+
+    // ---------------------------------------------------------------- pictures
+
+    private ProbeResult image(ProbeResult res, ImageHeaders.Info info, DefaultExtractorInput input,
+                              @Nullable byte[] read) throws IOException {
+        res.formatName = info.formatName;
+        res.majorBrand = info.majorBrand;
+        ProbeResult.Stream s = new ProbeResult.Stream(ProbeResult.VIDEO, info.codecName);
+        s.width = info.width;
+        s.height = info.height;
+        res.streams.add(s);
+        PixelDecoder decoder = pixels;
+        if (decoder != null && (res.length < 0 || res.length <= imageMaxBytes)) {
+            byte[] all = read != null ? read : readAll(input, imageMaxBytes);
+            if (all != null) {
+                Pixels p;
+                try {
+                    p = decoder.decode(all, all.length, info.width, info.height,
+                            HASH_DECODE_MIN_W, HASH_DECODE_MIN_H);
+                } catch (RuntimeException | OutOfMemoryError e) {
+                    // A picture the decoder chokes on: named, no hash.
+                    p = null;
+                }
+                if (p != null) {
+                    res.pHash = DHash.of(p.argb, p.width, p.height);
+                }
+            }
+        }
+        stopReason = "complete";
+        return res;
+    }
+
+    // ---------------------------------------------------------------- containers
+
+    private static final String MP4_NAME = "mov,mp4,m4a,3gp,3g2,mj2";
+
+    private List<Extractor> extractors() {
+        return new ArrayList<>(Arrays.asList(
+                new MatroskaExtractor(SubtitleParser.Factory.UNSUPPORTED,
+                        MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES
+                                | MatroskaExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA),
+                fragmentedMp4(),
+                mp4(true),
+                new FlvExtractor(),
+                new FlacExtractor(),
+                new WavExtractor(),
+                new AmrExtractor(AmrExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING),
+                new PsExtractor(),
+                new OggExtractor(),
+                ts(),
+                new AviExtractor(),
+                // The raw audio sniffs come last: they scan for sync words.
+                new Ac3Extractor(),
+                new Ac4Extractor(),
+                new Mp3Extractor(Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING),
+                new AdtsExtractor(AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)));
+    }
+
+    private static FragmentedMp4Extractor fragmentedMp4() {
+        // Several sidx boxes (one per segment) are summed into one duration.
+        return new FragmentedMp4Extractor(SubtitleParser.Factory.UNSUPPORTED,
+                FragmentedMp4Extractor.FLAG_EMIT_RAW_SUBTITLE_DATA
+                        | FragmentedMp4Extractor.FLAG_MERGE_FRAGMENTED_SIDX
+                        | FragmentedMp4Extractor.FLAG_DISABLE_ARTWORK_METADATA,
+                null, null, ImmutableList.of(), null);
+    }
+
+    /**
+     * @param tablesOmitted Media3's metadata mode: the moov's sample tables
+     *                      are not built and nothing past the moov is read
+     */
+    private static Mp4Extractor mp4(boolean tablesOmitted) {
+        int flags = Mp4Extractor.FLAG_EMIT_RAW_SUBTITLE_DATA | Mp4Extractor.FLAG_DISABLE_ARTWORK_METADATA;
+        if (tablesOmitted) {
+            flags |= Mp4Extractor.FLAG_OMIT_TRACK_SAMPLE_TABLE;
+        }
+        return new Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED, flags);
+    }
+
+    @Nullable
+    private ProbeResult av(ProbeResult res, TrackBytes reader, DefaultExtractorInput input,
+                           byte[] head, int n, boolean network) throws IOException {
+        Extractor extractor = null;
+        for (Extractor e : extractors()) {
+            boolean match;
+            try {
+                match = e.sniff(input);
+            } catch (EOFException eof) {
+                match = false;
+            } finally {
+                input.resetPeekPosition();
+            }
+            if (match) {
+                extractor = e;
+                break;
+            }
+        }
+        if (extractor == null && n >= 12 && ascii(head, 4, 4).equals("ftyp")) {
+            // An ISO file whose brands Media3's sniff does not list (FFmpeg
+            // reads any): taken as one all the same.
+            extractor = MediaFileKind.fragmented(Arrays.copyOf(head, n)) ? fragmentedMp4() : mp4(true);
+        }
+        if (extractor == null) {
+            stopReason = "unknown";
+            return null;
+        }
+        res.formatName = formatName(extractor, head, n);
+        if (res.formatName.equals(MP4_NAME) && n >= 12 && ascii(head, 4, 4).equals("ftyp")) {
+            res.majorBrand = ascii(head, 8, 4).trim();
+        }
+        Output output = drive(extractor, reader, input, res.length);
+        if (extractor instanceof Mp4Extractor && output.declaredWithoutFormat()) {
+            // MPEG audio and DTS in an MP4: Media3 tells their codec from the
+            // first sample, which the metadata mode never reads.
+            reader.open(0);
+            Extractor full = mp4(false);
+            output = drive(full, reader, new DefaultExtractorInput(reader, 0, res.length), res.length);
+        }
+        if (!fill(res, output, extractor)) {
+            return null;
+        }
+        if (extractor instanceof FragmentedMp4Extractor && !rangeIgnored(reader)
+                && (!network || res.durationUs == 0 || !(contains(head, n, "mehd") || contains(head, n, "sidx")))) {
+            // The fragments themselves, as FFmpeg reads them: a file with no
+            // mehd and no sidx states no duration, one with several sidx
+            // boxes or samples in its moov states only part of it. Over
+            // HTTP a stated one is taken, and the walk is bounded.
+            long budget = network ? avBudget : Long.MAX_VALUE;
+            long walked = 0;
+            capSkip(reader, budget);
+            try {
+                walked = FragmentDuration.of(reader, res.length, budget,
+                        network ? fragmentOpens : Integer.MAX_VALUE, this::pastDeadline);
+            } catch (IOException e) {
+                if (stopped) {
+                    throw new InterruptedIOException("stopped");
+                }
+                // A walk that failed (Range ignored, a dropped connection):
+                // the stated duration stands.
+            }
+            if (walked > 0) {
+                res.durationUs = walked;
+                singleFileBitrates(res);
+            }
+        }
+        if (extractor instanceof FlvExtractor && res.durationUs == 0 && res.length > 15
+                && !rangeIgnored(reader)) {
+            // No onMetaData duration: the last tag's timestamp, as FFmpeg
+            // reads it from the end of a seekable file.
+            long last = flvLastTimestampUs(reader, res.length);
+            if (last > 0) {
+                res.durationUs = last;
+                singleFileBitrates(res);
+            }
+        }
+        boolean guessed = output.measureGuess && output.durationGuessed;
+        if (rawAudio(extractor) && (res.durationUs == 0 || guessed) && res.length > output.firstDataPosition) {
+            // Raw audio with no header saying how long (an MP3 with no Xing
+            // or VBRI, an AC-3 file, ADTS behind an ID3 tag): the audio's
+            // bytes over the bitrate of the frames read, as FFmpeg estimates
+            // it; else over the header's bitrate.
+            long bitrate = output.measuredAudioBitrate();
+            if (bitrate <= 0 && !guessed) {
+                for (ProbeResult.Stream s : res.streams) {
+                    bitrate += s.bitRate;
+                }
+            }
+            if (bitrate > 0) {
+                res.durationUs = (res.length - output.firstDataPosition) * 8L * 1_000_000L / bitrate;
+            }
+        }
+        return res;
+    }
+
+    /** Runs {@code extractor} until it has said what the file holds, or a bound is reached. */
+    private Output drive(Extractor extractor, TrackBytes reader, DefaultExtractorInput first,
+                         long length) throws IOException {
+        Output output = new Output();
+        if (rawAudio(extractor) && length != C.LENGTH_UNSET) {
+            // A raw audio file with no header saying how long: FFmpeg's
+            // estimate is the bitrate of the frames it read over the length.
+            output.wantSamples = RAW_AUDIO_FRAMES;
+            // Media3's ADTS reader averages its frames itself; its MP3
+            // reader takes the first frame's bitrate, wrong for a VBR file
+            // without a Xing header.
+            output.measureGuess = extractor instanceof Mp3Extractor;
+        }
+        extractor.init(output);
+        ExtractorInput input = first;
+        PositionHolder seek = new PositionHolder();
+        boolean mp4 = extractor instanceof Mp4Extractor;
+        boolean ts = extractor instanceof TsExtractor;
+        int opens = 0;
+        while (true) {
+            if (stopped) {
+                throw new InterruptedIOException("stopped");
+            }
+            if (pastDeadline()) {
+                stopReason = "deadline";
+                break;
+            }
+            if (output.complete()) {
+                stopReason = "complete";
+                break;
+            }
+            long budget = mp4 ? mp4Budget : ts && output.videoWithoutFormat() ? tsVideoBudget : avBudget;
+            if (consumed(reader) > budget) {
+                stopReason = "budget";
+                break;
+            }
+            int result;
+            try {
+                result = extractor.read(input, seek);
+            } catch (EOFException e) {
+                stopReason = "eof";
+                break;
+            } catch (IOException e) {
+                if (stopped) {
+                    throw new InterruptedIOException("stopped");
+                }
+                if (output.anyFormat()) {
+                    // A malformed tail, a cut file: what was read stands.
+                    stopReason = "error " + e.getClass().getSimpleName();
+                    break;
+                }
+                throw e;
+            }
+            if (result == Extractor.RESULT_END_OF_INPUT) {
+                stopReason = "eof";
+                break;
+            }
+            if (result == Extractor.RESULT_SEEK) {
+                long to = seek.position;
+                long at = input.getPosition();
+                if (to > at && to - at < SKIP_LIMIT && (length == C.LENGTH_UNSET || to <= length)) {
+                    input.skipFully((int) (to - at), true);
+                } else if (length != C.LENGTH_UNSET && to >= length) {
+                    reader.parkAt(to);
+                    input = new DefaultExtractorInput(reader, to, length);
+                } else {
+                    if (++opens > maxOpens) {
+                        stopReason = "opens";
+                        break;
+                    }
+                    capSkip(reader, budget);
+                    try {
+                        reader.open(to);
+                    } catch (HttpReader.RangeIgnoredException e) {
+                        // A server that sends the whole file for every seek:
+                        // what was read stands.
+                        stopReason = "range ignored";
+                        break;
+                    }
+                    input = new DefaultExtractorInput(reader, to, length);
+                }
+            }
+        }
+        extractor.release();
+        return output;
+    }
+
+    /** Frames of a raw audio file read to measure its bitrate (about 8 s of MP3 or AAC). */
+    static final int RAW_AUDIO_FRAMES = 300;
+
+    static boolean rawAudio(Extractor e) {
+        return e instanceof Mp3Extractor || e instanceof AdtsExtractor || e instanceof Ac3Extractor
+                || e instanceof Ac4Extractor || e instanceof AmrExtractor;
+    }
+
+    /** The streams and duration from what the extractor said; false when it said nothing. */
+    private boolean fill(ProbeResult res, Output output, Extractor extractor) {
+        long trackDurationUs = 0;
+        for (Track t : output.tracks) {
+            int type = CodecNames.mediaType(t.type);
+            if (type == 0) {
+                continue;
+            }
+            if (t.format == null && type == ProbeResult.SUBTITLE) {
+                continue;
+            }
+            ProbeResult.Stream s = new ProbeResult.Stream(type,
+                    t.format != null ? CodecNames.of(t.format) : "none");
+            Format f = t.format;
+            if (f != null) {
+                if (type == ProbeResult.VIDEO) {
+                    s.width = Math.max(0, f.width);
+                    s.height = Math.max(0, f.height);
+                } else if (type == ProbeResult.AUDIO) {
+                    // FFmpeg reports Opus at its decoder's 48 kHz, whatever
+                    // rate the stream was made from.
+                    s.sampleRate = "opus".equals(s.codecName) ? 48000 : Math.max(0, f.sampleRate);
+                    s.channels = Math.max(0, f.channelCount);
+                }
+                int bitrate = f.averageBitrate != Format.NO_VALUE ? f.averageBitrate : f.peakBitrate;
+                s.bitRate = Math.max(0, bitrate);
+                s.language = iso3(f.language);
+            }
+            res.streams.add(s);
+            if (t.durationUs != C.TIME_UNSET) {
+                trackDurationUs = Math.max(trackDurationUs, t.durationUs);
+            }
+        }
+        if (res.streams.isEmpty()) {
+            return false;
+        }
+        long d = output.durationUs;
+        if (d == C.TIME_UNSET || d <= 0) {
+            d = trackDurationUs;
+        }
+        res.durationUs = Math.max(0, d);
+        if (extractor instanceof Ac3Extractor) {
+            for (ProbeResult.Stream s : res.streams) {
+                if ("eac3".equals(s.codecName)) {
+                    res.formatName = "eac3";
+                }
+            }
+        }
+        singleFileBitrates(res);
+        return true;
+    }
+
+    /**
+     * A progressive file is downloaded whole: its bitrate is its length over
+     * its duration (FFmpeg's sum of the streams' bitrates, which the capture
+     * code reads, is that within the container's overhead). The video gets
+     * what the audio streams do not account for.
+     */
+    static void singleFileBitrates(ProbeResult res) {
+        if (res.length <= 0 || res.durationUs <= 0) {
+            return;
+        }
+        long total = res.length * 8L * 1_000_000L / res.durationUs;
+        if (total <= 0 || total > Integer.MAX_VALUE) {
+            return;
+        }
+        ProbeResult.Stream video = null;
+        int videos = 0;
+        long audio = 0;
+        for (ProbeResult.Stream s : res.streams) {
+            if (s.type == ProbeResult.VIDEO) {
+                videos++;
+                video = s;
+            } else if (s.type == ProbeResult.AUDIO) {
+                audio += s.bitRate;
+            }
+        }
+        if (videos == 1) {
+            long rest = total - audio;
+            video.bitRate = (int) (rest > 0 ? rest : total);
+        } else if (videos == 0) {
+            for (ProbeResult.Stream s : res.streams) {
+                if (s.type == ProbeResult.AUDIO && s.bitRate <= 0) {
+                    s.bitRate = (int) total;
+                    break;
+                }
+            }
+        }
+    }
+
+    /** FFmpeg's demuxer name for the container {@code extractor} reads. */
+    static String formatName(Extractor extractor, byte[] head, int n) {
+        if (extractor instanceof Mp4Extractor || extractor instanceof FragmentedMp4Extractor) {
+            return MP4_NAME;
+        }
+        if (extractor instanceof MatroskaExtractor) {
+            // FFmpeg names both "matroska,webm"; a Matroska file's own DocType
+            // says which it is (and gives it its own mime type).
+            return "matroska".equals(ebmlDocType(head, n)) ? "matroska" : "matroska,webm";
+        }
+        if (extractor instanceof TsExtractor) return "mpegts";
+        if (extractor instanceof FlvExtractor) return "flv";
+        if (extractor instanceof OggExtractor) return "ogg";
+        if (extractor instanceof FlacExtractor) return "flac";
+        if (extractor instanceof WavExtractor) return "wav";
+        if (extractor instanceof AmrExtractor) return "amr";
+        if (extractor instanceof AviExtractor) return "avi";
+        if (extractor instanceof PsExtractor) return "mpeg";
+        if (extractor instanceof Ac3Extractor) return "ac3";
+        if (extractor instanceof Ac4Extractor) return "ac4";
+        if (extractor instanceof Mp3Extractor) return "mp3";
+        if (extractor instanceof AdtsExtractor) return "aac";
+        return "unknown";
+    }
+
+    /** The EBML header's DocType ("webm", "matroska"), or null. */
+    @Nullable
+    static String ebmlDocType(byte[] b, int n) {
+        // DocType is element 0x4282 inside the EBML header at the start.
+        int end = Math.min(n, 64);
+        for (int i = 4; i + 3 < end; i++) {
+            if ((b[i] & 0xFF) == 0x42 && (b[i + 1] & 0xFF) == 0x82) {
+                int size = b[i + 2] & 0xFF;
+                if ((size & 0x80) != 0) {
+                    int len = size & 0x7F;
+                    if (i + 3 + len <= n) {
+                        return new String(b, i + 3, len, StandardCharsets.ISO_8859_1).trim();
+                    }
+                }
+                return null;
+            }
+        }
+        return null;
+    }
+
+    // ---------------------------------------------------------------- HLS
+
+    /**
+     * A playlist: a master is handed back as text (the caller lists its
+     * renditions); a media playlist gets its duration from its segments and
+     * its streams from its first segment (an fMP4's init section alone).
+     */
+    @Nullable
+    private ProbeResult playlist(ProbeResult res, String text, @Nullable String url,
+                                 @Nullable String asked) throws IOException {
+        HttpUrl base = url != null ? HttpUrl.parse(url) : null;
+        if (base == null) {
+            return null;
+        }
+        res.formatName = "hls";
+        res.finalUrl = url;
+        HlsMediaPlaylist playlist;
+        try {
+            playlist = HlsMediaPlaylist.parse(text, base);
+        } catch (IllegalArgumentException e) {
+            stopReason = "not a playlist";
+            return null;
+        }
+        if (playlist.master) {
+            res.masterText = text;
+            stopReason = "master";
+            return res;
+        }
+        res.live = !playlist.isFinished();
+        res.durationUs = res.live ? 0 : playlist.durationUs;
+        HlsMediaPlaylist.Segment first = null;
+        // A live playlist is read where a download starts (its edge): the
+        // window's oldest segment may be gone by the time it is asked for.
+        int from = res.live ? Math.max(0, playlist.segments.size() - LIVE_EDGE_SEGMENTS) : 0;
+        for (int i = from; i < playlist.segments.size(); i++) {
+            HlsMediaPlaylist.Segment s = playlist.segments.get(i);
+            if (!s.gap) {
+                first = s;
+                break;
+            }
+        }
+        if (first == null) {
+            stopReason = "no segment";
+            return res;
+        }
+        byte[] data;
+        if (first.init != null) {
+            data = fetchBytes(first.init.uri, first.init.offset, first.init.length,
+                    first.init.key, first.init.sequence, segmentHeadBytes, res, asked);
+        } else {
+            data = fetchBytes(first.uri, first.byteOffset, first.byteLength,
+                    first.key, first.mediaSequence, segmentHeadBytes, res, asked);
+        }
+        if (data == null || data.length == 0) {
+            stopReason = "segment unreadable";
+            return res;
+        }
+        data = SegmentBytes.unwrap(data);
+        segmentStreams(res, data);
+        stopReason = "complete";
+        return res;
+    }
+
+    /** The tracks of a segment's (or an init section's) head. */
+    private void segmentStreams(ProbeResult res, byte[] data) throws IOException {
+        ByteReader bytes = new ByteReader(data);
+        DefaultExtractorInput input = new DefaultExtractorInput(bytes, 0, C.LENGTH_UNSET);
+        Extractor extractor = null;
+        List<Extractor> candidates = new ArrayList<>(Arrays.asList(
+                fragmentedMp4(),
+                ts(),
+                new Ac3Extractor(),
+                new Mp3Extractor(),
+                new AdtsExtractor()));
+        for (Extractor e : candidates) {
+            boolean match;
+            try {
+                match = e.sniff(input);
+            } catch (EOFException eof) {
+                match = false;
+            } finally {
+                input.resetPeekPosition();
+            }
+            if (match) {
+                extractor = e;
+                break;
+            }
+        }
+        if (extractor == null) {
+            return;
+        }
+        Output output = new Output();
+        extractor.init(output);
+        PositionHolder seek = new PositionHolder();
+        while (!output.complete()) {
+            if (stopped) {
+                throw new InterruptedIOException("stopped");
+            }
+            int r;
+            try {
+                r = extractor.read(input, seek);
+            } catch (EOFException e) {
+                break;
+            } catch (IOException e) {
+                if (output.anyFormat()) {
+                    break;
+                }
+                throw e;
+            }
+            if (r == Extractor.RESULT_END_OF_INPUT || r == Extractor.RESULT_SEEK) {
+                break;
+            }
+        }
+        long durationUs = res.durationUs;
+        fill(res, output, extractor);
+        res.durationUs = durationUs;
+        // A playlist's streams carry no bitrate (FFmpeg's do not either).
+        for (ProbeResult.Stream s : res.streams) {
+            s.bitRate = 0;
+        }
+    }
+
+    /**
+     * Up to {@code max} bytes of {@code [offset, offset + length)} of {@code uri}
+     * (length -1: to the end), AES-128 decrypted. The key is the one already
+     * fetched for this URI when there is one: a single-use key's second fetch
+     * is a decoy.
+     */
+    @Nullable
+    private byte[] fetchBytes(String uri, long offset, long length, @Nullable HlsMediaPlaylist.Key key,
+                              long sequence, int max, ProbeResult res, String playlistUrl) throws IOException {
+        int want = length > 0 ? (int) Math.min(length, max) : max;
+        boolean aes = key != null && HlsMediaPlaylist.METHOD_AES_128.equals(key.method) && key.uri != null;
+        if (aes) {
+            want -= want % 16;
+        }
+        HttpReader r = new HttpReader(client, headersFor(uri, playlistUrl), uri);
+        r.setMaxSkip(maxRangeSkip);
+        watch(r);
+        byte[] data;
+        try {
+            r.open(Math.max(0, offset));
+            data = readUpTo(r, want);
+            res.bytesRead += r.bytesRead();
+            res.requests += r.requests();
+        } finally {
+            r.close();
+        }
+        if (!aes) {
+            return data;
+        }
+        byte[] k = KeyCache.get(key.uri);
+        if (k == null) {
+            HttpReader kr = new HttpReader(client, headersFor(key.uri, playlistUrl), key.uri);
+            watch(kr);
+            try {
+                kr.open(0);
+                k = readUpTo(kr, 16);
+                res.requests += kr.requests();
+            } finally {
+                kr.close();
+            }
+            if (k.length != 16) {
+                return null;
+            }
+            KeyCache.record(key.uri, k);
+        }
+        byte[] iv = key.iv != null ? key.iv : HlsDownloader.sequenceIv(sequence);
+        int aligned = data.length - data.length % 16;
+        try {
+            Cipher cipher = Cipher.getInstance("AES/CBC/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(k, "AES"), new IvParameterSpec(iv));
+            return cipher.doFinal(data, 0, aligned);
+        } catch (GeneralSecurityException e) {
+            return null;
+        }
+    }
+
+    private byte[] readUpTo(TrackBytes r, int max) throws IOException {
+        byte[] buf = new byte[Math.max(0, max)];
+        int got = 0;
+        while (got < buf.length) {
+            checkRunning();
+            int k = r.read(buf, got, buf.length - got);
+            if (k == C.RESULT_END_OF_INPUT) {
+                break;
+            }
+            got += k;
+        }
+        return got == buf.length ? buf : Arrays.copyOf(buf, got);
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    /**
+     * Makes {@code r} the reader {@link #stop()} reaches, under the probe's
+     * deadline; a stop that came before it was watched stops it now.
+     */
+    private void watch(TrackBytes r) {
+        active = r;
+        if (r instanceof HttpReader) {
+            ((HttpReader) r).setDeadline(deadline);
+        }
+        if (stopped) {
+            r.stop();
+        }
+    }
+
+    /** Before an open: a Range-ignoring server may be read through only as far as the budget left. */
+    private static void capSkip(TrackBytes r, long budget) {
+        if (r instanceof HttpReader) {
+            ((HttpReader) r).setMaxSkip(Math.max(0, Math.min(maxRangeSkip, budget - consumed(r))));
+        }
+    }
+
+    /** The server sent a whole file for a ranged request: no further seeks are worth making. */
+    private static boolean rangeIgnored(TrackBytes r) {
+        return r instanceof HttpReader && ((HttpReader) r).skipped() > 0;
+    }
+
+    private boolean pastDeadline() {
+        return stopped || System.nanoTime() - deadline > 0;
+    }
+
+    /** Throws when stopped or past the deadline (inside reads that have no other way out). */
+    private void checkRunning() throws InterruptedIOException {
+        if (stopped) {
+            throw new InterruptedIOException("stopped");
+        }
+        if (System.nanoTime() - deadline > 0) {
+            stopReason = "deadline";
+            throw new InterruptedIOException("deadline");
+        }
+    }
+
+    /** Bytes taken from the network or the file, the ones read through to reach an offset included. */
+    private static long consumed(TrackBytes r) {
+        long n = r.bytesRead();
+        if (r instanceof HttpReader) {
+            n += ((HttpReader) r).skipped();
+        }
+        return n;
+    }
+
+    /**
+     * The headers for a segment or key: an {@code Authorization} goes only to
+     * the playlist's own host (a segment CDN or a key server elsewhere never
+     * gets it, as the downloader sends it).
+     */
+    private Map<String, String> headersFor(String uri, @Nullable String playlistUrl) {
+        // The URL asked for, not the one a redirect landed on: OkHttp dropped
+        // Authorization on a hop to another host, and so does this.
+        if (CredentialHeaders.sameHost(uri, playlistUrl)) {
+            return headers;
+        }
+        Map<String, String> h = new HashMap<>(headers);
+        CredentialHeaders.dropAuthorization(h);
+        return h;
+    }
+
+    /** The TS reader: SAMPLE-AES stream types read as their clear codecs, Opus by its descriptor. */
+    static TsExtractor ts() {
+        return new TsExtractor(TsExtractor.MODE_SINGLE_PMT, TsExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA,
+                SubtitleParser.Factory.UNSUPPORTED,
+                new TimestampAdjuster(0), new ProbeTsReaders(new DefaultTsPayloadReaderFactory(
+                        DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS)),
+                TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES);
+    }
+
+    /**
+     * SAMPLE-AES leaves the parameter sets and frame headers clear, so an
+     * encrypted stream type (0xDB H.264, 0xCF AAC, 0xC1 AC-3, 0xC2 E-AC-3) is
+     * read as its clear type; Opus in TS has a registration descriptor
+     * Media3's factory does not map.
+     */
+    private static final class ProbeTsReaders implements TsPayloadReader.Factory {
+        private final DefaultTsPayloadReaderFactory delegate;
+
+        ProbeTsReaders(DefaultTsPayloadReaderFactory delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public SparseArray<TsPayloadReader> createInitialPayloadReaders() {
+            return delegate.createInitialPayloadReaders();
+        }
+
+        @Nullable
+        @Override
+        public TsPayloadReader createPayloadReader(int streamType, TsPayloadReader.EsInfo esInfo) {
+            if (SampleAes.isEncryptedStreamType(streamType)) {
+                streamType = SampleAes.clearStreamType(streamType);
+            }
+            if (streamType == STREAM_TYPE_PRIVATE_PES || streamType == -1) {
+                OpusTsReader opus = OpusTsReader.forDescriptors(esInfo.descriptorBytes);
+                if (opus != null) {
+                    return new PesReader(opus);
+                }
+            }
+            return delegate.createPayloadReader(streamType, esInfo);
+        }
+    }
+
+    /** PES packets with private data: the descriptors say what. */
+    private static final int STREAM_TYPE_PRIVATE_PES = 0x06;
+
+    /**
+     * An FLV file's last tag time: the 4 bytes at the end are the last tag's
+     * size, its header the timestamp (24 bits and an extension byte).
+     */
+    private long flvLastTimestampUs(TrackBytes reader, long length) {
+        try {
+            // The tail of a few bytes: a server that would send the file to reach it is not asked.
+            capSkip(reader, avBudget);
+            reader.open(length - 4);
+            byte[] b = readUpTo(reader, 4);
+            if (b.length != 4) {
+                return 0;
+            }
+            long prev = ((b[0] & 0xFFL) << 24) | ((b[1] & 0xFFL) << 16) | ((b[2] & 0xFFL) << 8) | (b[3] & 0xFFL);
+            long tag = length - 4 - prev;
+            if (prev < 11 || tag < 9) {
+                return 0;
+            }
+            capSkip(reader, avBudget);
+            reader.open(tag + 4);
+            byte[] t = readUpTo(reader, 4);
+            if (t.length != 4) {
+                return 0;
+            }
+            long ms = ((t[3] & 0xFFL) << 24) | ((t[0] & 0xFFL) << 16) | ((t[1] & 0xFFL) << 8) | (t[2] & 0xFFL);
+            return ms * 1000L;
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    private int peek(DefaultExtractorInput input, byte[] into) throws IOException {
+        int got = 0;
+        while (got < into.length) {
+            checkRunning();
+            int k = input.peek(into, got, into.length - got);
+            if (k == C.RESULT_END_OF_INPUT) {
+                break;
+            }
+            got += k;
+        }
+        return got;
+    }
+
+    /** The whole of what {@code input} holds, or null when it is larger than {@code max}. */
+    @Nullable
+    private byte[] readAll(ExtractorInput input, int max) throws IOException {
+        byte[] buf = new byte[64 << 10];
+        int got = 0;
+        while (true) {
+            checkRunning();
+            if (got == buf.length) {
+                if (buf.length >= max) {
+                    return null;
+                }
+                buf = Arrays.copyOf(buf, (int) Math.min((long) buf.length * 2, max));
+            }
+            int k = input.read(buf, got, buf.length - got);
+            if (k == C.RESULT_END_OF_INPUT) {
+                break;
+            }
+            got += k;
+        }
+        return Arrays.copyOf(buf, got);
+    }
+
+    /** The head's printable start (after a BOM and whitespace), at most 512 chars. */
+    static String leadingText(byte[] b, int n) {
+        if (n >= 2 && ((b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xFE
+                || (b[0] & 0xFF) == 0xFE && (b[1] & 0xFF) == 0xFF)) {
+            // UTF-16 with its byte order mark (a subtitle file from Windows).
+            String t = new String(b, 0, Math.min(n, 1024) & ~1,
+                    (b[0] & 0xFF) == 0xFF ? StandardCharsets.UTF_16LE : StandardCharsets.UTF_16BE);
+            return t.substring(1).trim();
+        }
+        int p = 0;
+        if (n >= 3 && (b[0] & 0xFF) == 0xEF && (b[1] & 0xFF) == 0xBB && (b[2] & 0xFF) == 0xBF) {
+            p = 3;
+        }
+        while (p < n && (b[p] == ' ' || b[p] == '\t' || b[p] == '\r' || b[p] == '\n')) {
+            p++;
+        }
+        int end = Math.min(n, p + 512);
+        StringBuilder sb = new StringBuilder();
+        for (int i = p; i < end; i++) {
+            int c = b[i] & 0xFF;
+            if (c < 0x09 || (c > 0x0D && c < 0x20)) {
+                break;
+            }
+            sb.append((char) c);
+        }
+        return sb.toString();
+    }
+
+    /** The whole of what was sniffed is text (no control bytes in its first KB). */
+    static boolean looksLikeText(byte[] b, int n) {
+        int end = Math.min(n, 1024);
+        int p = 0;
+        if (end >= 3 && (b[0] & 0xFF) == 0xEF && (b[1] & 0xFF) == 0xBB && (b[2] & 0xFF) == 0xBF) {
+            p = 3;
+        }
+        if (p >= end) {
+            return false;
+        }
+        for (int i = p; i < end; i++) {
+            int c = b[i] & 0xFF;
+            if (c < 0x09 || (c > 0x0D && c < 0x20)) {
+                return false;
+            }
+        }
+        char first = (char) (b[p] & 0xFF);
+        return first == '<' || first == '{' || first == '[';
+    }
+
+    /** "1", a line break, then a "00:00:01,000 --> " cue time. */
+    static boolean isSrt(String text) {
+        int nl = text.indexOf('\n');
+        if (nl <= 0 || nl > 12) {
+            return false;
+        }
+        String first = text.substring(0, nl).trim();
+        if (first.isEmpty() || !first.chars().allMatch(Character::isDigit)) {
+            return false;
+        }
+        int next = text.indexOf('\n', nl + 1);
+        String cue = next > 0 ? text.substring(nl + 1, next) : text.substring(nl + 1);
+        return cue.matches("\\s*-?\\d{1,2}:\\d{2}:\\d{2}[,.]\\d{1,3}\\s*-->.*");
+    }
+
+    private static boolean isJpeg(byte[] b) {
+        return (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF;
+    }
+
+    /** Whether {@code what} (a box type) appears in the first {@code n} bytes. */
+    static boolean contains(byte[] b, int n, String what) {
+        byte[] w = what.getBytes(StandardCharsets.ISO_8859_1);
+        outer:
+        for (int i = 0; i + w.length <= n; i++) {
+            for (int k = 0; k < w.length; k++) {
+                if (b[i + k] != w[k]) continue outer;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean isTiff(byte[] b) {
+        return (b[0] == 'I' && b[1] == 'I' && b[2] == 42 && b[3] == 0)
+                || (b[0] == 'M' && b[1] == 'M' && b[2] == 0 && b[3] == 42);
+    }
+
+    private static String ascii(byte[] b, int off, int n) {
+        return new String(b, off, n, StandardCharsets.ISO_8859_1);
+    }
+
+    /** FFmpeg's stream language tag is ISO 639-2 ("eng"); Media3's is BCP 47 ("en"). */
+    @Nullable
+    static String iso3(@Nullable String language) {
+        if (language == null || language.isEmpty() || language.equals("und")) {
+            return null;
+        }
+        try {
+            return Locale.forLanguageTag(language).getISO3Language();
+        } catch (MissingResourceException e) {
+            return null;
+        }
+    }
+
+    // ---------------------------------------------------------------- extractor output
+
+    private static final class Track implements TrackOutput {
+        final int type;
+        @Nullable Format format;
+        long durationUs = C.TIME_UNSET;
+        private final byte[] scratch = new byte[64 << 10];
+
+        Track(int type) {
+            this.type = type;
+        }
+
+        @Override
+        public void format(Format f) {
+            format = f;
+        }
+
+        @Override
+        public void durationUs(long d) {
+            durationUs = d;
+        }
+
+        @Override
+        public int sampleData(DataReader in, int len, boolean allowEndOfInput, int part) throws IOException {
+            int n = in.read(scratch, 0, Math.min(len, scratch.length));
+            if (n == C.RESULT_END_OF_INPUT) {
+                if (allowEndOfInput) {
+                    return C.RESULT_END_OF_INPUT;
+                }
+                throw new EOFException();
+            }
+            return n;
+        }
+
+        @Override
+        public void sampleData(ParsableByteArray src, int len, int part) {
+            src.skipBytes(len);
+        }
+
+        /** Samples seen: a raw audio file's bitrate is measured on them. */
+        int samples;
+        long sampleBytes;
+        long firstTimeUs = C.TIME_UNSET;
+        long lastTimeUs = C.TIME_UNSET;
+
+        @Override
+        public void sampleMetadata(long timeUs, int flags, int size, int offset, @Nullable CryptoData cryptoData) {
+            samples++;
+            sampleBytes += size;
+            if (firstTimeUs == C.TIME_UNSET) {
+                firstTimeUs = timeUs;
+            }
+            lastTimeUs = timeUs;
+        }
+
+        /** Bits per second over the samples seen, or 0 for fewer than two. */
+        long measuredBitrate() {
+            if (samples < 2 || lastTimeUs <= firstTimeUs) {
+                return 0;
+            }
+            // The span covers samples - 1 frame lengths; the bytes, samples of them.
+            double perFrameUs = (double) (lastTimeUs - firstTimeUs) / (samples - 1);
+            return (long) (sampleBytes * 8.0 * 1_000_000.0 / (perFrameUs * samples));
+        }
+    }
+
+    private static final class Output implements ExtractorOutput {
+        final List<Track> tracks = new ArrayList<>();
+        boolean tracksEnded;
+        boolean seekMapSeen;
+        /** The duration is a guess from the first frame's bitrate (no Xing, VBRI, header). */
+        boolean durationGuessed;
+        long durationUs = C.TIME_UNSET;
+        /** Where the first frame is (after an ID3 tag, a junk prefix). */
+        long firstDataPosition;
+        /** Raw audio: read this many frames before the duration is worked out. */
+        int wantSamples;
+        /** MP3: a duration Media3 took from the first frame's bitrate is measured instead. */
+        boolean measureGuess;
+
+        @Override
+        public TrackOutput track(int id, int type) {
+            Track t = new Track(type);
+            tracks.add(t);
+            return t;
+        }
+
+        @Override
+        public void endTracks() {
+            tracksEnded = true;
+        }
+
+        @Override
+        public void seekMap(SeekMap seekMap) {
+            seekMapSeen = true;
+            durationGuessed = seekMap instanceof ConstantBitrateSeekMap;
+            firstDataPosition = Math.max(0, seekMap.getSeekPoints(0).first.position);
+            long d = seekMap.getDurationUs();
+            if (d != C.TIME_UNSET && d > 0) {
+                durationUs = d;
+            }
+        }
+
+        boolean anyFormat() {
+            for (Track t : tracks) {
+                if (t.format != null) return true;
+            }
+            return false;
+        }
+
+        boolean declaredWithoutFormat() {
+            for (Track t : tracks) {
+                if (t.format == null && (t.type == C.TRACK_TYPE_AUDIO || t.type == C.TRACK_TYPE_VIDEO)) return true;
+            }
+            return false;
+        }
+
+        boolean videoWithoutFormat() {
+            for (Track t : tracks) {
+                if (t.type == C.TRACK_TYPE_VIDEO && t.format == null) return true;
+            }
+            return false;
+        }
+
+        /** Every track named and described, and the length known. */
+        boolean complete() {
+            if (!tracksEnded || !seekMapSeen || tracks.isEmpty()) {
+                return false;
+            }
+            for (Track t : tracks) {
+                if (t.format == null && CodecNames.mediaType(t.type) != 0) {
+                    return false;
+                }
+            }
+            if (wantSamples > 0 && ((measureGuess && durationGuessed) || durationUs == C.TIME_UNSET)) {
+                for (Track t : tracks) {
+                    if (t.type == C.TRACK_TYPE_AUDIO && t.samples < wantSamples) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        /** The audio track's bitrate measured over the frames read, or 0. */
+        long measuredAudioBitrate() {
+            for (Track t : tracks) {
+                if (t.type == C.TRACK_TYPE_AUDIO) {
+                    return t.measuredBitrate();
+                }
+            }
+            return 0;
+        }
+    }
+
+    /** A byte array as a Media3 DataReader (a segment's head). */
+    private static final class ByteReader implements DataReader {
+        private final byte[] data;
+        private int pos;
+
+        ByteReader(byte[] data) {
+            this.data = data;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) {
+            if (length == 0) {
+                return 0;
+            }
+            if (pos >= data.length) {
+                return C.RESULT_END_OF_INPUT;
+            }
+            int n = Math.min(length, data.length - pos);
+            System.arraycopy(data, pos, buffer, offset, n);
+            pos += n;
+            return n;
+        }
+    }
+}

@@ -16,7 +16,8 @@ import androidx.annotation.Nullable;
 
 import com.solarized.firedown.ffmpegutils.FFmpegEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
-import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
+import com.solarized.firedown.ffmpegutils.MetadataReader;
+import com.solarized.firedown.ffmpegutils.MetadataReaders;
 import com.solarized.firedown.manager.MegaCrypto;
 import com.solarized.firedown.manager.UrlType;
 import com.solarized.firedown.utils.CredentialHeaders;
@@ -133,7 +134,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
 
     private final String mCookieHeader;
     private final long mFileLength;
-    private FFmpegMetaDataReader mFFmpegMetaDataReader;
+    private MetadataReader mFFmpegMetaDataReader;
     /** At most this many languages of one video are offered. */
     private static final int MAX_SUBTITLES = 24;
     /** The subtitles the capture's master lists: captures of their own, once it is listed. */
@@ -154,7 +155,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
      */
     private final Object mReaderLock = new Object();
     private boolean mCancelled = false;
-    private FFmpegMetaDataReader mActiveReader;
+    private MetadataReader mActiveReader;
 
     public GeckoInspectTask(
             BrowserDownloadRepository repository,
@@ -406,7 +407,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
 
     private boolean processFFmpeg(BrowserDownloadEntity entity, String url) throws IOException {
         Log.d(TAG, "processFFmpeg: " + url);
-        mFFmpegMetaDataReader = new FFmpegMetaDataReader();
+        mFFmpegMetaDataReader = MetadataReaders.create("capture");
         setActiveReader(mFFmpegMetaDataReader);
         FFmpegMetaData metadata = mFFmpegMetaDataReader.getStreamInfo(url, mRequestHeaders, false);
 
@@ -1182,7 +1183,7 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
      * {@code release()} never races that {@code stop()}.
      */
     @Override
-    public void setActiveReader(FFmpegMetaDataReader reader) {
+    public void setActiveReader(MetadataReader reader) {
         synchronized (mReaderLock) {
             mActiveReader = reader;
             if (reader != null && mCancelled) {

@@ -82,6 +82,8 @@ public final class HlsHarness {
     static final Set<String> icySlow = ConcurrentHashMap.newKeySet();
     /** Paths answered chunked up to this offset, then held open (a stall a stop ends). */
     static final Map<String, Integer> stallAt = new ConcurrentHashMap<>();
+    /** Paths served one byte per 100 ms (a server that never stalls outright). */
+    static final Set<String> drip = ConcurrentHashMap.newKeySet();
     /** Paths answered chunked and closed cleanly at this offset (mid TS packet). */
     static final Map<String, Integer> cutAt = new ConcurrentHashMap<>();
     /** Paths answered whole with no Content-Length (chunked), when no Range is asked for. */
@@ -126,6 +128,12 @@ public final class HlsHarness {
             // Its own fixtures (Media3's test streams, a few FFmpeg ones).
             section("exotic");
             ExoticCodecs.run();
+            return;
+        }
+        if ("probe".equals(System.getenv("HLS_ONLY"))) {
+            // The Java metadata probe against ffprobe.
+            section("probe");
+            ProbeHarness.run();
             return;
         }
         if ("extract".equals(System.getenv("HLS_ONLY"))) {
@@ -1284,6 +1292,20 @@ public final class HlsHarness {
             try {
                 Thread.sleep(20_000);
             } catch (InterruptedException ignored) {
+            }
+            ex.close();
+            return;
+        }
+        if (drip.contains(path)) {
+            ex.sendResponseHeaders(200, b.length);
+            try {
+                for (int i = 0; i < b.length && i < 600; i++) {
+                    ex.getResponseBody().write(b[i]);
+                    ex.getResponseBody().flush();
+                    Thread.sleep(100);
+                }
+            } catch (IOException | InterruptedException ignored) {
+                // The client went away.
             }
             ex.close();
             return;

@@ -12,7 +12,8 @@ import com.solarized.firedown.data.repository.LiveProgressStore;
 import com.solarized.firedown.donation.DonationPrompt;
 import com.solarized.firedown.ffmpegutils.FFmpegEntity;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
-import com.solarized.firedown.ffmpegutils.FFmpegMetaDataReader;
+import com.solarized.firedown.ffmpegutils.MetadataReader;
+import com.solarized.firedown.ffmpegutils.MetadataReaders;
 import com.solarized.firedown.ffmpegutils.FFmpegStreamInfo;
 import com.solarized.firedown.ffmpegutils.FFmpegUtils;
 import com.solarized.firedown.geckoview.PoTokenGenerator;
@@ -734,7 +735,7 @@ public class DownloadTask implements DownloadCallback {
 
         Log.d(TAG, "refreshMetadataFromFile: probing " + path);
         long duration = 0;
-        FFmpegMetaDataReader reader = new FFmpegMetaDataReader();
+        MetadataReader reader = MetadataReaders.create("refresh");
         // Watchdog: a local-file probe is normally sub-second; if it wedges
         // (FUSE stall, odd partial file) nothing else would ever unblock the
         // download thread — the row would sit on "Finishing…" forever and the
@@ -794,10 +795,10 @@ public class DownloadTask implements DownloadCallback {
     /**
      * Pull the formatted resolution ("WxH" for images) of the first video
      * stream from a reader whose {@code getStreamInfo} has already run. Reuses
-     * {@link FFmpegMetaDataReader#getStreams()} so the image-vs-video and
+     * {@link MetadataReader#getStreams()} so the image-vs-video and
      * SVG-encoded-size formatting stays in one place.
      */
-    private static String readVideoStreamInfo(FFmpegMetaDataReader reader) {
+    private static String readVideoStreamInfo(MetadataReader reader) {
         ArrayList<FFmpegEntity> streams = reader.getStreams();
         if (streams == null) {
             return null;
