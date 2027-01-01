@@ -234,6 +234,8 @@ for (const mod of ["tiktok", "bluesky", "facebook", "vimeo", "rumble", "kick",
                    "deezer", "substack", "acast", "youtube-facade", "twitter", "spotify", "drive", "page-state", "pluto"]) {
     await import(pathToFileURL(join(parserDir, mod + ".js")));
 }
+const tw = await import(pathToFileURL(join(parserDir, "twitter.js")));
+const common = await import(pathToFileURL(join(parserDir, "common.js")));
 
 let failures = 0;
 function check(name, cond, extra) {
@@ -2441,6 +2443,67 @@ const micro = async (n) => { for (let i = 0; i < n; i++) await null; };
     // A document with no store (a settings page, a login wall) emits nothing.
     const plain = await drive("https://x.com/settings/account", "main_frame", 88, "twDocPlain", "<html><body>no store here</body></html>");
     check("twitter-doc: a document with no store emits nothing", plain.emits.length === 0, JSON.stringify(emitted(plain)));
+
+    // Shape (d), signed in: the GraphQL messages as plain JSON in their own
+    // scripts, the router script carrying no body. A start message and a
+    // script cut short are skipped; every clip gets its own words.
+    const jsonScript = (messages) => `<script type="application/json" data-graphql-request-stream="">${JSON.stringify(messages)}</script>`;
+    const j1 = tweet("8301", "signedin", "A clip of the first tweet https://t.co/j1", [media("630301", 21000)]);
+    const j2 = tweet("8302", "signedin", "Another one, with its own words https://t.co/j2", [media("630302", 33000)]);
+    const signedIn = `<html><head><script data-tsr-stream-part="">(self.$R=self.$R||{})["tsr"]=[];self.$_TSR={};</script>`
+        + jsonScript([{ kind: 0, requestId: 4, key: "k4", name: "UserOriginalsTimeline" },
+            { kind: 1, requestId: 4, key: "k4", result: { kind: 0, value: timelineBody(j1, j2) } }])
+        + `<script type="application/json" data-graphql-request-stream="">[{"kind":1,"requestId":5,"result":{"kind":0,"value":{"data":{"us</script>`
+        + `</head><body></body></html>`;
+    const jdoc = await drive("https://x.com/signedin", "main_frame", 89, "twDocJson", signedIn);
+    const jnames = jdoc.emits.map(e => [e.msg.origin, e.msg.name]).sort();
+    check("twitter-doc: a signed-in document's JSON GraphQL scripts name every clip",
+        JSON.stringify(jnames) === JSON.stringify([
+            ["https://x.com/signedin/status/8301", "A clip of the first tweet"],
+            ["https://x.com/signedin/status/8302", "Another one, with its own words"]]),
+        JSON.stringify(jnames));
+    check("twitter-doc: a start message and a cut script give no body",
+        tw.collectTwitterJsonBodies(signedIn).length === 1, tw.collectTwitterJsonBodies(signedIn).length);
+    const routerOnly = `<html><head><script data-tsr-stream-part="">(self.$R=self.$R||{})["tsr"]=[];self.$_TSR={};</script></head></html>`;
+    const ronly = await drive("https://x.com/signedin2", "main_frame", 89, "twDocRouterOnly", routerOnly);
+    check("twitter-doc: the router script alone gives nothing", ronly.emits.length === 0, JSON.stringify(emitted(ronly)));
+    const jstatus = await drive("https://x.com/signedin/status/8303", "main_frame", 90, "twDocJsonStatus",
+        `<html><head>${jsonScript([{ kind: 1, requestId: 1, result: { kind: 0, value: restIdBody(tweet("8303", "signedin",
+            "The status page's tweet https://t.co/j3", [media("630303", 9000)])) } }])}</head></html>`);
+    check("twitter-doc: a signed-in status document captures its tweet from the JSON scripts",
+        jstatus.emits.length === 1 && jstatus.emits[0].msg.name === "The status page's tweet",
+        JSON.stringify(emitted(jstatus)));
+
+    // A recorded broadcast: BroadcastQuery names it, the stream status ties
+    // its media key to the master the player fetches. Named only once both
+    // are known.
+    const bcMaster = "https://prod-fastly-us-east-1.video.pscp.tv/Transcoding/v1/hls/abc/non_transcode/us-east-1/periscope-replay-direct-prod-us-east-1-public/master_dynamic_123.m3u8";
+    const broadcast = { data: { broadcast_by_rest_id: { media_key: "28_1900", status: "Starship flight test https://t.co/b1",
+        image_url: "https://pbs.twimg.com/media/bc.jpg", state: "ENDED",
+        user_results: { result: { core: { screen_name: "SpaceX" } } } } } };
+    await drive("https://api.x.com/graphql/Hh/BroadcastQuery?variables=%7B%7D", "xmlhttprequest", 91, "twBroadcast",
+        JSON.stringify(broadcast));
+    check("twitter-live: a broadcast is not named before its playlist is tied to it",
+        tw.twitterLiveNamer(bcMaster + "?type=replay") === null, JSON.stringify(tw.twitterLiveNamer(bcMaster)));
+    await drive("https://api.x.com/1.1/live_video_stream/status/28_1900?client=web", "xmlhttprequest", 91, "twBroadcastStatus",
+        JSON.stringify({ source: { location: bcMaster + "?type=replay", noRedirectPlaybackUrl: bcMaster, status: "LIVE_ENDED", streamType: "HLS" } }));
+    const bcName = common.nameClip(bcMaster + "?type=replay&x=1");
+    check("twitter-live: a broadcast's master is named, pictured and credited through its playlist",
+        !!bcName && bcName.name === "Starship flight test" && bcName.img === "https://pbs.twimg.com/media/bc.jpg"
+            && bcName.description === "@SpaceX",
+        JSON.stringify(bcName));
+    // A Space, by its title; the media entities of ordinary tweets (a media_key with no words) name nothing.
+    const space = { data: { audioSpace: { metadata: { media_key: "28_2000", title: "Launch chat",
+        creator_results: { result: { legacy: { screen_name: "host" } } } } } } };
+    await drive("https://x.com/i/api/graphql/Sp/AudioSpaceById?variables=%7B%7D", "xmlhttprequest", 92, "twSpace", JSON.stringify(space));
+    const spaceUrl = "https://prod-fastly-eu-west-1.video.pscp.tv/Transcoding/v1/hls/sp/transcode/eu-west-1/audio-space/playlist_1.m3u8";
+    await drive("https://x.com/i/api/1.1/live_video_stream/status/28_2000", "xmlhttprequest", 92, "twSpaceStatus",
+        JSON.stringify({ source: { location: spaceUrl + "?type=live" } }));
+    const sp = common.nameClip(spaceUrl);
+    check("twitter-live: a Space is named by its title and credited to its host",
+        !!sp && sp.name === "Launch chat" && sp.description === "@host", JSON.stringify(sp));
+    check("twitter-live: a tweet's media entity (a media_key with no words) names nothing",
+        tw.rememberLiveMeta({ media: { media_key: "3_1", id_str: "1" } }) === 0);
 }
 
 // Bluesky: every video of a response is cached BEFORE any emit awaits, so a

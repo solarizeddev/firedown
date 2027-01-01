@@ -111,7 +111,7 @@ const count = (path) => (registrations[path] ?? []).length;
 // serialized server data lists (a response filter, js/parsers/apple-podcasts.js).
 // The 54th: Rumble's live master as a feed preview fetches it, named by the
 // page's card (read-only, js/parsers/rumble.js).
-expect(count("webRequest.onBeforeRequest") === 56, `webRequest.onBeforeRequest registrations == 56 (got ${count("webRequest.onBeforeRequest")})`);
+expect(count("webRequest.onBeforeRequest") === 57, `webRequest.onBeforeRequest registrations == 57 (got ${count("webRequest.onBeforeRequest")})`);
 // The snapshot archiver's Referer rewrite for its own privileged fetches
 // (requests.js snapshotReferers) — the one blocking onBeforeSendHeaders.
 expect(count("webRequest.onBeforeSendHeaders") === 1, `webRequest.onBeforeSendHeaders registrations == 1 (got ${count("webRequest.onBeforeSendHeaders")})`);
@@ -2538,6 +2538,21 @@ expect(!matchInParserBlocklist("https://e-cdns-images.dzcdn.net/images/cover/x/5
   await wait(1200);
   const silent = emitOf(SILENT);
   expect(silent && !silent.name, "late-meta: a frame that never answers still lets the capture through, bounded");
+
+  // namer: a site module that knows what a stream is called (X's
+  // broadcasts, registerClipNamer) names a WIRE capture, not only the
+  // page-state bridge's; the page's answer never overrides it.
+  const { registerClipNamer } = await import(pathToFileURL(join(ext, "js/parsers/common.js")));
+  const NAMED = "https://media.cnn.example/api/v1/loops/stellar/prod/named-loop.mp4?c=original";
+  registerClipNamer((u) => u === NAMED ? { name: "Named by its site", img: "https://img.example/p.jpg", description: "@site" } : null);
+  browser.tabs.sendMessage = (tabId, msg) => msg?.kind === "get-page-metadata"
+    ? Promise.resolve({ url: PAGE, title: "The page's title" }) : Promise.resolve();
+  for (const fn of registrations["webRequest.onHeadersReceived"]) fn({ ...wire, requestId: "namer-1", url: NAMED });
+  await wait(600);
+  const named = emitOf(NAMED);
+  expect(named && named.name === "Named by its site" && named.img === "https://img.example/p.jpg"
+      && named.description === "@site" && !named.pageTitled,
+    `namer: a wire capture takes a site module's name, picture and author (got ${named && JSON.stringify([named.name, named.img, named.pageTitled])})`);
   browser.tabs.sendMessage = realSend;
   globalThis.fetch = realFetch;
 }

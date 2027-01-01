@@ -1060,6 +1060,40 @@ a status-only match, no URL focal id, no direct focal key — each fail). A
 and a HAR of the page: if the document has neither marker, X moved the SSR
 again — fix the document parser, don't lean on Layer 1 having fired.
 
+**A FOURTH shape, signed in: the GraphQL messages as plain JSON**
+(`collectTwitterJsonBodies`). A signed-in profile or status document
+carries `<script type="application/json" data-graphql-request-stream>`
+elements, several per document, each an array of messages
+(`{kind:0, requestId, key, name}` to start, `{kind:1, …, result:{kind:0,
+value:{data:…}}}` with the body as an OBJECT). The router script is there
+too but carries no body, and the timeline fires no GraphQL call until it
+is scrolled, so every clip read "X video". The marker
+`data-graphql-request-stream` opens the gate; each body takes the GraphQL
+path by `twitterBodyKind`. A start message and a script that does not
+parse are skipped (4 MB cap per script). Checked on the A53, signed in
+(2027-01): 6 bodies, 9 of 21 tweets with video, each titled.
+
+**Broadcasts and Spaces are named through their playlist**
+(`rememberLiveMeta`, `twitterLiveNamer`). A recorded broadcast plays from
+`*.video.pscp.tv`, which the catcher captures with the page's title and
+no picture. BroadcastQuery (in the document's JSON scripts and as
+`graphql/<hash>/BroadcastQuery`) names it: `broadcast_by_rest_id
+{media_key, status (the title), image_url, user_results}`; a Space the
+same under `audioSpace.metadata {media_key, title, creator_results}` (that
+shape is not yet checked on a real Space). `live_video_stream/status/
+<media_key>` answers the master's URL (`source.location`,
+`noRedirectPlaybackUrl`). Both are remembered (`MetaCache`s of 256, the
+walk 20 000 nodes and 30 levels deep, a `media_key` with no words naming
+nothing), tied by the media key, and the namer answers for the master's
+URL without its query. **The catcher asks the namers too**
+(`requests.js` `emitCapture`, `nameClip` from parsers/common.js, before
+the frame is asked; a namer's name is never marked `pageTitled`): until
+then only the page-state bridge asked, so a namer could never name a wire
+capture. Checked on the A53 ("Starship Flight 16", "Starlink Mission" with
+their own pictures). Pinned by `parsers-replay.mjs` (`twitter-doc:` JSON
+cases, `twitter-live:`) and the smoke's `namer:` check; no JSON bodies, no
+registered namer and no catcher call each fail one.
+
 **Embedded tweets have their own endpoint — Layer 1b.** A tweet embedded in
 another site (`<blockquote class="twitter-tweet">` + `widgets.js`) is rendered
 by the embed iframe from one JSON call per tweet,
