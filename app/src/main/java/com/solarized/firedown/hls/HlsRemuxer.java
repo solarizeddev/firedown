@@ -42,6 +42,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -319,6 +320,20 @@ public final class HlsRemuxer implements Closeable {
         boolean windowOff;
         /** The sequence is the file's first: its priming frame before the Period is kept. */
         boolean firstOfFile;
+        /** The sequence's video is not cut: its first segment's pictures all lie past the Period's end. */
+        boolean videoWindowOff;
+        /**
+         * The Period time of the first keyframe at or past the Period's end,
+         * {@link C#TIME_UNSET} until one is met: the sequence's pictures from
+         * there on are dropped. A time, not a flag, because the window runs
+         * more than once over the same held samples.
+         */
+        long videoEndKeyUs = C.TIME_UNSET;
+
+        /** The sequence adjuster's offset, {@link C#TIME_UNSET} before it has one. */
+        long adjusterOffsetUs() {
+            return adjuster != null ? adjuster.getTimestampOffsetUs() : C.TIME_UNSET;
+        }
 
         long earliestHeld() {
             long earliest = Long.MAX_VALUE;
@@ -552,6 +567,8 @@ public final class HlsRemuxer implements Closeable {
         segmentPeriodDurationUs = -1;
         if (newExtractor && !l.anchored) {
             l.windowOff = false;
+            l.videoWindowOff = false;
+            l.videoEndKeyUs = C.TIME_UNSET;
             // Decided when the sequence starts: the window is applied again
             // at every segment, after the file's first sequence is placed.
             l.firstOfFile = !anySequenceAnchored;
@@ -1130,17 +1147,20 @@ public final class HlsRemuxer implements Closeable {
      * of one stream each frame is kept by exactly one Period. The file's
      * first frame may lie wholly within a frame before the start (the AAC
      * priming the decoder needs); at a join the previous Period's last frame
-     * does that. Video is never cut: a frame outside can be another's
-     * reference. When a sequence's first segment's sound lies wholly outside,
+     * does that. Video is cut by whole GOPs ({@link #videoWindow}). When a sequence's first segment's sound lies wholly outside,
      * the manifest and the media disagree, and the window is off for it.
      */
     private void periodWindow(Lane l) {
-        if (!l.dashPeriod || l.windowOff || !l.has(audio) || l.held.isEmpty()) {
+        if (!l.dashPeriod || l.held.isEmpty()) {
             return;
         }
         TimestampAdjuster a = l.adjuster;
         long offset = a != null ? a.getTimestampOffsetUs() : C.TIME_UNSET;
         if (offset == C.TIME_UNSET) {
+            return;
+        }
+        videoWindow(l, offset);
+        if (l.windowOff || !l.has(audio)) {
             return;
         }
         long frame = audio.frameUs != Long.MAX_VALUE && audio.frameUs > 0 ? audio.frameUs : defaultAudioFrameUs();
@@ -1149,25 +1169,139 @@ public final class HlsRemuxer implements Closeable {
         boolean firstOfFile = l.firstOfFile;
         int outside = 0;
         int sound = 0;
+        long latest = Long.MIN_VALUE;
+        long earliest = Long.MAX_VALUE;
         for (Held h : l.held) {
             if (h.track != audio) {
                 continue;
             }
             sound++;
-            if (outsidePeriod(h.timeUs - offset, half, frame, duration, firstOfFile)) {
+            long p = h.timeUs - offset;
+            latest = Math.max(latest, p);
+            earliest = Math.min(earliest, p);
+            if (outsidePeriod(p, half, frame, duration, firstOfFile)) {
                 outside++;
             }
         }
         if (outside == 0) {
             return;
         }
-        if (!l.anchored && outside == sound) {
+        // Sound wholly outside that still meets the window within a frame (a
+        // fragment that ends where the Period starts, read by a Period sharing
+        // its file) is dropped; only sound further away means the manifest
+        // and the media disagree.
+        boolean meetsWindow = latest + 2 * frame >= 0 && (duration <= 0 || earliest - frame < duration);
+        if (!l.anchored && outside == sound && !meetsWindow) {
             l.windowOff = true;
             return;
         }
         l.held.removeIf(h -> h.track == audio
                 && outsidePeriod(h.timeUs - offset, half, frame, duration, firstOfFile));
         periodTrimmedSamples += outside;
+    }
+
+    /**
+     * A DASH sequence's pictures outside its Period, cut by whole GOPs: the
+     * first segment starts at the last keyframe at or before the Period's
+     * start, and the sequence ends before the first keyframe at or past its
+     * end (only when another Period follows). A reference is never broken and
+     * no picture freezes; the worst case, a cut inside a GOP, shows part of
+     * one GOP twice. It matters where Periods share one file (a programme
+     * split by ad breaks) and a fragment holds several GOPs: each Period
+     * reads the fragment that crosses the cut, and its pictures were written
+     * by both. An edge within {@link DashLoader#EDGE_US} counts as on it.
+     * When the first segment's pictures all lie past the end, the manifest
+     * and the media disagree, and nothing is cut. At an open-GOP cut the end
+     * keyframe's leading pictures, shown before the end, are in neither
+     * part: the first has no keyframe they decode from, the second drops
+     * them with the GOP before its first keyframe (MSE loses them too).
+     */
+    private void videoWindow(Lane l, long offset) {
+        if (!l.has(video) || l.videoWindowOff) {
+            return;
+        }
+        long duration = l.periodDurationUs;
+        long edge = DashLoader.EDGE_US;
+        if (!l.anchored) {
+            Held startKey = null;
+            boolean anyPicture = false;
+            boolean allPast = duration > 0;
+            for (Held h : l.held) {
+                if (h.track != video) {
+                    continue;
+                }
+                anyPicture = true;
+                long p = h.timeUs - offset;
+                if (duration <= 0 || p < duration - edge) {
+                    allPast = false;
+                }
+                if ((h.flags & C.BUFFER_FLAG_KEY_FRAME) != 0 && p <= edge) {
+                    startKey = h;
+                }
+            }
+            if (!anyPicture) {
+                return;
+            }
+            if (allPast) {
+                l.videoWindowOff = true;
+                return;
+            }
+            if (startKey != null) {
+                int before = l.held.size();
+                boolean reached = false;
+                boolean pastNextKey = false;
+                for (Iterator<Held> it = l.held.iterator(); it.hasNext(); ) {
+                    Held h = it.next();
+                    if (h.track != video) {
+                        continue;
+                    }
+                    if (h == startKey) {
+                        reached = true;
+                        continue;
+                    }
+                    if (!reached) {
+                        it.remove();
+                        l.heldBytes -= h.data.length;
+                    } else if (!pastNextKey) {
+                        if ((h.flags & C.BUFFER_FLAG_KEY_FRAME) != 0) {
+                            pastNextKey = true;
+                        } else if (h.timeUs < startKey.timeUs && !decodableLeading(video.format, h.data)) {
+                            // An open GOP's leading picture: its reference was in the GOP just
+                            // dropped. No harness fixture has one (the H.264 fixtures flag only
+                            // IDR pictures as keyframes), so this is pinned by review only.
+                            it.remove();
+                            l.heldBytes -= h.data.length;
+                        }
+                    }
+                }
+                video.sequenceKeyUs = startKey.timeUs;
+                periodTrimmedSamples += before - l.held.size();
+            }
+        }
+        if (duration <= 0) {
+            return;
+        }
+        int before = l.held.size();
+        boolean past = false;
+        for (Iterator<Held> it = l.held.iterator(); it.hasNext(); ) {
+            Held h = it.next();
+            if (h.track != video) {
+                continue;
+            }
+            long p = h.timeUs - offset;
+            if (l.videoEndKeyUs == C.TIME_UNSET && (h.flags & C.BUFFER_FLAG_KEY_FRAME) != 0
+                    && p >= duration - edge) {
+                l.videoEndKeyUs = p;
+                past = true;
+            }
+            // Past the end keyframe in decode order (its leading pictures too),
+            // or later than it in time (the next segments, and a repeat pass).
+            if (past || (l.videoEndKeyUs != C.TIME_UNSET && p >= l.videoEndKeyUs)) {
+                it.remove();
+                l.heldBytes -= h.data.length;
+            }
+        }
+        periodTrimmedSamples += before - l.held.size();
     }
 
     private static boolean outsidePeriod(long periodUs, long half, long frame, long durationUs, boolean firstOfFile) {
@@ -1590,6 +1724,13 @@ public final class HlsRemuxer implements Closeable {
             timeUs -= lane.periodPtoUs;
             if (carryOver) {
                 carryOver = false;
+                long laneOffset = lane.adjusterOffsetUs();
+                if (type == C.TRACK_TYPE_VIDEO && lane.videoEndKeyUs != C.TIME_UNSET
+                        && laneOffset != C.TIME_UNSET && timeUs - laneOffset >= lane.videoEndKeyUs) {
+                    // The sequence's pictures ended at its Period's end (videoWindow).
+                    periodTrimmedSamples++;
+                    return;
+                }
                 if (lane.anchored && keyframeInSequence) {
                     samplesInSequence++;
                     writeNow(buf, offset, size, timeUs + lane.sequenceOffsetUs, flags);

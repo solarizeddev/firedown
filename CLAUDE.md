@@ -5076,6 +5076,16 @@ wrapper change degrades metadata precision at worst, never loses the video:
   (HAR-verified: a 20-slide carousel with two videos emitted one). The pk is
   stable across re-reads where the signed URL rotates, so refresh dedup
   still holds.
+- **A carousel's picture slides are listed on the post's own page**
+  (`sendInstagramPicture`, `type: "image"`, the slide's largest
+  `image_versions2` candidate, named like the post's videos; once per
+  (tab, slide)). The page shows one slide at a time, so the others were
+  listed only once swiped to. Only when the request's page is that post
+  (`pageIsPost`: /p/, /reel/, /reels/, /tv/ with the same code): a feed's
+  carousels would put every slide of every post in the sheet. The page's
+  own `<img>` of a slide is a smaller copy the native picture hash folds
+  into it. Pinned by `instagram-replay.mjs` 3b (mutants: every page, no
+  claim, never — each fails).
 - `sendInstagramItem`/`parseInstagramQuery` return their EMIT COUNT — that
   is what gates the fetch-path fallbacks; keep the returns accurate.
 - **The SPA handler (`checkAndProcessInstagramUrl`) is the LAST-RESORT
@@ -14371,10 +14381,34 @@ mutants):
   a frame before the start (the AAC priming); at a join the previous Period's
   last frame does that job. Only a Period that is followed by another has an
   end here (the last keeps its tail, as FFmpeg does); a live Period's
-  @duration is read at every segment. Video is never cut. When a sequence's
-  first segment's sound lies wholly outside its Period, the manifest and the
-  media disagree and the window is off for that sequence.
-  `Result.periodTrimmedSamples`, logged as `periodTrimmed=`.
+  @duration is read at every segment. When a sequence's first segment's
+  sound lies wholly outside its Period and more than a frame from it, the
+  manifest and the media disagree and the window is off for that sequence;
+  sound that ends within a frame of the start (a fragment just before a
+  shared file's cut) is dropped. `Result.periodTrimmedSamples`, logged as
+  `periodTrimmed=`.
+- **Video is cut by whole GOPs** (`HlsRemuxer.videoWindow`, agreed with
+  Fable): a sequence's first segment starts at the last keyframe at or
+  before its Period's start (an open GOP's leading pictures of that
+  keyframe go too, unless RADL), and when another Period follows the
+  sequence ends before the first keyframe at or past its end. No reference
+  breaks and nothing freezes (MSE's frame-by-frame rule freezes until the
+  next keyframe); a cut inside a GOP shows part of it twice. The end is a
+  TIME (`videoEndKeyUs`), not a flag, because the window runs twice over
+  the same held samples; a flag dropped the last GOP before the cut.
+  A sequence whose first pictures all lie past the end is not cut. Edges
+  within 1 ms count as on them (`DashLoader.EDGE_US`).
+- **Several Periods sharing one SegmentBase file read only their part of
+  it** (`DashLoader.inPeriod`): the sidx references overlapping
+  [PTO, PTO + duration) by more than 1 ms, placed at their time minus the
+  PTO (sidx times are media times now). A programme split by ad breaks
+  into Periods of one file was downloaded once per Period, its video
+  written each time. A fragment crossing a cut is read by both Periods;
+  the video and audio windows keep each picture and frame once. No
+  reference in the window (a PTO the index does not reach) reads the
+  whole file, as before. Pinned by `DashHarness.segmentBase` (the cut on
+  a fragment boundary, with an exact and a rounded PTO, and inside a
+  fragment of two GOPs) and five `dash:` mutants.
 - **avc3 / hev1 with the parameter sets only in the stream**
   (`InbandParameterSets`; BBC's live channels: an avcC with 0 SPS / 0 PPS,
   "01 64 00 20 ff e0 00"): Media3 hands a Format with no initialization data,

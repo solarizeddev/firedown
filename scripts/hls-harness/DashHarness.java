@@ -137,6 +137,75 @@ final class DashHarness {
         int vOne = HlsHarness.framesQuiet(d.resolve("v.mp4"), "v:0");
         check(vf == 2 * vOne, "base: two periods hold both copies' frames (" + vf + " of " + 2 * vOne + ")");
         check(HlsHarness.decodeErrors(out2).isEmpty(), "base: two periods decode clean");
+
+        // One file split over two Periods at a keyframe (4 s) by presentationTimeOffset:
+        // each Period reads only its part of the file, and the file's frames come once.
+        // The second form states the PTO 11 µs short of the keyframe (a rounded value).
+        for (String pto : new String[]{"timescale=\"1000\" presentationTimeOffset=\"4000\"",
+                "timescale=\"90000\" presentationTimeOffset=\"359999\""}) {
+            String split = header("PT10S")
+                    + period("p0", "PT0S", "PT4S", "<BaseURL>v.mp4</BaseURL><SegmentBase indexRange=\""
+                    + vi[0] + "-" + (vi[0] + vi[1] - 1) + "\"/>", "<BaseURL>a.mp4</BaseURL><SegmentBase/>")
+                    + period("p1", "PT4S", "PT6S", "<BaseURL>v.mp4</BaseURL><SegmentBase " + pto + "/>",
+                    "<BaseURL>a.mp4</BaseURL><SegmentBase " + pto + "/>")
+                    + "</MPD>";
+            String tag = pto.contains("90000") ? " (rounded PTO)" : "";
+            Files.writeString(d.resolve("split.mpd"), split);
+            DashManifest m3 = manifest("base/split.mpd");
+            DashLoader.Plan p3 = new DashLoader(HlsHarness.downloader()).plan(m3, DashResolver.resolve(m3, null, null));
+            // Video is cut at a keyframe; the audio's 2 s fragments straddle 4 s and are read by both.
+            check(readOnce(p3.video), "base: a file split over two Periods reads each video part once" + tag);
+            Path out3 = dir.resolve(tag.isEmpty() ? "base-split.mp4" : "base-split-rounded.mp4");
+            HlsHarness.downloader().downloadPair(p3.video, p3.audio, out3.toFile(), null);
+            int vf3 = HlsHarness.framesQuiet(out3, "v:0");
+            check(vf3 == vOne, "base: a file split over two Periods holds its frames once (" + vf3 + " of "
+                    + vOne + ")" + tag);
+            double dur3 = HlsHarness.duration(out3);
+            check(Math.abs(dur3 - 10.0) < 0.2, "base: a file split over two Periods lasts its length ("
+                    + dur3 + " s)" + tag);
+            check(HlsHarness.decodeErrors(out3).isEmpty(), "base: a file split over two Periods decodes clean" + tag);
+        }
+
+        // Fragments of two GOPs (1 s GOPs, 2 s fragments), cut at the keyframe at 3 s:
+        // both Periods read the fragment [2, 4); its pictures are written once, the
+        // first Period ending before the keyframe at 3 s, the second starting on it.
+        HlsHarness.exec("ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
+                "-t", "10", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "25",
+                "-keyint_min", "25", "-sc_threshold", "0", "-frag_duration", "2000000",
+                "-movflags", "empty_moov+default_base_moof+global_sidx", "-f", "mp4", d.resolve("g.mp4").toString());
+        int gOne = HlsHarness.framesQuiet(d.resolve("g.mp4"), "v:0");
+        String gops = header("PT10S")
+                + period("p0", "PT0S", "PT3S", "<BaseURL>g.mp4</BaseURL><SegmentBase/>",
+                "<BaseURL>a.mp4</BaseURL><SegmentBase/>")
+                + period("p1", "PT3S", "PT7S", "<BaseURL>g.mp4</BaseURL><SegmentBase timescale=\"1000\""
+                + " presentationTimeOffset=\"3000\"/>", "<BaseURL>a.mp4</BaseURL><SegmentBase timescale=\"1000\""
+                + " presentationTimeOffset=\"3000\"/>")
+                + "</MPD>";
+        Files.writeString(d.resolve("gops.mpd"), gops);
+        DashManifest m4 = manifest("base/gops.mpd");
+        DashLoader.Plan p4 = new DashLoader(HlsHarness.downloader()).plan(m4, DashResolver.resolve(m4, null, null));
+        Path out4 = dir.resolve("base-gops.mp4");
+        HlsHarness.downloader().downloadPair(p4.video, p4.audio, out4.toFile(), null);
+        int gf = HlsHarness.framesQuiet(out4, "v:0");
+        check(gf == gOne, "base: a cut inside a fragment writes its pictures once (" + gf + " of " + gOne + ")");
+        double gd = HlsHarness.duration(out4);
+        check(Math.abs(gd - 10.0) < 0.2, "base: a cut inside a fragment keeps the length (" + gd + " s)");
+        check(HlsHarness.decodeErrors(out4).isEmpty(), "base: a cut inside a fragment decodes clean");
+    }
+
+    /**
+     * Every byte range of the playlist's file planned once, the ranges back to
+     * back (what a file read once looks like).
+     */
+    static boolean readOnce(HlsMediaPlaylist pl) {
+        long next = -1;
+        for (HlsMediaPlaylist.Segment sg : pl.segments) {
+            if (next >= 0 && sg.byteOffset != next) {
+                return false;
+            }
+            next = sg.byteOffset + sg.byteLength;
+        }
+        return !pl.segments.isEmpty();
     }
 
     /** A size picked at each rung, H.264 before HEVC at the same size. */

@@ -101,17 +101,17 @@ public final class DashLoader {
             String initUrl = a.initUrl;
             long initOffset = a.initOffset;
             long initLength = a.initLength;
+            long pto = DashManifest.ptoUs(r);
+            long periodDuration = periodDurationUs(m, period);
             if (a.singleFile()) {
                 Split split = split(a, period);
-                segs = split.segments;
+                segs = split.mediaTimed ? inPeriod(split.segments, pto, periodDuration) : split.segments;
                 initUrl = split.initUrl;
                 initOffset = split.initOffset;
                 initLength = split.initLength;
             }
             HlsMediaPlaylist.InitSection init = initUrl != null
                     ? new HlsMediaPlaylist.InitSection(initUrl, initOffset, initLength, null, sequence) : null;
-            long periodDuration = periodDurationUs(m, period);
-            long pto = DashManifest.ptoUs(r);
             HlsMediaPlaylist.Key key = clearKey(r, period);
             for (DashManifest.Seg s : segs) {
                 long start = period.startUs + s.startUs;
@@ -284,14 +284,58 @@ public final class DashLoader {
         return period.durationUs;
     }
 
+    /**
+     * The sidx references a Period plays: the media of [pto, pto + duration)
+     * ({@code duration} -1: to the end), placed at their presentation time in
+     * the Period. Several Periods can share one file, each playing a part of
+     * it (a programme split by ad breaks); downloading the whole file for each
+     * fetched it once per Period, the samples outside dropped by the remuxer's
+     * Period window. Nothing is dropped when no reference overlaps (a PTO the
+     * index does not reach): the file is then read whole, as before.
+     */
+    static List<DashManifest.Seg> inPeriod(List<DashManifest.Seg> segs, long ptoUs, long durationUs) {
+        List<DashManifest.Seg> out = new ArrayList<>();
+        for (DashManifest.Seg s : segs) {
+            long end = s.startUs + s.durationUs;
+            // A reference that reaches into the Period by under a millisecond
+            // is the previous part: the PTO and the index come from different
+            // timescales, and a rounded PTO lands a few µs off the cut.
+            if (end <= ptoUs + EDGE_US || (durationUs > 0 && s.startUs >= ptoUs + durationUs - EDGE_US)) {
+                continue;
+            }
+            out.add(new DashManifest.Seg(s.url, s.offset, s.length, s.startUs - ptoUs, s.durationUs, s.optional));
+        }
+        if (!out.isEmpty() || segs.isEmpty()) {
+            return out.isEmpty() ? segs : out;
+        }
+        // No reference in the window (a PTO the index does not reach): the
+        // whole file, placed from its first reference, as before.
+        long first = segs.get(0).startUs;
+        for (DashManifest.Seg s : segs) {
+            out.add(new DashManifest.Seg(s.url, s.offset, s.length, s.startUs - first, s.durationUs, s.optional));
+        }
+        return out;
+    }
+
+    /** How far a reference may reach past a Period's edge and still belong to the next part. */
+    static final long EDGE_US = 1000;
+
     private static final class Split {
         final List<DashManifest.Seg> segments;
+        /** The segments' times are media times (a sidx), not times in the Period. */
+        final boolean mediaTimed;
         @Nullable final String initUrl;
         final long initOffset;
         final long initLength;
 
         Split(List<DashManifest.Seg> segments, @Nullable String initUrl, long initOffset, long initLength) {
+            this(segments, false, initUrl, initOffset, initLength);
+        }
+
+        Split(List<DashManifest.Seg> segments, boolean mediaTimed, @Nullable String initUrl, long initOffset,
+                long initLength) {
             this.segments = segments;
+            this.mediaTimed = mediaTimed;
             this.initUrl = initUrl;
             this.initOffset = initOffset;
             this.initLength = initLength;
@@ -341,13 +385,14 @@ public final class DashLoader {
             initOffset = 0;
             initLength = indexAt;
         }
-        return new Split(segs, initUrl, initOffset, initLength);
+        return new Split(segs, true, initUrl, initOffset, initLength);
     }
 
     /**
      * A sidx box's references as byte-range segments ({@code at}: where the box
      * starts in the file), or null when it is not a sidx, points at other sidx
-     * boxes, or is cut short.
+     * boxes, or is cut short. Their times are media times, from the
+     * index's earliest presentation time on.
      */
     @Nullable
     static List<DashManifest.Seg> parseSidx(byte[] b, long at, String url) {
@@ -387,7 +432,7 @@ public final class DashLoader {
             }
             long refSize = word & 0x7FFFFFFFL;
             long d = u32(b, p + 4);
-            out.add(new DashManifest.Seg(url, offset, refSize, DashManifest.ticksToUs(t - earliest, timescale),
+            out.add(new DashManifest.Seg(url, offset, refSize, DashManifest.ticksToUs(t, timescale),
                     DashManifest.ticksToUs(d, timescale), false));
             offset += refSize;
             t += d;
