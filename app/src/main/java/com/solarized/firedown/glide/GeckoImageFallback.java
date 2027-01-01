@@ -1,6 +1,7 @@
 package com.solarized.firedown.glide;
 
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.system.ErrnoException;
@@ -58,6 +59,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * file has no thumbnail". After a decode that did not answer, decodes are
  * refused for a while (5 s, 30 s after two in a row; any success resets it).
  * An animated picture gives its first frame.
+ *
+ * <p>It also answers for TIFF, which neither Android nor Gecko reads: that is
+ * {@link TiffImage}, in Java, under the same slots.
  */
 public final class GeckoImageFallback {
 
@@ -66,6 +70,8 @@ public final class GeckoImageFallback {
 
     /** The bytes read for a picture at most (the data: URI is 4/3 of it). */
     static final int MAX_BYTES = 8 * 1024 * 1024;
+    /** The same for a TIFF, decoded here in Java. */
+    static final int MAX_TIFF_BYTES = 32 * 1024 * 1024;
 
     /** Enough for an AVIF's ispe behind its meta boxes, and a JPEG XL container's size header. */
     public static final int HEAD_BYTES = 4096;
@@ -184,9 +190,66 @@ public final class GeckoImageFallback {
         }
     }
 
-    /** True when the first bytes are a JPEG XL or AVIF of a size this decodes. */
+    /** True when the first bytes are a JPEG XL or AVIF of a size this decodes,
+     *  or a TIFF, which Gecko has no decoder for either ({@link TiffImage}). */
     public static boolean decodes(byte[] head, int length) {
-        return kindOf(head, length) != null;
+        return TiffImage.isTiff(head, length) || kindOf(head, length) != null;
+    }
+
+    /** The largest file read, by its first bytes: a TIFF is mostly not packed. */
+    private static int maxBytes(byte[] head, int length) {
+        return TiffImage.isTiff(head, length) ? MAX_TIFF_BYTES : MAX_BYTES;
+    }
+
+    /** A strip of a TIFF that is a JPEG. */
+    @Nullable
+    private static TiffImage decodeJpeg(byte[] jpeg, int maxWidth, int maxHeight) {
+        // The JPEG's own header decides what is allocated, so it is asked first.
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, bounds);
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0
+                || bounds.outWidth > maxWidth || bounds.outHeight > maxHeight) {
+            return null;
+        }
+        Bitmap b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+        if (b == null) {
+            return null;
+        }
+        try {
+            int w = b.getWidth();
+            int h = b.getHeight();
+            int[] argb = new int[w * h];
+            b.getPixels(argb, 0, w, 0, 0, w, h);
+            return new TiffImage(argb, w, h);
+        } finally {
+            b.recycle();
+        }
+    }
+
+    @Nullable
+    private static Bitmap decodeTiff(@NonNull byte[] data, int length, int reqWidth, int reqHeight) throws Busy {
+        // One at a time, and none beside Gecko's: a small file can unpack to
+        // a strip of 64 MB.
+        try {
+            if (!BUDGET.tryAcquire(BUDGET_MP, SLOT_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                throw new Busy("no decode slot");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Busy("interrupted");
+        }
+        try {
+            // Target.SIZE_ORIGINAL is negative: the picture's own size.
+            TiffImage image = TiffImage.decode(data, length, reqWidth, reqHeight,
+                    GeckoImageFallback::decodeJpeg);
+            return image == null ? null : scaleToCover(Bitmap.createBitmap(
+                    image.argb, image.width, image.height, Bitmap.Config.ARGB_8888), reqWidth, reqHeight);
+        } catch (OutOfMemoryError e) {
+            return null;
+        } finally {
+            BUDGET.release(BUDGET_MP);
+        }
     }
 
     /**
@@ -202,6 +265,9 @@ public final class GeckoImageFallback {
     @Nullable
     public static Bitmap decode(@NonNull byte[] data, int length, int reqWidth, int reqHeight, long timeoutMs,
                                 boolean armRefusal) throws Busy {
+        if (TiffImage.isTiff(data, length)) {
+            return decodeTiff(data, length, reqWidth, reqHeight);
+        }
         if (length <= 0 || length > MAX_BYTES) {
             return null;
         }
@@ -403,7 +469,9 @@ public final class GeckoImageFallback {
         public Resource<Bitmap> decode(@NonNull ByteBuffer source, int width, int height,
                                        @NonNull Options options) throws IOException {
             ByteBuffer copy = source.duplicate();
-            if (copy.remaining() > MAX_BYTES) {
+            byte[] head = new byte[Math.min(8, copy.remaining())];
+            copy.duplicate().get(head);
+            if (copy.remaining() > maxBytes(head, head.length)) {
                 return null;
             }
             byte[] bytes = new byte[copy.remaining()];
@@ -438,7 +506,13 @@ public final class GeckoImageFallback {
         public Resource<Bitmap> decode(@NonNull ParcelFileDescriptor source, int width, int height,
                                        @NonNull Options options) throws IOException {
             long size = source.getStatSize();
-            if (size <= 0 || size > MAX_BYTES) {
+            byte[] head = new byte[8];
+            try {
+                int n = Os.pread(source.getFileDescriptor(), head, 0, head.length, 0);
+                if (size <= 0 || size > maxBytes(head, n)) {
+                    return null;
+                }
+            } catch (ErrnoException e) {
                 return null;
             }
             byte[] bytes = new byte[(int) size];
@@ -476,10 +550,11 @@ public final class GeckoImageFallback {
         int total = 0;
         while (true) {
             if (total == buffer.length) {
-                if (buffer.length >= MAX_BYTES) {
+                int max = maxBytes(buffer, total);
+                if (buffer.length >= max) {
                     return null;
                 }
-                byte[] bigger = new byte[Math.min(MAX_BYTES, buffer.length * 2)];
+                byte[] bigger = new byte[Math.min(max, buffer.length * 2)];
                 System.arraycopy(buffer, 0, bigger, 0, total);
                 buffer = bigger;
             }

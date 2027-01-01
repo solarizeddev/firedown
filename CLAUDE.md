@@ -17260,6 +17260,15 @@ for SVG, `PdfDecoder`. The FFmpeg fallbacks (`FFmpegPfdDecoder`,
 removed with the GIF maker, Save frame and the zip tools (owner's call, Fable's
 review: a codec the phone cannot decode is one its own player cannot play
 either). Consequences, accepted:
+- **TIFF is decoded in Java** (`glide/TiffImage`, 2027-01; the owner wants it in
+  Glide): neither Android nor Gecko reads it, FFmpeg's decoder did. It answers
+  through `GeckoImageFallback`, so behind Android's decoder (camera raws start
+  with the same bytes) and for captures, Downloads and the probe's hash alike.
+  Strips and tiles, LZW / Deflate / PackBits, JPEG strips (YCbCr or grey), grey to
+  CMYK; not fax, old-style JPEG, Lab, float, BigTIFF. A page's file is hostile until shown otherwise: numbers per
+  entry, entries, strips, packed bytes read and bytes unpacked are all capped, a
+  JPEG strip is asked its size first, and one TIFF decodes at a time. Don't take
+  libtiff or a wrapper of it for this (native code over untrusted files).
 - **A video the phone cannot decode shows its type's glyph** (AV1 before
   Android 10, an odd container); the negative cache
   (`isFileThumbnailUnavailable`) keeps the list from trying again on every
