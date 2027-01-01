@@ -1,5 +1,6 @@
 package com.solarized.firedown.manager;
 
+import androidx.annotation.Nullable;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -170,6 +171,27 @@ public class JavaMergeStrategy implements DownloadStrategy {
             return;
         }
 
+        mergeLoaded(d, video, audio, videoUrl, audioUrl, live, request, context, callback);
+    }
+
+    /**
+     * A DASH manifest's video and audio (DashLoader), as playlists built from
+     * it: the HLS pair download, never reloaded.
+     */
+    void executeDashPair(DownloadRequest request, HlsDownloader d, HlsMediaPlaylist video,
+                         HlsMediaPlaylist audio, DownloadContext context, DownloadCallback callback)
+            throws IOException {
+        hls = d;
+        if (stopped) {
+            d.stop();
+        }
+        mergeLoaded(d, video, audio, null, null, false, request, context, callback);
+    }
+
+    private void mergeLoaded(HlsDownloader d, HlsMediaPlaylist video, HlsMediaPlaylist audio,
+                             @Nullable String videoUrl, @Nullable String audioUrl, boolean live,
+                             DownloadRequest request, DownloadContext context, DownloadCallback callback)
+            throws IOException {
         if (live) {
             // First: DownloadTask.isLive decides how the timeout seals the row.
             callback.onLiveStream(true);

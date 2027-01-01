@@ -104,10 +104,24 @@ public final class HlsMediaPlaylist {
          * or carried forward by EXTINF), epoch ms, or {@link #NO_DATE}.
          */
         public final long dateMs;
+        /**
+         * A segment the manifest may only think exists: a DASH template's last
+         * one, computed by rounding the period's length up, which packagers
+         * disagree on. A 404 for it ends the period instead of the download.
+         */
+        public final boolean optional;
 
         Segment(String uri, long durationUs, long startUs, long mediaSequence,
                 int discontinuitySequence, long byteOffset, long byteLength,
                 @Nullable Key key, @Nullable InitSection init, boolean gap, long dateMs) {
+            this(uri, durationUs, startUs, mediaSequence, discontinuitySequence, byteOffset, byteLength,
+                    key, init, gap, dateMs, false);
+        }
+
+        Segment(String uri, long durationUs, long startUs, long mediaSequence,
+                int discontinuitySequence, long byteOffset, long byteLength,
+                @Nullable Key key, @Nullable InitSection init, boolean gap, long dateMs, boolean optional) {
+            this.optional = optional;
             this.dateMs = dateMs;
             this.uri = uri;
             this.durationUs = durationUs;
@@ -135,7 +149,7 @@ public final class HlsMediaPlaylist {
         /** This segment placed on another timeline: a live recording's own clock and splices. */
         Segment rebased(long startUs, int discontinuitySequence) {
             return new Segment(uri, durationUs, startUs, mediaSequence, discontinuitySequence,
-                    byteOffset, byteLength, key, init, gap, dateMs);
+                    byteOffset, byteLength, key, init, gap, dateMs, optional);
         }
     }
 
@@ -173,6 +187,15 @@ public final class HlsMediaPlaylist {
         List<Segment> one = new ArrayList<>();
         one.add(new Segment(url, d, 0, 0, 0, 0, -1, null, null, false, NO_DATE));
         return new HlsMediaPlaylist(one, false, true, false, "VOD", d, d);
+    }
+
+    /**
+     * A finished playlist built from segments, not text: a DASH representation
+     * ({@link DashManifest}). Never reloaded.
+     */
+    static HlsMediaPlaylist finished(List<Segment> segments, long durationUs, long targetDurationUs) {
+        return new HlsMediaPlaylist(new ArrayList<>(segments), false, true, false, "VOD", durationUs,
+                targetDurationUs);
     }
 
     /** Whether the playlist will not change: ENDLIST, or PLAYLIST-TYPE:VOD. */

@@ -136,6 +136,12 @@ public final class HlsHarness {
             ProbeHarness.run();
             return;
         }
+        if ("dash".equals(System.getenv("HLS_ONLY"))) {
+            // The Java DASH reader, against FFmpeg's copy of the same manifests.
+            section("dash");
+            DashHarness.run();
+            return;
+        }
         if ("sabr".equals(System.getenv("HLS_ONLY"))) {
             // The SABR download's repair: the real inline muxer's output rewritten in Java.
             section("sabr remux");

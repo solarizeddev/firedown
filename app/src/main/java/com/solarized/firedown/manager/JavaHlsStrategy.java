@@ -7,6 +7,9 @@ import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.di.NetworkModule;
 import com.solarized.firedown.hls.HlsDownloader;
+import com.solarized.firedown.hls.DashLoader;
+import com.solarized.firedown.hls.DashManifest;
+import com.solarized.firedown.hls.DashResolver;
 import com.solarized.firedown.hls.HlsMasterResolver;
 import com.solarized.firedown.hls.HlsMediaPlaylist;
 import com.solarized.firedown.hls.HlsUnsupportedException;
@@ -126,7 +129,13 @@ public class JavaHlsStrategy implements DownloadStrategy {
             return;
         }
         // The media playlist recorded and reloaded (a master's resolved variant).
-        final String url = mediaUrl;
+        downloadLoaded(d, playlist, mediaUrl, audioOnly, request, context, callback);
+    }
+
+    /** A loaded media playlist (or one built from a DASH manifest, never live): downloaded or recorded. */
+    private void downloadLoaded(HlsDownloader d, HlsMediaPlaylist playlist, final String url, boolean audioOnly,
+                                DownloadRequest request, DownloadContext context, DownloadCallback callback)
+            throws IOException {
 
         boolean live = !playlist.isFinished();
         if (live) {
@@ -202,7 +211,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
             return;
         }
         if (kind.route == MediaFileKind.Route.DASH) {
-            runFallback("DASH manifest", request, context, callback);
+            dash(e.askedUrl, request, context, callback);
             return;
         }
         if (kind.route == MediaFileKind.Route.NOT_MEDIA) {
@@ -484,6 +493,72 @@ public class JavaHlsStrategy implements DownloadStrategy {
             return;
         }
         f.execute(request, context, callback);
+    }
+
+    /**
+     * A DASH manifest, read in Java: parsed (DashManifest), its renditions
+     * chosen as for an HLS master (DashResolver, by the picked frame size),
+     * then downloaded as files (the two-file merge) or as playlists built from
+     * it (the HLS download, one track or a pair). A live manifest and xlink
+     * Periods still go to FFmpeg.
+     */
+    private void dash(String url, DownloadRequest request, DownloadContext context, DownloadCallback callback)
+            throws IOException {
+        HlsDownloader d = downloader;
+        DashManifest m;
+        try {
+            HlsDownloader.Document doc = d.fetchDocument(url);
+            m = DashManifest.parse(doc.bytes, doc.url);
+        } catch (IOException e) {
+            playlistFailed("DASH manifest: ", e, context, callback);
+            return;
+        }
+        if (m.dynamic || m.remotePeriods) {
+            runFallback(m.dynamic ? "live DASH manifest" : "DASH xlink periods", request, context, callback);
+            return;
+        }
+        DashResolver.Choice choice;
+        DashLoader.Plan plan;
+        try {
+            choice = DashResolver.resolve(m, request.getResolution(), Locale.getDefault().getLanguage());
+            plan = new DashLoader(d).plan(m, choice);
+        } catch (HlsUnsupportedException e) {
+            refuse("DASH: ", e, request, context, callback);
+            return;
+        } catch (IOException e) {
+            playlistFailed("DASH: ", e, context, callback);
+            return;
+        }
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "DASH: " + choice.why + (plan.files() ? " as files" : " as segments")
+                    + " periods=" + m.periods.size());
+        }
+        if (stopped || context.isInterrupted()) {
+            return;
+        }
+        if (plan.files()) {
+            if (plan.videoFile != null && plan.audioFile != null) {
+                JavaMergeStrategy merge = new JavaMergeStrategy();
+                fallback = merge;
+                merge.execute(request.toBuilder().url(plan.videoFile).audioUrl(plan.audioFile).build(),
+                        context, callback);
+            } else {
+                // One file: read as any URL is (remuxed, or saved as served).
+                JavaHlsStrategy one = new JavaHlsStrategy();
+                fallback = one;
+                one.execute(request.toBuilder().url(plan.videoFile != null ? plan.videoFile : plan.audioFile)
+                        .build(), context, callback);
+            }
+            return;
+        }
+        if (plan.video != null && plan.audio != null) {
+            JavaMergeStrategy merge = new JavaMergeStrategy();
+            fallback = merge;
+            merge.executeDashPair(request, d, plan.video, plan.audio, context, callback);
+            return;
+        }
+        downloadLoaded(d, plan.video != null ? plan.video : plan.audio, url, choice.audioOnly(),
+                request, context, callback);
     }
 
     /** Every segment a packed audio file by its name: only a hint for the file's name, never for reading. */

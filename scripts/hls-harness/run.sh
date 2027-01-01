@@ -105,7 +105,7 @@ mkdir -p "$OUT/rt" "$OUT/cls"
 javac -nowarn -d "$OUT/rt" $(find "$HERE/stub/runtime" -name '*.java') -cp "$CP" \
     2>&1 | grep -v 'Picked up' || true
 javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/cls" \
-    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
+    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$HERE/DashHarness.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
     2>&1 | grep -v 'Picked up\|^Note:' || true
 [ -f "$OUT/cls/HlsHarness.class" ] || { echo "harness compile failed" >&2; exit 1; }
 
@@ -151,7 +151,7 @@ for p, s in files.items():
     open(p, "w").write(s)
 PY
         javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/mut/cls" \
-            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
+            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$HERE/DashHarness.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
             2>&1 | grep -v 'Picked up\|^Note:' || true
         rm -rf "$OUT/mutwork" && mkdir -p "$OUT/mutwork"
         # The single huge segment (small heap) only for the streaming mutants.

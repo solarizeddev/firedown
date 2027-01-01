@@ -256,6 +256,36 @@ public final class HlsDownloader {
         return lastUrl;
     }
 
+    /** A document and the URL that answered it (after redirects). */
+    public static final class Document {
+        public final byte[] bytes;
+        public final HttpUrl url;
+
+        Document(byte[] bytes, HttpUrl url) {
+            this.bytes = bytes;
+            this.url = url;
+        }
+    }
+
+    /** A DASH manifest, whole (at most 16 MB), with the capture's headers and the usual retries. */
+    public Document fetchDocument(String url) throws IOException {
+        HttpUrl u = HttpUrl.parse(url);
+        if (u == null) {
+            throw new IOException("not an http(s) URL");
+        }
+        Fetched f = fetch(new Job(null), u, -1, -1, MAX_PLAYLIST_BYTES);
+        return new Document(f.bytes, f.url);
+    }
+
+    /** Bytes {@code offset} to {@code offset + length - 1} of {@code url} (a DASH index). */
+    public byte[] fetchRange(String url, long offset, long length) throws IOException {
+        HttpUrl u = HttpUrl.parse(url);
+        if (u == null) {
+            throw new IOException("not an http(s) URL");
+        }
+        return fetch(new Job(null), u, offset, length, Math.max(length, 0)).bytes;
+    }
+
     /** Fetches a playlist's text, with the capture's headers and the usual retries. */
     public String fetchText(String playlistUrl) throws IOException {
         HttpUrl url = HttpUrl.parse(playlistUrl);
@@ -1566,6 +1596,16 @@ public final class HlsDownloader {
         long skipped = 0;
         int goneInARow = 0;
         int failedInARow = 0;
+        // A DASH template's last segment, computed by rounding up: a 404 for
+        // it ends the period, not the download.
+        Set<String> optional = new HashSet<>();
+        for (Source s : sources) {
+            for (HlsMediaPlaylist.Segment seg : s.segments) {
+                if (seg.optional) {
+                    optional.add(seg.uri);
+                }
+            }
+        }
         Ahead ahead = new Ahead(sources);
         try {
             while (!stopped) {
@@ -1595,6 +1635,10 @@ public final class HlsDownloader {
                 } catch (IOException e) {
                     if (stopped) {
                         break;
+                    }
+                    if (e instanceof HttpStatusException && optional.contains(((HttpStatusException) e).url)
+                            && (((HttpStatusException) e).code == 404 || ((HttpStatusException) e).code == 410)) {
+                        continue;
                     }
                     if (live && skippable(e)) {
                         skipped++;
@@ -2496,10 +2540,13 @@ public final class HlsDownloader {
     /** A refused request that a retry would not change. */
     public static final class HttpStatusException extends IOException {
         public final int code;
+        /** The URL that was refused. */
+        public final String url;
 
         HttpStatusException(int code, HttpUrl url) {
             super("HTTP " + code + " for " + url);
             this.code = code;
+            this.url = url.toString();
         }
     }
 }
