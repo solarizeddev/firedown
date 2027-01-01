@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase;
 import com.solarized.firedown.data.dao.DownloadDao;
 import com.solarized.firedown.data.entity.DownloadEntity;
 
-@Database(entities = {DownloadEntity.class}, version = 16, exportSchema = true)
+@Database(entities = {DownloadEntity.class}, version = 17, exportSchema = true)
 public abstract class DownloadDatabase extends RoomDatabase {
 
     public static final String DATABASE_NAME = "download-db";
@@ -231,6 +231,15 @@ public abstract class DownloadDatabase extends RoomDatabase {
         @Override
         public void migrate(@NonNull SupportSQLiteDatabase database) {
             database.execSQL("ALTER TABLE 'download' ADD COLUMN 'file_recording' INTEGER NOT NULL DEFAULT 0");
+        }
+    };
+
+    /** The sound of a download made of two tracks (file_audio_url): a Retry
+     *  that knew the video's address only came out silent. */
+    public static final Migration MIGRATION_16_17 = new Migration(16, 17) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE 'download' ADD COLUMN 'file_audio_url' TEXT DEFAULT NULL");
         }
     };
 }

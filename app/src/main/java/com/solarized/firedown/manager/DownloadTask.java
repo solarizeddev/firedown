@@ -146,6 +146,9 @@ public class DownloadTask implements DownloadCallback {
             entity.setId(id);
             entity.setFileType(request.getFileType());
             entity.setFileUrl(rowUrl);
+            // A SABR request has one too, but its tracks come from its session.
+            entity.setFileAudioUrl(request.hasAudioUrl() && !request.hasSabrData()
+                    ? request.getAudioUrl() : null);
             entity.setFileName(FilenameUtils.getName(filePath));
             entity.setFilePath(filePath);
             entity.setFileOriginUrl(!TextUtils.isEmpty(request.getOrigin())
@@ -221,6 +224,11 @@ public class DownloadTask implements DownloadCallback {
         // (the session cookie is its re-mint input), not the context's map, so
         // a resume without it failed every Deezer retry as "missing cookie".
         DownloadRequest request = new DownloadRequest.Builder(existing.getFileUrl())
+                // What the first run was asked for: the sound of a two-track
+                // download, the quality picked, the title its tags carry.
+                .audioUrl(existing.getFileAudioUrl())
+                .resolution(existing.getFileResolution())
+                .title(existing.getFileTitle())
                 .name(existing.getFileName())
                 .description(existing.getFileDescription())
                 .origin(existing.getOriginUrl())

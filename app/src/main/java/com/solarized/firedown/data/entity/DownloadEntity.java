@@ -147,6 +147,12 @@ public class DownloadEntity implements Download, Parcelable {
     @ColumnInfo(name = "file_recording", defaultValue = "0")
     public boolean fileRecording;
 
+    // The separate sound of a download made of two tracks (fileUrl is the
+    // video's): a Retry needs both. Null for everything else, and for rows
+    // from before v17.
+    @ColumnInfo(name = "file_audio_url")
+    public String fileAudioUrl;
+
 
     protected DownloadEntity(Parcel in) {
         uid = in.readInt();
@@ -176,6 +182,7 @@ public class DownloadEntity implements Download, Parcelable {
         fileResolution = in.readString();
         fileTitle = in.readString();
         fileRecording = in.readByte() != 0;
+        fileAudioUrl = in.readString();
     }
 
     public static final Creator<DownloadEntity> CREATOR = new Creator<>() {
@@ -446,6 +453,15 @@ public class DownloadEntity implements Download, Parcelable {
         this.fileRecording = recording;
     }
 
+    @Override
+    public String getFileAudioUrl() {
+        return fileAudioUrl;
+    }
+
+    public void setFileAudioUrl(String audioUrl) {
+        this.fileAudioUrl = audioUrl;
+    }
+
     public DownloadEntity(Download download){
         parseDownload(download);
     }
@@ -478,6 +494,7 @@ public class DownloadEntity implements Download, Parcelable {
         this.fileResolution = download.getFileResolution();
         this.fileTitle = download.getFileTitle();
         this.fileRecording = download.isFileRecording();
+        this.fileAudioUrl = download.getFileAudioUrl();
     }
 
     public DownloadEntity(){
@@ -518,6 +535,7 @@ public class DownloadEntity implements Download, Parcelable {
         parcel.writeString(fileResolution);
         parcel.writeString(fileTitle);
         parcel.writeByte((byte) (fileRecording ? 1 : 0));
+        parcel.writeString(fileAudioUrl);
     }
 
 

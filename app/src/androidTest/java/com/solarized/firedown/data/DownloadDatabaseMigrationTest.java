@@ -191,6 +191,28 @@ public class DownloadDatabaseMigrationTest {
         }
     }
 
+    /** 16 -> 17 adds file_audio_url: an old row has no separate sound; the
+     *  chain validates. */
+    @Test
+    public void fileAudioUrlIsAddedEmptyAndTheChainValidates() throws Exception {
+        SupportSQLiteDatabase v16 = helper.createDatabase(DB, 16);
+        insertRow(v16, 1, "https://example.test/video.m3u8", "https://example.test/page",
+                "https://example.test/poster.jpg", "/storage/emulated/0/Download/Firedown/a.mp4");
+        v16.close();
+
+        SupportSQLiteDatabase v17 = helper.runMigrationsAndValidate(DB, 17, true,
+                DownloadDatabase.MIGRATION_16_17);
+        try {
+            assertEquals("https://example.test/video.m3u8", row(v17, 1)[0]);
+            try (Cursor c = v17.query("SELECT file_audio_url FROM download WHERE uid = 1")) {
+                assertTrue(c.moveToFirst());
+                assertTrue("an old row has no separate sound", c.isNull(0));
+            }
+        } finally {
+            v17.close();
+        }
+    }
+
     // ---------------------------------------------------------------------
 
     private static void insertRow(SupportSQLiteDatabase db, int uid, String url, String origin,

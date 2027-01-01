@@ -11654,6 +11654,12 @@ The backup mirror copies it (`SELECT *`) and an older mirror without it
 restores (unknown columns are skipped). Checked on a device: a real v14
 database (55 rows) migrated to v15 at launch; "quantum" (past the name's
 cut) finds the X post; Info shows Name, then the author and the full text.
+**A Retry asks for what the first run asked for** (`DownloadTask.resume`): the
+separate sound of a two-track download (`file_audio_url`, DB v17; without it the
+new file had a picture and no sound, and nothing said so), the picked frame size
+(`file_resolution`: a master or DASH manifest took its best quality instead) and
+the title for the tags. SABR rows keep no sound address, their session names it.
+
 **A Finish or Restart intent carries a STALE row copy — it never upserts it.**
 The UI (the Downloads row's Finish / Retry options) sends the entity it read
 some time ago; by the time the engine handles it, that row may have been deleted

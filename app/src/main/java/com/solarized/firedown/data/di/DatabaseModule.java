@@ -181,7 +181,8 @@ public class DatabaseModule {
                         DownloadDatabase.MIGRATION_12_13,
                         DownloadDatabase.MIGRATION_13_14,
                         DownloadDatabase.MIGRATION_14_15,
-                        DownloadDatabase.MIGRATION_15_16
+                        DownloadDatabase.MIGRATION_15_16,
+                        DownloadDatabase.MIGRATION_16_17
                 )
                 .setInMemoryTrackingMode(false)
                 .build();

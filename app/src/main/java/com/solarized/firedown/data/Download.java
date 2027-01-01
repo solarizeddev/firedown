@@ -75,6 +75,7 @@ public interface Download {
     int getFileStatus();
     boolean getFileIsLive();
     boolean isFileRecording();
+    String getFileAudioUrl();
     boolean isFileEncrypted();
     boolean isFileSafe();
     long getThumbnailDuration();
