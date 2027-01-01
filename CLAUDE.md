@@ -2338,20 +2338,26 @@ the 16-bit `reference_count` unchecked):
   overflowed into the FFmpeg fallback; there is no fallback to overflow
   into now, so the slot cannot run out on a real clip (YouTube cuts video
   fragments at ~5 s).
-- **A failed probe REMUXES THE INLINE FILE ITSELF** (`SabrStrategy.
-  remuxInline`): when the muxer gave up after its header (`hasHeader()` —
-  the file is ISO-BMFF up to that point) or the probe refused the file,
-  FFmpeg stream-copies it into a classic faststart MP4 as
-  `.<name>.sabr-remux.mp4` beside it (same directory on purpose: the final
-  move is a rename, never a copy across the public-folder/cache mounts),
-  the copy is probed the same way, and it replaces the original. **The
-  temp name MUST end in `.mp4`**: FFmpeg picks the output container from
-  the file's extension, so the first name (`.sabr-remux`, no extension)
-  gave it no muxer to pick and every remux failed with `-7` (could not
-  create the output context) before a byte was written — the fallback
-  shipped on the branch having never worked on a device, which the device
-  test below found on its first run. Nothing
-  else is left to try: an unusable result DELETES the file and errors —
+- **A failed probe REMUXES THE INLINE FILE ITSELF, in Java** (`SabrStrategy.
+  remuxInline` → `TrackMerger.remuxFile`): when the muxer gave up after its
+  header (`hasHeader()` — the file is ISO-BMFF up to that point) or the probe
+  refused the file, Media3 reads each track of the inline file (one shared
+  channel, the local `TrackFileSource`) and `Mp4FileWriter` writes a classic
+  MP4 as `.<name>.sabr-remux.mp4` beside it (same directory on purpose: the
+  final move is a rename, never a copy across the public-folder/cache
+  mounts); a file that ends inside a fragment keeps what came before (the
+  IOException comes with the index written); the copy is probed the same
+  way and replaces the original; a Delete stops it (`TrackMerger.stop`).
+  FFmpeg stream-copied it until 2027-01, the last FFmpeg use in the YouTube
+  path. The source's audio edit is kept (`keepGapless` in `TrackMerger`, for
+  every merge): the inline file skips AAC's 1024 priming samples with an edit
+  list, and without it the sound ran 21 ms late. Verified by `HLS_ONLY=sabr
+  sh scripts/hls-harness/run.sh`: the real `Fmp4Muxer` fed FFmpeg-made DASH
+  segments, then every frame of both tracks, the duration, the A/V offset and
+  the decoded audio length against the inline file, a clean decode, the
+  tags, a file cut at 60%, a muxer that gave up on a torn fragment, a stop;
+  two mutants. Nothing else is left to try: an unusable result DELETES the
+  file and errors —
   for a user finish, whose task is already sealed FINISHED and whose
   `onError` is a no-op, the missing file is what makes `onRunComplete`
   demote the row to ERROR/`FILE_NOT_FOUND`, retryable, instead of a
@@ -2359,8 +2365,8 @@ the 16-bit `reference_count` unchecked):
   `StoragePaths.cleanupSabrLeftovers` (boot, both folders) sweeps a remux
   temp a process death left, and still the `.sabr_*` dirs of older builds.
 - **What the user gives up is container shape, nothing else.** The inline
-  output is a fragmented MP4 with a `sidx`; the FFmpeg path wrote a classic
-  faststart MP4 with a sample table. ExoPlayer, Android's MediaPlayer and
+  output is a fragmented MP4 with a `sidx`; the old FFmpeg path wrote a
+  classic faststart MP4 with a sample table. ExoPlayer, Android's MediaPlayer and
   MediaMetadataRetriever, Google Photos, VLC and mpv play fMP4; some older
   smart-TV / USB-stick players and the odd editor want an `stbl`. The
   FFmpeg path's AAC Main→LC relabel (`downloader.c`) does not run inline,

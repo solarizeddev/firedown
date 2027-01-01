@@ -105,7 +105,7 @@ mkdir -p "$OUT/rt" "$OUT/cls"
 javac -nowarn -d "$OUT/rt" $(find "$HERE/stub/runtime" -name '*.java') -cp "$CP" \
     2>&1 | grep -v 'Picked up' || true
 javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/cls" \
-    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" \
+    "$APP"/hls/*.java "$ROOT/app/src/main/java/androidx/media3/muxer/FiredownBoxes.java" "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
     2>&1 | grep -v 'Picked up\|^Note:' || true
 [ -f "$OUT/cls/HlsHarness.class" ] || { echo "harness compile failed" >&2; exit 1; }
 
@@ -151,7 +151,7 @@ for p, s in files.items():
     open(p, "w").write(s)
 PY
         javac -nowarn -proc:none -encoding UTF-8 -cp "$M3CLS:$CP" -d "$OUT/mut/cls" \
-            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" \
+            "$OUT"/mut/src/*.java "$APP/okhttp/SafeHeaders.java" "$APP/utils/CredentialHeaders.java" "$HERE/HlsHarness.java" "$HERE/ExoticCodecs.java" "$HERE/ExtractAudio.java" "$HERE/OggWriterCheck.java" "$HERE/SingleFiles.java" "$HERE/ProbeHarness.java" "$HERE/Keyframes.java" "$HERE/SabrRemux.java" "$APP/sabr/Fmp4Muxer.java" "$HERE/stub/compile/com/solarized/firedown/BuildConfig.java" "$HERE/stub/compile/com/solarized/firedown/sabr/SabrDownloader.java" \
             2>&1 | grep -v 'Picked up\|^Note:' || true
         rm -rf "$OUT/mutwork" && mkdir -p "$OUT/mutwork"
         # The single huge segment (small heap) only for the streaming mutants.
@@ -548,6 +548,12 @@ PY
         'if (boxes == null || boxes.length == 0 || entry.length < VIDEO_ENTRY_HEADER' 'if (boxes != null || entry.length < VIDEO_ENTRY_HEADER'
     mutate "exotic: SEI emulation prevention kept" HdrSei.java \
         'if (zeros >= 2 && b == 3) {' 'if (false) {'
+    # The SABR repair (HLS_ONLY=sabr MUTANT_ONLY=^sabr runs only these, quickly).
+    mutate "sabr: the priming edit dropped in a merge" TrackMerger.java \
+        'if (af.encoderDelay > 0 || af.encoderPadding > 0) {' 'if (false) {'
+    mutate "sabr: a file cut in a fragment written with no index" TrackMerger.java \
+        '                    // The index is still written: what was merged plays.
+                    writer.close();' '                    writer.abandon();'
     # The audio extraction (HLS_ONLY=extract MUTANT_ONLY=extract runs only these, quickly).
     mutate "extract: Opus granule miscounted" AudioExtractor.java \
         'granule += n;' 'granule += n + 1;'

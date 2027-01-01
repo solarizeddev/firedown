@@ -15,10 +15,9 @@ import androidx.annotation.Nullable;
 import com.solarized.firedown.StoragePaths;
 import com.solarized.firedown.data.Download;
 import com.solarized.firedown.geckoview.PoTokenGenerator;
-import com.solarized.firedown.ffmpegutils.FFmpegDownloader;
+import com.solarized.firedown.hls.HlsUnsupportedException;
+import com.solarized.firedown.hls.TrackMerger;
 import com.solarized.firedown.ffmpegutils.FFmpegEntity;
-import com.solarized.firedown.ffmpegutils.FFmpegErrors;
-import com.solarized.firedown.ffmpegutils.FFmpegListener;
 import com.solarized.firedown.ffmpegutils.FFmpegMetaData;
 import com.solarized.firedown.ffmpegutils.MetadataReader;
 import com.solarized.firedown.ffmpegutils.MetadataReaders;
@@ -32,6 +31,7 @@ import com.solarized.firedown.utils.MessageHelper;
 import com.solarized.firedown.utils.WebUtils;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Map;
 import org.apache.commons.io.FilenameUtils;
 
@@ -63,11 +63,13 @@ public class SabrStrategy implements DownloadStrategy {
 
     /** Written by the download thread, read by stop() on the engine thread. */
     private volatile SabrDownloader sabrDownloader;
-    /** The FFmpeg work of the finalization (probe, remux), so a Delete can stop
-     *  it; guarded by {@link #ffmpegLock} (never stop a freed object). */
+    /** The finalization's work (probe, remux), so a Delete can stop it;
+     *  guarded by {@link #ffmpegLock} (never stop a freed object). */
     private final Object ffmpegLock = new Object();
     private MetadataReader activeReader;
-    private FFmpegDownloader activeRemux;
+    private TrackMerger activeRemux;
+    /** The capture's tags, written again by the remux. */
+    @Nullable private Map<String, String> tags;
     private DownloadCallback callback;
     private DownloadContext context;
     private volatile boolean stopped;
@@ -253,7 +255,8 @@ public class SabrStrategy implements DownloadStrategy {
                 : new Fmp4Muxer(file, durationMs);
         // The capture's title and author in the file (MediaTags); a tag that
         // cannot be built is left out, never failing the download.
-        muxer.setTags(MediaTags.of(request.getTitle(), request.getDescription(), file.getAbsolutePath()));
+        tags = MediaTags.of(request.getTitle(), request.getDescription(), file.getAbsolutePath());
+        muxer.setTags(tags);
         sabrDownloader.setMuxSink(muxer);
 
         Log.d(TAG, "Starting SABR download: video=" + request.getSabrVideoItag()
@@ -354,8 +357,9 @@ public class SabrStrategy implements DownloadStrategy {
         // patches the durations; the probe then has to read it as a real
         // container with a duration and a video stream. A file the muxer gave
         // up on AFTER its header (a torn fragment, an index that did not fit)
-        // is still ISO-BMFF up to that point, so FFmpeg stream-copies it into a
-        // classic MP4 and the copy is probed the same way. Nothing else is left
+        // is still ISO-BMFF up to that point, so it is read again track by
+        // track and rewritten as a classic MP4 (TrackMerger.remuxFile), and
+        // the copy is probed the same way. Nothing else is left
         // to try: an unusable result is an ERROR row, never a FINISHED row over
         // a broken file.
         muxer.close();
@@ -366,7 +370,7 @@ public class SabrStrategy implements DownloadStrategy {
         if (inlineDuration <= 0 && muxer.hasHeader() && !isDeleted()
                 && file.exists() && file.length() > 0) {
             Log.w(TAG, "Inline fMP4 " + (muxer.isFailed() ? "muxer gave up" : "failed the probe")
-                    + " — remuxing it with FFmpeg");
+                    + " — remuxing it");
             inlineDuration = remuxInline(file);
         }
 
@@ -453,7 +457,7 @@ public class SabrStrategy implements DownloadStrategy {
         if (isDeleted()) {
             synchronized (ffmpegLock) {
                 if (activeReader != null) activeReader.stop();
-                if (activeRemux != null) activeRemux.discard();
+                if (activeRemux != null) activeRemux.stop();
             }
         }
     }
@@ -541,16 +545,17 @@ public class SabrStrategy implements DownloadStrategy {
     }
 
     /**
-     * Stream-copies the inline fragmented MP4 at {@code file} into a classic
-     * MP4 beside it and moves the copy over the original. The input is the
-     * muxer's own output, so no second copy of the download is needed: a header
-     * plus the fragments written so far is enough for FFmpeg to rebuild an index
-     * from, which is exactly the state a muxer that gave up after its header
-     * leaves. The copy is probed like the original before it replaces it.
+     * Rewrites the inline fragmented MP4 at {@code file} as a classic MP4
+     * beside it and moves the copy over the original: Media3 reads each track
+     * of the muxer's own output (a header plus the fragments written so far
+     * is enough, which is exactly what a muxer that gave up after its header
+     * leaves), and {@link TrackMerger} writes them. A file that ends inside a
+     * fragment keeps what came before. The copy is probed like the original
+     * before it replaces it.
      *
-     * @return the probed duration of the remuxed file, {@code 0} when FFmpeg
-     *         refused the input or the copy did not probe either (the original
-     *         is left as it was; the caller decides)
+     * @return the probed duration of the remuxed file, {@code 0} when the
+     *         input could not be read or the copy did not probe either (the
+     *         original is left as it was; the caller decides)
      */
     private long remuxInline(File file) {
         File tmp = StoragePaths.sabrRemuxTempFor(file);
@@ -558,49 +563,35 @@ public class SabrStrategy implements DownloadStrategy {
             Log.e(TAG, "remux: stale temp in the way: " + tmp);
             return 0;
         }
-        FFmpegDownloader ffmpegDownloader = new FFmpegDownloader();
-        ffmpegDownloader.addListener(new FFmpegListener() {
-            @Override
-            public void onStarted() {}
-
-            @Override
-            public void onProgress(long downloaded, long total) {
-                // No per-tick progress — the row stays in the indeterminate
-                // "Finishing…" state the caller set.
-            }
-
-            @Override
-            public void onFinished() {}
-        });
-        int muxResult;
+        TrackMerger merger = new TrackMerger(null, Collections.emptyMap());
+        merger.setTags(tags);
         synchronized (ffmpegLock) {
-            activeRemux = ffmpegDownloader;
+            activeRemux = merger;
         }
+        String outcome;
         try {
-            if (isDeleted()) return 0;   // deleted already: no remux (the finally frees it)
-            muxResult = ffmpegDownloader.start(
-                    new String[]{ file.getAbsolutePath() },
-                    (Map<String, String>) null,
-                    null,
-                    tmp.getAbsolutePath(),
-                    file.length());
+            if (isDeleted()) return 0;   // deleted already: no remux
+            TrackMerger.Result r = merger.remuxFile(file, tmp, null);
+            outcome = "samples=" + r.samples + (r.stopped ? " (stopped)" : "");
+        } catch (HlsUnsupportedException e) {
+            outcome = "unsupported: " + e.getMessage();
+        } catch (IOException e) {
+            // A file cut inside a fragment: what came before is indexed.
+            outcome = (merger.indexWritten() ? "cut, kept what was read: " : "failed: ") + e.getMessage();
         } finally {
             synchronized (ffmpegLock) {
                 activeRemux = null;
-                ffmpegDownloader.free();
             }
         }
         long duration = 0;
-        if (muxResult >= 0 && tmp.exists() && tmp.length() > 0) {
+        if (!isDeleted() && tmp.exists() && tmp.length() > 0) {
             duration = probePlayableDuration(tmp);
         }
         if (duration > 0 && tmp.renameTo(file)) {
-            Log.d(TAG, "remux: classic MP4 in place (" + file.length() + " bytes)");
+            Log.d(TAG, "remux: classic MP4 in place (" + file.length() + " bytes, " + outcome + ")");
             return duration;
         }
-        Log.e(TAG, "remux failed: ffmpeg=" + muxResult
-                + (muxResult == FFmpegErrors.ENOENT ? " (storage)" : "")
-                + " probed=" + duration);
+        Log.e(TAG, "remux failed: " + outcome + " probed=" + duration);
         if (tmp.exists()) tmp.delete();
         return 0;
     }

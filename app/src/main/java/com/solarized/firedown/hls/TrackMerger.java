@@ -10,7 +10,9 @@ import androidx.media3.muxer.FiredownBoxes;
 import androidx.media3.muxer.Mp4Muxer;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.util.List;
 import java.util.Map;
 
@@ -111,9 +113,33 @@ public final class TrackMerger {
      */
     public Result merge(String videoUrl, String audioUrl, File output, @Nullable Listener listener)
             throws IOException, HlsUnsupportedException {
+        return merge(new TrackFileSource(client, headers, videoUrl, C.TRACK_TYPE_VIDEO),
+                new TrackFileSource(client, headers, audioUrl, C.TRACK_TYPE_AUDIO), output, listener);
+    }
+
+    /**
+     * Rewrites the video and the audio of one local file into a classic MP4
+     * at {@code output}: the SABR download's repair, for an inline fragmented
+     * MP4 the muxer gave up on after its header (a torn last fragment) or
+     * that a reader refused. The file is read twice, once per track.
+     *
+     * <p>A file that ends inside a fragment ends there: the IOException is
+     * thrown with what came before it written and indexed
+     * ({@link #indexWritten()}), so the caller keeps that.
+     */
+    public Result remuxFile(File input, File output, @Nullable Listener listener)
+            throws IOException, HlsUnsupportedException {
+        try (FileInputStream in = new FileInputStream(input)) {
+            // One channel, read by position, for both tracks.
+            FileChannel channel = in.getChannel();
+            return merge(new TrackFileSource(new LocalBytes(channel), C.TRACK_TYPE_VIDEO, true),
+                    new TrackFileSource(new LocalBytes(channel), C.TRACK_TYPE_AUDIO, true), output, listener);
+        }
+    }
+
+    private Result merge(TrackFileSource v, TrackFileSource a, File output, @Nullable Listener listener)
+            throws IOException, HlsUnsupportedException {
         indexWritten = false;
-        TrackFileSource v = new TrackFileSource(client, headers, videoUrl, C.TRACK_TYPE_VIDEO);
-        TrackFileSource a = new TrackFileSource(client, headers, audioUrl, C.TRACK_TYPE_AUDIO);
         video = v;
         audio = a;
         Mp4FileWriter writer = null;
@@ -175,6 +201,13 @@ public final class TrackMerger {
                         : writer.addTrack(FiredownBoxes.withCsdFromSample(vf, v.peek().data), null, hdr);
                 aTrack = aEntry != null ? writer.addTrack(af, aEntry)
                         : writer.addTrack(HlsRemuxer.fixAacMain(af));
+                if (af.encoderDelay > 0 || af.encoderPadding > 0) {
+                    // The source's edit skipped the encoder's priming (AAC's
+                    // 1024 samples): written back, or the sound plays that
+                    // much late (FFmpeg's copy keeps the edit too).
+                    long presented = a.durationUs();
+                    writer.keepGapless(aTrack, presented != C.TIME_UNSET ? presented : 0);
+                }
             } catch (IllegalArgumentException e) {
                 throw new HlsUnsupportedException("MP4 writer refused a track: " + e.getMessage());
             }

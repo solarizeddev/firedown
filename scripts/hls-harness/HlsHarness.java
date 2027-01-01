@@ -136,6 +136,12 @@ public final class HlsHarness {
             ProbeHarness.run();
             return;
         }
+        if ("sabr".equals(System.getenv("HLS_ONLY"))) {
+            // The SABR download's repair: the real inline muxer's output rewritten in Java.
+            section("sabr remux");
+            SabrRemux.run();
+            return;
+        }
         if ("extract".equals(System.getenv("HLS_ONLY"))) {
             // The audio extraction: its own fixtures, compared with FFmpeg's copy.
             section("extract audio");
