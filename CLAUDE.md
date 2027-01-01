@@ -14154,24 +14154,30 @@ MP4):
   fMP4 (its fragments carry no senc), so the harness encrypts FFmpeg's
   clear fMP4 HLS itself (init patched to encv/enca + sinf/tenc, a senc per
   fragment, trun offsets moved) and FFmpeg's own MP4 demuxer decrypts both
-  fixtures back to the clear frames; three mutants. Only `cenc` and
-  `cbcs` are decrypted: an init whose schm names `cbc1` or `cens` is
-  refused (`Lane.unsupportedScheme`; cbc1 chains across subsamples, cens
-  is CTR with a pattern, neither is what the decryption does).
+  fixtures back to the clear frames; three mutants. All four schemes are
+  decrypted: `cens` is CTR with a pattern (the keystream over the
+  encrypted blocks only, a partial block clear, the counter running on
+  across subsamples), `cbc1` CBC with a per-sample IV whose chain runs on
+  across the sample's subsamples (cbcs starts it over at each). The
+  scheme is the format's `drmInitData.schemeType`, else the init's schm
+  (`Lane.cencScheme`). The harness makes cens and cbc1 fixtures too, and
+  FFmpeg's own decryption checks all four.
 - **ClearKey is decrypted, in DASH and HLS** (the user's decision: "grab
   the keys and decode"; designed and reviewed with Fable). The key is the
   one the site hands out openly; DRM is not touched.
-  - **Only ClearKey, and a DRM system beside it refuses.** A Widevine,
-    PlayReady, FairPlay or other `urn:uuid` ContentProtection at any level
-    refuses as before, ClearKey element beside it or not. A DRM system's
-    pssh in the init beside ClearKey does NOT refuse (multi-DRM packaging;
-    the user's call, "the key is open anyway"): the key opens the track.
-    With no key at all such an init is still DRM. The remuxer knows the
-    segment's key before a new extractor reads the init (`Lane.incomingKey`):
-    without it, the init's pssh was judged as if no key came. In HLS, consecutive `EXT-X-KEY`
-    tags are one key in several formats: one naming a DRM KEYFORMAT wins
-    whatever the order (`keyGroupOpen`). No request ever goes to a DRM
-    licence server: a Laurl is read only inside the ClearKey element.
+  - **Whatever key is open opens the track; only no key refuses** (the
+    user's rule, in their words "the key is open anyway" and "fix these
+    too"). A Widevine, PlayReady or other DRM system named beside ClearKey
+    does not refuse: `Representation.protectedContent` is DRM named AND no
+    ClearKey license URL. A DRM system's pssh in the init beside a key does
+    not refuse either; with no key at all it is still DRM. The remuxer knows
+    the segment's key before a new extractor reads the init
+    (`Lane.incomingKey`): without it, the init's pssh was judged as if no
+    key came. In HLS, consecutive `EXT-X-KEY` tags are one key in several
+    formats: an open one (identity, ClearKey) wins over a DRM KEYFORMAT
+    whatever the order (`keyGroupOpen`); a DRM KEYFORMAT alone refuses. No
+    request ever goes to a DRM licence server: a Laurl is read only inside
+    the ClearKey element.
   - **DASH**: `DashManifest.Representation.clearKeyUrl` is the text of a
     `Laurl` child (dashif CPS or clearKey namespace, either casing) of a
     ContentProtection with scheme `urn:uuid:e2719d58-…` on the
@@ -14210,13 +14216,14 @@ MP4):
   - The probe asks for no key: a ClearKey stream is listed as a normal
     tile, with no thumbnail frame.
   - Pinned by the cenc section's `clearkey` cases (`ClearKeyHarness`: a
-    local license server; cenc and cbcs against the clear stream, one
-    request, the KID in the body, cookies by origin, a key for another
-    KID, no Laurl, Widevine beside it, a Laurl in another system's or the
-    mp4protection element, a Widevine pssh in the init, a data: JWK, a
-    redirect, cbc1, a single SegmentBase file, private addresses,
-    rotation, the HLS key forms and DRM tags in both orders) and eleven
-    `clearkey:` mutants.
+    local license server; cenc, cbcs, cens and cbc1 against the clear
+    stream, one request, the KID in the body, cookies by origin, a key for
+    another KID, no Laurl, Widevine beside it decrypted with its own server
+    never asked, a Laurl in another system's or the mp4protection element,
+    a Widevine pssh in the init with and without a key, a data: JWK, a
+    redirect, a single SegmentBase file, private addresses, rotation, the
+    HLS key forms, open keys beside DRM tags in either order, a DRM tag
+    alone) and twelve `clearkey:` mutants.
 - **The caption chosen with a video is also muxed into its MP4** (VOD
   only; `HlsDownloader.setSubtitle`, from `DownloadRequest.withMuxedCaption`
   when the caption is an `HLS_SUBTITLE` rendition; the `.vtt` is still saved
