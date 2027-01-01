@@ -92,6 +92,10 @@ public final class CaptureSections {
      * @param shown          captures to show, sorted group-first then by
      *                       {@link #typeRank}, already cut to the list limit
      * @param isCurrent      whether a capture belongs to the page shown now
+     * @param isOtherItem    whether a capture of the current page is another
+     *                       item of the site (a swipe feed's next clip, loaded
+     *                       ahead): never the page's one big video, and it
+     *                       doesn't keep the page's own from being it
      * @param currentImages  images in the current group BEFORE the limit, so
      *                       the header's count doesn't grow as the user
      *                       scrolls more in
@@ -104,6 +108,7 @@ public final class CaptureSections {
     @NonNull
     public static List<CaptureItem> build(@NonNull List<BrowserDownloadEntity> shown,
                                           @NonNull Predicate<BrowserDownloadEntity> isCurrent,
+                                          @NonNull Predicate<BrowserDownloadEntity> isOtherItem,
                                           int currentImages,
                                           int earlierImages,
                                           @NonNull Earlier earlier,
@@ -116,7 +121,7 @@ public final class CaptureSections {
         // only past the limit itself, never down to a misleading one.
         int currentVideos = 0;
         for (BrowserDownloadEntity e : shown) {
-            if (e != null && isCurrent.test(e) && isVideo(e)) {
+            if (e != null && isCurrent.test(e) && isVideo(e) && !isOtherItem.test(e)) {
                 currentVideos++;
             }
         }
@@ -158,7 +163,7 @@ public final class CaptureSections {
             } else {
                 boolean showDomain = g == CaptureItem.GROUP_EARLIER && multiSite;
                 boolean onlyVideo = g == CaptureItem.GROUP_CURRENT && currentVideos == 1
-                        && isVideo(e);
+                        && isVideo(e) && !isOtherItem.test(e);
                 out.add(CaptureItem.tile(e, g, showDomain, onlyVideo,
                         markOnly && !onlyVideo && isVideo(e), choices.getOrDefault(e.getUid(), CaptureChoice.NONE), mark));
             }

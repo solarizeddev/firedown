@@ -9,6 +9,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.capture.CaptureItem;
+import com.solarized.firedown.ui.adapters.BrowserOptionAdapter;
 
 /**
  * Spacing for the Captured sheet's mixed list: the tiles and the squares on
@@ -62,7 +63,8 @@ public class CaptureSpacingDecoration extends RecyclerView.ItemDecoration {
         int type = holder != null ? holder.getItemViewType() : RecyclerView.INVALID_TYPE;
         outRect.left = mHalfGap;
         outRect.right = mHalfGap;
-        if (type == CaptureItem.TYPE_SQUARE || type == CaptureItem.TYPE_TILE) {
+        if (type == CaptureItem.TYPE_SQUARE || type == CaptureItem.TYPE_TILE
+                || type == BrowserOptionAdapter.VIEW_WIDE_TILE) {
             outRect.top = 0;
             outRect.bottom = 2 * mHalfGap;
         } else if (type == CaptureItem.TYPE_FOLD) {

@@ -216,6 +216,57 @@ public final class VisitHarness {
         check("origin: another YouTube video is not this page",
                 !VisitModel.belongs("https://www.youtube.com/watch?v=AAAAAAAAAAA",
                         "https://www.youtube.com/watch?v=BBBBBBBBBBB"), "");
+        // 10. Two spellings of one item (itemId): a swipe feed's viewer.
+        check("item: an Instagram reel swiped to",
+                VisitModel.belongs("https://www.instagram.com/p/Dhk-vfAMfJD",
+                        "https://www.instagram.com/reels/Dhk-vfAMfJD/"), "");
+        check("item: an Instagram reel under its account",
+                VisitModel.belongs("https://www.instagram.com/p/Dhk-vfAMfJD",
+                        "https://www.instagram.com/nasa/reel/Dhk-vfAMfJD/"), "");
+        check("item: the YouTube Short on screen",
+                VisitModel.belongs("https://www.youtube.com/watch?v=8wSfB3evnno",
+                        "https://m.youtube.com/shorts/8wSfB3evnno"), "");
+        check("item: a Facebook reel",
+                VisitModel.belongs("https://www.facebook.com/watch/?v=1234567890123456",
+                        "https://m.facebook.com/reel/1234567890123456/"), "");
+        check("item: ids are case-sensitive",
+                !VisitModel.belongs("https://www.youtube.com/watch?v=8wSfB3evnno",
+                        "https://m.youtube.com/shorts/8wsfb3evnno"), "");
+        check("item: the same id on another site is not this page",
+                !VisitModel.belongs("https://www.youtube.com/watch?v=8wSfB3evnno",
+                        "https://example.com/shorts/8wSfB3evnno"), "");
+        check("item: a short number is no id (channel 10000001, video 10000001)",
+                !VisitModel.belongs("https://example.com/video/10000001",
+                        "https://example.com/channel/10000001"), "");
+        check("item: a plain word is no id",
+                !VisitModel.belongs("https://example.com/a/highlights",
+                        "https://example.com/b/highlights"), "");
+        check("item: a user with digits is not its tabs",
+                !VisitModel.belongs("https://example.com/user12345/reels",
+                        "https://example.com/user12345/videos"), "");
+
+        // 11. The next clip of the feed, loaded ahead, is another item.
+        check("other: the next YouTube Short",
+                VisitModel.other("https://www.youtube.com/watch?v=b7WehnMmCbY",
+                        "https://m.youtube.com/shorts/8wSfB3evnno"), "");
+        check("other: the next Instagram reel",
+                VisitModel.other("https://www.instagram.com/p/DhYmzExAbCd",
+                        "https://www.instagram.com/reels/Dhk-vfAMfJD/"), "");
+        check("other: the next Facebook reel",
+                VisitModel.other("https://www.facebook.com/watch/?v=1234567890123456",
+                        "https://www.facebook.com/reel/987654321098765/"), "");
+        check("other: never the clip on screen",
+                !VisitModel.other("https://www.youtube.com/watch?v=8wSfB3evnno",
+                        "https://m.youtube.com/shorts/8wSfB3evnno"), "");
+        check("other: a Facebook post's id says nothing about its video's",
+                !VisitModel.other("https://www.facebook.com/watch/?v=1234567890123456",
+                        "https://www.facebook.com/someone/posts/pfbid02abcDEF123"), "");
+        check("other: a page with no id names none",
+                !VisitModel.other("https://www.youtube.com/watch?v=8wSfB3evnno",
+                        "https://m.youtube.com/"), "");
+        check("other: an embed of another site",
+                !VisitModel.other("https://www.youtube.com/watch?v=8wSfB3evnno",
+                        "https://example.com/p/Dhk-vfAMfJD"), "");
         check("origin: an empty or opaque origin never matches",
                 !VisitModel.belongs("", "https://example.com/a")
                         && !VisitModel.belongs(null, "https://example.com/a")

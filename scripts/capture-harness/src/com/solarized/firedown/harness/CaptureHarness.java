@@ -617,11 +617,11 @@ public class CaptureHarness {
     shown.get(2).name = "Clip [en].vtt";
     java.util.function.Function<BrowserDownloadEntity, CaptureChoice> cc = choices(shown, new CaptureChoice.Setting(0, true, EN));
     java.util.function.Function<BrowserDownloadEntity, CaptureChoice> plainChoice = x -> CaptureChoice.NONE;
-    List<CaptureItem> items = CaptureSections.build(shown, x -> current.contains(x.getUid()), 3, 40, earlier(43, false, "firedown.app"), Map.of(), cc);
+    List<CaptureItem> items = CaptureSections.build(shown, x -> current.contains(x.getUid()), x -> false, 3, 40, earlier(43, false, "firedown.app"), Map.of(), cc);
     check("fold closed: " + shape(items), shape(items).equals("T1c3w T2 T3 H0:3 S4 S5 S6 F43c"));
 
     // open, one earlier site: the fold names it, the tiles don't repeat it
-    items = CaptureSections.build(shown, x -> current.contains(x.getUid()), 3, 40, earlier(43, true, "firedown.app"), Map.of(), cc);
+    items = CaptureSections.build(shown, x -> current.contains(x.getUid()), x -> false, 3, 40, earlier(43, true, "firedown.app"), Map.of(), cc);
     check("fold open: " + shape(items), shape(items).equals("T1c3w T2 T3 H0:3 S4 S5 S6 F43o T7 H1:40 S8 S9"));
 
     // an "Images" header heads the squares under it, up to the next row that
@@ -640,19 +640,19 @@ public class CaptureHarness {
         && CaptureSections.headerAbove(items, -1) == -1);
 
     // open, several earlier sites: each earlier tile carries its own
-    items = CaptureSections.build(shown, x -> current.contains(x.getUid()), 3, 40, earlier(43, true, "firedown.app", "a.example"), Map.of(), cc);
+    items = CaptureSections.build(shown, x -> current.contains(x.getUid()), x -> false, 3, 40, earlier(43, true, "firedown.app", "a.example"), Map.of(), cc);
     check("fold open, many sites: " + shape(items), shape(items).equals("T1c3w T2 T3 H0:3 S4 S5 S6 F43o T7d H1:40 S8 S9"));
 
     // a page of images only: the header still leads them (it carries the
     // section's select check), and the fold follows
     List<BrowserDownloadEntity> imgs = List.of(e(5,"image/png","i1",P), e(6,"image/png","i2",P), e(8,"image/png","i3",Q));
-    items = CaptureSections.build(imgs, x -> current.contains(x.getUid()), 2, 1, earlier(1, true, "firedown.app"), Map.of(), plainChoice);
+    items = CaptureSections.build(imgs, x -> current.contains(x.getUid()), x -> false, 2, 1, earlier(1, true, "firedown.app"), Map.of(), plainChoice);
     check("images only, open: " + shape(items), shape(items).equals("H0:2 S5 S6 F1o H1:1 S8"));
-    items = CaptureSections.build(imgs, x -> current.contains(x.getUid()), 2, 1, earlier(1, false, "firedown.app"), Map.of(), plainChoice);
+    items = CaptureSections.build(imgs, x -> current.contains(x.getUid()), x -> false, 2, 1, earlier(1, false, "firedown.app"), Map.of(), plainChoice);
     check("images only, closed: " + shape(items), shape(items).equals("H0:2 S5 S6 F1c"));
 
     // no current page (home): everything is earlier, under the fold as a heading
-    items = CaptureSections.build(shown, x -> false, 0, 4, earlierOnly(9, "clips.example", "firedown.app"), Map.of(), plainChoice);
+    items = CaptureSections.build(shown, x -> false, x -> false, 0, 4, earlierOnly(9, "clips.example", "firedown.app"), Map.of(), plainChoice);
     check("no anchor: " + shape(items), shape(items).equals("F9h T1d T2d T3d H1:4 S4 S5 S6 T7d S8 S9"));
     // (input not re-sorted, so two squares sit after a tile, under no header
     // of their own: the header above the tile is not theirs, and its check
@@ -664,7 +664,7 @@ public class CaptureHarness {
     // the page caught nothing yet: the earlier videos under the heading,
     // never a lone fold
     List<BrowserDownloadEntity> vids = List.of(e(7,"video/mp4","v2",Q), e(10,"video/mp4","v3",Q));
-    items = CaptureSections.build(vids, x -> current.contains(x.getUid()), 0, 0, earlierOnly(2, "firedown.app"), Map.of(), plainChoice);
+    items = CaptureSections.build(vids, x -> current.contains(x.getUid()), x -> false, 0, 0, earlierOnly(2, "firedown.app"), Map.of(), plainChoice);
     check("page has none: " + shape(items), shape(items).equals("F2h T7 T10"));
 
     // the open decision: nothing of the page listed opens it whatever the
@@ -680,28 +680,36 @@ public class CaptureHarness {
     // group, and the view model's sort puts the tiles first.)
 
     // only the current page: no fold
-    items = CaptureSections.build(shown.subList(0, 6), x -> true, 3, 0, CaptureSections.Earlier.NONE, Map.of(), plainChoice);
+    items = CaptureSections.build(shown.subList(0, 6), x -> true, x -> false, 3, 0, CaptureSections.Earlier.NONE, Map.of(), plainChoice);
     check("current only: " + shape(items), shape(items).equals("T1w T2 T3 H0:3 S4 S5 S6"));
 
     // the limit cut the list before any earlier capture: the fold still ends it
-    items = CaptureSections.build(shown.subList(0, 2), x -> true, 3, 0, earlier(5, false, "firedown.app"), Map.of(), plainChoice);
+    items = CaptureSections.build(shown.subList(0, 2), x -> true, x -> false, 3, 0, earlier(5, false, "firedown.app"), Map.of(), plainChoice);
     check("limit before the fold: " + shape(items), shape(items).equals("T1w T2 F5c"));
 
     // the CC count lands on the video only, never on the audio-flagged mp4
     BrowserDownloadEntity subEn = e(13, "text/vtt", "s9", P); subEn.name = "Clip [en].vtt";
     BrowserDownloadEntity cm = e(11, "video/mp4", "m", P); cm.audio = true;
-    items = CaptureSections.build(List.of(e(1,"video/mp4","v1",P), cm), x -> true, 0, 0, CaptureSections.Earlier.NONE, Map.of(), choices(List.of(e(1,"video/mp4","v1",P), cm, subEn), new CaptureChoice.Setting(0, true, EN)));
+    items = CaptureSections.build(List.of(e(1,"video/mp4","v1",P), cm), x -> true, x -> false, 0, 0, CaptureSections.Earlier.NONE, Map.of(), choices(List.of(e(1,"video/mp4","v1",P), cm, subEn), new CaptureChoice.Setting(0, true, EN)));
     check("cc on video only: " + shape(items), shape(items).equals("T1c13w T11"));
 
     // the page's only video spans the row; with two, neither does (no video
     // is "the" one), and an earlier page's lone video never does
     List<BrowserDownloadEntity> twoVids = List.of(e(1,"video/mp4","v1",P), e(12,"video/mp4","v4",P), e(3,"text/vtt","s1",P));
-    items = CaptureSections.build(twoVids, x -> true, 0, 0, CaptureSections.Earlier.NONE, Map.of(), plainChoice);
+    items = CaptureSections.build(twoVids, x -> true, x -> false, 0, 0, CaptureSections.Earlier.NONE, Map.of(), plainChoice);
     check("two videos, none wide: " + shape(items), shape(items).equals("T1 T12 T3"));
-    items = CaptureSections.build(List.of(e(7,"video/mp4","v2",Q)), x -> false, 0, 0, earlierOnly(1, "firedown.app"), Map.of(), plainChoice);
+    items = CaptureSections.build(List.of(e(7,"video/mp4","v2",Q)), x -> false, x -> false, 0, 0, earlierOnly(1, "firedown.app"), Map.of(), plainChoice);
     check("earlier lone video, not wide: " + shape(items), shape(items).equals("F1h T7"));
+    // a swipe feed loads the next clip ahead (YouTube Shorts): it is another
+    // item, so the clip on screen keeps the row, and when that one was not
+    // captured the next one never takes it
+    List<BrowserDownloadEntity> swipe = List.of(e(1,"video/mp4","v1",P), e(12,"video/mp4","v4",Q));
+    items = CaptureSections.build(swipe, x -> true, x -> x.getUid() == 12, 0, 0, CaptureSections.Earlier.NONE, Map.of(), plainChoice);
+    check("clip on screen wide, the next one not: " + shape(items), shape(items).equals("T1w T12"));
+    items = CaptureSections.build(List.of(e(12,"video/mp4","v4",Q)), x -> true, x -> true, 0, 0, CaptureSections.Earlier.NONE, Map.of(), plainChoice);
+    check("only the next clip, never wide: " + shape(items), shape(items).equals("T12"));
     // the page's one video spans even with an earlier page's video open below
-    items = CaptureSections.build(List.of(e(1,"video/mp4","v1",P), e(7,"video/mp4","v2",Q)), x -> x.getUid() == 1, 0, 0, earlier(1, true, "firedown.app"), Map.of(), plainChoice);
+    items = CaptureSections.build(List.of(e(1,"video/mp4","v1",P), e(7,"video/mp4","v2",Q)), x -> x.getUid() == 1, x -> false, 0, 0, earlier(1, true, "firedown.app"), Map.of(), plainChoice);
     check("one video, earlier open: " + shape(items), shape(items).equals("T1w F1o T7"));
 
     // the fold's thumbnails: pictures first, anything else only to fill
@@ -795,7 +803,7 @@ public class CaptureHarness {
     CaptureChoice.Captions capJ = CaptureChoice.Captions.of(tabJ);
     List<BrowserDownloadEntity> shownJ = tabJ.stream().filter(t -> !capJ.ridesWithVideo(t)).toList();
     Set<Integer> currentJ = Set.of(1, 13, 5);
-    items = CaptureSections.build(shownJ, t -> currentJ.contains(t.getUid()), 1, 0,
+    items = CaptureSections.build(shownJ, t -> currentJ.contains(t.getUid()), x -> false, 1, 0,
         earlier(3, true, "firedown.app"), Map.of(), choices(tabJ, new CaptureChoice.Setting(0, true, EN)));
     check("track left to its video, or its own tile: " + shape(items), shape(items).equals("T1c13w H0:1 S5 F3o T41m T42m T48"));
     choice();
@@ -803,11 +811,11 @@ public class CaptureHarness {
     // one label rule per page: any video that states its captions, and every
     // video wears the play mark alone; else all keep the word
     LABELS = true;
-    items = CaptureSections.build(shownJ, t -> true, 1, 0, CaptureSections.Earlier.NONE, Map.of(), choices(tabJ, new CaptureChoice.Setting(0, true, EN)));
+    items = CaptureSections.build(shownJ, t -> true, x -> false, 1, 0, CaptureSections.Earlier.NONE, Map.of(), choices(tabJ, new CaptureChoice.Setting(0, true, EN)));
     check("labels: captions stated, the mark alone on all: " + shape(items), shape(items).equals("T1c13 H0:1 S5 T41m T42m T48"));
-    items = CaptureSections.build(shownJ, t -> true, 1, 0, CaptureSections.Earlier.NONE, Map.of(), choices(tabJ, CaptureChoice.DEFAULT));
+    items = CaptureSections.build(shownJ, t -> true, x -> false, 1, 0, CaptureSections.Earlier.NONE, Map.of(), choices(tabJ, CaptureChoice.DEFAULT));
     check("labels: options on one, the mark alone on all: " + shape(items), shape(items).equals("T1 H0:1 S5 T41 T42 T48"));
-    items = CaptureSections.build(List.of(q1, q2), t -> true, 0, 0, CaptureSections.Earlier.NONE, Map.of(), choices(List.of(q1, q2), CaptureChoice.DEFAULT));
+    items = CaptureSections.build(List.of(q1, q2), t -> true, x -> false, 0, 0, CaptureSections.Earlier.NONE, Map.of(), choices(List.of(q1, q2), CaptureChoice.DEFAULT));
     check("labels: nothing to choose, the word on all: " + shape(items), shape(items).equals("T41v T42v"));
     LABELS = false;
 
