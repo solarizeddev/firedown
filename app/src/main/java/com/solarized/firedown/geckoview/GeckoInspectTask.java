@@ -1805,7 +1805,8 @@ public class GeckoInspectTask implements Runnable, ProbeRegistry {
                 ? ALWAYS_BLOCKED_HEADERS
                 : BLOCKED_HEADERS;
         return headers.entrySet().stream()
-                .filter(e -> !blocked.contains(e.getKey()))
+                // Any case: a header the page's script set keeps its spelling.
+                .filter(e -> blocked.stream().noneMatch(name -> name.equalsIgnoreCase(e.getKey())))
                 .collect(Collectors.toMap(
                         Map.Entry::getKey,
                         e -> e.getValue().replace("\n", "")
