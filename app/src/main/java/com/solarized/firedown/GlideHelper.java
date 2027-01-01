@@ -1298,10 +1298,12 @@ public class GlideHelper {
                 request = Glide.with(image).load(Uri.parse(source));
                 listener = fallbackListener(mimeType, image, callback);
             }
+            // Optional: an animated WebP or AVIF poster (Giphy's videos) is an
+            // AnimatedImageDrawable, and a required crop fails the whole load.
             request = request.override(THUMB_WIDTH, THUMB_HEIGHT)
                     .signature(signature)
                     .listener(listener)
-                    .apply(requestOptions).centerCrop();
+                    .apply(requestOptions).optionalCenterCrop();
             inMemoryIfPrivate(entity, request).into(image);
 
         } else {
@@ -1392,7 +1394,7 @@ public class GlideHelper {
             return inMemoryIfPrivate(entity, request
                     .override(THUMB_WIDTH, THUMB_HEIGHT)
                     .signature(signature)
-                    .apply(requestOptions).centerCrop());
+                    .apply(requestOptions).optionalCenterCrop());
         }
 
         return null;
