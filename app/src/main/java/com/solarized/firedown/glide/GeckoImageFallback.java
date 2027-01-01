@@ -68,7 +68,7 @@ public final class GeckoImageFallback {
     static final int MAX_BYTES = 8 * 1024 * 1024;
 
     /** Enough for an AVIF's ispe behind its meta boxes, and a JPEG XL container's size header. */
-    static final int HEAD_BYTES = 4096;
+    public static final int HEAD_BYTES = 4096;
 
     /** How long a tile waits for Gecko's answer. */
     static final long DECODE_TIMEOUT_MS = 3_000;
