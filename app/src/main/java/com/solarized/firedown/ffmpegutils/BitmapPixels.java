@@ -5,13 +5,17 @@ import android.graphics.BitmapFactory;
 
 import androidx.annotation.Nullable;
 
+import com.solarized.firedown.glide.AvifFallback;
 import com.solarized.firedown.hls.MediaProbe;
+
+import java.nio.ByteBuffer;
 
 /**
  * The Java probe's picture decoder: Android's own, at the smallest power-of-two
  * sample size that keeps the picture at about 8x the dHash's 9x8 grid (a
  * thumbnail and its full-size copy then reduce alike; Skia samples, it does
- * not average, below that).
+ * not average, below that). An AVIF Android cannot decode goes to libavif
+ * ({@link AvifFallback}).
  */
 final class BitmapPixels implements MediaProbe.PixelDecoder {
 
@@ -44,6 +48,13 @@ final class BitmapPixels implements MediaProbe.PixelDecoder {
             o.inSampleSize = sample;
             o.inPreferredConfig = Bitmap.Config.ARGB_8888;
             Bitmap b = BitmapFactory.decodeByteArray(data, 0, length, o);
+            if (b == null && AvifFallback.isAvif(data, Math.min(length, 64))) {
+                // An AVIF Android cannot read: libavif, scaled to the sample's size.
+                ByteBuffer direct = ByteBuffer.allocateDirect(length);
+                direct.put(data, 0, length);
+                direct.flip();
+                b = AvifFallback.decode(direct, Math.max(1, width / sample), Math.max(1, height / sample), null);
+            }
             if (b == null) {
                 return null;
             }

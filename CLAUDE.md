@@ -16867,6 +16867,20 @@ either). Consequences, accepted:
     fMP4 playlist remuxed with `-c copy`, the no-extra-reads mode). Its
     16 `probe: thumb:` mutants each fail it. On-device unverified at write
     time.
+- **An AVIF Android cannot decode goes to libavif** (`glide/AvifFallback`,
+  `org.aomedia.avif.android:avif`, dav1d inside, ~0.87 MB arm64). Android
+  reads AVIF only from 12, and on an Android 12 phone 4:4:4 and animated AVIF
+  still came back as the glyph; the removed FFmpeg fallbacks (built with
+  dav1d) had covered both. Three decoders (InputStream, ByteBuffer, a
+  download's ParcelFileDescriptor, mapped) are APPENDED to Glide's bitmap
+  bucket, so Android's own decoder answers first and libavif runs only when it
+  failed. That is why Glide's `avif-integration` is NOT used: its module
+  PREPENDS, so every AVIF would be decoded in software at full size. libavif
+  has no sampled decode: the whole picture is decoded (refused over 4096x4096,
+  one decode at a time) and scaled to Glide's size; an animated AVIF gives its
+  first frame. The probe's dHash (`BitmapPixels`) uses it too, so such AVIFs
+  still fold. On-device unverified at write time (the image-format page,
+  `scripts/image-format-page/make.sh`, has 4:2:0, 4:4:4 and animated AVIF).
 - **The backup preview** (`VaultThumbnail`) has no FFmpeg either: a clip MMR
   cannot open is stored with no preview.
 
