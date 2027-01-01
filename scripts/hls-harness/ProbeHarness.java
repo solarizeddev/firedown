@@ -419,6 +419,58 @@ final class ProbeHarness {
         r = probe.probeUrl(HlsHarness.base + "probe/hls/master.m3u8");
         HlsHarness.check("master playlist handed back as text", r != null && r.masterText != null
                 && r.masterText.contains("EXT-X-STREAM-INF"));
+        // A TS piece behind a whole picture is a piece, not a picture, whatever
+        // the picture; a flat uncompressed one whose bytes line up is a picture.
+        Path covered = HlsHarness.work.resolve("probe/covered");
+        Files.createDirectories(covered);
+        Path gen = root.resolve("gen");
+        byte[] piece = Files.readAllBytes(gen.resolve("av/h264_aac.ts"));
+        for (String cover : new String[] {"img/a.png", "img/pixel.png", "img/a.gif", "img/a.jpg"}) {
+            if (!Files.exists(gen.resolve(cover))) continue;
+            byte[] pic = Files.readAllBytes(gen.resolve(cover));
+            if (pic.length > 48 * 1024) continue;
+            byte[] both = Arrays.copyOf(pic, pic.length + piece.length);
+            System.arraycopy(piece, 0, both, pic.length, piece.length);
+            Files.write(covered.resolve("piece.png"), both);
+            r = probe.probeUrl(HlsHarness.base + "probe/covered/piece.png");
+            HlsHarness.check("TS behind " + cover + " is a piece: " + r, r != null && "mpegts".equals(r.formatName) && r.streams.isEmpty());
+        }
+        byte[] flat = new byte[54 + 64 * 64 * 4];
+        flat[0] = 'B';
+        flat[1] = 'M';
+        flat[10] = 54;
+        flat[14] = 40;
+        flat[18] = 64;
+        flat[22] = 64;
+        flat[26] = 1;
+        flat[28] = 32;
+        for (int k = 54; k < flat.length; k += 4) {
+            flat[k] = 0x47;
+            flat[k + 1] = 0x40;
+            flat[k + 2] = 0x11;
+            flat[k + 3] = 0x10;
+        }
+        Files.write(covered.resolve("flat.bmp"), flat);
+        r = probe.probeUrl(HlsHarness.base + "probe/covered/flat.bmp");
+        HlsHarness.check("a flat BMP whose bytes look like TS syncs is a picture: " + r,
+                r != null && "bmp_pipe".equals(r.formatName));
+        // Its facts: the best rendition's, its audio a playlist of its own.
+        Path hlsDir = HlsHarness.work.resolve("probe/hls");
+        Files.writeString(hlsDir.resolve("pairmaster.m3u8"), "#EXTM3U\n"
+                + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"en\",DEFAULT=YES,URI=\"audio/index.m3u8\"\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=100000,RESOLUTION=320x180\nts/index.m3u8\n"
+                + "#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,AUDIO=\"a\"\nedge/index.m3u8\n");
+        int lowBefore = hits("/probe/hls/ts/index.m3u8");
+        int audioBefore = hits("/probe/hls/audio/index.m3u8");
+        r = probe.probeMaster(probe.probeUrl(HlsHarness.base + "probe/hls/pairmaster.m3u8"), "en");
+        HlsHarness.check("master: the best rendition's facts: " + r, r != null && r.masterText == null
+                && r.hasVideo() && r.hasAudio() && Math.abs(r.durationUs - 24_000_000L) < 500_000L);
+        HlsHarness.check("master: the other rendition not asked, its audio playlist read",
+                hits("/probe/hls/ts/index.m3u8") == lowBefore && hits("/probe/hls/audio/index.m3u8") > audioBefore);
+        Files.writeString(hlsDir.resolve("nested.m3u8"),
+                "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000\nmaster.m3u8\n");
+        HlsHarness.check("master: a master inside it is no rendition",
+                probe.probeMaster(probe.probeUrl(HlsHarness.base + "probe/hls/nested.m3u8"), "en") == null);
         r = probe.probeUrl(HlsHarness.base + "probe/hls/live.m3u8");
         HlsHarness.check("live playlist: live, no duration: " + r, r != null && r.live && r.durationUs == 0 && r.hasVideo());
         // DASH: the manifest's facts, read by Java. One row per frame size
@@ -916,5 +968,10 @@ final class ProbeHarness {
                 "FFmpeg 9.1 has no MPEG-H reader (it guesses mp3); Java names MPEG-H");
         DEVIATIONS.put("m3/ts/sample_mpegh_lcbl_configchange_single.ts",
                 "FFmpeg 9.1 has no MPEG-H reader (it guesses mp3); Java names MPEG-H");
+    }
+
+    private static int hits(String path) {
+        AtomicInteger n = HlsHarness.hits.get(path);
+        return n != null ? n.get() : 0;
     }
 }

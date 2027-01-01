@@ -47,7 +47,14 @@ public final class MetadataFacts {
                     case "heix":
                     case "heim":
                     case "heis":
+                    case "hevc":
+                    case "hevx":
+                    case "hevm":
+                    case "hevs":
                         return FileUriHelper.MIMETYPE_HEIC;
+                    // H.264 pictures (avci, avcs) under HEIF's generic type.
+                    case "avci":
+                    case "avcs":
                     case "mif1":
                     case "msf1":
                         return FileUriHelper.MIMETYPE_HEIF;

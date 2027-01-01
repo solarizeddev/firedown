@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.text.TextUtils;
 import android.util.Log;
 
+import com.solarized.firedown.hls.ImageHeaders;
 import com.solarized.firedown.manager.UrlType;
 
 import java.nio.ByteBuffer;
@@ -269,19 +270,8 @@ public class MediaInfo {
         // formatter and the BrowserOption row renders "190p" for a
         // 190x190 still — the user-visible "IMAGE 190p" symptom.
         if (mFormatName.contains("mp4")) {
-            String brand = getMajorBrand();
-            if (brand != null) {
-                switch (brand) {
-                    case "avif":
-                    case "avis":
-                    case "heic":
-                    case "heix":
-                    case "heim":
-                    case "heis":
-                    case "mif1":
-                    case "msf1":
-                        return true;
-                }
+            if (ImageHeaders.isImageBrand(getMajorBrand())) {
+                return true;
             }
         }
 

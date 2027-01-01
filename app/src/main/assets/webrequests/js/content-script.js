@@ -820,7 +820,7 @@ function sweepShadowRoots(root, onRoot) {
   const NOT_TITLE_ITEMPROP_RE = /^(?:author|creator|publisher|contributor|copyrightHolder|sourceOrganization|provider|producer|director|actor|image|thumbnail|logo)$/i;
   // An image alt is a title only when it reads like one (several words, not
   // a file name).
-  const ALT_FILE_RE = /\.(?:jpe?g|png|gif|webp|avif|svg|bmp|tiff?|heic)\b/i;
+  const ALT_FILE_RE = /\.(?:jpe?g|png|gif|webp|avif|svg|bmp|tiff?|hei[cf]s?|hifs?|avc[is])\b/i;
   // How far up a clip's story link may sit.
   const STORY_LINK_MAX_LEVELS = 6;
   // Who made the picture, as schema.org marks it: never what it shows.
@@ -1230,7 +1230,7 @@ function sweepShadowRoots(root, onRoot) {
   // A list whose name says renditions of one clip.
   const JSON_RENDITION_LIST_RE = /(?:sources|renditions|qualities|formats|variants|levels|assets|streams|files|encodings|bitrates|playlist_?urls)$/i;
   const JSON_MEDIA_VALUE_RE = /\.(?:mp4|m4v|mov|webm|mkv|m3u8|mpd|mp3|m4a|aac|ogg|oga|opus|flac|wav)(?:[?#]|$)/i;
-  const JSON_IMAGE_VALUE_RE = /\.(?:jpe?g|png|gif|webp|avif|svg|bmp|heic)(?:[?#]|$)/i;
+  const JSON_IMAGE_VALUE_RE = /\.(?:jpe?g|png|gif|webp|avif|svg|bmp|hei[cf]s?|hifs?|avc[is])(?:[?#]|$)/i;
   const JSON_QUALITY_RE = /^(?:\d{3,4}p?|[48]k|hd|sd|uhd|fhd|auto|source|original|default|high|low|medium|mobile|desktop)$/i;
 
   const usableJsonTitle = (v) => {

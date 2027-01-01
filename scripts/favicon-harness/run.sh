@@ -19,9 +19,11 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
-mkdir -p "$OUT/src/com/solarized/firedown/data"
+mkdir -p "$OUT/src/com/solarized/firedown/data" "$OUT/src/com/solarized/firedown/hls"
 cp "$ROOT/app/src/main/java/com/solarized/firedown/data/FaviconStore.java" \
    "$OUT/src/com/solarized/firedown/data/"
+cp "$ROOT/app/src/main/java/com/solarized/firedown/hls/ImageHeaders.java" \
+   "$OUT/src/com/solarized/firedown/hls/"
 javac -nowarn -d "$OUT/classes" \
       $(find "$HERE/stub" "$OUT/src" "$HERE/src" -name '*.java')
 java -cp "$OUT/classes" com.solarized.firedown.harness.FaviconHarness "$OUT/store"

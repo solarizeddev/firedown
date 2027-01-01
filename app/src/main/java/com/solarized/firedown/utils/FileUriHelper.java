@@ -606,7 +606,8 @@ public class FileUriHelper {
                 mimeType = MIMETYPE_GIF;
             } else if (extension.contains("heic")) {
                 mimeType = MIMETYPE_HEIC;
-            } else if (extension.contains("heif")) {
+            } else if (extension.contains("heif") || extension.contains("hif")
+                    || extension.contains("avci") || extension.contains("avcs")) {
                 mimeType = MIMETYPE_HEIF;
             } else if (extension.contains("avif")) {
                 mimeType = MIMETYPE_AVIF;

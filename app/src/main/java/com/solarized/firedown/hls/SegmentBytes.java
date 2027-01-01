@@ -157,6 +157,36 @@ final class SegmentBytes {
         return -1;
     }
 
+    /** Packets that must line up for a picture to be called a disguised TS. */
+    private static final int COVERED_TS_PACKETS = 8;
+
+    /**
+     * Whether a picture's head ({@code n} bytes) is a cover for MPEG-TS: eight
+     * packets in a row behind the picture's first bytes, by their sync bytes
+     * and headers. The headers must differ among themselves (a continuity
+     * counter moves), which a flat uncompressed picture's do not.
+     */
+    static boolean coversTs(byte[] b, int n) {
+        int last = n - (COVERED_TS_PACKETS - 1) * TS_PACKET - 4;
+        for (int i = 1; i <= last; i++) {
+            if (b[i] != 0x47) {
+                continue;
+            }
+            boolean packets = true;
+            boolean moves = false;
+            for (int k = 0; k < COVERED_TS_PACKETS && packets; k++) {
+                int p = i + k * TS_PACKET;
+                // Sync, no transport error, a payload or an adaptation field.
+                packets = b[p] == 0x47 && (b[p + 1] & 0x80) == 0 && (b[p + 3] & 0x30) != 0;
+                moves |= b[p + 1] != b[i + 1] || b[p + 2] != b[i + 2] || b[p + 3] != b[i + 3];
+            }
+            if (packets && moves) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** The first offset from {@code from} where three TS sync bytes line up, or -1. */
     static int findTs(byte[] b, int from) {
         int limit = Math.min(b.length, from + MAX_PREFIX);

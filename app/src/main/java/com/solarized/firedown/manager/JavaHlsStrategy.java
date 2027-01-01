@@ -153,7 +153,7 @@ public class JavaHlsStrategy implements DownloadStrategy {
             String text = playlists == null ? d.lastPlaylistText() : null;
             if (text != null) {
                 PrerollWait.Result waited = PrerollWait.await(text, () -> d.fetchText(url),
-                        FFmpegMuxStrategy.WALL, () -> stopped || context.isInterrupted());
+                        PrerollWait.WALL, () -> stopped || context.isInterrupted());
                 if (BuildConfig.DEBUG && waited.outcome != PrerollWait.Outcome.NO_AD) {
                     Log.d(TAG, "preroll: " + waited);
                 }

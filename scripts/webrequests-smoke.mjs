@@ -786,6 +786,15 @@ expect(!matchInParserBlocklist("https://m.youtube.com/watch?v=abc")
   expect(classifyByUrl(d) === true && d.type === "image",
     "classify: extensioned srcset image admitted via extension");
 
+  // A linked HEIF, whatever its codec or maker's extension (the response type
+  // is generic here: only the name says picture).
+  for (const e of ["heic", "heics", "heif", "heifs", "hif", "hifs", "avci", "avcs"]) {
+    d = { url: `https://cdn.example.com/IMG_0001.${e}?x=1`, type: "other" };
+    expect(classifyByUrl(d) === true && d.type === "image", `classify: .${e} is an image (got ${d.type})`);
+  }
+  d = { url: "https://cdn.example.com/clip.avchd.zip", type: "other" };
+  expect(d.type === "other" && !classifyByUrl(d), "classify: a name that only starts like one is not");
+
   d = { url: LH3, type: "script" };
   expect(classifyByUrl(d) === false,
     "classify: extensionless non-media type still rejected");

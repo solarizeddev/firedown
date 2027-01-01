@@ -161,8 +161,39 @@ public class JavaMergeStrategy implements DownloadStrategy {
         boolean live;
         try {
             video = d.load(videoUrl);
+            String videoText = d.lastPlaylistText();
             audio = d.load(audioUrl);
             live = !video.isFinished() || !audio.isFinished();
+            if (live && videoText != null && d.lastPlaylistText() != null) {
+                // First: DownloadTask.isLive decides how the timeout seals the row.
+                callback.onLiveStream(true);
+                PrerollWait.Result waited = PrerollWait.awaitPair(
+                        videoText, () -> d.fetchText(videoUrl),
+                        d.lastPlaylistText(), () -> d.fetchText(audioUrl),
+                        PrerollWait.WALL, () -> stopped || context.isInterrupted());
+                if (BuildConfig.DEBUG && waited.outcome != PrerollWait.Outcome.NO_AD) {
+                    Log.d(TAG, "preroll: " + waited);
+                }
+                if (stopped || context.isInterrupted()) {
+                    return;
+                }
+                if (waited.outcome == PrerollWait.Outcome.CLEARED
+                        || waited.outcome == PrerollWait.Outcome.TIMED_OUT) {
+                    try {
+                        HlsMediaPlaylist v = d.load(videoUrl);
+                        HlsMediaPlaylist a = d.load(audioUrl);
+                        video = v;
+                        audio = a;
+                        // It can have ended meanwhile.
+                        live = !v.isFinished() || !a.isFinished();
+                    } catch (HlsUnsupportedException | IOException e) {
+                        // The first copies: the recording's reloads catch up.
+                        if (BuildConfig.DEBUG) {
+                            Log.d(TAG, "reload after preroll: " + e.getMessage());
+                        }
+                    }
+                }
+            }
         } catch (HlsUnsupportedException e) {
             if (e.kind == HlsUnsupportedException.Kind.NOT_HLS) {
                 // Named (or listed by a master) as HLS, served as files: the
