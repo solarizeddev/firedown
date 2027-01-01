@@ -2401,6 +2401,48 @@ function sweepShadowRoots(root, onRoot) {
     return '';
   };
 
+  // A text the page shows cut short ("The first words… more") keeps its whole
+  // wording in the aria-label of its box, for screen readers: that label is
+  // the card's caption. Told by the two texts alone: the box is no control
+  // and no picture, and its label begins with the words it shows and goes on.
+  const CUT_TEXT_MIN_CHARS = 12;
+  const CUT_TEXT_MAX_CHARS = 1000;
+  const wholeOfCutText = (node) => {
+    const boxes = node.querySelectorAll('[aria-label]');
+    for (let i = 0; i < boxes.length && i < 60; i++) {
+      const c = boxes[i];
+      const label = c.getAttribute('aria-label').replace(/\s+/g, ' ').trim();
+      if (label.length <= CUT_TEXT_MIN_CHARS || !cardCandidate(c) || playerRootOf(c)
+        || c.closest(CONTROL_SEL) || c.matches('img, [role="img"], video, audio, iframe')) continue;
+      const shown = (c.textContent || '').slice(0, 2 * CUT_TEXT_MAX_CHARS).replace(/\s+/g, '');
+      const whole = label.replace(/\s+/g, '');
+      let same = 0;
+      while (same < shown.length && same < whole.length && shown[same] === whole[same]) same++;
+      // What follows the shared words is the cut's own ("… more").
+      if (same < CUT_TEXT_MIN_CHARS || same * 2 < shown.length || same >= whole.length) continue;
+      if (label.length <= CUT_TEXT_MAX_CHARS) return label;
+      const end = label.lastIndexOf(' ', CUT_TEXT_MAX_CHARS);
+      return label.slice(0, end > 0 ? end : CUT_TEXT_MAX_CHARS);
+    }
+    return '';
+  };
+
+  // A button's label that says a short text another control of the card shows,
+  // after words of its own ("Like the clip by <author>", the author being a
+  // button beside it), is an action on that someone, not the clip's name.
+  const actsOnSomeone = (node, c, label, start) => {
+    if (!c.matches(CONTROL_SEL) || holdsAcrossShadow(c, start)) return false;
+    const said = foldLabel(label);
+    const controls = node.querySelectorAll(CONTROL_SEL);
+    for (let i = 0; i < controls.length && i < 60; i++) {
+      const o = controls[i];
+      if (o === c || o.contains(c) || c.contains(o)) continue;
+      const t = foldLabel(o.textContent);
+      if (t.length >= 3 && t.length < said.length && wordsOf(t).length <= 4 && said.indexOf(t) > 0) return true;
+    }
+    return false;
+  };
+
   // A control's label in `node` (the link or button WRAPPING the clip
   // included), when it names the card rather than an action: the control
   // holds the clip or a picture (the card IS the control), or lies over most
@@ -2437,6 +2479,7 @@ function sweepShadowRoots(root, onRoot) {
       if (!t || t.length <= best.length) continue;
       if (slugDenies(t, linkTarget(c))) continue;
       if (wordsOf(t).length < CONTROL_NAME_MIN_WORDS && !censusCounts && !namesCard(c, start)) continue;
+      if (actsOnSomeone(node, c, t, start)) continue;
       best = t;
     }
     return best;
@@ -2647,8 +2690,9 @@ function sweepShadowRoots(root, onRoot) {
   // ancestor already holds another clip; the walk stops there.
   //
   // Ranked by WHAT names the clip, then by distance: at the nearest
-  // ancestor that has one, a title (see pickUnits), else a caption, else
-  // the card's plain text. When the card has none of those: a control's
+  // ancestor that has one, a title (see pickUnits), else a caption (one the
+  // page shows cut short included: wholeOfCutText), else the card's plain
+  // text. When the card has none of those: a control's
   // label that names the card (cardLabelFor), its hidden text, its picture's
   // alt (several words, not a file name), a kicker of three words or more. A
   // label is taken verbatim ("View <title>" stays).
@@ -2672,6 +2716,16 @@ function sweepShadowRoots(root, onRoot) {
     let kicker = '';
     let show = null;
     const clip = el.tagName === 'VIDEO' || el.tagName === 'AUDIO';
+    let cutText = null;
+    const cutCaption = () => {
+      if (cutText !== null) return cutText;
+      cutText = '';
+      for (const node of cardAncestors(start)) {
+        if (cutText || holdsOther(node)) break;
+        cutText = wholeOfCutText(node);
+      }
+      return cutText;
+    };
     for (const node of cardAncestors(start)) {
       if (holdsOther(node)) {
         const first = show === null;
@@ -2692,6 +2746,10 @@ function sweepShadowRoots(root, onRoot) {
       if (item) return item;
       const cap = cardCaptionFor(node);
       if (cap) return clipText(cap);
+      // A caption cut short further out outranks plain text nearer the clip
+      // (a hint laid over the player).
+      const cut = cutCaption();
+      if (cut) return clipText(cut);
       if (level.plain) return clipText(level.plain);
       if (!label) label = notFeedLabel(cardLabelFor(node, start));
       if (!hidden) hidden = level.hidden;

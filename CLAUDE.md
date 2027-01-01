@@ -3892,6 +3892,14 @@ nearest text sibling — each fails at least one):**
   another member or a picture (box, declared or natural size ≥ 100 px) ends
   the run first. So a post never takes the words of the post above or its
   author's name.
+- **A caption shown cut short has its whole text in its box's aria-label**
+  (`wholeOfCutText`: no control, the label begins with the words the box
+  shows and goes on): a swipe viewer's reels, named "Like reel by <author>"
+  before it. It ranks with the captions, for the whole reach of the walk, so
+  a hint over the player ("Tap to unmute") does not win by being nearer. And
+  a button's label that repeats another control's short text after words of
+  its own (`actsOnSomeone`: "Like … by <author>") names nothing. Pinned by
+  `swipe.html`; each rule's mutant fails.
 - **A `<video>` outside any card or a clip no element plays** is walked
   from its feed player. **A label every member carries** ("Video player")
   names none of them, whatever the label census says (a feed of two).

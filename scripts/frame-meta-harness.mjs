@@ -101,6 +101,15 @@ const flatFeed = (dialog, preload) => {
     + `<div role="button" aria-label="Log in">Log in</div></div>`;
   return out;
 };
+// A full-screen swipe viewer: each clip in a card of its own, with a hint over
+// the player, buttons labelled after the clip, the author in bold and the
+// caption cut short, its whole text in its box's aria-label.
+const swipeCard = (n, author, full, shown) =>
+  `<div class="q1"><div class="q2"><div class="q3"><div data-video-url="/assets/clips/sw${n}.mp4" class="q4"><video src="/assets/clips/sw${n}.mp4"></video></div>`
+  + `<div class="q5"><div class="q6"><span style="font-size:14px">Dotknij, aby włączyć dźwięk</span></div></div></div></div>`
+  + `<div class="q7"><div role="img" aria-label="Zdjęcie profilowe ${author}"></div><div role="button"><span style="font-size:16px;font-weight:700">${author}</span></div>`
+  + (full ? `<div class="q8" aria-label="${full}"><div aria-hidden="true"><span style="font-size:16px">${shown}</span><span>… więcej</span></div></div>` : "") + `</div>`
+  + `<div class="q9"><div role="button" aria-label="Polub rolkę ${author}, dotknij dwa razy, aby polubić tę rolkę"></div><div role="button" aria-label="Skomentuj tę rolkę ${author} teraz"></div></div></div>`;
 // A feed post for flatfeed3: header, caption, then a player ("ph") or a photo.
 const feedPost = (author, caption, n, kind) =>
   `<div class="m"><div role="button" aria-label="${author} profile picture"><img src="/img/p${n}.jpg" width="40" height="40" alt=""></div>`
@@ -324,6 +333,11 @@ const SITE = {
     flatFeed(true, true)),
   [`a.test/flatfeed2.html`]: html("Discover Popular Videos | Site", `<meta property="og:title" content="Discover Popular Videos | Site">`,
     flatFeed(false, false)),
+
+  [`a.test/swipe.html`]: html("Rolki | Serwis", `<meta property="og:title" content="Rolki | Serwis">`,
+    `<div class="q0">` + swipeCard(1, "Teatr Mały", "Zespół ćwiczy scenę finałową przed sobotnią premierą, a publiczność czeka już w foyer.\nBilety w kasie #teatr", "Zespół ćwiczy scenę finałową prze")
+    + swipeCard(2, "Kino Bałtyk", "Nowy projektor działa od piątku i widać różnicę już od pierwszych minut", "Nowy projektor działa od piątku i")
+    + swipeCard(3, "Dom Kultury", "", "") + `</div>`),
 
   // What the feed rules must NOT touch: a feed post with no caption (after a
   // photo post, author only, one word), an article with two clips between
@@ -1602,6 +1616,21 @@ try {
     r = await o.ask(top, "d.mp4?v=1");
     expect(r.pick?.name === "Mayor resigns after budget vote" && r.meta?.posterlessClip === false,
       "two players naming one file (a mini-player copy) are no feed", `${r.pick?.name} posterless=${r.meta?.posterlessClip}`);
+  }
+
+  console.log("swipe viewer: a caption shown cut short, whole in its aria-label");
+  {
+    const o = await open(`${a}/swipe.html`);
+    const top = o.frame("/swipe.html");
+    let r = await o.ask(top, "sw1.mp4");
+    expect(r.pick?.name === "Zespół ćwiczy scenę finałową przed sobotnią premierą, a publiczność czeka już w foyer. Bilety w kasie #teatr",
+      "the clip on screen is named by its whole caption, not a button or the hint over it", r.pick?.name);
+    r = await o.ask(top, "sw2.mp4");
+    expect(r.pick?.name === "Nowy projektor działa od piątku i widać różnicę już od pierwszych minut",
+      "the next clip by its own", r.pick?.name);
+    r = await o.ask(top, "sw3.mp4");
+    expect(r.pick?.name && !/projektor|scenę|Zdjęcie|Polub|Skomentuj/.test(r.pick.name),
+      "a clip with no caption takes no other clip's, and no button's wording", r.pick?.name);
   }
 
   console.log("player config: a clip named by its player's data-* JSON");
