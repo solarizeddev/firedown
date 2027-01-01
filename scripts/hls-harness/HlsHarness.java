@@ -562,6 +562,27 @@ public final class HlsHarness {
 
         section("audio only");
         sameAsFfmpeg("audio", "audio/index.m3u8");
+        // Cover art: the capture's picture as covr beside the title; the
+        // sound is the same, players read it as the attached picture.
+        ff("cover", "-f lavfi -i color=c=red:s=64x48 -frames:v 1 cover/c.jpg");
+        byte[] jpeg = Files.readAllBytes(work.resolve("cover/c.jpg"));
+        HlsDownloader dc = downloader();
+        dc.setTags(Map.of("title", "A Space's title"));
+        dc.setCover(jpeg);
+        Path covered = work.resolve("covered.m4a");
+        dc.download(dc.load(base + "audio/index.m3u8"), covered.toFile(), null);
+        Path plainAudio = download("audio/index.m3u8", "plain-audio.m4a");
+        String pic = exec("ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+                "stream=codec_name:stream_disposition=attached_pic", "-of", "csv=p=0", covered.toString()).trim();
+        exec("ffmpeg", "-loglevel", "error", "-y", "-i", covered.toString(), "-map", "0:v", "-c", "copy", "-f", "image2",
+                work.resolve("cover/out.jpg").toString());
+        byte[] back = Files.exists(work.resolve("cover/out.jpg")) ? Files.readAllBytes(work.resolve("cover/out.jpg")) : new byte[0];
+        check("cover: an audio file carries the picture as its attached picture (" + pic + ")",
+                pic.startsWith("mjpeg") && pic.contains("1") && Arrays.equals(back, jpeg));
+        check("cover: the title still there and the sound unchanged",
+                exec("ffprobe", "-v", "error", "-show_entries", "format_tags=title", "-of", "csv=p=0", covered.toString())
+                        .trim().equals("A Space's title")
+                        && frames(covered, "a") == frames(plainAudio, "a") && decodeErrors(covered).isEmpty());
 
         section("aac main");
         Path main = download("main/index.m3u8", "main.mp4");

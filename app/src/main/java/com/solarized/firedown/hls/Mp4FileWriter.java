@@ -285,9 +285,14 @@ final class Mp4FileWriter implements Closeable {
      * never a reason to lose the file.
      */
     void setTags(Map<String, String> tags) {
+        setTags(tags, null);
+    }
+
+    /** The same, with an audio file's cover art (a JPEG or PNG; null for none). */
+    void setTags(Map<String, String> tags, byte[] cover) {
         byte[] box;
         try {
-            box = Mp4Tags.udta(tags);
+            box = Mp4Tags.udta(tags, cover);
         } catch (RuntimeException e) {
             box = new byte[0];
         }
