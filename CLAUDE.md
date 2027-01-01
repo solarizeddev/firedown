@@ -17490,7 +17490,8 @@ either). Consequences, accepted:
   uncompressed picture lines up too. It is what makes `TSInterceptor`
   unnecessary once FFmpeg goes.
 - **An AVIF past 4:2:0 goes to Gecko FIRST where Android has no dav1d codec**
-  (`GeckoImageFallback.preferred`, the same decoders prepended; the chroma is
+  (`GeckoImageFallback.preferred`, the same decoders prepended, and the
+  probe's hash in `BitmapPixels`; the chroma is
   read from `av1C`, `ImageHeaders.avifFullChroma`, `AvifChromaTest`). Android
   12's AV1 decoder takes 0.7 to 0.8 s to refuse such a picture, Gecko decodes
   it in 40 ms (A42). Only when Gecko is already up; a failure falls through to

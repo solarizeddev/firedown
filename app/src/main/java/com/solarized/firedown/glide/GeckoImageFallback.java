@@ -207,7 +207,7 @@ public final class GeckoImageFallback {
      * An AVIF Android would only refuse, slowly, and Gecko can take now. A
      * failure here leaves it to Android and the appended decoders as before.
      */
-    private static boolean preferred(byte[] head, int length) {
+    public static boolean preferred(byte[] head, int length) {
         return ImageHeaders.avifFullChroma(head, length) && !Av1Codec.HAS_DAV1D
                 && SystemClock.elapsedRealtime() >= sRefuseUntil
                 && GeckoThread.isStateAtLeast(GeckoThread.State.PROFILE_READY)

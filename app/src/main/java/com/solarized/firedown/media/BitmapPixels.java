@@ -15,7 +15,8 @@ import java.nio.ByteBuffer;
  * sample size that keeps the picture at about 8x the dHash's 9x8 grid (a
  * thumbnail and its full-size copy then reduce alike; Skia samples, it does
  * not average, below that). A JPEG XL, and an AVIF Android cannot decode, go
- * to Gecko's decoder ({@link GeckoImageFallback}).
+ * to Gecko's decoder ({@link GeckoImageFallback}), first where Android would
+ * only refuse it slowly, as for the tiles.
  */
 final class BitmapPixels implements MediaProbe.PixelDecoder {
 
@@ -50,17 +51,17 @@ final class BitmapPixels implements MediaProbe.PixelDecoder {
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inSampleSize = sample;
             o.inPreferredConfig = Bitmap.Config.ARGB_8888;
-            Bitmap b = BitmapFactory.decodeByteArray(data, 0, length, o);
-            if (b == null && GeckoImageFallback.decodes(data, Math.min(length, GeckoImageFallback.HEAD_BYTES))) {
-                // A JPEG XL, or an AVIF Android cannot read: Gecko's decoder,
-                // with a short wait (a capture thread waits), never arming
-                // the tiles' refusal.
-                try {
-                    b = GeckoImageFallback.decode(data, length, Math.max(1, width / sample),
-                            Math.max(1, height / sample), GECKO_TIMEOUT_MS, false);
-                } catch (GeckoImageFallback.Busy e) {
-                    b = null;
-                }
+            int head = Math.min(length, GeckoImageFallback.HEAD_BYTES);
+            Bitmap b = null;
+            boolean geckoFirst = GeckoImageFallback.preferred(data, head);
+            if (geckoFirst) {
+                b = byGecko(data, length, width / sample, height / sample);
+            }
+            if (b == null) {
+                b = BitmapFactory.decodeByteArray(data, 0, length, o);
+            }
+            if (b == null && !geckoFirst && GeckoImageFallback.decodes(data, head)) {
+                b = byGecko(data, length, width / sample, height / sample);
             }
             if (b == null) {
                 return null;
@@ -75,6 +76,17 @@ final class BitmapPixels implements MediaProbe.PixelDecoder {
                 b.recycle();
             }
         } catch (RuntimeException | OutOfMemoryError e) {
+            return null;
+        }
+    }
+
+    /** Gecko's decoder, with a short wait (a capture thread waits), never arming the tiles' refusal. */
+    @Nullable
+    private static Bitmap byGecko(byte[] data, int length, int width, int height) {
+        try {
+            return GeckoImageFallback.decode(data, length, Math.max(1, width), Math.max(1, height),
+                    GECKO_TIMEOUT_MS, false);
+        } catch (GeckoImageFallback.Busy e) {
             return null;
         }
     }
