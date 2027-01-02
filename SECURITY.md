@@ -38,7 +38,7 @@ read, and there is no Firedown server in the backup path at all.
 | What lands in the folder, server or bucket | `.../sync/BackupLayout.java` |
 | A bucket's keys and a server's password, sealed on the device | `.../sync/S3Settings.java`, `.../sync/WebDavSettings.java` |
 | Backup / restore pipeline | `.../sync/VaultEngine.java` |
-| Bookmark-sync request signing (the signed byte string) | `.../sync/crypto/Canonical.java` |
+| Bookmark sync: reading, merging and writing the phones' files | `.../sync/SyncEngine.java` |
 
 The tests beside them are worth reading too. Several assert **exact bytes**
 against fixed vectors rather than merely checking that a round trip works — a
@@ -47,10 +47,10 @@ self-consistent, which is a real failure mode we have hit. `VaultCryptoTest`
 is the clearest example: the encrypted-file format is what every existing
 backup folder holds, so it is pinned to the byte.
 
-Bookmark sync talks to one server, `api.firedown.app`, and **that server is
-not public.** It does not need to be in order to check the claims below —
-encryption and key derivation happen on the client, so a reader of this
-repository can confirm that no key is ever sent anywhere.
+Bookmark sync has no server either: each phone keeps one encrypted file of
+bookmarks in the same folder, server or bucket, and reads the other phones'
+files there. Encryption and key derivation happen on the client, so a reader
+of this repository can confirm that no key is ever sent anywhere.
 
 ## Verifying a build
 
@@ -106,8 +106,8 @@ What holds under that assumption:
 - **Each encrypted piece is bound to its position in a specific file**, so a
   hostile provider cannot reorder pieces, swap them between files, or replay
   one file's data into another without decryption failing.
-- **Bookmarks reach our server as one encrypted blob** under a key the
-  server never sees. It stores and returns it; it cannot open it.
+- **Bookmarks sync through the same place**, as one encrypted file per phone
+  under a key from the same recovery code. Nothing about them is sent to us.
 
 What does **not** hold — listed because a threat model that records only wins
 is useless:
@@ -115,7 +115,7 @@ is useless:
 - **Metadata is visible.** File sizes, file counts and backup times are
   readable from the folder, server or bucket, and the provider sees the IP
   address the uploads come from.
-  Bookmark sync shows our server your IP address and when you sync.
+  With bookmark sync on, it also sees how many phones sync and when.
 - **The provider is yours to trust for availability, not for secrecy.** A
   provider that deletes, corrupts or signs you out of the folder loses the
   backup; it cannot read it.
