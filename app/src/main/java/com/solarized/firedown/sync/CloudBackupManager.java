@@ -925,6 +925,11 @@ public class CloudBackupManager {
         return place() != BackupStores.Place.FOLDER || !folders.isLocal();
     }
 
+    /** The place is a folder on this phone. */
+    public boolean isOnPhone() {
+        return place() == BackupStores.Place.FOLDER && folders.isOnPhone();
+    }
+
     /** The folder belongs to a cloud app. */
     public boolean isCloudApp() {
         return place() == BackupStores.Place.FOLDER && !folders.isLocal();

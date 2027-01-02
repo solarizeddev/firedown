@@ -808,6 +808,7 @@
     <string name="backup_found_replaces">Собственный код восстановления этого телефона будет заменён. Сначала сохраните его, если под ним есть файлы.</string>
     <string name="backup_code_other">У меня уже есть резервная копия</string>
     <string name="backup_hero_new_phone">Новый телефон? Выберите то же место и введите код восстановления.</string>
+    <string name="backup_on_phone_hint">Если потеряется телефон, пропадёт и эта копия.</string>
     <string name="backup_last_seen">В последний раз: %1$s, %2$s</string>
     <string name="backup_look_failed">Не удалось проверить: %1$s</string>
     <string name="backup_looking">Поиск резервной копии…</string>

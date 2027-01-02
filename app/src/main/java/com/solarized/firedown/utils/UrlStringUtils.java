@@ -16,6 +16,9 @@ import java.util.regex.Pattern;
 
 public class UrlStringUtils {
 
+    private static final Pattern HOST_URL =
+            Pattern.compile("(?i)https?://[^\\s/?#@]+(?:[/?#]\\S*)?");
+
     @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)
     private static final int UNICODE_CHARACTER_CLASS = 0x100;
 
@@ -265,6 +268,13 @@ public class UrlStringUtils {
     /**
      * Determines whether a string is http or https URL
      */
+    /** An address typed by hand: what the platform takes for one, or any
+     *  http(s) address with a host ("http://nas:8080", "http://localhost"). */
+    public static boolean isWebAddress(String text) {
+        return !TextUtils.isEmpty(text)
+                && (Patterns.WEB_URL.matcher(text).matches() || HOST_URL.matcher(text).matches());
+    }
+
     public static boolean isHttpOrHttps(String url) {
         return !TextUtils.isEmpty(url) && (url.startsWith("http:") || url.startsWith("https:"));
     }

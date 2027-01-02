@@ -887,6 +887,7 @@
     <string name="backup_found_replaces">Der eigene Wiederherstellungscode dieses Telefons wird ersetzt. Speichere ihn vorher, wenn darunter Dateien liegen.</string>
     <string name="backup_code_other">Ich habe schon ein Backup</string>
     <string name="backup_hero_new_phone">Neues Handy? Wähle denselben Ort und gib dann deinen Wiederherstellungscode ein.</string>
+    <string name="backup_on_phone_hint">Geht dieses Handy verloren, ist auch dieses Backup weg.</string>
     <string name="backup_last_seen">Zuletzt gesehen: %1$s, %2$s</string>
     <string name="backup_look_failed">%1$s konnte nicht durchsucht werden</string>
     <string name="backup_looking">Backup wird gesucht…</string>

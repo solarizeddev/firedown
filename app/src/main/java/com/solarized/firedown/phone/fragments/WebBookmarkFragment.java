@@ -391,6 +391,9 @@ public class WebBookmarkFragment extends BaseFocusFragment implements OnItemClic
                 break;
         }
         mSyncMenuItem.setVisible(true);
+        // A narrow bar has no room for it; an error must not hide in the menu.
+        mSyncMenuItem.setShowAsAction(mSyncState == SyncManager.STATE_ERROR
+                ? MenuItem.SHOW_AS_ACTION_ALWAYS : MenuItem.SHOW_AS_ACTION_IF_ROOM);
         mSyncMenuItem.setIcon(drawable);
         int color = MaterialColors.getColor(mToolbar, colorAttr, Color.GRAY);
         MenuItemCompat.setIconTintList(mSyncMenuItem, ColorStateList.valueOf(color));

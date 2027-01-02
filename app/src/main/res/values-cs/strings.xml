@@ -767,6 +767,7 @@
     <string name="backup_found_replaces">Vlastní obnovovací kód tohoto telefonu bude nahrazen. Pokud pod ním máte soubory, nejdřív si ho uložte.</string>
     <string name="backup_code_other">Zálohu už mám</string>
     <string name="backup_hero_new_phone">Nový telefon? Vyberte stejné místo a pak zadejte kód pro obnovení.</string>
+    <string name="backup_on_phone_hint">Když přijdete o telefon, přijdete i o tuto zálohu.</string>
     <string name="backup_last_seen">Naposledy: %1$s, %2$s</string>
     <string name="backup_look_failed">%1$s se nepodařilo prohledat</string>
     <string name="backup_looking">Hledá se záloha…</string>

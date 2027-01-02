@@ -483,6 +483,18 @@ public final class FolderStore implements BackupStore {
         return AUTHORITY_EXTERNAL.equals(authority) || AUTHORITY_DOWNLOADS.equals(authority);
     }
 
+    /** The folder is on the phone itself: lost when the phone is. */
+    public boolean isOnPhone() {
+        Uri tree = treeUri();
+        if (tree == null) {
+            return false;
+        }
+        String docId = treeDocumentIdOrNull(tree);
+        return AUTHORITY_DOWNLOADS.equals(tree.getAuthority())
+                || (AUTHORITY_EXTERNAL.equals(tree.getAuthority())
+                        && (docId == null || docId.startsWith("primary:")));
+    }
+
     /** {@link #providerLabel()} for any tree, adopted or not (the write
      *  check names a picked folder before it is adopted). */
     @NonNull

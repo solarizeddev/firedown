@@ -4,7 +4,6 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
-import android.util.Patterns;
 import android.view.ContextThemeWrapper;
 import android.view.LayoutInflater;
 import android.view.Menu;
@@ -38,7 +37,10 @@ import com.solarized.firedown.data.models.BrowserURIViewModel;
 import com.solarized.firedown.data.models.WebBookmarkViewModel;
 import com.solarized.firedown.data.repository.WebBookmarkDataRepository;
 import com.solarized.firedown.utils.NavigationUtils;
+import com.solarized.firedown.utils.UrlStringUtils;
 import com.solarized.firedown.utils.WebUtils;
+
+import java.util.Locale;
 
 import dagger.hilt.android.AndroidEntryPoint;
 
@@ -62,6 +64,8 @@ public class WebBookmarkEditFragment extends BaseFocusFragment implements View.O
     private WebBookmarkEntity mWebBookmarkEntity;
     private int mId;
     private int mPreviousId;
+    @Nullable
+    private String mLoadedUrl;
     private boolean mIncognito;
 
     @Override
@@ -138,6 +142,7 @@ public class WebBookmarkEditFragment extends BaseFocusFragment implements View.O
                 // original. Holding the snapshot in locals avoids that.
                 String loadedTitle = result.getTitle();
                 String loadedUrl = result.getUrl();
+                mLoadedUrl = loadedUrl;
                 mTitleNameInput.setText(loadedTitle);
                 mHostnameInput.setText(loadedUrl);
                 updatePreview(loadedTitle, loadedUrl);
@@ -165,8 +170,10 @@ public class WebBookmarkEditFragment extends BaseFocusFragment implements View.O
                 String rawUrl = mHostnameInput.getText().toString();
 
                 boolean urlEmpty = TextUtils.isEmpty(rawUrl);
-                boolean urlValid = !urlEmpty
-                        && Patterns.WEB_URL.matcher(rawUrl).matches();
+                // The address it was opened with is always good enough to
+                // rename it.
+                boolean urlUnchanged = rawUrl.equals(mLoadedUrl);
+                boolean urlValid = urlUnchanged || UrlStringUtils.isWebAddress(rawUrl);
 
                 // Inline error only when the user has typed something
                 // invalid — leaving the field empty shouldn't badge it,
@@ -186,7 +193,8 @@ public class WebBookmarkEditFragment extends BaseFocusFragment implements View.O
                 // and end up saving garbage if the button somehow fires
                 // before this watcher catches up.
                 if (urlValid) {
-                    String normalized = rawUrl.startsWith("http")
+                    String normalized = urlUnchanged || UrlStringUtils.isHttpOrHttps(
+                            rawUrl.toLowerCase(Locale.ROOT))
                             ? rawUrl : "https://" + rawUrl;
                     mWebBookmarkEntity.setFileUrl(normalized);
                     // Route the id through the repository's canonical

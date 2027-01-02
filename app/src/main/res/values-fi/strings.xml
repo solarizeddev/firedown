@@ -752,6 +752,7 @@
     <string name="backup_found_replaces">Tämän puhelimen oma palautuskoodi korvataan. Tallenna se ensin, jos sen alla on tiedostoja.</string>
     <string name="backup_code_other">Minulla on jo varmuuskopio</string>
     <string name="backup_hero_new_phone">Uusi puhelin? Valitse sama paikka ja anna palautuskoodisi.</string>
+    <string name="backup_on_phone_hint">Jos tämä puhelin katoaa, katoaa myös tämä varmuuskopio.</string>
     <string name="backup_last_seen">Viimeksi nähty: %1$s, %2$s</string>
     <string name="backup_look_failed">Paikkaa %1$s ei voitu tutkia</string>
     <string name="backup_looking">Etsitään varmuuskopiota…</string>

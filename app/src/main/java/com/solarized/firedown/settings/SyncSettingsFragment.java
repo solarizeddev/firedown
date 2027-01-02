@@ -389,7 +389,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
 
     private void showStatus(boolean setUp, @Nullable CloudBackupManager.Status status) {
         boolean lost = setUp && status != null && status.setUp && !status.reachable;
-        mStatus.setPlace(mCloudBackup.place(), mCloudBackup.isCloudApp());
+        mStatus.setPlace(mCloudBackup.place(), mCloudBackup.isCloudApp(), mCloudBackup.isOnPhone());
         mStatus.setProvider(mCloudBackup.providerLabel(), mCloudBackup.locationLabel());
         mStatus.setSetUp(setUp);
         mStatus.setReachable(!lost);
@@ -479,7 +479,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
             case WEBDAV -> getString(R.string.webdav_folder_row, mCloudBackup.locationLabel());
             case S3 -> getString(R.string.s3_folder_row, mCloudBackup.locationLabel(),
                     mCloudBackup.providerLabel());
-            default -> mCloudBackup.locationLabel();
+            default -> Utils.capitalize(mCloudBackup.locationLabel());
         });
     }
 
@@ -553,7 +553,8 @@ public class SyncSettingsFragment extends BasePreferenceFragment
     private void showFound(@NonNull Set<String> accounts, @Nullable String code) {
         View view = getLayoutInflater().inflate(R.layout.dialog_backup_found, null);
         TextView message = view.findViewById(R.id.found_message);
-        String found = getString(R.string.backup_found_message, mCloudBackup.locationLabel());
+        String found = Utils.capitalize(
+                getString(R.string.backup_found_message, mCloudBackup.locationLabel()));
         message.setText(mCloudBackup.hasAccount()
                 ? found + "\n\n" + getString(R.string.backup_found_replaces) : found);
         TextInputLayout layout = view.findViewById(R.id.found_code_layout);

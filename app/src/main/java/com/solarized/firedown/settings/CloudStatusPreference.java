@@ -56,6 +56,7 @@ public class CloudStatusPreference extends Preference implements FlatPreference 
     private BackupStores.Place mPlace = BackupStores.Place.FOLDER;
     /** In a cloud app, whose lost state has its own remedy. */
     private boolean mCloudApp;
+    private boolean mOnPhone;
     /** The card's button labels, 0 = no button. */
     @StringRes
     private int mActionLabel;
@@ -106,10 +107,11 @@ public class CloudStatusPreference extends Preference implements FlatPreference 
     }
 
     /** The kind of place, which words the lost state. */
-    public void setPlace(@NonNull BackupStores.Place place, boolean cloudApp) {
-        if (mPlace != place || mCloudApp != cloudApp) {
+    public void setPlace(@NonNull BackupStores.Place place, boolean cloudApp, boolean onPhone) {
+        if (mPlace != place || mCloudApp != cloudApp || mOnPhone != onPhone) {
             mPlace = place;
             mCloudApp = cloudApp;
+            mOnPhone = onPhone;
             notifyChanged();
         }
     }
@@ -164,7 +166,7 @@ public class CloudStatusPreference extends Preference implements FlatPreference 
         boolean lost = mSetUp && !mReachable;
 
         boolean named = mSetUp && !lost && !TextUtils.isEmpty(mLocation);
-        eyebrow.setText(named ? mLocation : "");
+        eyebrow.setText(named ? Utils.capitalize(mLocation) : "");
         eyebrow.setVisibility(named ? View.VISIBLE : View.GONE);
 
         glyph.setImageResource(lost ? R.drawable.cloud_off_24 : R.drawable.cloud_upload_24);
@@ -177,7 +179,8 @@ public class CloudStatusPreference extends Preference implements FlatPreference 
 
         bindButton(action, mActionLabel, () -> mAction);
         bindButton(second, mSecondLabel, () -> mSecond);
-        hint.setVisibility(mSetUp ? View.GONE : View.VISIBLE);
+        hint.setText(mSetUp ? R.string.backup_on_phone_hint : R.string.backup_hero_new_phone);
+        hint.setVisibility(!mSetUp || (mOnPhone && !lost) ? View.VISIBLE : View.GONE);
     }
 
     private static void bindButton(MaterialButton button, @StringRes int label,

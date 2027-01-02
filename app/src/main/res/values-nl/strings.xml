@@ -794,6 +794,7 @@
     <string name="backup_found_replaces">De eigen herstelcode van deze telefoon wordt vervangen. Bewaar die eerst als je er bestanden onder hebt.</string>
     <string name="backup_code_other">Ik heb al een back-up</string>
     <string name="backup_hero_new_phone">Nieuwe telefoon? Kies dezelfde plaats en voer dan je herstelcode in.</string>
+    <string name="backup_on_phone_hint">Raak je deze telefoon kwijt, dan ook deze back-up.</string>
     <string name="backup_last_seen">Laatst gezien: %1$s, %2$s</string>
     <string name="backup_look_failed">Kon niet kijken in %1$s</string>
     <string name="backup_looking">Back-up zoeken…</string>

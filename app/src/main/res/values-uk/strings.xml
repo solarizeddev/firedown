@@ -765,6 +765,7 @@
     <string name="backup_found_replaces">Власний код відновлення цього телефона буде замінено. Спершу збережіть його, якщо під ним є файли.</string>
     <string name="backup_code_other">У мене вже є резервна копія</string>
     <string name="backup_hero_new_phone">Новий телефон? Виберіть те саме місце й введіть код відновлення.</string>
+    <string name="backup_on_phone_hint">Якщо загубиться телефон, зникне й ця копія.</string>
     <string name="backup_last_seen">Востаннє: %1$s, %2$s</string>
     <string name="backup_look_failed">Не вдалося перевірити: %1$s</string>
     <string name="backup_looking">Пошук резервної копії…</string>

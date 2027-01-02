@@ -892,6 +892,7 @@
     <string name="backup_found_replaces">El código de recuperación de este teléfono se sustituirá. Guárdalo antes si tienes archivos con él.</string>
     <string name="backup_code_other">Ya tengo una copia</string>
     <string name="backup_hero_new_phone">¿Teléfono nuevo? Elige el mismo lugar y escribe tu código de recuperación.</string>
+    <string name="backup_on_phone_hint">Si pierdes este teléfono, pierdes también esta copia.</string>
     <string name="backup_last_seen">Última vez: %1$s, %2$s</string>
     <string name="backup_look_failed">No se pudo mirar en %1$s</string>
     <string name="backup_looking">Buscando una copia…</string>

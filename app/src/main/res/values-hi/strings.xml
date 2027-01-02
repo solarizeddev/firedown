@@ -722,6 +722,7 @@
     <string name="backup_found_replaces">इस फ़ोन का अपना रिकवरी कोड बदल दिया जाएगा। अगर उसके तहत आपकी फ़ाइलें हैं, तो पहले उसे सहेज लें।</string>
     <string name="backup_code_other">मेरे पास पहले से बैकअप है</string>
     <string name="backup_hero_new_phone">नया फ़ोन? वही जगह चुनें, फिर अपना रिकवरी कोड डालें।</string>
+    <string name="backup_on_phone_hint">यह फ़ोन खो गया, तो यह बैकअप भी चला जाएगा।</string>
     <string name="backup_last_seen">पिछली बार: %1$s, %2$s</string>
     <string name="backup_look_failed">%1$s में देखा नहीं जा सका</string>
     <string name="backup_looking">बैकअप खोजा जा रहा है…</string>

@@ -794,6 +794,7 @@
     <string name="backup_found_replaces">Bu telefonun kendi kurtarma kodu değiştirilecek. Altında dosyalarınız varsa önce onu kaydedin.</string>
     <string name="backup_code_other">Zaten bir yedeğim var</string>
     <string name="backup_hero_new_phone">Yeni telefon mu? Aynı yeri seçin, sonra kurtarma kodunuzu girin.</string>
+    <string name="backup_on_phone_hint">Bu telefon kaybolursa bu yedek de kaybolur.</string>
     <string name="backup_last_seen">Son görülen: %1$s, %2$s</string>
     <string name="backup_look_failed">%1$s içine bakılamadı</string>
     <string name="backup_looking">Yedek aranıyor…</string>

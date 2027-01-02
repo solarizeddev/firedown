@@ -594,6 +594,7 @@
     <string name="backup_found_replaces">Kode pemulihan ponsel ini akan diganti. Simpan dulu jika ada berkas yang memakainya.</string>
     <string name="backup_code_other">Saya sudah punya cadangan</string>
     <string name="backup_hero_new_phone">Ponsel baru? Pilih tempat yang sama, lalu masukkan kode pemulihan Anda.</string>
+    <string name="backup_on_phone_hint">Jika ponsel ini hilang, cadangan ini ikut hilang.</string>
     <string name="backup_last_seen">Terakhir terlihat: %1$s, %2$s</string>
     <string name="backup_look_failed">Tidak dapat memeriksa %1$s</string>
     <string name="backup_looking">Mencari cadangan…</string>

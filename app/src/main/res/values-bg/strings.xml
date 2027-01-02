@@ -743,6 +743,7 @@
     <string name="backup_found_replaces">Собственият код за възстановяване на този телефон ще бъде заменен. Първо го запазете, ако имате файлове под него.</string>
     <string name="backup_code_other">Вече имам архив</string>
     <string name="backup_hero_new_phone">Нов телефон? Изберете същото място, после въведете кода за възстановяване.</string>
+    <string name="backup_on_phone_hint">Ако телефонът се изгуби, губи се и това копие.</string>
     <string name="backup_last_seen">Последно видяно: %1$s, %2$s</string>
     <string name="backup_look_failed">%1$s не можа да се провери</string>
     <string name="backup_looking">Търсене на архив…</string>
