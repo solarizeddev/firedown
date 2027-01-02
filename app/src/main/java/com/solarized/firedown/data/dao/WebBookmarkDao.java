@@ -90,9 +90,9 @@ public interface WebBookmarkDao {
      * renamed bookmark — any other title — is never touched. Returns rows
      * affected (0 = not bookmarked, or already has a real title; both no-ops).
      */
-    @Query("UPDATE webbookmark SET file_title = :title WHERE uid = :id "
+    @Query("UPDATE webbookmark SET file_title = :title, updated_at = MAX(:now, updated_at + 1) WHERE uid = :id "
             + "AND (file_title IS NULL OR file_title = '' OR LOWER(file_title) = 'about:blank')")
-    int updateTitleIfPlaceholder(int id, String title);
+    int updateTitleIfPlaceholder(int id, String title, long now);
 
     @Delete
     Integer delete(WebBookmarkEntity web);
@@ -117,13 +117,21 @@ public interface WebBookmarkDao {
     List<WebBookmarkEntity> getAllForSync();
 
     /** Tombstones a bookmark in place (the sync-enabled delete path), so the
-     *  deletion propagates to other devices before the GC drops it. */
-    @Query("UPDATE webbookmark SET deleted = 1, deleted_at = :deletedAt, updated_at = :updatedAt WHERE uid = :id")
-    int softDelete(int id, long deletedAt, long updatedAt);
+     *  deletion propagates to other devices before the GC drops it. Always
+     *  later than the row's last change, which can come from a phone whose
+     *  clock is ahead. */
+    @Query("UPDATE webbookmark SET deleted = 1, deleted_at = MAX(:now, updated_at + 1), "
+            + "updated_at = MAX(:now, updated_at + 1) WHERE uid = :id")
+    int softDelete(int id, long now);
 
     /** Tombstones every live bookmark (sync-enabled "delete all"). */
-    @Query("UPDATE webbookmark SET deleted = 1, deleted_at = :t, updated_at = :t WHERE deleted = 0")
-    int softDeleteAll(long t);
+    @Query("UPDATE webbookmark SET deleted = 1, deleted_at = MAX(:now, updated_at + 1), "
+            + "updated_at = MAX(:now, updated_at + 1) WHERE deleted = 0")
+    int softDeleteAll(long now);
+
+    /** When this bookmark last changed or was deleted, 0 when there is none. */
+    @Query("SELECT MAX(updated_at, deleted_at) FROM webbookmark WHERE uid = :id")
+    long getChangedAt(int id);
 
     /** Hard-deletes one tombstone every phone has seen. A live row with this
      *  id is never touched. */

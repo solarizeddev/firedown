@@ -273,21 +273,25 @@ public class WebBookmarkDataRepository {
 
     public void add(WebBookmarkEntity web) {
         if (web != null) {
-            // Stamp the sync last-modified (webbookmark v3) and clear any
-            // tombstone — re-adding a previously-deleted URL revives it, since the
-            // REPLACE insert overwrites the tombstone row by uid.
-            if (web.getUpdatedAt() == 0) {
-                web.setUpdatedAt(System.currentTimeMillis());
-            }
+            // Every save is a change made now, an edit too: with the old time
+            // the other phones keep what they have. Re-adding a deleted URL
+            // revives it (the REPLACE insert overwrites the tombstone by uid).
             web.setDeleted(false);
             web.setDeletedAt(0);
             mSyncEntities.add(web.getId());
             mDiskExecutor.execute(() -> {
+                web.setUpdatedAt(changedNow(mWebBookmarkDao.getChangedAt(web.getId())));
                 mWebBookmarkDao.insert(web);
                 invalidateActivePagingSources();
             });
             onLocalChange();
         }
+    }
+
+    /** Now, or just after {@code before} when that is later: it can come from
+     *  a phone whose clock is ahead, and the later change is the one kept. */
+    private static long changedNow(long before) {
+        return Math.max(System.currentTimeMillis(), before + 1);
     }
 
     public void delete(WebBookmarkEntity web) {
@@ -302,8 +306,7 @@ public class WebBookmarkDataRepository {
         mDiskExecutor.execute(() -> {
             if (tombstone) {
                 // Sync on: tombstone in place so the deletion propagates.
-                long now = System.currentTimeMillis();
-                mWebBookmarkDao.softDelete(id, now, now);
+                mWebBookmarkDao.softDelete(id, System.currentTimeMillis());
             } else {
                 mWebBookmarkDao.deleteById(id);
             }
@@ -437,7 +440,9 @@ public class WebBookmarkDataRepository {
         if (!mSyncEntities.contains(id)) return;
         String capitalized = Utils.capitalize(title);
         mDiskExecutor.execute(() -> {
-            mWebBookmarkDao.updateTitleIfPlaceholder(id, capitalized);
+            if (mWebBookmarkDao.updateTitleIfPlaceholder(id, capitalized, System.currentTimeMillis()) > 0) {
+                onLocalChange();
+            }
             invalidateActivePagingSources();
         });
     }
@@ -512,9 +517,9 @@ public class WebBookmarkDataRepository {
                     int id = bookmarkIdFor(entity.getUrl());
                     if (id == 0) continue; // empty/garbage URL
                     entity.setId(id);
-                    // Sync last-modified (webbookmark v3): prefer the imported
-                    // ADD_DATE, else now; imported rows are live, never tombstones.
-                    entity.setUpdatedAt(entity.getDate() > 0 ? entity.getDate() : System.currentTimeMillis());
+                    // An import is a change made now, not on the day the file
+                    // says: an older deletion would win over it.
+                    entity.setUpdatedAt(changedNow(mWebBookmarkDao.getChangedAt(id)));
                     entity.setDeleted(false);
                     entity.setDeletedAt(0);
                     mSyncEntities.add(id);
@@ -523,6 +528,7 @@ public class WebBookmarkDataRepository {
                 if (!toInsert.isEmpty()) {
                     mWebBookmarkDao.insertAll(toInsert);
                     invalidateActivePagingSources();
+                    onLocalChange();
                 }
                 count = toInsert.size();
             } catch (Exception e) {
