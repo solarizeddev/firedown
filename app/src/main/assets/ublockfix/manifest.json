@@ -1,0 +1,29 @@
+{
+  "manifest_version": 2,
+  "name": "Firedown uBlock repair",
+  "description": "Drops one filter list uBlock Origin stored, once",
+  "version": "1.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "ublockfix@solarized.dev"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "geckoViewAddons"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "experiment_apis": {
+    "ublockFix": {
+      "schema": "schema.json",
+      "parent": {
+        "scopes": ["addon_parent"],
+        "paths": [["ublockFix"]],
+        "events": ["startup"],
+        "script": "api.js"
+      }
+    }
+  }
+}

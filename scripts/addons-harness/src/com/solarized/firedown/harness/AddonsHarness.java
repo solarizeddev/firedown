@@ -75,6 +75,10 @@ public final class AddonsHarness {
                 && AddonPolicy.isUblockId("ublock0@RAYMONDHILL.net"));
         check("policy: nothing else is uBlock", !AddonPolicy.isUblockId("{aecec67f-0d10-4fa7-b7c7-609a2db280cf}")
                 && !AddonPolicy.isUblockId("downloader@solarized.dev") && !AddonPolicy.isUblockId(null));
+        check("policy: an old uBlock's own table names the big list", !AddonPolicy.hasSmallLists("1.75.0")
+                && !AddonPolicy.hasSmallLists("1.9.16") && !AddonPolicy.hasSmallLists("odd") && !AddonPolicy.hasSmallLists(null));
+        check("policy: 1.78 and newer don't", AddonPolicy.hasSmallLists("1.78.2") && AddonPolicy.hasSmallLists("1.80.0.101")
+                && AddonPolicy.hasSmallLists("2.0"));
         blockers();
 
         String base = "moz-extension://1234-abcd/";

@@ -1,0 +1,14 @@
+[
+  {
+    "namespace": "ublockFix",
+    "functions": [
+      {
+        "name": "result",
+        "type": "function",
+        "async": true,
+        "description": "Resolves when the repair that began with this extension's start is over.",
+        "parameters": []
+      }
+    ]
+  }
+]
