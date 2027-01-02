@@ -79,6 +79,24 @@ public final class AddonPolicy {
     }
 
     /**
+     * Whether this uBlock Origin's own table of lists names none that Android
+     * can't take: 1.78 and newer. An unknown version is taken for an old one.
+     */
+    public static boolean hasSmallLists(@Nullable String ublockVersion) {
+        if (ublockVersion == null) {
+            return false;
+        }
+        String[] parts = ublockVersion.trim().split("\\.");
+        try {
+            int major = Integer.parseInt(parts[0]);
+            int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
+            return major > 1 || (major == 1 && minor >= 78);
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    /**
      * Whether {@code tabs.update} from a user add-on may load {@code url} in
      * a tab: web pages, and the add-on's own pages ({@code baseUrl} is the
      * add-on's moz-extension:// root). Another extension's pages are refused,

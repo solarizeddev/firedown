@@ -277,7 +277,21 @@ site exceptions from the patched copy were not carried over.
   first starts (Galaxy A42, 2027-01; the main process, since the extensions
   run there). 1.78.2 names the small one; same run, 390 MB. Check with every
   default list downloaded, not with a phone that has them already. An
-  installed copy gets the new one from addons.mozilla.org by itself.
+  installed copy gets the new one from addons.mozilla.org by itself, and with
+  it nothing changes: uBlock keeps the ADDRESSES it stored (`assetSourceRegistry`),
+  so it goes on fetching the big list (A42, 1.78.2, killed at every start).
+- **That is repaired once per install** (`AddonManager.repairUblock`,
+  `assets/ublockfix`): a built-in add-on is privileged, so its experiment API
+  reaches another add-on's storage. It turns uBlock off, takes the table, that
+  list and the state compiled from them out of both places uBlock keeps them
+  (storage.local and its own IndexedDB), and turns it on again: 0.2 s, filters,
+  rules and own lists untouched. An older uBlock is updated from the app's copy
+  first (`AddonPolicy.hasSmallLists`), since the table is made again from its
+  own. A uBlock the user turned off stays off; one left off by a closed app comes
+  back; it gives up after five tries (Gecko prefs `firedown.ublockfix.*`, since
+  the add-on starts before Java can stop it). Done, it is uninstalled. The same
+  way is there for any other repair of an add-on's storage. Checked in
+  Firefox 162 with a planted 29 MB list: start 1336 MB, after it 573.
 - **The old built-in is replaced**: a uBlock that Gecko lists with
   `isBuiltIn` is the patched copy of an older version; it is uninstalled
   first (same id), then the official one installed. `GeckoRuntimeHelper` no

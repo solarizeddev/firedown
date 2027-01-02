@@ -33,6 +33,7 @@ import com.solarized.firedown.geckoview.GeckoState;
 import com.solarized.firedown.phone.BrowserMainActivity;
 import com.solarized.firedown.phone.SettingsActivity;
 
+import org.json.JSONObject;
 import org.mozilla.geckoview.AllowOrDeny;
 import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoRuntime;
@@ -123,6 +124,11 @@ public class AddonManager {
      * phone the blocker the user chose instead is not there either.
      */
     private static final String PREF_UBLOCK_REMOVED = "com.solarized.firedown.addons.ublock.removed";
+    /** The big list and its address are out of uBlock's storage (see {@link #repairUblock}). */
+    private static final String PREF_UBLOCK_REPAIRED = "com.solarized.firedown.addons.ublock.repaired";
+    private static final String UBLOCK_FIX_URI = "resource://android/assets/ublockfix/";
+    private static final String UBLOCK_FIX_ID = "ublockfix@solarized.dev";
+    private static final String UBLOCK_FIX_APP = "ublockfix";
     private static final String LOCAL_PREFS = "backup_local";
     /** Add-ons the user put behind the shield, or took out of it, against what their permissions say. */
     private static final String PREF_SHIELD_SHOW = "com.solarized.firedown.addons.shield.show";
@@ -376,6 +382,8 @@ public class AddonManager {
     private final Set<String> mRefusedBuiltIn = new HashSet<>();
     /** Installs that say nothing when they land (the first run's uBlock Origin). */
     private final Set<String> mQuietInstalls = new HashSet<>();
+    /** uBlock is being updated from the app's copy, and repaired once that is in. */
+    private boolean mRepairAfterInstall;
     private int mPendingInstalls;
     /** An .xpi from a page is being staged or is waiting for its answer (one at a time). */
     private boolean mPageInstallInFlight;
@@ -470,6 +478,10 @@ public class AddonManager {
                             // The patched copy Firedown used to register as a
                             // built-in; its files no longer ship.
                             legacyUblock = extension;
+                        } else if (UBLOCK_FIX_ID.equals(extension.id)
+                                && mLocalPrefs.getBoolean(PREF_UBLOCK_REPAIRED, false)) {
+                            // The app was closed before it could remove it.
+                            controller.uninstall(extension);
                         } else if (isUserAddon(extension)) {
                             adopt(extension);
                         }
@@ -709,6 +721,7 @@ public class AddonManager {
         if (legacy != null) {
             // Same id: the built-in goes first. Its site exceptions are not
             // carried over (the user sets them again in uBlock's popup).
+            mLocalPrefs.edit().putBoolean(PREF_UBLOCK_REPAIRED, true).apply();
             controller.uninstall(legacy).accept(unused -> installBundledUblock(false), e -> {
                 if (BuildConfig.DEBUG) {
                     Log.w(TAG, "legacy uBlock uninstall failed", e);
@@ -717,9 +730,61 @@ public class AddonManager {
             });
             return;
         }
-        if (findUblock() == null && !mLocalPrefs.getBoolean(PREF_UBLOCK_REMOVED, false)) {
-            installBundledUblock(false);
+        WebExtension ublock = findUblock();
+        if (ublock == null) {
+            // Whatever is installed from now on starts with empty storage.
+            mLocalPrefs.edit().putBoolean(PREF_UBLOCK_REPAIRED, true).apply();
+            if (!mLocalPrefs.getBoolean(PREF_UBLOCK_REMOVED, false)) {
+                installBundledUblock(false);
+            }
+            return;
         }
+        if (mLocalPrefs.getBoolean(PREF_UBLOCK_REPAIRED, false)) {
+            return;
+        }
+        if (AddonPolicy.hasSmallLists(ublock.metaData.version)) {
+            repairUblock(controller);
+        } else {
+            // The table of addresses is made again from uBlock's own copy, and
+            // an old uBlock's copy names the big list.
+            mRepairAfterInstall = true;
+            installUblockCopy(false);
+        }
+    }
+
+    /**
+     * Once per install: uBlock Origin up to 1.75 stored the address of a list
+     * that grew to 40 MB, and compiling it takes 2 GB in this process: Android
+     * closes the app, at every start for some. A newer uBlock keeps the stored
+     * address. The add-on in {@code assets/ublockfix} takes it and the list
+     * out of uBlock's storage, and nothing of the user's. Until it says done
+     * every start tries again, and it gives up by itself after a few.
+     */
+    private void repairUblock(@NonNull WebExtensionController controller) {
+        controller.ensureBuiltIn(UBLOCK_FIX_URI, UBLOCK_FIX_ID).accept(extension -> runOnMain(() -> {
+            if (extension == null) {
+                return;
+            }
+            extension.setMessageDelegate(new WebExtension.MessageDelegate() {
+                @Nullable
+                @Override
+                public GeckoResult<Object> onMessage(@NonNull String nativeApp, @NonNull Object message,
+                                                     @NonNull WebExtension.MessageSender sender) {
+                    if (BuildConfig.DEBUG) {
+                        Log.d(TAG, "uBlock repair: " + message);
+                    }
+                    if (message instanceof JSONObject && ((JSONObject) message).optBoolean("done")) {
+                        mLocalPrefs.edit().putBoolean(PREF_UBLOCK_REPAIRED, true).apply();
+                    }
+                    controller.uninstall(extension);
+                    return null;
+                }
+            }, UBLOCK_FIX_APP);
+        }), e -> {
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "uBlock repair not started", e);
+            }
+        });
     }
 
     @Nullable
@@ -746,7 +811,13 @@ public class AddonManager {
      */
     @UiThread
     public void installBundledUblock(boolean announce) {
-        if (mRuntime == null || findUblock() != null || isInstalling(AddonPolicy.UBLOCK_ID)) {
+        if (findUblock() == null) {
+            installUblockCopy(announce);
+        }
+    }
+
+    private void installUblockCopy(boolean announce) {
+        if (mRuntime == null || isInstalling(AddonPolicy.UBLOCK_ID)) {
             return;
         }
         markInstalling(AddonPolicy.UBLOCK_ID, true);
@@ -2007,6 +2078,10 @@ public class AddonManager {
             publish();
             if (AddonPolicy.isUblockId(extension.id)) {
                 mLocalPrefs.edit().remove(PREF_UBLOCK_REMOVED).apply();
+                if (mRepairAfterInstall && mRuntime != null) {
+                    mRepairAfterInstall = false;
+                    repairUblock(mRuntime.getWebExtensionController());
+                }
             }
             boolean quiet = mQuietInstalls.remove(extension.id);
             if (isNew) {
