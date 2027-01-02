@@ -20,45 +20,24 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 
 /**
- * Talks to the optional Firedown signaling relay (see {@code signaling/server.js})
- * so a shared link works one-way across networks: the sender uploads its offer
- * and long-polls for the receiver's answer; the receiver fetches the offer and
- * posts its answer back. The relay only ever brokers those two ~1&nbsp;KB blobs —
- * never the file, which stays peer-to-peer and end-to-end encrypted.
+ * The mailbox at api.firedown.app/v1/p2p: the sender leaves its offer there
+ * (what a short link points at) and waits for the receiver's answer. About a
+ * kilobyte each, kept in memory for 15 minutes; the file never goes there.
  *
- * <p>Serverless by default: this is used ONLY when the user configured a relay
- * URL AND the same-network LAN return didn't already carry the answer. All calls
- * run on OkHttp's async pool; results are handed back on that pool, so callers
- * hop to the main thread themselves.
- *
- * <p>One instance per share session; {@link #cancel()} stops any in-flight
- * long-poll (called from the controller's teardown).
+ * <p>Results arrive on OkHttp's threads. One instance per share;
+ * {@link #cancel()} stops the wait.
  */
 final class P2pSignalingClient {
 
     private static final String TAG = "P2pSignaling";
 
     private static final MediaType TEXT = MediaType.parse("text/plain; charset=utf-8");
-    /**
-     * Stop long-polling after this. Mirrors the server's OFFER mailbox TTL
-     * (firedown-api {@code offerTTL} = 15 min): the shared link serves a full,
-     * convincing offer for that whole window, so the sender must be listening
-     * for an answer for the whole window too — with the old 150 s deadline, a
-     * link opened minutes after sharing previewed fine but the automatic
-     * Accept→connect path was already dead even with the sender sitting on the
-     * share screen (the link advertised a validity its own return path didn't
-     * honour). The previous comment blamed a "~3 min relay TTL" that does not
-     * exist: the server's {@code waiter()} CREATES (or re-creates an expired)
-     * mailbox entry on every poll and parks 25 s, so there is no server-side
-     * poll cutoff — the answer store's 5-min TTL only bites an answer nobody
-     * collects, and a live long-poll is woken instantly on delivery. Verified
-     * against firedown-api {@code handler_rendezvous.go}. Cost: one parked
-     * ~25 s request at a time while the share screen is open; {@link #cancel()}
-     * still ends it with the screen.
-     */
+    /** The server keeps an offer this long ({@code offerTTL} in firedown-api),
+     *  so an answer can come until then. */
     private static final long POLL_DEADLINE_MS = 15 * 60 * 1000;
     /** Backoff after a transient poll failure before retrying. */
     private static final long POLL_RETRY_MS = 1_500;
+    private static final long POLL_RETRY_MAX_MS = 15_000;
 
     private final OkHttpClient mClient;
     private volatile boolean mStopped;
@@ -106,22 +85,17 @@ final class P2pSignalingClient {
         enqueue(request, cb, false);
     }
 
-    /** Receiver: POST the answer under {@code id}. */
-    void postAnswer(@NonNull String base, @NonNull String id, @NonNull String answer,
-                    @NonNull Result cb) {
-        post(base + "/a/" + id, answer, cb);
-    }
-
     /**
      * Sender: long-poll for the answer under {@code id} until it arrives, the
      * deadline passes, or {@link #cancel()} is called. {@code cb} fires exactly
      * once — with the answer, or null if it never came.
      */
     void pollAnswer(@NonNull String base, @NonNull String id, @NonNull Result cb) {
-        pollAnswerUntil(base, id, System.currentTimeMillis() + POLL_DEADLINE_MS, cb);
+        pollAnswerUntil(base, id, System.currentTimeMillis() + POLL_DEADLINE_MS, 0, cb);
     }
 
-    private void pollAnswerUntil(String base, String id, long deadline, Result cb) {
+    private void pollAnswerUntil(String base, String id, long deadline, int failures,
+                                 Result cb) {
         if (mStopped || System.currentTimeMillis() >= deadline) {
             cb.done(null);
             return;
@@ -133,43 +107,41 @@ final class P2pSignalingClient {
             @Override
             public void onFailure(@NonNull Call c, @NonNull IOException e) {
                 if (mStopped) { cb.done(null); return; }
-                // Transient (timeout / blip) — back off and keep waiting.
-                retry(base, id, deadline, cb);
+                retry(base, id, deadline, failures, cb);
             }
 
             @Override
             public void onResponse(@NonNull Call c, @NonNull Response response) {
                 try (Response r = response) {
                     int code = r.code();
-                    if (code == 200) {
-                        String body = r.body() != null ? r.body().string().trim() : "";
-                        cb.done(body.isEmpty() ? null : body);
+                    String body = code == 200 && r.body() != null ? r.body().string().trim() : "";
+                    if (!body.isEmpty()) {
+                        cb.done(body);
                     } else if (code == 204) {
-                        // Server long-poll timed out with no answer yet — re-poll.
-                        pollAnswerUntil(base, id, deadline, cb);
+                        // The long poll ended with no answer yet.
+                        pollAnswerUntil(base, id, deadline, 0, cb);
                     } else {
-                        // The server only sends 200/204/400/503 here (its
-                        // waiter() re-creates expired entries, so there is no
-                        // "session gone" response). Anything else is a proxy
-                        // or a different server — give up defensively.
-                        cb.done(null);
+                        // A busy server, a deploy, a proxy in between: the
+                        // answer can still come, and this is often its only
+                        // way back.
+                        retry(base, id, deadline, failures, cb);
                     }
                 } catch (IOException e) {
-                    if (mStopped) { cb.done(null); } else { retry(base, id, deadline, cb); }
+                    if (mStopped) { cb.done(null); } else { retry(base, id, deadline, failures, cb); }
                 }
             }
         });
     }
 
-    private void retry(String base, String id, long deadline, Result cb) {
+    private void retry(String base, String id, long deadline, int failures, Result cb) {
         try {
-            Thread.sleep(POLL_RETRY_MS);
+            Thread.sleep(Math.min(POLL_RETRY_MAX_MS, POLL_RETRY_MS << Math.min(failures, 4)));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             cb.done(null);
             return;
         }
-        pollAnswerUntil(base, id, deadline, cb);
+        pollAnswerUntil(base, id, deadline, failures + 1, cb);
     }
 
     private void post(String url, String body, Result cb) {

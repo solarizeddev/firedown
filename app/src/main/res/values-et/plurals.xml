@@ -46,8 +46,12 @@
         <item quantity="other">%d privaatset vahelehte avatud</item>
     </plurals>
     <plurals name="p2p_link_open_for">
-        <item quantity="one">Jagatud · avatud veel %d minut.</item>
-        <item quantity="other">Jagatud · avatud veel %d minutit.</item>
+        <item quantity="one">Link on avatud veel %d minuti.</item>
+        <item quantity="other">Link on avatud veel %d minutit.</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="one">Kood on avatud veel %d minuti.</item>
+        <item quantity="other">Kood on avatud veel %d minutit.</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="one">%d lubatud</item>

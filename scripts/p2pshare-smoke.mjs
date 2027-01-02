@@ -585,12 +585,14 @@ check("data before begin fails the transfer",
   postedEvents.length = 0;
   sendCommand({ type: "recv-start", code: offerA, iceServers: [] });
   await sleep(40);
-  sendCommand({ type: "recv-accept", writeUrl: "http://x/write?t=1" });
+  sendCommand({ type: "recv-accept", writeUrl: "http://x/write?t=1", device: "Ana's Pixel 8" });
   await sleep(60);
   const answerEv = postedEvents.find((e) => e.type === "code" && e.role === "answer");
   const answerPayload = answerEv ? await decode("ANSWER_PREFIX", answerEv.code) : null;
   check("receiver echoes the offer's oid in its answer",
       answerPayload && answerPayload.oid === payloadA.oid);
+  check("receiver names its phone in its answer",
+      answerPayload && answerPayload.dev === "Ana's Pixel 8");
   // An offer from an older sender has no oid: the answer carries none.
   postedEvents.length = 0;
   const legacyOffer = await vm.runInContext(`encodeCode(OFFER_PREFIX,
@@ -630,7 +632,7 @@ check("data before begin fails the transfer",
   await sleep(40);
   check("an answer without oid is applied (older receiver)",
       senderPc.remoteDescriptions.length === 1
-          && postedEvents.some((e) => e.type === "state" && e.state === "connecting"));
+          && postedEvents.some((e) => e.type === "state" && e.state === "connecting" && e.device === ""));
 
   // And the matching one on a fresh offer C.
   const offerC = await mintOffer();
@@ -638,12 +640,14 @@ check("data before begin fails the transfer",
   const pcC = vm.runInContext("session && session.pc", context);
   postedEvents.length = 0;
   const matching = await vm.runInContext(`encodeCode(ANSWER_PREFIX,
-      { v: 1, sdp: "v=0\\r\\na=good\\r\\n", oid: ${JSON.stringify(payloadC.oid)} })`, context);
+      { v: 1, sdp: "v=0\\r\\na=good\\r\\n", oid: ${JSON.stringify(payloadC.oid)}, dev: "${"N".repeat(300)}" })`, context);
   sendCommand({ type: "send-answer", code: matching });
   await sleep(40);
   check("the matching answer is applied and reported as connecting",
       pcC.remoteDescriptions.length === 1 && pcC.remoteDescriptions[0].sdp.includes("a=good")
           && postedEvents.some((e) => e.type === "state" && e.state === "connecting"));
+  check("the sender learns the other phone's name, cut to 64 characters",
+      postedEvents.some((e) => e.state === "connecting" && e.device === "N".repeat(64)));
   // Once applied, a second answer is ignored quietly (not an error).
   postedEvents.length = 0;
   sendCommand({ type: "send-answer", code: matching });

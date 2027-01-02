@@ -43,7 +43,10 @@
         <item quantity="other">%d thẻ riêng tư đang mở</item>
     </plurals>
     <plurals name="p2p_link_open_for">
-        <item quantity="other">Đã chia sẻ · còn mở %d phút nữa.</item>
+        <item quantity="other">Liên kết còn mở %d phút nữa.</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="other">Mã còn mở %d phút nữa.</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="other">%d được cho phép</item>

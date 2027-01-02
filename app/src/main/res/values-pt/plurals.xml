@@ -47,9 +47,14 @@
         <item quantity="other">%d abas privativas abertas</item>
     </plurals>
     <plurals name="p2p_link_open_for">
-        <item quantity="one">Compartilhado · aberto por mais %d minuto.</item>
-        <item quantity="many">Compartilhado · aberto por mais %d minutos.</item>
-        <item quantity="other">Compartilhado · aberto por mais %d minutos.</item>
+        <item quantity="one">O link fica aberto por mais %d minuto.</item>
+        <item quantity="many">O link fica aberto por mais %d minutos.</item>
+        <item quantity="other">O link fica aberto por mais %d minutos.</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="one">O código fica aberto por mais %d minuto.</item>
+        <item quantity="many">O código fica aberto por mais %d minutos.</item>
+        <item quantity="other">O código fica aberto por mais %d minutos.</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="one">%d permitida</item>

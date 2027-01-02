@@ -46,8 +46,12 @@
         <item quantity="other">%d निजी टैब खुले हैं</item>
     </plurals>
     <plurals name="p2p_link_open_for">
-        <item quantity="one">शेयर किया गया · %d मिनट और खुला है।</item>
-        <item quantity="other">शेयर किया गया · %d मिनट और खुला है।</item>
+        <item quantity="one">लिंक %d मिनट और खुला है।</item>
+        <item quantity="other">लिंक %d मिनट और खुला है।</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="one">कोड %d मिनट और खुला है।</item>
+        <item quantity="other">कोड %d मिनट और खुला है।</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="one">%d अनुमत</item>

@@ -1,8 +1,6 @@
 package com.solarized.firedown.phone.fragments;
 
 import android.content.Context;
-import android.content.Intent;
-import android.graphics.Bitmap;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -10,7 +8,6 @@ import android.os.Bundle;
 import android.text.format.Formatter;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -18,8 +15,8 @@ import androidx.annotation.Nullable;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
-import androidx.navigation.NavBackStackEntry;
 
+import com.google.android.material.button.MaterialButton;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.R;
@@ -27,37 +24,20 @@ import com.solarized.firedown.p2pshare.P2pShareController;
 import com.solarized.firedown.p2pshare.P2pShareCopy;
 import com.solarized.firedown.p2pshare.ShareState;
 import com.solarized.firedown.ui.SecureDialogBuilder;
-import com.solarized.firedown.utils.ClipboardHelper;
 import com.solarized.firedown.utils.NavigationUtils;
-import com.solarized.firedown.utils.QrCodes;
 
 import javax.inject.Inject;
 
 /**
- * Shared plumbing for the two P2P share screens (send / receive). Both are
- * WINDOWS onto {@link P2pShareController}'s session, never its owner:
+ * What the Send and Receive screens share. Both are windows onto
+ * {@link P2pShareController}'s session, never its owner: they observe
+ * {@link P2pShareController#getState()} and repaint everything from each
+ * {@link ShareState}, so a screen opened onto a running session (the
+ * notification, a rotation) shows what the one that started it would. Leaving
+ * does not end a transfer; the service carries it. Only Cancel does.
  *
- * <ul>
- *   <li><b>Render from the published snapshot.</b> The screen observes
- *       {@link P2pShareController#getState()} and repaints the whole stage
- *       from each {@link ShareState} ({@link #render}); it keeps no session
- *       state of its own, so a screen opened onto a running session (the
- *       notification's tap, a rotation) shows exactly what the one that
- *       started it would. A one-shot {@link ShareState#notice} is shown once
- *       per {@link ShareState#noticeSeq}.</li>
- *   <li><b>Leaving the screen does not end a transfer</b> — the foreground
- *       service carries it and the notification brings the user back. Back
- *       and the toolbar's up simply leave; only the explicit Cancel (screen
- *       or notification) stops a session, confirmed while bytes are moving.
- *       What a screen MUST do on leaving is release the things that are
- *       screen-scoped (the receiver's nearby visibility, a pre-accept
- *       preview, a shown outcome) — each subclass's onDestroyView.</li>
- *   <li>QR encode, share-sheet/clipboard code exchange, scan-result
- *       observation, keep-screen-on, the honest footer.</li>
- * </ul>
- *
- * <p>Hilt: the {@code @Inject} field lives here (unannotated-base pattern);
- * the concrete fragments carry {@code @AndroidEntryPoint}.
+ * <p>Both show the file card and one message card: a title, a line, and the
+ * buttons of that moment ({@link #showMessage}).
  */
 public abstract class P2pShareBaseFragment extends BaseFocusFragment {
 
@@ -65,7 +45,6 @@ public abstract class P2pShareBaseFragment extends BaseFocusFragment {
     protected P2pShareController mP2pController;
 
     private int mShownNoticeSeq;
-    private boolean mVpnRelayHintShown;
 
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
@@ -73,76 +52,72 @@ public abstract class P2pShareBaseFragment extends BaseFocusFragment {
         if (mToolbar != null) {
             mToolbar.setNavigationOnClickListener(v -> close());
         }
-        // The footer sits below the scroll area — pad it clear of the nav bar.
-        View footer = view.findViewById(R.id.p2p_footer);
-        if (footer != null) {
-            int basePadding = footer.getPaddingBottom();
-            ViewCompat.setOnApplyWindowInsetsListener(footer, (v, windowInsets) -> {
-                Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
-                v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(),
-                        basePadding + bars.bottom);
-                return windowInsets;
-            });
-        }
-        observeScanResult();
+        ViewCompat.setOnApplyWindowInsetsListener(view.findViewById(R.id.p2p_content), (v, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.displayCutout());
+            v.setPadding(bars.left, 0, bars.right, bars.bottom);
+            return windowInsets;
+        });
         mP2pController.getState().observe(getViewLifecycleOwner(), this::onStateChanged);
     }
 
     private void onStateChanged(@Nullable ShareState state) {
-        if (getView() == null) {
+        View view = getView();
+        if (view == null) {
             return;
         }
         if (state != null && state.notice != null && state.noticeSeq != mShownNoticeSeq) {
             mShownNoticeSeq = state.noticeSeq;
-            showNotice(state);
-            // Shown: drop it from the state so a screen that attaches later
-            // (rotation, the notification) does not show it again.
+            if (ShareState.NOTICE_DECLINED.equals(state.notice)) {
+                makeSnack(R.string.p2p_declined);
+            }
+            // Dropped from the state, so that a screen attached later does not
+            // say it again.
             mP2pController.consumeNotice(state.noticeSeq);
         }
-        render(state);
+        render(view, state);
     }
 
     /** Repaint the whole screen from the snapshot ({@code null} = no session). */
-    protected abstract void render(@Nullable ShareState state);
+    protected abstract void render(@NonNull View view, @Nullable ShareState state);
 
-    private void showNotice(@NonNull ShareState state) {
-        String arg = state.noticeArg == null ? "" : state.noticeArg;
-        switch (state.notice == null ? "" : state.notice) {
-            case ShareState.NOTICE_DECLINED -> makeSnack(R.string.p2p_declined);
-            case ShareState.NOTICE_UNREACHABLE -> makeSnack(getString(R.string.p2p_nearby_unreachable, arg));
-            case ShareState.NOTICE_BUSY -> makeSnack(getString(R.string.p2p_nearby_busy, arg));
-            case ShareState.NOTICE_BAD_CODE -> makeSnack(R.string.p2p_error_bad_code);
-            default -> {
-            }
-        }
+    /** The nav destination id of the concrete screen (for pop). */
+    protected abstract int destinationId();
+
+    protected void close() {
+        NavigationUtils.popBackStackSafe(mNavController, destinationId());
     }
 
     /**
-     * The explicit Cancel: confirmed while bytes are moving (an accidental
-     * tap must not silently discard a half-done transfer), immediate
-     * otherwise. Ends the session and leaves.
+     * Cancel: asked about while bytes move, so that a stray tap does not throw
+     * a half-done transfer away. Ends the session and leaves.
      */
     protected void confirmCancel() {
-        if (mP2pController.isTransferActive()) {
-            new SecureDialogBuilder(requireContext())
-                    .setMessage(R.string.p2p_abandon_message)
-                    .setPositiveButton(R.string.p2p_abandon_confirm, (d, w) -> {
-                        mP2pController.stop();
-                        close();
-                    })
-                    .setNegativeButton(R.string.cancel, null)
-                    .show();
-        } else {
+        if (!mP2pController.isTransferActive()) {
             mP2pController.stop();
             close();
+            return;
         }
+        new SecureDialogBuilder(requireContext())
+                .setMessage(R.string.p2p_abandon_message)
+                .setPositiveButton(R.string.p2p_abandon_confirm, (d, w) -> {
+                    mP2pController.stop();
+                    close();
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
+    /** The outcome was seen: drop it and leave. */
+    protected void closeFinished() {
+        mP2pController.dismissFinished();
+        close();
     }
 
     @Override
     public void onResume() {
         super.onResume();
-        // Keep the screen on: a QR may be shown across the room and a
-        // transfer's progress is being watched.
+        // A code is being scanned off this screen, or a transfer watched.
         if (mActivity != null) {
             mActivity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
@@ -156,92 +131,6 @@ public abstract class P2pShareBaseFragment extends BaseFocusFragment {
         super.onPause();
     }
 
-    /** The nav destination id of the concrete screen (for pop). */
-    protected abstract int destinationId();
-
-    /** A code arrived from the scanner (or its paste fallback). */
-    protected abstract void onCodeScanned(@NonNull String code);
-
-    protected void close() {
-        NavigationUtils.popBackStackSafe(mNavController, destinationId());
-    }
-
-    /**
-     * The scanner returns its result through the previous back-stack entry's
-     * SavedStateHandle (the CancelOperationDialogFragment pattern). Observed
-     * on the LiveData so the value survives the navigation round-trip.
-     */
-    private void observeScanResult() {
-        if (mNavController == null) {
-            return;
-        }
-        NavBackStackEntry entry = mNavController.getCurrentBackStackEntry();
-        if (entry == null) {
-            return;
-        }
-        entry.getSavedStateHandle().<String>getLiveData(P2pScanFragment.RESULT_CODE)
-                .observe(getViewLifecycleOwner(), code -> {
-                    if (code == null || code.isEmpty()) {
-                        return;
-                    }
-                    // Consume: a config change must not re-deliver the code.
-                    entry.getSavedStateHandle().set(P2pScanFragment.RESULT_CODE, "");
-                    onCodeScanned(code);
-                });
-    }
-
-    protected void navigateToScanner(@NonNull String expectedPrefix, boolean reply) {
-        Bundle bundle = new Bundle();
-        bundle.putString(P2pScanFragment.ARG_PREFIX, expectedPrefix);
-        bundle.putBoolean(P2pScanFragment.ARG_REPLY, reply);
-        NavigationUtils.navigateSafe(mNavController, R.id.p2p_scan, bundle);
-    }
-
-    /**
-     * @return true if the QR rendered; false if the content was too large to
-     * encode (the caller should fall back to "send code another way" rather
-     * than leave a blank white box).
-     */
-    protected boolean setQr(@Nullable ImageView imageView, @NonNull String content) {
-        if (imageView == null) {
-            return false;
-        }
-        Bitmap code = QrCodes.encode(content);
-        if (code != null) {
-            imageView.setImageBitmap(code);
-            return true;
-        }
-        return false;
-    }
-
-    /** Offer the code through the share sheet (messenger, email, …). */
-    protected void shareCode(@NonNull String code) {
-        Intent intent = new Intent(Intent.ACTION_SEND);
-        intent.setType("text/plain");
-        intent.putExtra(Intent.EXTRA_TEXT, code);
-        startActivity(Intent.createChooser(intent, getString(R.string.p2p_share_code)));
-    }
-
-    /**
-     * Paste fallback for a code that arrived over a messenger. Returns null
-     * (with a snackbar) when the clipboard holds nothing usable.
-     */
-    @Nullable
-    protected String readCodeFromClipboard(@NonNull String expectedPrefix) {
-        // Accept both a bare code and a firedown://p2p/<code> deep link (a user
-        // may copy either the code or the share-sheet link).
-        String code = P2pShareController.stripDeepLink(ClipboardHelper.readTrimmedText(getContext()));
-        if (code.isEmpty()) {
-            makeSnack(R.string.p2p_clipboard_empty);
-            return null;
-        }
-        if (!code.startsWith(expectedPrefix)) {
-            makeSnack(R.string.p2p_error_bad_code);
-            return null;
-        }
-        return code;
-    }
-
     protected void makeSnack(int textResId) {
         View view = getView();
         if (view != null) {
@@ -249,97 +138,130 @@ public abstract class P2pShareBaseFragment extends BaseFocusFragment {
         }
     }
 
-    protected void makeSnack(@NonNull CharSequence text) {
-        View view = getView();
-        if (view != null) {
-            Snackbar.make(view, text, Snackbar.LENGTH_LONG).show();
+    /** True = refused, and said so: another transfer is moving bytes. */
+    protected boolean refuseWhileBusy() {
+        if (mP2pController.isBusyWithTransfer()) {
+            makeSnack(R.string.p2p_busy_other_transfer);
+            return true;
         }
+        return false;
     }
 
-    /** The honest message for a terminal error (see {@link P2pShareCopy}). */
-    protected int errorText(@NonNull ShareState state) {
-        String code = state.errorCode == null ? ShareState.ERROR_ENGINE : state.errorCode;
-        return P2pShareCopy.errorText(code, isVpnActive(), state.arrivedRemote,
-                Boolean.FALSE.equals(state.relayAvailable));
-    }
+    /* ── the two cards ──────────────────────────────────────────────────── */
 
     /**
-     * Honest footer: "never touches a server" is set ONLY once the engine has
-     * actually read the selected candidate pair ({@link ShareState#relayed}
-     * non-null). reportTransport is best-effort and stays silent when
-     * getStats is missing, its promise rejects, or no pair matches — with an
-     * optimistic default, every one of those left a RELAYED transfer claiming
-     * the file never touched a server. An unverified privacy claim degrades
-     * to the weaker statement, never to the stronger one.
+     * The file card's second line and bar: the numbers while bytes move, else
+     * the size, with the check once it is over.
      */
-    protected void bindFooter(@NonNull View root, @Nullable ShareState state) {
-        TextView footer = root.findViewById(R.id.p2p_footer);
-        if (footer == null) {
-            return;
-        }
-        if (state == null || state.relayed == null) {
-            footer.setText(R.string.p2p_footer_connecting);
-        } else {
-            footer.setText(state.relayed ? R.string.p2p_footer_relayed : R.string.p2p_footer);
-            maybeHintVpnRelay(state.relayed);
-        }
-    }
-
-    /** The shared transfer card: bar, "x of y · rate", the reconnecting spinner. */
-    protected void bindProgress(@NonNull View root, @NonNull ShareState state) {
+    protected void bindFileCard(@NonNull View root, @Nullable ShareState state, long size) {
+        boolean moving = state != null && state.stage == ShareState.Stage.TRANSFERRING;
         LinearProgressIndicator bar = root.findViewById(R.id.p2p_progress_bar);
-        if (state.total > 0) {
-            bar.setProgress((int) (state.done * 100 / state.total));
+        bar.setVisibility(moving ? View.VISIBLE : View.GONE);
+        root.findViewById(R.id.p2p_done_icon).setVisibility(
+                state != null && state.stage == ShareState.Stage.DONE ? View.VISIBLE : View.GONE);
+        String tag;
+        if (!moving) {
+            tag = size > 0 ? Formatter.formatShortFileSize(requireContext(), size) : "";
+        } else if (state.reconnecting) {
+            tag = getString(R.string.p2p_reconnecting);
+        } else {
+            tag = getString(R.string.p2p_progress_of,
+                    Formatter.formatShortFileSize(requireContext(), state.done),
+                    Formatter.formatShortFileSize(requireContext(), state.total),
+                    Formatter.formatShortFileSize(requireContext(), state.rate));
         }
-        ((TextView) root.findViewById(R.id.p2p_progress_text)).setText(
-                getString(R.string.p2p_progress_of,
-                        Formatter.formatShortFileSize(requireContext(), state.done),
-                        Formatter.formatShortFileSize(requireContext(), state.total),
-                        Formatter.formatShortFileSize(requireContext(), state.rate)));
-        root.findViewById(R.id.p2p_reconnecting)
-                .setVisibility(state.reconnecting ? View.VISIBLE : View.GONE);
+        if (moving) {
+            bar.setProgress(percentOf(state));
+        }
+        ((TextView) root.findViewById(R.id.p2p_file_tag)).setText(tag);
+    }
+
+    protected static int percentOf(@NonNull ShareState state) {
+        return state.total > 0 ? (int) (state.done * 100 / state.total) : 0;
+    }
+
+    /** One button of the message card. */
+    protected record Act(int label, @NonNull Runnable run) {
     }
 
     /**
-     * True when the device's active network is a VPN. Best-effort: any failure
-     * reads as "no VPN" so the hint machinery can never break a share. Binder
-     * reads of connectivity state get the same defensive treatment as the
-     * clipboard chip (a decorative affordance never gets to crash the app).
+     * The message card. {@code main} is the filled button, {@code again} the
+     * quieter one, {@code dismiss} the one that ends or leaves, drawn with a
+     * border when it stands alone.
      */
-    protected boolean isVpnActive() {
+    protected void showMessage(@NonNull View root, @NonNull CharSequence title, @Nullable CharSequence body,
+                               boolean spinner, @Nullable Act main, @Nullable Act again,
+                               @Nullable Act dismiss) {
+        root.findViewById(R.id.p2p_message).setVisibility(View.VISIBLE);
+        TextView titleView = root.findViewById(R.id.p2p_message_title);
+        // A live region speaks on every setText.
+        if (!title.toString().contentEquals(titleView.getText())) {
+            titleView.setText(title);
+        }
+        TextView bodyView = root.findViewById(R.id.p2p_message_body);
+        bodyView.setText(body);
+        bodyView.setVisibility(body == null || body.length() == 0 ? View.GONE : View.VISIBLE);
+        root.findViewById(R.id.p2p_message_spinner).setVisibility(spinner ? View.VISIBLE : View.GONE);
+        boolean alone = main == null && again == null;
+        bindAct(root, R.id.p2p_action, main);
+        bindAct(root, R.id.p2p_action_again, again);
+        bindAct(root, R.id.p2p_dismiss_alone, alone ? dismiss : null);
+        bindAct(root, R.id.p2p_dismiss, alone ? null : dismiss);
+    }
+
+    private static void bindAct(@NonNull View root, int id, @Nullable Act act) {
+        MaterialButton button = root.findViewById(id);
+        button.setVisibility(act == null ? View.GONE : View.VISIBLE);
+        if (act != null) {
+            button.setText(act.label());
+            button.setOnClickListener(v -> act.run().run());
+        }
+    }
+
+    /**
+     * Under "Sending to …" / "Receiving from …". Which way the file goes is
+     * said only once known, and only when it is not straight to the phone.
+     */
+    @NonNull
+    protected String transferBody(@NonNull ShareState state) {
+        String leave = getString(R.string.p2p_can_leave);
+        return Boolean.TRUE.equals(state.relayed)
+                ? join(leave, getString(R.string.p2p_relayed)) : leave;
+    }
+
+    protected void showFailure(@NonNull View root, @NonNull ShareState state, @Nullable Act main,
+                               @NonNull Act dismiss) {
+        String code = state.errorCode == null ? ShareState.ERROR_ENGINE : state.errorCode;
+        int bodyRes = P2pShareCopy.errorBody(code, state.role == ShareState.Role.SEND, isVpnActive(),
+                state.arrivedRemote, Boolean.FALSE.equals(state.relayAvailable));
+        String body = bodyRes == 0 ? "" : getString(bodyRes);
+        boolean cut = ShareState.ERROR_LOST.equals(code) || ShareState.ERROR_STALLED.equals(code);
+        int percent = percentOf(state);
+        if (cut && percent > 0) {
+            body = join(body, getString(R.string.p2p_goes_on_from, percent));
+        }
+        showMessage(root, getString(P2pShareCopy.errorTitle(code)), body, false, main, null, dismiss);
+    }
+
+    /** Two sentences; Chinese and Japanese take no space between them. */
+    @NonNull
+    protected static String join(@NonNull String first, @NonNull String second) {
+        if (first.isEmpty() || first.endsWith("。")) {
+            return first + second;
+        }
+        return first + " " + second;
+    }
+
+    /** Best effort: any failure reads as "no VPN", it only picks a sentence. */
+    private boolean isVpnActive() {
         try {
-            Context context = getContext();
-            if (context == null) {
-                return false;
-            }
-            ConnectivityManager manager =
-                    (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (manager == null) {
-                return false;
-            }
-            Network network = manager.getActiveNetwork();
-            if (network == null) {
-                return false;
-            }
-            NetworkCapabilities caps = manager.getNetworkCapabilities(network);
+            ConnectivityManager manager = (ConnectivityManager) requireContext()
+                    .getSystemService(Context.CONNECTIVITY_SERVICE);
+            Network network = manager == null ? null : manager.getActiveNetwork();
+            NetworkCapabilities caps = network == null ? null : manager.getNetworkCapabilities(network);
             return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
         } catch (RuntimeException e) {
             return false;
         }
-    }
-
-    /**
-     * One-time hint when the transfer is running but RELAYED and a VPN is up:
-     * the user can get a direct connection next time by excluding Firedown
-     * from the VPN (or pausing it). Once per share screen — the transfer
-     * works, so one nudge is enough; repeating it on every repaint would be
-     * noise.
-     */
-    private void maybeHintVpnRelay(boolean relayed) {
-        if (!relayed || mVpnRelayHintShown || !isVpnActive()) {
-            return;
-        }
-        mVpnRelayHintShown = true;
-        makeSnack(R.string.p2p_hint_vpn);
     }
 }

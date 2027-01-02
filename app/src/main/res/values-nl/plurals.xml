@@ -46,8 +46,12 @@
         <item quantity="other">%d privétabbladen open</item>
     </plurals>
     <plurals name="p2p_link_open_for">
-        <item quantity="one">Gedeeld · nog %d minuut open.</item>
-        <item quantity="other">Gedeeld · nog %d minuten open.</item>
+        <item quantity="one">De link is nog %d minuut open.</item>
+        <item quantity="other">De link is nog %d minuten open.</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="one">De code is nog %d minuut open.</item>
+        <item quantity="other">De code is nog %d minuten open.</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="one">%d toegestaan</item>

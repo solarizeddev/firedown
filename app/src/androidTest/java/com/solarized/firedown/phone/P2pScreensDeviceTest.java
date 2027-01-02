@@ -10,7 +10,9 @@ import static androidx.test.espresso.matcher.ViewMatchers.withId;
 import static androidx.test.espresso.matcher.ViewMatchers.withText;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.app.KeyguardManager;
@@ -21,7 +23,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
-import android.view.View;
 import android.widget.ImageView;
 import android.widget.TextView;
 
@@ -58,25 +59,15 @@ import java.util.concurrent.atomic.AtomicReference;
 import dagger.hilt.android.EntryPointAccessors;
 
 /**
- * The Send directly screens of 1.2.7 on a device, driven like a user: the
- * real Downloads activity, the real share session (hidden engine page, ICE,
- * the offer), the real Send and Receive screens. One phone is enough: the
- * Send screen's own offer is handed to the Receive screen, which shows it as
- * an incoming request.
+ * The Send and Receive screens on a device, driven like a user: the real
+ * Downloads activity, the real share session (hidden engine page, ICE, the
+ * offer), the real screens. One phone is enough: the Send screen's own offer is
+ * handed to the Receive screen, which shows it as an incoming request.
  *
- * <ul>
- *   <li>Send: the list is "Share a link" and "Someone next to you"; the
- *       latter unfolds to the QR on its tile with the receiving path under
- *       it, and folds again.</li>
- *   <li>Receive: the request is the screen's hero — who is sending, the file
- *       type's tile with a TalkBack label, the name, Decline / Accept — and
- *       Decline returns to "Visible as".</li>
- * </ul>
- *
- * <p>Needs no second phone; with a network the relay credentials are
- * fetched, without one the offer is minted with local candidates only. A
- * phone on the same Wi-Fi with Receive a file open would be listed in the
- * unfolded row; the test accepts either shape.
+ * <p>Send: two rows; "Show a code" gives the code with its minutes, Cancel
+ * goes back to the rows with a new offer, and leaving with nothing handed over
+ * ends the share. Receive: the request with who, what and its type's picture,
+ * and Decline goes back to the empty screen.
  *
  * <p>Run:
  * {@code ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.solarized.firedown.phone.P2pScreensDeviceTest}
@@ -211,6 +202,83 @@ public class P2pScreensDeviceTest {
     @Test
     public void sendAndReceiveScreens() throws Exception {
         // ── Send ────────────────────────────────────────────────────────────
+        openSend();
+        ShareState ready = awaitStage(ShareState.Role.SEND, ShareState.Stage.READY, OFFER_MS);
+        assertNotNull("a link was decided", ready.shareLink);
+        assertEquals(ShareState.Handed.NOT_YET, ready.handed);
+        idle();
+        onView(withText(R.string.p2p_send_link)).check(matches(isDisplayed()));
+        onView(withId(R.id.p2p_code)).check(matches(withEffectiveVisibility(Visibility.GONE)));
+
+        onView(withId(R.id.p2p_way_code)).perform(click());
+        idle();
+        onView(withId(R.id.p2p_ways)).check(matches(withEffectiveVisibility(Visibility.GONE)));
+        onView(withText(R.string.p2p_scan_this)).check(matches(isDisplayed()));
+        mScenario.onActivity(activity -> assertNotNull("the code is drawn",
+                ((ImageView) activity.findViewById(R.id.p2p_qr)).getDrawable()));
+        assertEquals(ShareState.Handed.CODE, peek().handed);
+
+        onView(withId(R.id.p2p_code_cancel)).perform(click());
+        ShareState again = awaitStage(ShareState.Role.SEND, ShareState.Stage.READY, OFFER_MS);
+        assertEquals(ShareState.Handed.NOT_YET, again.handed);
+        assertNotEquals("Cancel makes a new offer", ready.shareLink, again.shareLink);
+        idle();
+        onView(withId(R.id.p2p_ways)).check(matches(isDisplayed()));
+        assertEquals(FILE_NAME, again.fileName);
+
+        // ── Receive: this phone's own offer arrives as a request ────────────
+        Bundle receiveArgs = new Bundle();
+        receiveArgs.putString(P2pReceiveFragment.ARG_OFFER_CODE,
+                P2pShareController.stripDeepLink(again.shareLink));
+        // Opened first: the Send screen ends its share when it goes, and a
+        // short link's offer stays in the mailbox.
+        mScenario.onActivity(activity -> navController(activity).navigate(R.id.p2p_receive, receiveArgs));
+
+        awaitStage(ShareState.Role.RECEIVE, ShareState.Stage.OFFERED, STAGE_MS);
+        idle();
+        onView(withId(R.id.p2p_request)).check(matches(isDisplayed()));
+        onView(withId(R.id.p2p_request_name)).check(matches(withText(FILE_NAME)));
+        onView(withId(R.id.p2p_accept)).check(matches(isDisplayed()));
+        onView(withId(R.id.p2p_decline)).check(matches(isDisplayed()));
+        mScenario.onActivity(activity -> {
+            TextView from = activity.findViewById(R.id.p2p_request_from);
+            String expectedTail = mApp.getString(R.string.p2p_wants_to_send, "").trim();
+            assertTrue("\"<device> wants to send you\": " + from.getText(),
+                    from.getText().toString().contains(expectedTail)
+                            || from.getText().toString().equals(
+                                    mApp.getString(R.string.p2p_wants_to_send_unknown)));
+            CharSequence label = activity.findViewById(R.id.p2p_request_icon).getContentDescription();
+            assertTrue("the type has a TalkBack label", label != null && label.length() > 0);
+            assertFalse("never \"BIN File\"", label.toString().startsWith("BIN"));
+        });
+
+        onView(withId(R.id.p2p_decline)).perform(click());
+        idle();
+        onView(withId(R.id.p2p_idle)).check(matches(isDisplayed()));
+        assertNull("declined: nothing left", peek());
+    }
+
+    /** Leaving with nothing handed over ends the share; with a link out it goes on. */
+    @Test
+    public void leavingTheSendScreen() throws Exception {
+        openSend();
+        awaitStage(ShareState.Role.SEND, ShareState.Stage.READY, OFFER_MS);
+        mScenario.onActivity(activity -> navController(activity).popBackStack());
+        idle();
+        assertNull("nobody had the offer", peek());
+
+        openSend();
+        awaitStage(ShareState.Role.SEND, ShareState.Stage.READY, OFFER_MS);
+        onMain(() -> mController.markHanded(ShareState.Handed.LINK));
+        idle();
+        onView(withText(R.string.p2p_waiting)).check(matches(isDisplayed()));
+        mScenario.onActivity(activity -> navController(activity).popBackStack());
+        idle();
+        assertNotNull("the link still works", peek());
+        assertEquals(ShareState.Stage.READY, peek().stage);
+    }
+
+    private void openSend() {
         DownloadEntity entity = new DownloadEntity();
         entity.setId(0x7E570001);
         entity.setFileName(FILE_NAME);
@@ -221,67 +289,16 @@ public class P2pScreensDeviceTest {
         Bundle args = new Bundle();
         args.putParcelable(Keys.ITEM_ID, entity);
         mScenario.onActivity(activity -> navController(activity).navigate(R.id.p2p_send, args));
+    }
 
-        ShareState ready = awaitStage(ShareState.Role.SEND, ShareState.Stage.READY, OFFER_MS);
-        assertNotNull("an offer was minted", ready.offerCode);
+    private ShareState peek() {
+        AtomicReference<ShareState> state = new AtomicReference<>();
+        onMain(() -> state.set(mController.peekState()));
+        return state.get();
+    }
+
+    private static void idle() {
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-
-        onView(withText(R.string.p2p_share_link)).check(matches(isDisplayed()));
-        onView(withText(R.string.p2p_nearby_title)).check(matches(isDisplayed()));
-        // Folded, nothing of the QR is on screen.
-        onView(withId(R.id.p2p_nearby_body)).check(matches(withEffectiveVisibility(Visibility.GONE)));
-
-        onView(withText(R.string.p2p_nearby_title)).perform(click());
-        onView(withId(R.id.p2p_qr_tile)).check(matches(withEffectiveVisibility(Visibility.VISIBLE)));
-        onView(withId(R.id.p2p_qr_scan_line)).check(matches(withText(R.string.p2p_qr_scan_line)));
-        AtomicReference<String> shape = new AtomicReference<>();
-        mScenario.onActivity(activity -> {
-            View none = activity.findViewById(R.id.p2p_nearby_none);
-            View orScan = activity.findViewById(R.id.p2p_nearby_or_scan);
-            ImageView qr = activity.findViewById(R.id.p2p_qr);
-            shape.set((none.getVisibility() == View.VISIBLE ? "none" : "")
-                    + (orScan.getVisibility() == View.VISIBLE ? "phones" : "")
-                    + (qr.getDrawable() != null ? "+qr" : "+noqr"));
-        });
-        assertTrue("unfolded: either no phone (and why) or phones then \"Or they scan\", and a QR: "
-                        + shape.get(),
-                "none+qr".equals(shape.get()) || "phones+qr".equals(shape.get()));
-
-        onView(withText(R.string.p2p_nearby_title)).perform(click());
-        onView(withId(R.id.p2p_nearby_body)).check(matches(withEffectiveVisibility(Visibility.GONE)));
-
-        // ── Receive: this phone's own offer arrives as a request ────────────
-        String offer = ready.offerCode;
-        Bundle receiveArgs = new Bundle();
-        receiveArgs.putString(P2pReceiveFragment.ARG_OFFER_CODE, offer);
-        mScenario.onActivity(activity -> navController(activity).navigate(R.id.p2p_receive, receiveArgs));
-
-        awaitStage(ShareState.Role.RECEIVE, ShareState.Stage.OFFERED, STAGE_MS);
-        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-        onView(withId(R.id.p2p_preview_group)).check(matches(isDisplayed()));
-        onView(withId(R.id.p2p_preview_name)).check(matches(withText(FILE_NAME)));
-        onView(withId(R.id.p2p_accept)).check(matches(isDisplayed()));
-        onView(withId(R.id.p2p_decline)).check(matches(isDisplayed()));
-        mScenario.onActivity(activity -> {
-            TextView from = activity.findViewById(R.id.p2p_preview_from);
-            String expectedTail = mApp.getString(R.string.p2p_wants_to_send, "").trim();
-            assertTrue("\"<device> wants to send you\": " + from.getText(),
-                    from.getText().toString().contains(expectedTail)
-                            || from.getText().toString().equals(
-                                    mApp.getString(R.string.p2p_wants_to_send_unknown)));
-            CharSequence label = activity.findViewById(R.id.p2p_preview_icon).getContentDescription();
-            assertTrue("the type tile has a TalkBack label", label != null && label.length() > 0);
-            assertFalse("never \"BIN File\"", label.toString().startsWith("BIN"));
-        });
-
-        onView(withId(R.id.p2p_decline)).perform(click());
-        onView(withId(R.id.p2p_visible_card)).check(matches(isDisplayed()));
-        AtomicReference<ShareState> after = new AtomicReference<>();
-        onMain(() -> after.set(mController.peekState()));
-        assertTrue("declined: no request left",
-                after.get() == null || after.get().role != ShareState.Role.RECEIVE
-                        || after.get().stage != ShareState.Stage.OFFERED);
-        assertEquals(FILE_NAME, ready.fileName);
     }
 
     private ShareState awaitStage(ShareState.Role role, ShareState.Stage stage, long timeoutMs)

@@ -18,12 +18,10 @@ import com.solarized.firedown.data.entity.DownloadEntity;
  * <p>Everything a screen could need to repaint from scratch is here: the
  * role and stage, the file (the sender's {@link DownloadEntity} for its card,
  * the receiver's name/size/mime from the parsed offer), the peer's device
- * name, the offer code, its expiry and the link-shared flag (so a returning
- * sender sees the link row's countdown, not a fresh list), the receiver's
- * fallback reply code, progress, the live path's relayed/direct fact, the
- * error, the received row, and a one-shot {@link #notice} (a declined
- * request, an unreachable device) keyed by {@link #noticeSeq} so a screen
- * shows each once.
+ * name, the share link, its expiry and how it was handed over, progress, the
+ * live path's relayed/direct fact, the error, the received row, and a
+ * one-shot {@link #notice} keyed by {@link #noticeSeq} so a screen shows each
+ * once.
  *
  * <p>Mutable on purpose — the controller edits its private copy and
  * publishes {@link #copy()}; observers must treat what they receive as
@@ -35,8 +33,7 @@ public final class ShareState {
 
     /**
      * Stages, in the order a session walks them. {@code READY} is the
-     * sender's "offer minted, waiting for someone to accept" (the nearby
-     * list and the link live here); {@code OFFERED} is the receiver's
+     * sender's "offer minted, waiting for someone to accept"; {@code OFFERED} is the receiver's
      * preview (Accept / Decline). {@code DONE}/{@code ERROR} are TERMINAL:
      * the engine and servers are already torn down, the snapshot stays so
      * the screen can show the outcome until it is dismissed.
@@ -45,6 +42,12 @@ public final class ShareState {
 
     /** Error code for an offer nobody accepted within its lifetime. */
     public static final String ERROR_TIMEOUT = "timeout";
+    /** Engine: no connection came up between the two phones. */
+    public static final String ERROR_NO_PATH = "no-path";
+    /** Receiver: the answer reached the sender on no path. */
+    public static final String ERROR_ANSWER = "answer";
+    /** The scanned or tapped code is unreadable, or its link has expired. */
+    public static final String ERROR_BAD_CODE = "bad-code";
     /** Error code for an engine that failed to come up or died mid-share. */
     public static final String ERROR_ENGINE = "engine";
     /** Engine: a path that carried bytes died (the network changed under it). */
@@ -62,35 +65,29 @@ public final class ShareState {
     public long fileSize;
     @Nullable public String mime;
 
-    /**
-     * The other device's name: the sender's {@code dev} for a receiver; for a
-     * sender, the nearby device the offer was handed to (null for a link/QR
-     * share — the answer code carries no device name).
-     */
+    /** The other device's name; a sender learns it from the answer (empty
+     *  from an older receiver). */
     @Nullable public String peerDevice;
 
-    /** Sender: the minted {@code FDS1.} offer code (READY onward). */
-    @Nullable public String offerCode;
-    /** Sender: a link went out — the screen shows the waiting card. */
-    public boolean linkShared;
+    /** How the sender hands the file over. */
+    public enum Handed { NOT_YET, LINK, CODE }
+
+    /**
+     * Sender: the share link (READY onward), for the share sheet and the QR
+     * alike. Decided once per offer and never changed after: a code on screen
+     * may have a camera on it.
+     */
+    @Nullable public String shareLink;
+    @NonNull public Handed handed = Handed.NOT_YET;
     /**
      * Sender: end of the offer's lifetime on {@code SystemClock.elapsedRealtime}
-     * (READY onward); the link row counts it down. Not wall-clock, so a clock
+     * (READY onward); the screen counts it down. Not wall-clock, so a clock
      * change can't jump the countdown. 0 until the offer is minted.
      */
     public long offerExpiresAt;
 
-    /**
-     * Receiver: the {@code FDR1.} reply when BOTH push paths (LAN return,
-     * rendezvous mailbox) failed and a human has to carry it back. Null in
-     * the common case.
-     */
-    @Nullable public String answerCode;
-    /** Receiver: the offer arrived by link/paste (phones apart). */
+    /** Receiver: the offer arrived by link (phones apart). */
     public boolean arrivedRemote;
-    /** Receiver: the offer arrived from a nearby sender over the LAN. */
-    public boolean arrivedNearby;
-
     public long done;
     public long total;
     public long rate;
@@ -110,33 +107,17 @@ public final class ShareState {
     @Nullable public String errorCode;
     /** DONE stage: bytes moved. */
     public long bytes;
-    /** Receiver DONE: the FINISHED download row (Open acts on it). */
+    /** Receiver DONE: the FINISHED download row (its picture, Open). */
     @Nullable public DownloadEntity received;
 
-    /** The receiver said no to a nearby/LAN offer (sender, READY stays). */
+    /** The receiver said no (sender, READY stays). */
     public static final String NOTICE_DECLINED = "declined";
-    /** A tapped nearby device did not answer its /offer POST. */
-    public static final String NOTICE_UNREACHABLE = "unreachable";
-    /** A tapped nearby device is already in another transfer (409). */
-    public static final String NOTICE_BUSY = "busy";
-    /** A pasted/scanned reply did not parse; the sender's offer stays valid. */
-    public static final String NOTICE_BAD_CODE = "bad-code";
-
     /** One-shot message for the screen (see {@link #noticeSeq}); a NOTICE_* key. */
     @Nullable public String notice;
-    /** The notice's argument (the device name for unreachable/busy). */
-    @Nullable public String noticeArg;
     public int noticeSeq;
-    /**
-     * Wall-clock start of this session. The sender's clipboard auto-pickup
-     * ignores a clip copied before it, so a reply left over from an earlier
-     * share is never fed into this one.
-     */
-    public long startedAt;
 
     public ShareState(@NonNull Role role) {
         this.role = role;
-        this.startedAt = System.currentTimeMillis();
     }
 
     @NonNull
@@ -148,12 +129,10 @@ public final class ShareState {
         s.fileSize = fileSize;
         s.mime = mime;
         s.peerDevice = peerDevice;
-        s.offerCode = offerCode;
-        s.linkShared = linkShared;
+        s.shareLink = shareLink;
+        s.handed = handed;
         s.offerExpiresAt = offerExpiresAt;
-        s.answerCode = answerCode;
         s.arrivedRemote = arrivedRemote;
-        s.arrivedNearby = arrivedNearby;
         s.done = done;
         s.total = total;
         s.rate = rate;
@@ -164,9 +143,7 @@ public final class ShareState {
         s.bytes = bytes;
         s.received = received;
         s.notice = notice;
-        s.noticeArg = noticeArg;
         s.noticeSeq = noticeSeq;
-        s.startedAt = startedAt;
         return s;
     }
 

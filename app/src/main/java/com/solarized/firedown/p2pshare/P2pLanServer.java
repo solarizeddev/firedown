@@ -29,45 +29,22 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
- * The ONE thing Firedown ever listens for on a LAN interface, and it is
- * deliberately tiny: two token-gated {@code POST}s of a ~1–2 KB signaling
- * code, body-capped, no file bytes (those ride the WebRTC DataChannel; the
- * loopback server stays 127.0.0.1-only). The token is 16 random bytes
- * carried only inside the offer code / the NSD TXT record the peer was
- * handed, and the server's lifetime is one share screen's.
+ * The one thing Firedown ever listens for on a LAN interface, and only while
+ * it is sending: a token-gated {@code POST /answer} of a ~1–2 KB code. The
+ * offer names this address, so a receiver on the same network answers without
+ * any server in between. A body of {@code declined} is the receiver saying no.
+ * File bytes never come this way.
  *
- * <ul>
- *   <li><b>{@code /answer} — the SENDER's listener.</b> What turns a share
- *       into a single-step flow: WebRTC needs an answer back (the receiver's
- *       candidates + fingerprint don't exist until Accept), and once the
- *       receiver has the offer it knows the sender's LAN address — the offer
- *       embeds {@code ans: http://<lan-ip>:<port>/answer?t=<token>} and the
- *       receiver POSTs its answer straight back. A body of {@code declined}
- *       is the receiver saying no, so the sender can offer elsewhere instead
- *       of waiting out the offer's lifetime.</li>
- *   <li><b>{@code /offer} — the RECEIVER's listener.</b> Advertised over NSD
- *       ({@link P2pNearbyAdvertiser}) while the Receive screen is open: a
- *       nearby sender taps this device in its list and POSTs the whole
- *       {@code FDS1.} offer here; the receiver previews it exactly as a
- *       scanned code and the answer returns over {@code /answer} above.</li>
- * </ul>
- *
- * <p>The {@link Handler} decides synchronously — {@code true} = 204 (taken),
- * {@code false} = 409 (a second answer after the first was applied; an offer
- * while another transfer is live). Only the route its owner serves is wired;
- * the other returns 404. Connections are handled on a small worker pool
- * ({@link #MAX_CONCURRENT}), so the handler can be called from several
- * threads at once and must decide atomically.
+ * <p>{@link Handler} decides at once: true = 204, false = 409 (an answer was
+ * taken already). It is called from several workers ({@link #MAX_CONCURRENT}).
  *
  * <p><b>Every connection has an overall deadline</b> ({@link #CONNECTION_DEADLINE_MS})
- * on top of the per-read timeout: the head is read a byte at a time, so a
- * client trickling one byte every few seconds used to hold the one handling
- * thread for hours, blocking the receiver's {@code /offer} and the sender's
- * answer return for everyone else on the network. Connections beyond the
- * pool are closed at once.
+ * on top of the per-read timeout: the head is read a byte at a time, and a
+ * client trickling bytes would otherwise hold a worker for hours. Connections
+ * beyond the pool are closed at once.
  *
- * <p>Interface pick: prefers a wlan* site-local IPv4 so an active VPN's tun
- * address (unreachable by the peer) isn't advertised.
+ * <p>Prefers a wlan* site-local IPv4, so an active VPN's address, which the
+ * other phone cannot reach, is not the one offered.
  */
 public class P2pLanServer {
 
@@ -85,18 +62,12 @@ public class P2pLanServer {
     /** Connections handled at once; more are closed (a phone or two is the real load). */
     static final int MAX_CONCURRENT = 4;
 
-    /** Route decisions, on the accept thread. A null handler = route not served. */
     public interface Handler {
-        /** Sender: an {@code FDR1.} answer, or {@link #DECLINED_BODY}. */
+        /** An {@code FDR1.} answer, or {@link #DECLINED_BODY}. */
         boolean onAnswer(@NonNull String body);
-
-        /** Receiver: an {@code FDS1.} offer from a nearby sender. */
-        boolean onOffer(@NonNull String body);
     }
 
     private final Handler mHandler;
-    private final boolean mServeAnswer;
-    private final boolean mServeOffer;
     private final String mToken;
 
     private final byte[] mTokenBytes;
@@ -105,18 +76,11 @@ public class P2pLanServer {
     private volatile boolean mRunning;
     private ThreadPoolExecutor mWorkers;
     private String mBaseUrl;
-    private int mPort;
     // The harness shortens it to test the deadline in milliseconds.
     long mDeadlineMs = CONNECTION_DEADLINE_MS;
 
-    /**
-     * @param serveAnswer wire {@code /answer} (the sender's side)
-     * @param serveOffer  wire {@code /offer} (the receiver's side)
-     */
-    public P2pLanServer(@NonNull Handler handler, boolean serveAnswer, boolean serveOffer) {
+    public P2pLanServer(@NonNull Handler handler) {
         mHandler = handler;
-        mServeAnswer = serveAnswer;
-        mServeOffer = serveOffer;
         byte[] tokenBytes = new byte[16];
         new SecureRandom().nextBytes(tokenBytes);
         StringBuilder token = new StringBuilder(tokenBytes.length * 2);
@@ -129,8 +93,7 @@ public class P2pLanServer {
 
     /**
      * Bind to the device's LAN address. Returns false (and stays inert) when
-     * there is no usable site-local IPv4 — the sender then simply omits the
-     * answer-return URL; the receiver is not visible nearby.
+     * there is no usable site-local IPv4; the offer then names no address.
      */
     public boolean start() {
         return start(findLanAddress());
@@ -152,8 +115,7 @@ public class P2pLanServer {
             }
             return false;
         }
-        mPort = mServerSocket.getLocalPort();
-        mBaseUrl = "http://" + lanAddress.getHostAddress() + ":" + mPort;
+        mBaseUrl = "http://" + lanAddress.getHostAddress() + ":" + mServerSocket.getLocalPort();
         mWorkers = new ThreadPoolExecutor(0, MAX_CONCURRENT, 30, TimeUnit.SECONDS,
                 new SynchronousQueue<>(), runnable -> {
                     Thread thread = new Thread(runnable, "P2pLanWorker");
@@ -170,43 +132,6 @@ public class P2pLanServer {
     @Nullable
     public String getAnswerUrl() {
         return mBaseUrl == null ? null : mBaseUrl + "/answer?t=" + mToken;
-    }
-
-    /** The per-session token the NSD TXT record carries for {@code /offer}. */
-    @NonNull
-    public String getToken() {
-        return mToken;
-    }
-
-    public int getPort() {
-        return mPort;
-    }
-
-    /**
-     * The address to reach a nearby receiver on, from what NSD resolved: the
-     * first IPv4, else null. The receiver binds a site-local IPv4 only, so an
-     * IPv6-only result can never connect (and a scoped link-local one, with
-     * its {@code %wlan0} zone, is not even a valid URL host); the device is
-     * then not listed rather than shown as a row that cannot work.
-     */
-    @Nullable
-    public static String reachableHost(@Nullable Iterable<InetAddress> addresses) {
-        if (addresses == null) {
-            return null;
-        }
-        for (InetAddress address : addresses) {
-            if (address instanceof Inet4Address) {
-                return address.getHostAddress();
-            }
-        }
-        return null;
-    }
-
-    /** Build a peer's {@code /offer} URL from what NSD resolved. */
-    @NonNull
-    public static String offerUrl(@NonNull String host, int port, @NonNull String token) {
-        String h = host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host;
-        return "http://" + h + ":" + port + "/offer?t=" + token;
     }
 
     public void stop() {
@@ -273,9 +198,7 @@ public class P2pLanServer {
                 P2pHttp.sendStatus(out, 403, "Forbidden");
                 return;
             }
-            boolean answerRoute = mServeAnswer && "/answer".equals(head.path);
-            boolean offerRoute = mServeOffer && "/offer".equals(head.path);
-            if (!"POST".equals(head.method) || (!answerRoute && !offerRoute)) {
+            if (!"POST".equals(head.method) || !"/answer".equals(head.path)) {
                 P2pHttp.sendStatus(out, 404, "Not Found");
                 return;
             }
@@ -285,8 +208,7 @@ public class P2pLanServer {
                 return;
             }
             String text = new String(body, StandardCharsets.UTF_8).trim();
-            boolean taken = answerRoute ? mHandler.onAnswer(text) : mHandler.onOffer(text);
-            if (taken) {
+            if (mHandler.onAnswer(text)) {
                 P2pHttp.sendStatus(out, 204, "No Content");
             } else {
                 P2pHttp.sendStatus(out, 409, "Conflict");
@@ -297,7 +219,7 @@ public class P2pLanServer {
         }
     }
 
-    /** Constant-time compare (the token travels in TXT records and offers, but still). */
+    /** Constant-time compare (the token travels in the offer, but still). */
     private boolean tokenMatches(@Nullable String presented) {
         if (presented == null) {
             return false;

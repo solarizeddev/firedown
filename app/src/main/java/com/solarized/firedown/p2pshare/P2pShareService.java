@@ -28,14 +28,12 @@ import javax.inject.Inject;
 import dagger.hilt.android.AndroidEntryPoint;
 
 /**
- * Foreground {@code dataSync} service that keeps a P2P share ALIVE while its
- * screen is gone — the "Send directly" fix for the old rule that the sender
- * had to sit on the share screen for the whole transfer (session lifetime
- * was view lifetime). The session itself is {@link P2pShareController}'s; this
+ * Foreground {@code dataSync} service that keeps a share alive while its
+ * screen is gone. The session itself is {@link P2pShareController}'s; this
  * service owns nothing but the process's foreground standing and the
- * notification that goes with it. It is started by the controller the
- * moment a session must outlive its screen (the sender's offer is minted,
- * the receiver accepted), observes {@link P2pShareController#getState()},
+ * notification that goes with it. The controller starts it once someone can
+ * accept (the link or the code was handed out) or has accepted; it observes
+ * {@link P2pShareController#getState()},
  * repaints the notification on every change that matters (stage, peer, a
  * whole percent), and stops ITSELF when the state goes null (cancelled) or
  * terminal (DONE/ERROR — the final notification stays, detached).
@@ -151,7 +149,9 @@ public class P2pShareService extends Service {
         if (mFinished) {
             return;
         }
-        if (state == null) {
+        if (state == null || (state.role == ShareState.Role.SEND && !state.isInTransfer()
+                && state.isLive() && state.handed == ShareState.Handed.NOT_YET)) {
+            // Gone, or started over from the screen: nobody has this offer.
             shutdown(true);
             return;
         }
@@ -210,7 +210,7 @@ public class P2pShareService extends Service {
      * Android 15 caps a dataSync service at 6 cumulative hours per day and
      * calls this on the main thread; missing the few seconds it grants ends
      * the process. A share that long has nothing to fall back to — fail it
-     * honestly (the row says so, Try again starts clean) and leave.
+     * honestly (the screen says so) and leave.
      */
     @RequiresApi(api = Build.VERSION_CODES.VANILLA_ICE_CREAM)
     @Override
@@ -252,9 +252,7 @@ public class P2pShareService extends Service {
                 return builder;
             }
             switch (state.stage) {
-                case READY -> builder.setContentText(state.peerDevice == null
-                        ? getString(R.string.p2p_notif_waiting)
-                        : getString(R.string.p2p_notif_waiting_for, state.peerDevice));
+                case READY -> builder.setContentText(getString(R.string.p2p_waiting));
                 case CONNECTING, CONNECTED -> builder.setContentText(getString(R.string.p2p_state_connecting));
                 case TRANSFERRING -> {
                     builder.setContentText(getString(R.string.p2p_progress_of,
@@ -274,15 +272,13 @@ public class P2pShareService extends Service {
         // Terminal: a plain, dismissible outcome.
         builder.setOngoing(false).setAutoCancel(true);
         if (state.stage == ShareState.Stage.DONE) {
-            builder.setContentText(send
-                    ? getString(R.string.p2p_done_sent_detail,
-                            Formatter.formatShortFileSize(this, state.bytes))
-                    : getString(R.string.p2p_done_received));
+            builder.setContentText(getString(send
+                    ? R.string.p2p_done_sent : R.string.p2p_done_received));
         } else {
             String code = state.errorCode == null ? ShareState.ERROR_ENGINE : state.errorCode;
-            builder.setContentText(getString(
-                    P2pShareCopy.errorText(code, false, state.arrivedRemote,
-                            Boolean.FALSE.equals(state.relayAvailable))));
+            int body = P2pShareCopy.errorBody(code, send, false, state.arrivedRemote,
+                    Boolean.FALSE.equals(state.relayAvailable));
+            builder.setContentText(getString(body != 0 ? body : P2pShareCopy.errorTitle(code)));
         }
         return builder;
     }

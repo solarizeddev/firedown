@@ -1101,22 +1101,37 @@
          short, universal source tag that fits the domain column. -->
     <string name="p2p_source_label" translatable="false">p2p</string>
     <string name="p2p_send">Send</string>
-    <string name="p2p_send_title">Send directly</string>
     <string name="p2p_receive_title">Receive a file</string>
-    <string name="p2p_code_hint_reply">Show this reply to the sender, or send it back the way their code arrived.</string>
-    <string name="p2p_share_code">Send code another way</string>
-    <string name="p2p_share_reply">Send reply another way</string>
-    <string name="p2p_scan_reply">Scan reply</string>
-    <string name="p2p_paste_reply">Paste reply</string>
+    <string name="p2p_receive">Receive</string>
+    <string name="p2p_send_link">Send a link</string>
+    <string name="p2p_send_link_sub">In any app. They tap it and accept.</string>
+    <string name="p2p_show_code">Show a code</string>
+    <string name="p2p_show_code_sub">They scan it with their camera.</string>
+    <string name="p2p_send_note">Encrypted all the way to their phone. They need Firedown too.</string>
+    <string name="p2p_waiting">Waiting for them to accept</string>
+    <string name="p2p_can_leave">You can leave this screen.</string>
+    <string name="p2p_send_again">Send again</string>
+    <string name="p2p_scan_this">They scan this with their camera</string>
+    <string name="p2p_sending_to">Sending to %1$s</string>
+    <string name="p2p_sending">Sending</string>
+    <string name="p2p_receiving_from">Receiving from %1$s</string>
+    <string name="p2p_receiving">Receiving</string>
+    <string name="p2p_done_sent_to">Sent to %1$s</string>
+    <string name="p2p_done_sent">Sent</string>
+    <string name="p2p_send_new_link">Send a new link</string>
+    <string name="p2p_show_new_code">Show a new code</string>
+    <string name="p2p_goes_on_from">It goes on from %1$d%%.</string>
+    <string name="p2p_ask_again">Ask them for a new link or code.</string>
+    <string name="p2p_error_connect">Couldn\'t connect</string>
+    <string name="p2p_relayed">It goes through our relay, which can\'t read it.</string>
+    <string name="p2p_receive_how">Open the link they sent you, or scan the code on their phone.</string>
     <string name="p2p_scan_code">Scan code</string>
     <string name="p2p_paste_code">Paste code</string>
     <string name="p2p_accept">Accept</string>
     <string name="p2p_decline">Decline</string>
     <string name="p2p_preparing">Preparing…</string>
     <string name="p2p_state_connecting">Connecting…</string>
-    <string name="p2p_state_connected">Connected</string>
     <string name="p2p_progress_of">%1$s of %2$s · %3$s/s</string>
-    <string name="p2p_done_sent_detail">Sent · %1$s</string>
     <string name="p2p_done_received">Saved to Downloads</string>
     <string name="p2p_open">Open</string>
     <string name="p2p_try_again">Try again</string>
@@ -1126,80 +1141,23 @@
     <string name="p2p_error_no_path">Couldn\'t reach the other device. Try the same Wi-Fi network with any VPN off.</string>
     <string name="p2p_error_no_path_vpn">A VPN is blocking the direct connection. Exclude Firedown from it and try again.</string>
     <string name="p2p_error_no_path_link">Couldn\'t reach the sender. They may have closed the share. Ask them for a new link.</string>
-    <string name="p2p_error_generic">The transfer failed.</string>
-    <string name="p2p_error_bad_code">That code isn\'t valid. Try again.</string>
+    <string name="p2p_error_generic">The transfer failed</string>
+    <string name="p2p_error_bad_code">This link or code doesn\'t work</string>
     <string name="p2p_clipboard_empty">No code in the clipboard.</string>
     <string name="p2p_qr_content_desc">Your share code, as a QR</string>
-    <string name="p2p_footer">Encrypted device-to-device transfer. The file never touches a server.</string>
-    <string name="p2p_footer_relayed">Encrypted end-to-end. Relayed through firedown.app, which can\'t read it.</string>
-    <string name="p2p_footer_connecting">Encrypted end-to-end.</string>
-    <string name="p2p_hint_vpn">Excluding Firedown from your VPN lets it connect directly.</string>
     <string name="p2p_scan_hint">Point the camera at the sender\'s code</string>
     <string name="p2p_camera_denied">Camera access is needed to scan. You can paste the code instead.</string>
-    <string name="p2p_reply_detected">Reply found. Connecting…</string>
     <string name="p2p_reconnecting">Reconnecting…</string>
-    <string name="p2p_send_reply">Send reply</string>
-    <string name="p2p_send_reply_body">Send this reply back. The sender taps it and the transfer starts.</string>
-    <string name="p2p_reply_no_session">This reply belongs to a share that\'s no longer open.</string>
-    <!-- Send: the nearby list (phones with Receive open on this Wi-Fi, found
-         over NSD) above the link; the QR folded under "Show QR". -->
-    <!-- Send: ONE "Send to" list. Nearby phones (Receive open on this
-         Wi-Fi), then a link, then a QR; each row's second line is its
-         state. -->
-    <string name="p2p_send_to">Send to</string>
-    <string name="p2p_on_this_wifi">On this Wi‑Fi</string>
-    <string name="p2p_share_link">Share a link</string>
-    <string name="p2p_share_link_hint">Through any app. Works anywhere.</string>
-    <string name="p2p_preparing_link">Preparing link…</string>
-    <string name="p2p_link_shared">Shared</string>
-    <string name="p2p_qr_scan_line">On their phone: Downloads → ⋮ → Receive a file → Scan code. Their camera app works too.</string>
-    <string name="p2p_nearby_title">Someone next to you</string>
-    <string name="p2p_nearby_hint">Their phone on this Wi‑Fi, or a code they scan.</string>
-    <string name="p2p_nearby_found">On this Wi‑Fi: %1$s</string>
-    <string name="p2p_nearby_waiting">Sent to %1$s · waiting for them to accept</string>
-    <string name="p2p_nearby_none">No phone on this Wi‑Fi has Receive a file open yet. They can scan instead:</string>
-    <string name="p2p_nearby_or_scan">Or they scan</string>
     <string name="p2p_qr_too_big">This share is too big for a QR code. Share a link instead.</string>
-    <string name="p2p_waiting_note">The transfer starts when they accept, even if you leave this screen.</string>
-    <!-- Receive -->
-    <string name="p2p_visible_hint_link">Phones on this Wi‑Fi can send to you while this screen is open. A link someone sent you opens here when you tap it.</string>
-    <string name="p2p_accept_first">Nothing is received until you accept.</string>
     <string name="p2p_wants_to_send">%1$s wants to send you</string>
     <string name="p2p_wants_to_send_unknown">Someone wants to send you</string>
-    <string name="p2p_nearby_sent">Sent · waiting for them to accept</string>
-    <string name="p2p_nearby_busy">%1$s is busy with another transfer.</string>
-    <string name="p2p_nearby_unreachable">Couldn\'t reach %1$s.</string>
     <string name="p2p_declined">They declined.</string>
-    <!-- Receive: visible to nearby senders while the screen is open. -->
-    <string name="p2p_visible_as">Visible as %1$s</string>
-    <string name="p2p_not_visible">Not visible nearby. Connect to Wi‑Fi, or use a code or link.</string>
-    <!-- The transfer runs in a foreground service once it starts. -->
-    <string name="p2p_background_note">You can leave this screen. The transfer continues in the background.</string>
-    <string name="p2p_error_timeout">No one accepted the file in time.</string>
-    <string name="p2p_error_stalled">The transfer stopped making progress. Sharing the same file again may pick up where it stopped.</string>
-    <string name="p2p_error_lost">The connection was lost. Sharing the same file again may pick up where it stopped.</string>
+    <string name="p2p_error_timeout">Nobody accepted in time</string>
+    <string name="p2p_error_lost">The connection was lost</string>
     <string name="p2p_busy_other_transfer">Another transfer is in progress. Finish or cancel it first.</string>
     <string name="p2p_error_no_path_norelay">Couldn\'t reach the other device, and the relay server couldn\'t be reached either. Try again when both phones are online.</string>
     <string name="p2p_notif_sending">Sending %1$s</string>
     <string name="p2p_notif_receiving">Receiving %1$s</string>
-    <string name="p2p_notif_waiting">Waiting for someone to accept</string>
-    <string name="p2p_notif_waiting_for">Waiting for %1$s to accept</string>
-    <string name="settings_p2p_category">Direct share</string>
-    <string name="settings_p2p_stun">STUN server</string>
-    <string name="settings_p2p_stun_summary">Helps two devices find each other. Only your network address is sent to it.</string>
-    <string name="settings_p2p_stun_custom">Custom…</string>
-    <string name="settings_p2p_stun_custom_title">Custom STUN server</string>
-    <string name="settings_p2p_stun_invalid">Enter a valid address, e.g. stun:host:3478</string>
-    <string name="settings_p2p_turn">TURN relay</string>
-    <string name="settings_p2p_turn_summary">A built-in relay is always on. Add your own only if you need it.</string>
-    <string name="settings_p2p_turn_message">Used only when a direct connection fails. Files stay encrypted end to end.</string>
-    <string name="settings_p2p_turn_url_hint">turn:host:3478</string>
-    <string name="settings_p2p_turn_user_hint">Username</string>
-    <string name="settings_p2p_turn_cred_hint">Password</string>
-    <string name="settings_p2p_turn_clear">Clear</string>
-    <string name="settings_p2p_turn_invalid">Enter a valid relay, e.g. turn:host:3478</string>
-    <string name="settings_p2p_private_links">Private links</string>
-    <string name="settings_p2p_private_links_summary">Put the whole share in the link instead of a short one. Longer links, but the file\'s name and size are never stored on firedown.app.</string>
 
     <plurals name="cloud_restore_started_many">
         <item quantity="one">Restoring %d file…</item>

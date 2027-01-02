@@ -40,7 +40,10 @@
         <item quantity="other">已打开 %d 个隐私标签页</item>
     </plurals>
     <plurals name="p2p_link_open_for">
-        <item quantity="other">已分享 · 还可打开 %d 分钟。</item>
+        <item quantity="other">链接在 %d 分钟内有效。</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="other">二维码在 %d 分钟内有效。</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="other">已允许 %d 项</item>

@@ -92,13 +92,6 @@
             app:popEnterAnim="@anim/slide_in_left"
             app:popExitAnim="@anim/slide_out_right" />
         <action
-            android:id="@+id/action_settings_to_direct_share"
-            app:destination="@id/settings_direct_share"
-            app:enterAnim="@anim/slide_in_right"
-            app:exitAnim="@anim/slide_out_left"
-            app:popEnterAnim="@anim/slide_in_left"
-            app:popExitAnim="@anim/slide_out_right" />
-        <action
             android:id="@+id/action_settings_to_sync"
             app:destination="@id/settings_sync"
             app:enterAnim="@anim/slide_in_right"
@@ -159,9 +152,6 @@
         android:id="@+id/settings_addon_options"
         android:name="com.solarized.firedown.settings.AddonOptionsFragment"
         tools:layout="@layout/fragment_addon_options" />
-    <fragment
-        android:id="@+id/settings_direct_share"
-        android:name="com.solarized.firedown.settings.DirectShareFragment" />
     <fragment
         android:id="@+id/settings_tabs"
         android:name="com.solarized.firedown.settings.TabsFragment" />

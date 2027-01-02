@@ -271,8 +271,6 @@ public class SettingsActivity extends BaseActivity {
                 mToolbar.setTitle(R.string.if_preferences_security);
             else if(id == R.id.settings_translations)
                 mToolbar.setTitle(R.string.settings_translations);
-            else if(id == R.id.settings_direct_share)
-                mToolbar.setTitle(R.string.settings_p2p_category);
             else if(id == R.id.settings_license)
                 mToolbar.setTitle(R.string.settings_license);
             else if(id == R.id.settings_doh)

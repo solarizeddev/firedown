@@ -1,16 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- "Send directly" — P2P share sender (P2pSendFragment). A window onto the
-     controller's session, repainted from each ShareState snapshot: the
-     screen can be left mid-share (P2pShareService carries it) and reopened
-     from the notification onto the same picture.
-
-     The file card is always there; it also carries the transfer (bar and
-     numbers under the name) and the outcome (the check). Below it ONE
-     "Send to" list (rows built by P2pSendRows): phones nearby, "Share a
-     link", "Show a QR code" (unfolds in place). What happened after a tap is
-     that row's second line, never another card. Preparing (a spinner) and
-     error are the only other stages. The reply fallbacks live in the
-     toolbar's overflow. -->
+<!-- Send (P2pSendFragment): the file, then one thing at a time: the two
+     ways to hand it over, the code, or the message card. Repainted from each
+     ShareState. -->
 <androidx.coordinatorlayout.widget.CoordinatorLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -32,11 +23,12 @@
             android:theme="@style/ThemeOverlay.FireDown.Toolbar"
             app:navigationIcon="@drawable/ic_arrow_back_24"
             app:navigationIconTint="?attr/colorOnSurface"
-            app:title="@string/p2p_send_title" />
+            app:title="@string/p2p_send" />
 
     </com.google.android.material.appbar.AppBarLayout>
 
     <LinearLayout
+        android:id="@+id/p2p_content"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
@@ -53,383 +45,193 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
+                android:paddingHorizontal="16dp"
+                android:paddingTop="8dp"
                 android:paddingBottom="24dp">
 
-                <!-- The file: thumbnail, name, mime · size. While bytes move
-                     the bar and numbers sit under it; DONE puts the check at
-                     its end and "Sent · size" in its tag line. -->
+                <include layout="@layout/p2p_file_card" />
+
+                <!-- The two ways to hand it over. -->
                 <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="16dp"
-                    android:layout_marginTop="8dp"
-                    android:background="@drawable/bg_p2p_filecard"
-                    android:orientation="vertical"
-                    android:padding="12dp">
+                    android:id="@+id/p2p_ways"
+                    style="@style/Firedown.Widget.SheetGroup"
+                    android:layout_marginTop="14dp"
+                    android:visibility="gone"
+                    tools:visibility="visible">
 
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
+                    <com.google.android.material.card.MaterialCardView
+                        android:id="@+id/p2p_way_link"
+                        style="@style/Firedown.Widget.SheetRowCard"
+                        app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
+                        app:shapeAppearanceOverlay="@style/ShapeAppearanceOverlay.FireDown.SheetGroupTop">
 
-                        <com.google.android.material.imageview.ShapeableImageView
-                            android:id="@+id/p2p_thumb"
-                            android:layout_width="54dp"
-                            android:layout_height="54dp"
-                            android:scaleType="centerCrop"
-                            app:shapeAppearanceOverlay="@style/RoundedThumbnail" />
+                        <LinearLayout style="@style/Firedown.Widget.SheetPlaceRow">
 
-                        <LinearLayout
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="14dp"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
+                            <ImageView
+                                style="@style/Firedown.Widget.SheetPlaceIcon"
+                                android:src="@drawable/ic_share_24"
+                                app:tint="?attr/colorOnSurfaceVariant" />
 
-                            <TextView
-                                android:id="@+id/p2p_file_name"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:ellipsize="middle"
-                                android:maxLines="1"
-                                android:textAppearance="?attr/textAppearanceTitleSmall"
-                                android:textColor="?attr/colorOnSurface"
-                                tools:text="Robot head buddy.mp4" />
+                            <LinearLayout style="@style/Firedown.Widget.SheetPlaceText">
 
-                            <TextView
-                                android:id="@+id/p2p_file_tag"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="2dp"
-                                android:maxLines="2"
-                                android:textAppearance="?attr/textAppearanceBodySmall"
-                                android:textColor="?attr/colorOnSurfaceVariant"
-                                tools:text="Video · 48.2 MB" />
+                                <TextView
+                                    style="@style/Firedown.Widget.SheetPlaceTitle"
+                                    android:text="@string/p2p_send_link" />
 
-                        </LinearLayout>
+                                <TextView
+                                    android:id="@+id/p2p_way_link_sub"
+                                    style="@style/Firedown.Widget.SheetPlaceSub"
+                                    android:text="@string/p2p_send_link_sub" />
 
-                        <ImageView
-                            android:id="@+id/p2p_done_icon"
-                            android:layout_width="28dp"
-                            android:layout_height="28dp"
-                            android:layout_marginStart="10dp"
-                            android:contentDescription="@null"
-                            android:src="@drawable/ic_baseline_check_circle_24"
-                            android:visibility="gone"
-                            app:tint="?attr/brandInk"
-                            tools:visibility="visible" />
-
-                    </LinearLayout>
-
-                    <!-- Transfer: bar + "x of y · rate" + the reconnecting
-                         blip (base bindProgress fills these ids). -->
-                    <LinearLayout
-                        android:id="@+id/p2p_progress_group"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:paddingTop="12dp"
-                        android:visibility="gone"
-                        tools:visibility="visible">
-
-                        <com.google.android.material.progressindicator.LinearProgressIndicator
-                            android:id="@+id/p2p_progress_bar"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            app:trackCornerRadius="50%" />
-
-                        <TextView
-                            android:id="@+id/p2p_progress_text"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:textAppearance="?attr/textAppearanceBodySmall"
-                            android:textColor="?attr/colorOnSurfaceVariant"
-                            tools:text="133 MB of 214 MB · 8.4 MB/s" />
-
-                        <LinearLayout
-                            android:id="@+id/p2p_reconnecting"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:visibility="gone"
-                            tools:visibility="visible">
+                            </LinearLayout>
 
                             <com.google.android.material.progressindicator.CircularProgressIndicator
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:indeterminate="true"
-                                app:indicatorSize="16dp"
-                                app:trackThickness="2dp" />
-
-                            <TextView
+                                android:id="@+id/p2p_way_link_spinner"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginStart="8dp"
-                                android:text="@string/p2p_reconnecting"
-                                android:textAppearance="?attr/textAppearanceBodySmall"
-                                android:textColor="?attr/colorOnSurfaceVariant" />
+                                android:indeterminate="true"
+                                android:visibility="gone"
+                                app:indicatorColor="?attr/progressInk"
+                                app:indicatorSize="20dp"
+                                app:trackThickness="2dp" />
+
+                            <ImageView
+                                android:id="@+id/p2p_way_link_chevron"
+                                style="@style/Firedown.Widget.SheetPlaceChevron" />
 
                         </LinearLayout>
 
-                    </LinearLayout>
+                    </com.google.android.material.card.MaterialCardView>
 
-                </LinearLayout>
+                    <com.google.android.material.card.MaterialCardView
+                        android:id="@+id/p2p_way_code"
+                        style="@style/Firedown.Widget.SheetRowCard"
+                        app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
+                        app:shapeAppearanceOverlay="@style/ShapeAppearanceOverlay.FireDown.SheetGroupBottom">
 
-                <!-- PREPARING: the offer is being minted (a few seconds). -->
-                <LinearLayout
-                    android:id="@+id/p2p_status_group"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_horizontal"
-                    android:orientation="vertical"
-                    android:paddingVertical="28dp"
-                    android:visibility="gone"
-                    tools:visibility="visible">
+                        <LinearLayout style="@style/Firedown.Widget.SheetPlaceRow">
 
-                    <com.google.android.material.progressindicator.CircularProgressIndicator
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:indeterminate="true"
-                        app:indicatorSize="40dp"
-                        app:trackThickness="3dp" />
+                            <ImageView
+                                style="@style/Firedown.Widget.SheetPlaceIcon"
+                                android:src="@drawable/qr_code_24"
+                                app:tint="?attr/colorOnSurfaceVariant" />
 
-                    <TextView
-                        android:id="@+id/p2p_status"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_gravity="center_horizontal"
-                        android:layout_marginTop="14dp"
-                        android:text="@string/p2p_preparing"
-                        android:textAppearance="?attr/textAppearanceBodyMedium"
-                        android:textColor="?attr/colorOnSurfaceVariant" />
+                            <LinearLayout style="@style/Firedown.Widget.SheetPlaceText">
 
-                </LinearLayout>
+                                <TextView
+                                    style="@style/Firedown.Widget.SheetPlaceTitle"
+                                    android:text="@string/p2p_show_code" />
 
-                <!-- READY / CONNECTING: the "Send to" list. Cards are inflated
-                     from item_p2p_device.xml; "Someone next to you" unfolds
-                     in place (p2p_nearby_body moved into its card). -->
-                <LinearLayout
-                    android:id="@+id/p2p_ready_group"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:visibility="gone"
-                    tools:visibility="visible">
+                                <TextView
+                                    android:id="@+id/p2p_way_code_sub"
+                                    style="@style/Firedown.Widget.SheetPlaceSub"
+                                    android:text="@string/p2p_show_code_sub" />
+
+                            </LinearLayout>
+
+                            <com.google.android.material.progressindicator.CircularProgressIndicator
+                                android:id="@+id/p2p_way_code_spinner"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:indeterminate="true"
+                                android:visibility="gone"
+                                app:indicatorColor="?attr/progressInk"
+                                app:indicatorSize="20dp"
+                                app:trackThickness="2dp" />
+
+                            <ImageView
+                                android:id="@+id/p2p_way_code_chevron"
+                                style="@style/Firedown.Widget.SheetPlaceChevron" />
+
+                        </LinearLayout>
+
+                    </com.google.android.material.card.MaterialCardView>
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:paddingHorizontal="16dp"
-                        android:paddingTop="20dp"
-                        android:paddingBottom="8dp"
-                        android:text="@string/p2p_send_to"
-                        android:textAppearance="?attr/textAppearanceLabelLarge"
+                        android:paddingTop="16dp"
+                        android:text="@string/p2p_send_note"
+                        android:textAppearance="?attr/textAppearanceBodyMedium"
                         android:textColor="?attr/colorOnSurfaceVariant" />
 
-                    <!-- The group of grouped cards (item_p2p_device), corners
-                         from SheetGroups.applyCorners. -->
-                    <LinearLayout
-                        android:id="@+id/p2p_dest_list"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginHorizontal="16dp"
-                        android:orientation="vertical" />
-
-                    <!-- The unfolded "Someone next to you": the phones found on
-                         this Wi-Fi (or why none is listed), then the QR, the way
-                         that works on any network. Moved into that card's
-                         p2p_device_extra by the fragment while it is open. -->
-                    <LinearLayout
-                        android:id="@+id/p2p_nearby_body"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_horizontal"
-                        android:orientation="vertical"
-                        android:paddingBottom="16dp"
-                        android:visibility="gone"
-                        tools:visibility="visible">
-
-                        <!-- Nobody found: why, and that the code works instead. -->
-                        <TextView
-                            android:id="@+id/p2p_nearby_none"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:paddingHorizontal="16dp"
-                            android:paddingBottom="12dp"
-                            android:text="@string/p2p_nearby_none"
-                            android:textAppearance="?attr/textAppearanceBodyMedium"
-                            android:textColor="?attr/colorOnSurfaceVariant" />
-
-                        <!-- The phones found: item_p2p_device cards on the
-                             tile's tone, a group of their own. -->
-                        <LinearLayout
-                            android:id="@+id/p2p_nearby_devices"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginHorizontal="16dp"
-                            android:orientation="vertical" />
-
-                        <TextView
-                            android:id="@+id/p2p_nearby_or_scan"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:paddingHorizontal="16dp"
-                            android:paddingTop="16dp"
-                            android:paddingBottom="8dp"
-                            android:text="@string/p2p_nearby_or_scan"
-                            android:textAppearance="?attr/textAppearanceLabelLarge"
-                            android:textColor="?attr/colorOnSurfaceVariant" />
-
-                        <!-- The QR on its own tile, one step off the card's
-                             tone in both themes, so the white code has an edge.
-                             The code is square and at most 232dp: it shrinks
-                             with the tile on a narrow phone instead of running
-                             into the tile's padding. -->
-                        <androidx.constraintlayout.widget.ConstraintLayout
-                            android:id="@+id/p2p_qr_tile"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginHorizontal="16dp"
-                            android:background="@drawable/bg_p2p_qr_tile"
-                            android:padding="16dp">
-
-                            <ImageView
-                                android:id="@+id/p2p_qr"
-                                android:layout_width="0dp"
-                                android:layout_height="0dp"
-                                android:background="@drawable/bg_p2p_qr"
-                                android:contentDescription="@string/p2p_qr_content_desc"
-                                android:padding="12dp"
-                                android:scaleType="fitCenter"
-                                app:layout_constraintDimensionRatio="1:1"
-                                app:layout_constraintEnd_toEndOf="parent"
-                                app:layout_constraintStart_toStartOf="parent"
-                                app:layout_constraintTop_toTopOf="parent"
-                                app:layout_constraintWidth_max="@dimen/p2p_qr_size" />
-
-                        </androidx.constraintlayout.widget.ConstraintLayout>
-
-                        <!-- Where the other person taps: the full path, written
-                             once on the screen. -->
-                        <TextView
-                            android:id="@+id/p2p_qr_scan_line"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center"
-                            android:paddingHorizontal="24dp"
-                            android:paddingTop="10dp"
-                            android:text="@string/p2p_qr_scan_line"
-                            android:textAppearance="?attr/textAppearanceBodySmall"
-                            android:textColor="?attr/colorOnSurfaceVariant" />
-
-                        <TextView
-                            android:id="@+id/p2p_qr_too_big"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center"
-                            android:paddingHorizontal="16dp"
-                            android:text="@string/p2p_qr_too_big"
-                            android:textAppearance="?attr/textAppearanceBodyMedium"
-                            android:textColor="?attr/colorOnSurfaceVariant"
-                            android:visibility="gone" />
-
-                    </LinearLayout>
-
-                    <!-- Something went out and waits for an accept. -->
-                    <TextView
-                        android:id="@+id/p2p_waiting_note"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:paddingHorizontal="24dp"
-                        android:paddingTop="14dp"
-                        android:text="@string/p2p_waiting_note"
-                        android:textAppearance="?attr/textAppearanceBodySmall"
-                        android:textColor="?attr/colorOnSurfaceVariant"
-                        android:visibility="gone"
-                        tools:visibility="visible" />
-
                 </LinearLayout>
 
-                <!-- TRANSFERRING: the service carries it; say so where the user
-                     decides whether to wait. -->
-                <TextView
-                    android:id="@+id/p2p_background_note"
+                <!-- The code. Square, and smaller on a narrow phone. -->
+                <androidx.constraintlayout.widget.ConstraintLayout
+                    android:id="@+id/p2p_code"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:paddingHorizontal="24dp"
-                    android:paddingTop="14dp"
-                    android:text="@string/p2p_background_note"
-                    android:textAppearance="?attr/textAppearanceBodySmall"
-                    android:textColor="?attr/colorOnSurfaceVariant"
-                    android:visibility="gone"
-                    tools:visibility="visible" />
+                    android:layout_marginTop="16dp"
+                    android:background="@drawable/bg_p2p_card"
+                    android:padding="24dp"
+                    android:visibility="gone">
 
-                <!-- ERROR: the honest sentence + Try again. -->
-                <LinearLayout
-                    android:id="@+id/p2p_error_group"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_horizontal"
-                    android:orientation="vertical"
-                    android:visibility="gone"
-                    tools:visibility="visible">
+                    <ImageView
+                        android:id="@+id/p2p_qr"
+                        android:layout_width="0dp"
+                        android:layout_height="0dp"
+                        android:background="@drawable/bg_p2p_qr"
+                        android:contentDescription="@string/p2p_qr_content_desc"
+                        android:padding="16dp"
+                        android:scaleType="fitCenter"
+                        app:layout_constraintDimensionRatio="1:1"
+                        app:layout_constraintEnd_toEndOf="parent"
+                        app:layout_constraintStart_toStartOf="parent"
+                        app:layout_constraintTop_toTopOf="parent"
+                        app:layout_constraintWidth_max="@dimen/p2p_qr_size" />
 
                     <TextView
-                        android:id="@+id/p2p_error"
-                        android:layout_width="match_parent"
+                        android:id="@+id/p2p_code_title"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="16dp"
                         android:gravity="center"
-                        android:paddingHorizontal="32dp"
-                        android:paddingTop="16dp"
+                        android:textAppearance="?attr/textAppearanceTitleMedium"
+                        android:textColor="?attr/colorOnSurface"
+                        app:layout_constraintEnd_toEndOf="parent"
+                        app:layout_constraintStart_toStartOf="parent"
+                        app:layout_constraintTop_toBottomOf="@id/p2p_qr"
+                        tools:text="@string/p2p_scan_this" />
+
+                    <TextView
+                        android:id="@+id/p2p_code_body"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:gravity="center"
                         android:textAppearance="?attr/textAppearanceBodyMedium"
-                        android:textColor="?attr/colorError"
-                        tools:text="@string/p2p_error_no_path" />
+                        android:textColor="?attr/colorOnSurfaceVariant"
+                        app:layout_constraintEnd_toEndOf="parent"
+                        app:layout_constraintStart_toStartOf="parent"
+                        app:layout_constraintTop_toBottomOf="@id/p2p_code_title" />
 
                     <com.google.android.material.button.MaterialButton
-                        android:id="@+id/p2p_retry"
+                        android:id="@+id/p2p_code_cancel"
+                        style="@style/Widget.Material3.Button.TextButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
-                        android:text="@string/p2p_try_again" />
+                        android:layout_marginTop="12dp"
+                        android:text="@string/cancel"
+                        android:textColor="?attr/colorOnSurface"
+                        app:layout_constraintEnd_toEndOf="parent"
+                        app:layout_constraintStart_toStartOf="parent"
+                        app:layout_constraintTop_toBottomOf="@id/p2p_code_body" />
 
-                </LinearLayout>
+                </androidx.constraintlayout.widget.ConstraintLayout>
 
-                <!-- "Cancel" once something went out (confirmed mid-transfer);
-                     "Done" on the outcome; absent at rest, where nothing is out
-                     and Back is enough. Back and up merely LEAVE — the service
-                     keeps a running share — so this is the one way to end it
-                     from the screen. -->
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/p2p_stop"
-                    style="@style/Widget.Material3.Button.TextButton"
-                    android:layout_width="wrap_content"
+                <include
+                    layout="@layout/p2p_message_card"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_gravity="center_horizontal"
-                    android:layout_marginTop="10dp"
-                    android:text="@string/cancel"
-                    android:visibility="gone" />
+                    android:layout_marginTop="16dp" />
 
             </LinearLayout>
 
         </androidx.core.widget.NestedScrollView>
-
-        <TextView
-            android:id="@+id/p2p_footer"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center"
-            android:paddingHorizontal="16dp"
-            android:paddingTop="12dp"
-            android:paddingBottom="16dp"
-            android:text="@string/p2p_footer_connecting"
-            android:textAppearance="?attr/textAppearanceBodySmall"
-            android:textColor="?attr/colorOnSurfaceVariant" />
 
     </LinearLayout>
 

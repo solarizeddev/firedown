@@ -46,8 +46,12 @@
         <item quantity="other">%d yksityistä välilehteä auki</item>
     </plurals>
     <plurals name="p2p_link_open_for">
-        <item quantity="one">Jaettu · auki vielä %d minuutin.</item>
-        <item quantity="other">Jaettu · auki vielä %d minuuttia.</item>
+        <item quantity="one">Linkki on auki vielä %d minuutin.</item>
+        <item quantity="other">Linkki on auki vielä %d minuuttia.</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="one">Koodi on auki vielä %d minuutin.</item>
+        <item quantity="other">Koodi on auki vielä %d minuuttia.</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="one">%d sallittu</item>

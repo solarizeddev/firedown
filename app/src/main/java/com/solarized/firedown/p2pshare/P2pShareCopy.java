@@ -6,59 +6,55 @@ import androidx.annotation.StringRes;
 import com.solarized.firedown.R;
 
 /**
- * The ONE mapping from a share error code to the honest user-facing message,
- * shared by the two screens and the service's final notification so the
- * phone never says two different things about one failure.
+ * What a failed share says: one title and, when there is something to add, one
+ * line under it. One mapping for both screens and the final notification.
  */
 public final class P2pShareCopy {
 
     private P2pShareCopy() {
     }
 
+    @StringRes
+    public static int errorTitle(@NonNull String code) {
+        return switch (code) {
+            case ShareState.ERROR_LOST, ShareState.ERROR_STALLED -> R.string.p2p_error_lost;
+            case ShareState.ERROR_TIMEOUT -> R.string.p2p_error_timeout;
+            case ShareState.ERROR_BAD_CODE -> R.string.p2p_error_bad_code;
+            case ShareState.ERROR_NO_PATH, ShareState.ERROR_ANSWER -> R.string.p2p_error_connect;
+            default -> R.string.p2p_error_generic;
+        };
+    }
+
     /**
-     * @param vpnActive     a VPN is up on THIS device — it is almost certainly
-     *                      what killed the direct path (full-tunnel VPN =
-     *                      symmetric NAT the user doesn't control) and, unlike
-     *                      CGNAT, has a user-actionable fix, so it is named
-     * @param relayMissing  the session had no relay credentials
-     *                      ({@link ShareState#relayAvailable} FALSE)
-     * @param arrivedRemote receiver only: the offer came by link/paste. A
-     *                      no-path there is usually a DEAD SENDER, not a
-     *                      topology problem: the offer code is self-contained
-     *                      and the mailbox serves it for its whole TTL, so a
-     *                      link previews convincingly long after the sender
-     *                      closed the share. The copy says "may have closed"
-     *                      rather than asserting a cause it hasn't verified
-     *                      (a real CGNAT↔CGNAT pair lands here too). A VPN on
-     *                      this device still wins — more specific, actionable.
+     * 0 = the title says it all.
+     *
+     * @param vpnActive     a VPN is up on THIS phone: most likely what closed
+     *                      the direct path, and something the user can change
+     * @param relayMissing  the share ran without our relay, so a pair on two
+     *                      networks had nothing to try
+     * @param arrivedRemote receiver: the offer came by link. Nobody answering
+     *                      then usually means that the sender is gone, since a
+     *                      link keeps showing a request for as long as the
+     *                      offer is kept; the text says "may", it is not known
      */
     @StringRes
-    public static int errorText(@NonNull String code, boolean vpnActive, boolean arrivedRemote,
-                                boolean relayMissing) {
-        if ("no-path".equals(code)) {
-            if (vpnActive) {
-                return R.string.p2p_error_no_path_vpn;
+    public static int errorBody(@NonNull String code, boolean sender, boolean vpnActive,
+                                boolean arrivedRemote, boolean relayMissing) {
+        return switch (code) {
+            case ShareState.ERROR_NO_PATH -> {
+                if (vpnActive) {
+                    yield R.string.p2p_error_no_path_vpn;
+                }
+                if (relayMissing) {
+                    yield R.string.p2p_error_no_path_norelay;
+                }
+                yield !sender && arrivedRemote
+                        ? R.string.p2p_error_no_path_link : R.string.p2p_error_no_path;
             }
-            if (relayMissing) {
-                // The share ran without the relay (no credentials came back):
-                // a cross-network pair had no path to try. Say that, not
-                // "try the same Wi-Fi".
-                return R.string.p2p_error_no_path_norelay;
-            }
-            return arrivedRemote ? R.string.p2p_error_no_path_link : R.string.p2p_error_no_path;
-        }
-        if (ShareState.ERROR_LOST.equals(code)) {
-            return R.string.p2p_error_lost;
-        }
-        if (ShareState.ERROR_STALLED.equals(code)) {
-            return R.string.p2p_error_stalled;
-        }
-        if (ShareState.NOTICE_BAD_CODE.equals(code)) {
-            return R.string.p2p_error_bad_code;
-        }
-        if (ShareState.ERROR_TIMEOUT.equals(code)) {
-            return R.string.p2p_error_timeout;
-        }
-        return R.string.p2p_error_generic;
+            case ShareState.ERROR_ANSWER -> R.string.p2p_error_no_path_link;
+            case ShareState.ERROR_LOST, ShareState.ERROR_STALLED, ShareState.ERROR_BAD_CODE ->
+                    sender ? 0 : R.string.p2p_ask_again;
+            default -> 0;
+        };
     }
 }

@@ -5,9 +5,9 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.Socket;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -55,8 +55,7 @@ public final class P2pHarness {
             networkGate();
             fileNames();
             sessionPolicy();
-            sendRows();
-            reachableHosts();
+            countdown();
             lanServer();
             lanDeadlineAndPool();
         } catch (Throwable t) {
@@ -426,163 +425,26 @@ public final class P2pHarness {
                         && !P2pSessionPolicy.blocksNewSession(false, false, false));
     }
 
-    /* ── P2pSendRows (the Send screen's one "Send to" list) ─────────────── */
+    /* ── P2pCountdown (the minutes the Send screen shows) ───────────────── */
 
-    private static String rows(List<P2pSendRows.Row> rows) {
-        StringBuilder b = new StringBuilder();
-        for (P2pSendRows.Row r : rows) {
-            if (b.length() > 0) {
-                b.append(" | ");
-            }
-            b.append(r);
+    private static void countdown() {
+        long now = 1_000_000;
+        check("countdown: 13:01 left reads 14", P2pCountdown.minutesLeft(now + 13 * 60_000 + 1_000, now) == 14);
+        check("countdown: exactly 14:00 reads 14", P2pCountdown.minutesLeft(now + 14 * 60_000, now) == 14);
+        check("countdown: 10 s left reads 1, never 0", P2pCountdown.minutesLeft(now + 10_000, now) == 1);
+        check("countdown: past the expiry still reads 1", P2pCountdown.minutesLeft(now - 5_000, now) == 1);
+        boolean steps = true;
+        for (long left = 1; left < 15 * 60_000; left += 977) {
+            int before = P2pCountdown.minutesLeft(now + left, now);
+            long tick = P2pCountdown.nextTickMs(now + left, now);
+            int after = P2pCountdown.minutesLeft(now + left, now + tick);
+            boolean early = P2pCountdown.minutesLeft(now + left, now + tick - 1) != before;
+            steps &= !early && (after == before - 1 || before == 1);
         }
-        return b.toString();
-    }
-
-    private static int spinners(List<P2pSendRows.Row> rows) {
-        int n = 0;
-        for (P2pSendRows.Row r : rows) {
-            if (r.spinner) {
-                n++;
-            }
-        }
-        return n;
-    }
-
-    private static void sendRows() {
-        final long now = 1_000_000_000L;
-        final long fifteen = now + 15 * 60_000L;
-        List<String> none = Collections.emptyList();
-        List<String> two = Arrays.asList("Ana's Pixel 8", "Galaxy A52");
-        P2pSendRows.Phase READY = P2pSendRows.Phase.READY;
-        P2pSendRows.Kind LINK = P2pSendRows.Kind.LINK;
-        P2pSendRows.Kind NEARBY = P2pSendRows.Kind.NEARBY;
-        List<P2pSendRows.Row> r;
-
-        // Rest, nobody nearby: two destinations, the link and "someone next
-        // to you". No placeholder row, nothing spins, nothing is active.
-        r = P2pSendRows.build(READY, none, null, false, false, false, fifteen, now);
-        check("rows: at rest → link, then someone next to you",
-                r.size() == 2 && r.get(0).kind == LINK && r.get(1).kind == NEARBY, rows(r));
-        check("rows: folded in-person row with nobody found says how it works",
-                r.get(1).sub == P2pSendRows.Sub.NEARBY_IDLE && r.get(1).tappable && !r.get(1).active, rows(r));
-        check("rows: nothing spins at rest", spinners(r) == 0, rows(r));
-        check("rows: nothing is active at rest", !r.get(0).active && !r.get(1).active, rows(r));
-        check("rows: no Cancel at rest", !P2pSendRows.somethingOut(READY, null, false));
-
-        // Phones found while folded: the row NAMES them (never hidden behind
-        // the fold), lit, still the same two rows.
-        r = P2pSendRows.build(READY, two, null, false, false, false, fifteen, now);
-        check("rows: folded, phones found → named on the in-person row",
-                r.size() == 2 && r.get(1).sub == P2pSendRows.Sub.NEARBY_FOUND
-                        && r.get(1).names.equals(two) && r.get(1).active, rows(r));
-        check("rows: folded row carries no phone rows", r.get(1).children.isEmpty(), rows(r));
-
-        // Unfolded: the phones found are its children, in discovery order.
-        r = P2pSendRows.build(READY, two, null, false, false, true, fifteen, now);
-        check("rows: unfolded → the phones inside it, tappable",
-                r.size() == 2 && r.get(1).sub == P2pSendRows.Sub.NEARBY_OPEN
-                        && r.get(1).children.size() == 2
-                        && "Ana's Pixel 8".equals(r.get(1).children.get(0).name)
-                        && r.get(1).children.get(0).sub == P2pSendRows.Sub.ON_WIFI
-                        && r.get(1).children.get(0).tappable, rows(r));
-        r = P2pSendRows.build(READY, none, null, false, false, true, fifteen, now);
-        check("rows: unfolded with nobody found → no phone rows (the QR fills it)",
-                r.get(1).sub == P2pSendRows.Sub.NEARBY_OPEN && r.get(1).children.isEmpty()
-                        && r.get(1).tappable, rows(r));
-
-        // A phone tapped: its row waits, untappable; the others stay live.
-        r = P2pSendRows.build(READY, two, "Ana's Pixel 8", false, false, true, fifteen, now);
-        List<P2pSendRows.Row> kids = r.get(1).children;
-        check("rows: the asked phone waits and cannot be asked twice",
-                kids.get(0).sub == P2pSendRows.Sub.WAITING_ACCEPT && !kids.get(0).tappable
-                        && kids.get(0).active, rows(r));
-        check("rows: the other phone and the link stay tappable",
-                kids.get(1).tappable && r.get(0).tappable, rows(r));
-        check("rows: waiting is still, not a spinner", spinners(r) == 0 && spinners(kids) == 0, rows(r));
-        check("rows: Cancel once a phone was asked", P2pSendRows.somethingOut(READY, "Ana's Pixel 8", false));
-        r = P2pSendRows.build(READY, two, "Ana's Pixel 8", false, false, false, fifteen, now);
-        check("rows: folded after asking → the row says who is waiting",
-                r.get(1).sub == P2pSendRows.Sub.NEARBY_WAITING && "Ana's Pixel 8".equals(r.get(1).name)
-                        && r.get(1).active, rows(r));
-        // The asked phone left discovery (its screen went off): its waiting row
-        // stays, the request is still out.
-        r = P2pSendRows.build(READY, Collections.singletonList("Galaxy A52"), "Ana's Pixel 8",
-                false, false, true, fifteen, now);
-        kids = r.get(1).children;
-        check("rows: an asked phone that left discovery keeps its waiting row",
-                kids.size() == 2 && "Ana's Pixel 8".equals(kids.get(0).name)
-                        && kids.get(0).sub == P2pSendRows.Sub.WAITING_ACCEPT
-                        && kids.get(1).sub == P2pSendRows.Sub.ON_WIFI, rows(r));
-        r = P2pSendRows.build(READY, none, "Ana's Pixel 8", false, false, true, fifteen, now);
-        check("rows: ... and with nobody else found, just it",
-                r.get(1).children.size() == 1
-                        && r.get(1).children.get(0).sub == P2pSendRows.Sub.WAITING_ACCEPT, rows(r));
-
-        // The link: preparing, then shared with a countdown.
-        r = P2pSendRows.build(READY, none, null, false, true, false, fifteen, now);
-        check("rows: preparing the link is untappable (no double share sheet)",
-                r.get(0).sub == P2pSendRows.Sub.LINK_PREPARING && !r.get(0).tappable && spinners(r) == 0, rows(r));
-        r = P2pSendRows.build(READY, none, null, true, false, false, fifteen, now);
-        check("rows: shared link counts down from 15 and stays tappable (share again)",
-                r.get(0).sub == P2pSendRows.Sub.LINK_SHARED && r.get(0).minutesLeft == 15
-                        && r.get(0).tappable && r.get(0).active, rows(r));
-        check("rows: Cancel once a link went out", P2pSendRows.somethingOut(READY, null, true));
-        r = P2pSendRows.build(READY, two, null, true, false, true, fifteen, now);
-        check("rows: a shared link leaves the nearby phones tappable",
-                r.get(1).children.get(0).tappable && r.get(1).children.get(1).tappable, rows(r));
-
-        // Countdown rounding.
-        check("countdown: 13:01 left reads 14", P2pSendRows.minutesLeft(now + 13 * 60_000 + 1_000, now) == 14);
-        check("countdown: exactly 14:00 reads 14", P2pSendRows.minutesLeft(now + 14 * 60_000, now) == 14);
-        check("countdown: 10 s left reads 1, never 0", P2pSendRows.minutesLeft(now + 10_000, now) == 1);
-        check("countdown: past the expiry still reads 1", P2pSendRows.minutesLeft(now - 5_000, now) == 1);
-        check("countdown: unknown expiry invents nothing", P2pSendRows.minutesLeft(0, now) == 0);
-        check("countdown: unknown expiry → a shared row with no count",
-                P2pSendRows.build(P2pSendRows.Phase.READY, Collections.emptyList(), null,
-                        true, false, false, 0, now).get(0).minutesLeft == 0);
-        check("tick: next change lands on the minute boundary",
-                P2pSendRows.nextTickMs(now + 13 * 60_000 + 1_000, now) == 1_000
-                        && P2pSendRows.nextTickMs(now + 14 * 60_000, now) == 60_000);
-
-        // Connecting collapses to the one peer, with the one spinner.
-        r = P2pSendRows.build(P2pSendRows.Phase.CONNECTING, two, "Galaxy A52", true, false, true, fifteen, now);
-        check("rows: connecting to a nearby phone → only that phone, spinning",
-                r.size() == 1 && "Galaxy A52".equals(r.get(0).name)
-                        && r.get(0).sub == P2pSendRows.Sub.CONNECTING && r.get(0).spinner && !r.get(0).tappable, rows(r));
-        r = P2pSendRows.build(P2pSendRows.Phase.CONNECTING, two, null, true, false, false, fifteen, now);
-        check("rows: connecting through the link → only the link row, spinning",
-                r.size() == 1 && r.get(0).kind == LINK && r.get(0).spinner, rows(r));
-        check("rows: at most one spinner while connecting", spinners(r) == 1, rows(r));
-        r = P2pSendRows.build(P2pSendRows.Phase.CONNECTING, two, null, false, false, true, fifteen, now);
-        check("rows: connecting after a QR scan → the in-person row, never \"Share a link\"",
-                r.size() == 1 && r.get(0).kind == NEARBY && r.get(0).spinner
-                        && r.get(0).children.isEmpty(), rows(r));
-        check("rows: Cancel while connecting", P2pSendRows.somethingOut(P2pSendRows.Phase.CONNECTING, null, false));
-
-        // No list before the offer exists, or once bytes move.
-        r = P2pSendRows.build(P2pSendRows.Phase.NONE, two, "Galaxy A52", true, false, true, fifteen, now);
-        check("rows: no list outside READY / CONNECTING", r.isEmpty(), rows(r));
-    }
-
-    /* ── P2pLanServer.reachableHost (what NSD resolved → a URL host) ────── */
-
-    private static void reachableHosts() throws IOException {
-        InetAddress v4 = InetAddress.getByAddress(new byte[]{(byte) 192, (byte) 168, 1, 23});
-        byte[] ll = new byte[16];
-        ll[0] = (byte) 0xfe;
-        ll[1] = (byte) 0x80;
-        ll[15] = 1;
-        InetAddress v6 = Inet6Address.getByAddress(null, ll, 3); // fe80::1%3
-        check("hosts: the IPv4 wins over a link-local IPv6 listed first",
-                "192.168.1.23".equals(P2pLanServer.reachableHost(Arrays.asList(v6, v4))));
-        // THE shipped bug: a pre-34 device reports a single host; a scoped
-        // IPv6 made the request builder throw on the main thread.
-        check("hosts: IPv6 only → null (the device is not listed)",
-                P2pLanServer.reachableHost(Collections.singletonList(v6)) == null);
-        check("hosts: nothing resolved → null",
-                P2pLanServer.reachableHost(null) == null
-                        && P2pLanServer.reachableHost(Collections.emptyList()) == null);
+        check("countdown: the next tick is exactly when the number changes", steps);
+        check("countdown: a tick is never 0 ms (no repaint loop)",
+                P2pCountdown.nextTickMs(now + 14 * 60_000, now) > 0 && P2pCountdown.nextTickMs(now, now) > 0
+                        && P2pCountdown.nextTickMs(now - 1, now) > 0);
     }
 
     /* ── P2pLanServer ───────────────────────────────────────────────────── */
@@ -590,9 +452,7 @@ public final class P2pHarness {
     /** Records what the server handed over, first delivery wins. */
     private static final class RecordingHandler implements P2pLanServer.Handler {
         final List<String> answers = new ArrayList<>();
-        final List<String> offers = new ArrayList<>();
         final AtomicBoolean answerTaken = new AtomicBoolean(false);
-        volatile boolean offerBusy;
 
         @Override
         public boolean onAnswer(String body) {
@@ -602,12 +462,14 @@ public final class P2pHarness {
             }
             return answerTaken.compareAndSet(false, true);
         }
+    }
 
-        @Override
-        public boolean onOffer(String body) {
-            offers.add(body);
-            return !offerBusy;
-        }
+    private static int portOf(P2pLanServer server) {
+        return URI.create(server.getAnswerUrl()).getPort();
+    }
+
+    private static String tokenOf(P2pLanServer server) {
+        return URI.create(server.getAnswerUrl()).getQuery().substring(2);
     }
 
     private static final class Reply {
@@ -648,12 +510,12 @@ public final class P2pHarness {
 
     private static void lanServer() throws Exception {
         RecordingHandler handler = new RecordingHandler();
-        P2pLanServer sender = new P2pLanServer(handler, true, false);
+        P2pLanServer sender = new P2pLanServer(handler);
         check("lan: a null address stays inert", !sender.start((InetAddress) null)
                 && sender.getAnswerUrl() == null);
         check("lan: binds the loopback", sender.start(InetAddress.getLoopbackAddress()));
-        int port = sender.getPort();
-        String token = sender.getToken();
+        int port = portOf(sender);
+        String token = tokenOf(sender);
         check("lan: token is 32 hex chars", token.matches("[0-9a-f]{32}"));
         check("lan: answer url carries host, port and token",
                 ("http://127.0.0.1:" + port + "/answer?t=" + token).equals(sender.getAnswerUrl()),
@@ -665,12 +527,12 @@ public final class P2pHarness {
                 send(port, post("/answer", "FDR1.x")).status == 403);
         check("lan: GET on a served route → 404",
                 send(port, "GET /answer?t=" + token + " HTTP/1.1\r\nHost: x\r\n\r\n").status == 404);
-        check("lan: the route this owner does not serve → 404",
+        check("lan: the old nearby route → 404",
                 send(port, post("/offer?t=" + token, "FDS1.x")).status == 404);
         check("lan: an unknown path → 404",
                 send(port, post("/engine?t=" + token, "x")).status == 404);
         check("lan: a gated request never reaches the handler",
-                handler.answers.isEmpty() && handler.offers.isEmpty());
+                handler.answers.isEmpty());
 
         check("lan: missing Content-Length → 400",
                 send(port, "POST /answer?t=" + token + " HTTP/1.1\r\nHost: x\r\n\r\nFDR1.x").status == 400);
@@ -685,7 +547,7 @@ public final class P2pHarness {
         check("lan: a bad head → 400",
                 send(port, "\r\n\r\n").status == 400);
         check("lan: still nothing reached the handler",
-                handler.answers.isEmpty() && handler.offers.isEmpty());
+                handler.answers.isEmpty());
 
         String answer = "FDR1." + "Q".repeat(1500);
         check("lan: first answer → 204",
@@ -729,32 +591,12 @@ public final class P2pHarness {
         check("lan: stop() keeps the answer url (the offer that embeds it is still being shown)",
                 sender.getAnswerUrl() != null);
 
-        RecordingHandler recv = new RecordingHandler();
-        P2pLanServer receiver = new P2pLanServer(recv, false, true);
-        check("lan: receiver binds", receiver.start(InetAddress.getLoopbackAddress()));
-        int rport = receiver.getPort();
-        String rtoken = receiver.getToken();
-        check("lan: tokens are per server", !rtoken.equals(token));
-        check("lan: receiver does not serve /answer",
-                send(rport, post("/answer?t=" + rtoken, "FDR1.x")).status == 404);
-        String offer = "FDS1." + "W".repeat(1200);
-        check("lan: an offer → 204 and reaches the handler",
-                send(rport, post("/offer?t=" + rtoken, offer)).status == 204
-                        && recv.offers.size() == 1 && offer.equals(recv.offers.get(0)));
-        recv.offerBusy = true;
-        check("lan: a busy receiver answers 409",
-                send(rport, post("/offer?t=" + rtoken, "FDS1.other")).status == 409);
-        recv.offerBusy = false;
-        check("lan: and takes the next offer once free",
-                send(rport, post("/offer?t=" + rtoken, "FDS1.third")).status == 204);
-        check("lan: a slow client that sends the head first still gets served", slowClient(rport, rtoken));
-        receiver.stop();
-
-        check("lan: offerUrl brackets an IPv6 host",
-                "http://[fe80::1]:5/offer?t=t".equals(P2pLanServer.offerUrl("fe80::1", 5, "t")));
-        check("lan: offerUrl leaves IPv4 and bracketed hosts alone",
-                "http://192.168.0.9:5/offer?t=t".equals(P2pLanServer.offerUrl("192.168.0.9", 5, "t"))
-                        && "http://[::1]:5/offer?t=t".equals(P2pLanServer.offerUrl("[::1]", 5, "t")));
+        P2pLanServer second = new P2pLanServer(new RecordingHandler());
+        check("lan: a second server binds", second.start(InetAddress.getLoopbackAddress()));
+        check("lan: tokens are per server", !tokenOf(second).equals(token));
+        check("lan: a slow client that sends the head first still gets served",
+                slowClient(portOf(second), tokenOf(second)));
+        second.stop();
     }
 
     /* ── P2pLanServer: one deadline per connection, a bounded worker pool ── */
@@ -766,7 +608,7 @@ public final class P2pHarness {
         Thread feeder = new Thread(() -> {
             try {
                 OutputStream out = socket.getOutputStream();
-                byte[] head = "POST /offer?t=".getBytes(StandardCharsets.US_ASCII);
+                byte[] head = "POST /answer?t=".getBytes(StandardCharsets.US_ASCII);
                 for (int i = 0; ; i++) {
                     out.write(head[i % head.length]);
                     out.flush();
@@ -797,11 +639,11 @@ public final class P2pHarness {
 
     private static void lanDeadlineAndPool() throws Exception {
         RecordingHandler handler = new RecordingHandler();
-        P2pLanServer server = new P2pLanServer(handler, false, true);
+        P2pLanServer server = new P2pLanServer(handler);
         server.mDeadlineMs = 600;
         check("deadline: binds", server.start(InetAddress.getLoopbackAddress()));
-        int port = server.getPort();
-        String token = server.getToken();
+        int port = portOf(server);
+        String token = tokenOf(server);
 
         // A byte every 40 ms resets any per-read timeout forever; the shipped
         // server held its ONE thread for as long as the client liked.
@@ -815,7 +657,7 @@ public final class P2pHarness {
         Socket hog = trickler(port);
         Thread.sleep(50);
         long t0 = System.currentTimeMillis();
-        Reply served = send(port, post("/offer?t=" + token, "FDS1.while-busy"));
+        Reply served = send(port, post("/answer?t=" + token, "FDR1.while-busy"));
         long took = System.currentTimeMillis() - t0;
         check("pool: a second client is served while the first trickles",
                 served.status == 204 && took < 400, served.status + " in " + took + " ms");
@@ -826,10 +668,10 @@ public final class P2pHarness {
         // behind the hogs.
         server.stop();
         awaitAcceptThreadGone();
-        P2pLanServer pooled = new P2pLanServer(handler, false, true);
+        P2pLanServer pooled = new P2pLanServer(handler);
         pooled.mDeadlineMs = 3000;
         check("pool: binds", pooled.start(InetAddress.getLoopbackAddress()));
-        int pport = pooled.getPort();
+        int pport = portOf(pooled);
         List<Socket> hogs = new ArrayList<>();
         for (int i = 0; i < P2pLanServer.MAX_CONCURRENT; i++) {
             hogs.add(trickler(pport));
@@ -845,42 +687,37 @@ public final class P2pHarness {
             h.close();
         }
         Thread.sleep(3300); // the hogs' workers time out and free up
-        Reply after = send(pport, post("/offer?t=" + pooled.getToken(), "FDS1.after"));
-        check("pool: the server serves again once the hogs are gone", after.status == 204);
+        Reply after = send(pport, post("/answer?t=" + tokenOf(pooled), "FDR1.after"));
+        check("pool: the server serves again once the hogs are gone", after.status == 409);
 
         // The token compare: exact bytes only (constant time, length-checked).
-        String t = pooled.getToken();
+        String t = tokenOf(pooled);
         check("token: a prefix of the token → 403",
-                send(pport, post("/offer?t=" + t.substring(0, t.length() - 1), "FDS1.x")).status == 403);
+                send(pport, post("/answer?t=" + t.substring(0, t.length() - 1), "FDR1.x")).status == 403);
         check("token: the token plus a byte → 403",
-                send(pport, post("/offer?t=" + t + "0", "FDS1.x")).status == 403);
+                send(pport, post("/answer?t=" + t + "0", "FDR1.x")).status == 403);
         check("token: the token in upper case → 403",
-                send(pport, post("/offer?t=" + t.toUpperCase(), "FDS1.x")).status == 403
+                send(pport, post("/answer?t=" + t.toUpperCase(), "FDR1.x")).status == 403
                         || t.equals(t.toUpperCase()));
         pooled.stop();
 
-        // Many offers at once on a fresh server: the handler is called from
+        // Many answers at once on a fresh server: the handler is called from
         // several workers, and the one that wins is the only 204.
         AtomicBoolean busy = new AtomicBoolean(false);
         AtomicInteger delivered = new AtomicInteger();
         P2pLanServer racing = new P2pLanServer(new P2pLanServer.Handler() {
             @Override
             public boolean onAnswer(String body) {
-                return false;
-            }
-
-            @Override
-            public boolean onOffer(String body) {
                 if (!busy.compareAndSet(false, true)) {
                     return false;
                 }
                 delivered.incrementAndGet();
                 return true;
             }
-        }, false, true);
+        });
         check("race: binds", racing.start(InetAddress.getLoopbackAddress()));
-        int rp = racing.getPort();
-        String rt = racing.getToken();
+        int rp = portOf(racing);
+        String rt = tokenOf(racing);
         List<Thread> senders = new ArrayList<>();
         AtomicInteger ok = new AtomicInteger();
         AtomicInteger conflict = new AtomicInteger();
@@ -888,7 +725,7 @@ public final class P2pHarness {
             final int n = i;
             Thread th = new Thread(() -> {
                 try {
-                    int status = send(rp, post("/offer?t=" + rt, "FDS1.r" + n)).status;
+                    int status = send(rp, post("/answer?t=" + rt, "FDR1.r" + n)).status;
                     if (status == 204) {
                         ok.incrementAndGet();
                     } else if (status == 409) {
@@ -904,7 +741,7 @@ public final class P2pHarness {
         for (Thread th : senders) {
             th.join(5000);
         }
-        check("race: exactly one of several simultaneous offers is taken",
+        check("race: exactly one of several simultaneous answers is taken",
                 ok.get() == 1 && delivered.get() == 1, ok.get() + " taken, " + conflict.get() + " refused");
         racing.stop();
     }
@@ -931,8 +768,8 @@ public final class P2pHarness {
         try (Socket socket = new Socket(InetAddress.getLoopbackAddress(), port)) {
             socket.setSoTimeout(5000);
             OutputStream out = socket.getOutputStream();
-            String body = "FDS1.slow";
-            out.write(("POST /offer?t=" + token + " HTTP/1.1\r\nContent-Length: " + body.length()
+            String body = "FDR1.slow";
+            out.write(("POST /answer?t=" + token + " HTTP/1.1\r\nContent-Length: " + body.length()
                     + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
             out.flush();
             Thread.sleep(150);

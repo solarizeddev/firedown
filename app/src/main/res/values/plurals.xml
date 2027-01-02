@@ -60,8 +60,12 @@
     <!-- Send: the link row's state once a link went out; the offer's
          15-minute lifetime, counting down. -->
     <plurals name="p2p_link_open_for">
-        <item quantity="one">Shared · open for %d more minute.</item>
-        <item quantity="other">Shared · open for %d more minutes.</item>
+        <item quantity="one">The link is open for %d more minute.</item>
+        <item quantity="other">The link is open for %d more minutes.</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="one">The code is open for %d more minute.</item>
+        <item quantity="other">The code is open for %d more minutes.</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="one">%d allowed</item>

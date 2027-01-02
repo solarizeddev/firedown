@@ -46,8 +46,12 @@
         <item quantity="other">%d private Tabs geöffnet</item>
     </plurals>
     <plurals name="p2p_link_open_for">
-        <item quantity="one">Geteilt · noch %d Minute offen.</item>
-        <item quantity="other">Geteilt · noch %d Minuten offen.</item>
+        <item quantity="one">Der Link ist noch %d Minute offen.</item>
+        <item quantity="other">Der Link ist noch %d Minuten offen.</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="one">Der Code ist noch %d Minute offen.</item>
+        <item quantity="other">Der Code ist noch %d Minuten offen.</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="one">%d erlaubt</item>

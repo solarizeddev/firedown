@@ -46,8 +46,12 @@
         <item quantity="other">%d gizli sekme açık</item>
     </plurals>
     <plurals name="p2p_link_open_for">
-        <item quantity="one">Paylaşıldı · %d dakika daha açık.</item>
-        <item quantity="other">Paylaşıldı · %d dakika daha açık.</item>
+        <item quantity="one">Bağlantı %d dakika daha açık.</item>
+        <item quantity="other">Bağlantı %d dakika daha açık.</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="one">Kod %d dakika daha açık.</item>
+        <item quantity="other">Kod %d dakika daha açık.</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="one">%d izin verildi</item>

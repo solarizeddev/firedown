@@ -547,8 +547,6 @@ public class SettingsFragment extends BasePreferenceFragment
         switch (key) {
             case Preferences.SETTINGS_SECURITY_SCREEN ->
                     NavigationUtils.navigateSafe(mNavController, R.id.action_settings_to_security);
-            case Preferences.SETTINGS_P2P_SCREEN ->
-                    NavigationUtils.navigateSafe(mNavController, R.id.action_settings_to_direct_share);
             case Preferences.SETTINGS_TRANSLATIONS_SCREEN ->
                     NavigationUtils.navigateSafe(mNavController, R.id.action_settings_to_translations);
             case Preferences.SETTINGS_ADDONS_SCREEN ->

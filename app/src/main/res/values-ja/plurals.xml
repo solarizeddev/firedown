@@ -40,7 +40,10 @@
         <item quantity="other">プライベートタブを %d 個開いています</item>
     </plurals>
     <plurals name="p2p_link_open_for">
-        <item quantity="other">共有済み · あと %d 分有効。</item>
+        <item quantity="other">リンクはあと %d 分有効です。</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="other">コードはあと %d 分有効です。</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="other">%d 件許可</item>

@@ -46,9 +46,14 @@
         <item quantity="other">%d onglets privés ouverts</item>
     </plurals>
     <plurals name="p2p_link_open_for">
-        <item quantity="one">Partagé · ouvert encore %d minute.</item>
-        <item quantity="many">Partagé · ouvert encore %d minutes.</item>
-        <item quantity="other">Partagé · ouvert encore %d minutes.</item>
+        <item quantity="one">Le lien reste ouvert encore %d minute.</item>
+        <item quantity="many">Le lien reste ouvert encore %d minutes.</item>
+        <item quantity="other">Le lien reste ouvert encore %d minutes.</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="one">Le code reste ouvert encore %d minute.</item>
+        <item quantity="many">Le code reste ouvert encore %d minutes.</item>
+        <item quantity="other">Le code reste ouvert encore %d minutes.</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="one">%d autorisée</item>

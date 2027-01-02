@@ -1,7 +1,6 @@
 package com.solarized.firedown.p2pshare;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -99,12 +98,10 @@ import okhttp3.Response;
  * back through the notification, or rotated) paints the same thing the one
  * that started it would. {@link P2pShareService} observes the same stream
  * and keeps the process foreground with a progress notification from the
- * moment a session must outlive its screen (the sender's offer is minted,
- * the receiver accepted — {@link P2pShareService#start}).
- * The old rule "session lifetime = view lifetime" is gone with this; what
- * ends a session is the transfer finishing, a cancel (screen or
- * notification), a failure, or an offer nobody accepted within
- * {@link #OFFER_LIFETIME_MS}.
+ * moment a session must outlive its screen (the sender handed the link or the
+ * code out, the receiver accepted — {@link P2pShareService#start}). What ends
+ * a session is the transfer finishing, a cancel (screen or notification), a
+ * failure, or an offer nobody accepted within {@link #OFFER_LIFETIME_MS}.
  *
  * <p>One session at a time by design: starting a new one tears down the
  * previous. A terminal state (DONE / ERROR) keeps its snapshot — the engine
@@ -132,20 +129,15 @@ public class P2pShareController {
 
     /**
      * Code prefixes — must match OFFER_PREFIX/ANSWER_PREFIX in
-     * assets/p2pshare/engine-page.js. The UI uses them to validate a
-     * scan/paste before handing it to the engine.
+     * assets/p2pshare/engine-page.js. The UI uses them to check a
+     * scanned or tapped code before handing it to the engine.
      */
     public static final String OFFER_PREFIX = "FDS1.";
-    public static final String ANSWER_PREFIX = "FDR1.";
+    private static final String ANSWER_PREFIX = "FDR1.";
     /**
-     * Short OFFER REFERENCE prefix — {@code FDO1.<rendezvous-id>}. Not a
-     * self-contained offer (that's {@code FDS1.}) but a pointer: the sender
-     * brokered the full {@code FDS1.} code at the rendezvous offer mailbox
-     * ({@code /v1/p2p/o/<id>}) so the shared LINK can be short. The receiver
-     * fetches the real offer by id, then runs the normal receive. Java-only —
-     * the engine never sees this; the controller resolves it to an {@code FDS1.}
-     * before {@code recv-start}. The QR keeps the full {@code FDS1.} form (the
-     * in-person path needs no server).
+     * Short offer reference, {@code FDO1.<id>}: the full {@code FDS1.} offer
+     * waits under that id in the mailbox ({@code /v1/p2p/o/<id>}), which keeps
+     * the link and the QR small. The engine never sees one.
      */
     public static final String OFFER_REF_PREFIX = "FDO1.";
 
@@ -245,12 +237,11 @@ public class P2pShareController {
      * instead of waiting out the LAN path's full connect timeout.
      */
     private static final long ANSWER_RENDEZVOUS_HEADSTART_MS = 700;
+    private static final long ANSWER_RETRY_MS = 1_500;
 
     /**
-     * Cap on how long a "Short link" tap waits for the lazy offer-broker upload
-     * before falling back to the full self-contained link, so a slow/dead
-     * network can't hang the share sheet. The upload keeps running and caches
-     * the short link for the next share if it lands after this.
+     * How long the offer's upload may take before the full, self-contained
+     * link is used instead: a slow or dead network must not hold the share up.
      */
     private static final long SHORT_LINK_BROKER_TIMEOUT_MS = 2500;
 
@@ -284,7 +275,6 @@ public class P2pShareController {
     private static final SecureRandom ID_RANDOM = new SecureRandom();
 
     private final Context mContext;
-    private final SharedPreferences mSharedPreferences;
     private final DownloadDataRepository mDownloadDataRepository;
     private final Executor mDiskExecutor;
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
@@ -321,28 +311,17 @@ public class P2pShareController {
     // is UI-thread), except the finalize step which hops to the disk executor.
     private P2pLoopbackServer mServer;
     // Sender: the LAN listener the offer's `ans` URL points at (null = no LAN
-    // address, mailbox / reply only). Receiver: the sender's `ans` URL from
-    // the parsed offer (empty = no LAN return).
+    // address). Receiver: that URL, from the parsed offer (empty = none).
     private P2pLanServer mAnswerServer;
     // Set by the LAN workers (several may run at once): the first answer on
     // the wire is taken (204), later ones get 409 — until the engine refuses
     // the taken one as unreadable, which reopens it (onSenderBadCode).
     private final AtomicBoolean mAnswerTaken = new AtomicBoolean();
     private String mRecvAnswerUrl;
-    // Optional signaling relay (cross-network one-link, see P2pSignalingClient).
-    // Sender: base + minted id, and the https share link once the offer is up.
-    // Receiver: base + id it opened the relay link with. Null = serverless.
-    private P2pSignalingClient mSignaling;
-    private String mSignalingBase;
-    private String mSignalingId;
-    private String mShareLink;
-    private String mOfferCode;
-    private String mRecvSignalingBase;
-    private String mRecvSignalingId;
-    // Answer rendezvous (always on — the first-party api mailbox that removes
-    // the reply step, see Preferences.P2P_RENDEZVOUS_URL). Sender: a poll
-    // client + minted id. Receiver: the sender's rendezvous answer URL from
-    // the parsed offer's `rvz`.
+    // Receiver: fetches the offer a short link points at.
+    private P2pSignalingClient mOfferFetch;
+    // Sender: the mailbox at api.firedown.app that holds the offer a short
+    // link points at and brings the receiver's answer back.
     private P2pSignalingClient mRendezvous;
     private String mRendezvousId;
     // A long-poll is out (it hands back at most one answer per call).
@@ -358,18 +337,6 @@ public class P2pShareController {
     private File mRecvPartFile;
     private boolean mRecvFinalized;
 
-    // Nearby (the receiver's side): the /offer listener + its NSD record,
-    // alive only while the Receive screen says so (setNearbyListening).
-    // Independent of a session — a phone stays visible between transfers.
-    private final MutableLiveData<String> mVisibleAs = new MutableLiveData<>();
-    private P2pLanServer mNearbyServer;
-    private P2pNearbyAdvertiser mAdvertiser;
-    private boolean mNearbyListening;
-    // Read on the LAN server's worker threads: a second nearby sender while
-    // an offer/transfer is in flight is answered 409, never queued. Atomic
-    // because two workers can decide at once.
-    private final AtomicBoolean mNearbyBusy = new AtomicBoolean();
-
     /**
      * Resume-tail window — MUST equal the engine's RESUME_TAIL: both sides
      * hash "the last min(64 KB, offset) bytes", and different window sizes
@@ -384,10 +351,8 @@ public class P2pShareController {
      */
     private static final long PART_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000;
 
-    // Short-deadline client for the receiver's direct answer POST and the
-    // sender's nearby offer POST: a LAN peer answers in milliseconds or not
-    // at all, and the fallback should kick in fast when it doesn't. Derived
-    // from the shared client (pool/DNS reused), tightened timeouts only.
+    // Short-deadline client for the receiver's answer POST: a LAN peer answers
+    // in milliseconds or not at all. Same pool and DNS as the shared one.
     private final OkHttpClient mAnswerClient;
     // The shared client, kept so a P2pSignalingClient can be spun up per share.
     private final OkHttpClient mOkHttpClient;
@@ -422,13 +387,11 @@ public class P2pShareController {
     @Inject
     public P2pShareController(
             @ApplicationContext Context context,
-            SharedPreferences sharedPreferences,
             DownloadDataRepository downloadDataRepository,
             @Qualifiers.DiskIO Executor diskExecutor,
             OkHttpClient okHttpClient
     ) {
         mContext = context;
-        mSharedPreferences = sharedPreferences;
         mDownloadDataRepository = downloadDataRepository;
         mDiskExecutor = diskExecutor;
         mOkHttpClient = okHttpClient;
@@ -483,16 +446,6 @@ public class P2pShareController {
         return mState == null ? null : mState.copy();
     }
 
-    /**
-     * The name this phone is advertised under to nearby senders while
-     * {@link #setNearbyListening} is on; null = not visible (listening off,
-     * no Wi-Fi/LAN address, or NSD refused the registration).
-     */
-    @NonNull
-    public LiveData<String> getVisibleAs() {
-        return mVisibleAs;
-    }
-
     private void publish() {
         mStateLive.setValue(mState == null ? null : mState.copy());
     }
@@ -512,10 +465,9 @@ public class P2pShareController {
         }
     }
 
-    private void notice(@NonNull String key, @Nullable String arg) {
+    private void notice(@NonNull String key) {
         if (mState != null) {
             mState.notice = key;
-            mState.noticeArg = arg;
             mState.noticeSeq = ++mNoticeCounter;
             publish();
         }
@@ -530,7 +482,6 @@ public class P2pShareController {
     public void consumeNotice(int seq) {
         if (mState != null && mState.notice != null && mState.noticeSeq == seq) {
             mState.notice = null;
-            mState.noticeArg = null;
             publish();
         }
     }
@@ -627,7 +578,6 @@ public class P2pShareController {
         mState = new ShareState(ShareState.Role.SEND);
         mState.entity = entity;
         mSessionActive = true;
-        mNearbyBusy.set(true);
         final int gen = mSessionGen;
 
         String path = entity.getFilePath();
@@ -676,34 +626,19 @@ public class P2pShareController {
         }
         mServer.setReadFile(path);
 
-        // Single-step flow: bind the LAN answer listener so the offer carries
-        // an answer-return URL and the receiver's Accept connects directly —
-        // no reply code. Binding can fail (no LAN address); the flow then
-        // simply falls back to the mailbox or the human-relayed reply.
+        // On the same network the answer comes straight back to this address.
         mAnswerTaken.set(false);
-        mAnswerServer = new P2pLanServer(senderLanHandler(gen), true, false);
+        mAnswerServer = new P2pLanServer(senderLanHandler(gen));
         if (!mAnswerServer.start()) {
             mAnswerServer = null;
         }
 
-        // Always-on answer rendezvous: mint an id and embed its mailbox URL so
-        // the receiver's Accept POSTs the answer to api.firedown.app and the
-        // sender's long-poll (started in onOfferReady) picks it up — a
-        // cross-network share with NO reply step. Self-contained offer, so if
-        // the endpoint is down the reply link/QR still stands.
+        // Across networks it comes back through the mailbox. Without either,
+        // nobody could accept.
         mRendezvous = new P2pSignalingClient(mOkHttpClient);
         mRendezvousId = P2pSignalingClient.mintId();
         final String rendezvousUrl =
                 Preferences.P2P_RENDEZVOUS_URL + "/a/" + mRendezvousId;
-
-        // Optional signaling relay (DORMANT — Preferences.P2P_SIGNALING_DEFAULT
-        // is empty; a fuller one-link flow that also uploads the offer). The
-        // rendezvous above covers the reply-step removal without it.
-        mSignalingBase = Preferences.getP2pSignalingUrl(mSharedPreferences);
-        if (!mSignalingBase.isEmpty()) {
-            mSignaling = new P2pSignalingClient(mOkHttpClient);
-            mSignalingId = P2pSignalingClient.mintId();
-        }
 
         final JSONObject command = new JSONObject();
         try {
@@ -719,10 +654,6 @@ public class P2pShareController {
             postError(ShareState.ERROR_ENGINE, "command build failed");
             return;
         }
-        // The transfer must outlive the screen from here on: the offer waits
-        // for an accept, then bytes move. The service observes the state and
-        // stops itself when the session ends.
-        P2pShareService.start(mContext);
         // The relay-creds fetch gates the command (iceServers are fixed at
         // RTCPeerConnection construction); its budget bounds the wait and a
         // failure just means a relay-less share — see withRelayCreds. The
@@ -745,37 +676,16 @@ public class P2pShareController {
     }
 
     /**
-     * Build the {@code iceServers} list for a start command (RTC shape: each
-     * entry {@code {urls, username?, credential?}}). Three sources, per the
-     * CLAUDE.md P2P section: the user's STUN echo, the user's OPTIONAL custom
-     * TURN (off by default), and the first-party Firedown relay via the
-     * FETCHED ephemeral {@code relayCreds} (null = fetch failed/undeployed →
-     * the share proceeds direct+STUN-only, the pre-relay behavior). Never a
-     * hardcoded fallback list, never a baked credential.
+     * The {@code iceServers} of a start command: one STUN server for the
+     * address echo, and the Firedown relay when its credentials were fetched.
+     * Never a list of STUN servers (each would learn the address) and never a
+     * credential shipped in the app.
      */
     private void putIceServers(JSONObject command, @Nullable JSONObject relayCreds)
             throws JSONException {
         JSONArray servers = new JSONArray();
 
-        String stun = Preferences.getP2pStunServer(mSharedPreferences);
-        if (stun != null && !stun.isEmpty()) {
-            servers.put(new JSONObject().put("urls", stun));
-        }
-
-        // Optional user-configured TURN (Settings → Direct share), an
-        // ADDITIONAL relay for networks the default can't cross.
-        Preferences.P2pTurn turn = Preferences.getP2pTurn(mSharedPreferences);
-        if (turn != null) {
-            JSONObject entry = new JSONObject().put("urls", turn.url);
-            if (!turn.username.isEmpty()) {
-                entry.put("username", turn.username);
-            }
-            if (!turn.credential.isEmpty()) {
-                entry.put("credential", turn.credential);
-            }
-            servers.put(entry);
-        }
-
+        servers.put(new JSONObject().put("urls", Preferences.P2P_STUN));
         // The Firedown relay — free, short-lived creds fetched per session
         // (withRelayCreds). ICE only actually relays through it when no
         // direct path exists; the relayed bytes stay DTLS-encrypted.
@@ -1006,18 +916,12 @@ public class P2pShareController {
     }
 
     /**
-     * Sender: the scanned/pasted/pushed FDR1. reply code. Only handed to the
-     * engine: nothing is torn down and the stage does not move until the
-     * engine has APPLIED it ({@link #onAnswerApplied}, on its "connecting"
-     * event). The answer can still be refused — unreadable (a truncated
-     * paste, a link a messenger cut short) or another offer's (a stale reply
-     * in the clipboard) — and that refusal is soft: the offer stays valid and
-     * every other way an answer can arrive must still be open. Tearing them
-     * down here used to leave the sender on "Connecting" with no paste or
-     * scan button, no lifetime timer and the service held until Cancel.
+     * Sender: an FDR1. answer that arrived. Only handed to the engine: nothing
+     * is torn down until the engine has APPLIED it ({@link #onAnswerApplied}),
+     * because it can still be unreadable or another offer's, and then every
+     * way a good one can arrive must still be open.
      */
-    @UiThread
-    public void provideAnswer(@NonNull String code) {
+    private void provideAnswer(@NonNull String code) {
         if (!isSend() || mAnswerApplied) {
             return;
         }
@@ -1050,9 +954,6 @@ public class P2pShareController {
             mRendezvous.cancel();
         }
         mRendezvousPolling = false;
-        if (mSignaling != null) {
-            mSignaling.cancel();
-        }
         acquireTransferLocks();
     }
 
@@ -1063,7 +964,6 @@ public class P2pShareController {
      */
     private void onSenderBadCode() {
         reopenAnswerPaths();
-        notice(ShareState.NOTICE_BAD_CODE, null);
     }
 
     /**
@@ -1094,64 +994,41 @@ public class P2pShareController {
     }
 
     /**
-     * Sender: the engine minted the offer. Publish it (the nearby list, the
-     * link and the QR all act on it), start the rendezvous long-poll so a
-     * shared LINK completes across networks, and arm the offer's lifetime.
-     * The LAN answer listener runs in parallel; the first answer to arrive
-     * wins.
+     * Sender: the engine minted the offer. Its mailbox copy is uploaded at
+     * once, so that the link and the QR are the short one from the start;
+     * when that takes too long or fails, both are the full offer. Decided once
+     * and never swapped: a camera may already be on the code.
      */
     private void onOfferReady(@NonNull String code) {
         final int gen = mSessionGen;
-        mOfferCode = code;
         // ICE gathering is over (the offer carries every candidate), so the
         // browsing tabs get their host-candidate obfuscation back now rather
         // than after a wait of up to 15 minutes plus the transfer.
         setObfuscation(true, null);
-        // Start the rendezvous long-poll: the receiver's answer will land in
-        // the api mailbox and this picks it up. First answer to arrive (LAN
-        // return, rendezvous, or a human-relayed reply) wins; the engine
-        // ignores a later duplicate.
-        if (mRendezvous != null && mRendezvousId != null) {
-            startRendezvousPoll(gen);
-            // NB: the offer is NOT brokered here — that's LAZY, done only when a
-            // link is shared without the "Private links" setting
-            // (resolveShortLink). Brokering eagerly would upload the offer
-            // (which carries the file's name/size) for every share, nearby and
-            // QR ones included, and the setting would mean nothing. So a
-            // private share uploads no offer. (The answer still returns via `rvz`
-            // for both — that's the receiver's candidates, not the shared file.)
-        }
-        // The dormant signaling relay uploads the offer EAGERLY, so it must
-        // respect "Private links" too (that setting promises the file's name
-        // and size are never stored on a server). Its URL is "" today.
-        boolean privateLinks = mSharedPreferences.getBoolean(
-                Preferences.SETTINGS_P2P_PRIVATE_LINKS, Preferences.DEFAULT_P2P_PRIVATE_LINKS);
-        if (!privateLinks && mSignaling != null && mSignalingId != null && !mSignalingBase.isEmpty()) {
-            final String base = mSignalingBase;
-            final String id = mSignalingId;
-            mSignaling.uploadOffer(base, id, code, ok -> mMainHandler.post(() -> {
-                if (!isCurrent(gen) || !isSend()) {
-                    return;
-                }
-                if (ok != null) {
-                    mShareLink = base + "/s/" + id;
-                    mSignaling.pollAnswer(base, id, ans ->
-                            mMainHandler.post(() -> {
-                                if (isCurrent(gen)) {
-                                    onRelayAnswer(ans);
-                                }
-                            }));
-                }
-            }));
-        }
-        mMainHandler.removeCallbacks(mOfferTimeout);
-        mMainHandler.postDelayed(mOfferTimeout, OFFER_LIFETIME_MS);
-        if (mState != null) {
-            mState.offerCode = code;
+        startRendezvousPoll(gen);
+        final boolean[] decided = {false};
+        final Consumer<String> publishLink = link -> {
+            if (decided[0] || !isCurrent(gen) || !isSend()) {
+                return;
+            }
+            decided[0] = true;
+            mMainHandler.removeCallbacks(mOfferTimeout);
+            mMainHandler.postDelayed(mOfferTimeout, OFFER_LIFETIME_MS);
+            mState.shareLink = link;
             mState.offerExpiresAt = SystemClock.elapsedRealtime() + OFFER_LIFETIME_MS;
             mState.stage = ShareState.Stage.READY;
             publish();
+        };
+        final String id = mRendezvousId;
+        if (mRendezvous == null || id == null || !networkAllowsRelayFetch()) {
+            publishLink.accept(toHttpsLink(code));
+            return;
         }
+        mMainHandler.postDelayed(() -> publishLink.accept(toHttpsLink(code)),
+                SHORT_LINK_BROKER_TIMEOUT_MS);
+        mRendezvous.uploadOffer(Preferences.P2P_RENDEZVOUS_URL, id, code, ok ->
+                mMainHandler.post(() -> publishLink.accept(
+                        toHttpsLink(ok != null ? OFFER_REF_PREFIX + id : code))));
     }
 
     /** The offer outlived its window with no accept — end the session honestly. */
@@ -1162,171 +1039,39 @@ public class P2pShareController {
     }
 
     /**
-     * Resolve the SHORT share link, brokering the offer LAZILY on first use: the
-     * offer is uploaded to the rendezvous offer mailbox now (not eagerly at
-     * mint), so a share under the "Private links" setting uploads no offer. Hands
-     * {@code cb} (main thread) the short {@code FDO1.<id>} https link once the
-     * upload lands, or the FULL self-contained link if brokering is unavailable
-     * or fails — so sharing a link is never a dead action, it just isn't shorter
-     * offline. Cached (`mShareLink`) so a re-share is instant.
+     * What the QR shows for a share link. The short one as it is; the full
+     * offer in the app's own scheme, which opens without a network.
      */
-    @UiThread
-    public void resolveShortLink(@NonNull Consumer<String> cb) {
-        if (!isSend() || mOfferCode == null) {
-            cb.accept(null);
-            return;
-        }
-        if (mShareLink != null) {
-            cb.accept(mShareLink);
-            return;
-        }
-        final String full = mOfferCode;
-        if (mRendezvous == null || mRendezvousId == null) {
-            cb.accept(toHttpsLink(full)); // no mailbox → the full link still works
-            return;
-        }
-        final String id = mRendezvousId;
-        final int gen = mSessionGen;
-        // Bound the wait: on a slow/dead network the upload must NOT hang the
-        // share sheet. Race it against a short timer — whichever fires first
-        // delivers cb exactly once; the upload keeps running and, if it lands
-        // later, caches mShareLink so the NEXT share is instantly short. A
-        // session that ended meanwhile gets null (nothing to share): its
-        // offer is dead, and caching its short link in the NEXT session
-        // would share a link to the wrong offer.
-        final boolean[] done = {false};
-        final Runnable timeout = () -> {
-            if (!done[0]) {
-                done[0] = true;
-                cb.accept(isCurrent(gen) ? toHttpsLink(full) : null);
-            }
-        };
-        mMainHandler.postDelayed(timeout, SHORT_LINK_BROKER_TIMEOUT_MS);
-        mRendezvous.uploadOffer(Preferences.P2P_RENDEZVOUS_URL, id, full, ok ->
-                mMainHandler.post(() -> {
-                    boolean current = isCurrent(gen) && isSend();
-                    if (ok != null && current) {
-                        mShareLink = toHttpsLink(OFFER_REF_PREFIX + id);
-                    }
-                    if (done[0]) {
-                        return; // the timer already answered with the full link
-                    }
-                    done[0] = true;
-                    mMainHandler.removeCallbacks(timeout);
-                    if (!current) {
-                        cb.accept(null);
-                        return;
-                    }
-                    cb.accept(mShareLink != null ? mShareLink : toHttpsLink(full));
-                }));
+    @NonNull
+    public static String qrTextOf(@NonNull String link) {
+        String code = stripDeepLink(link);
+        return code.startsWith(OFFER_REF_PREFIX) ? link : toDeepLink(code);
     }
 
     /**
-     * Sender: a link went out through the share sheet. Recorded on the state
-     * (not the screen) so a sender who leaves and comes back sees the link
-     * row's countdown, not the list as it was before.
+     * Sender: the link went out, or the code is on screen. Someone can accept
+     * from now on, so from now on {@link P2pShareService} keeps the share
+     * alive without its screen.
      */
     @UiThread
-    public void markLinkShared() {
-        if (isSend() && !mState.linkShared) {
-            mState.linkShared = true;
+    public void markHanded(@NonNull ShareState.Handed how) {
+        if (isSend() && mState.stage == ShareState.Stage.READY && mState.handed != how) {
+            mState.handed = how;
             publish();
+            P2pShareService.start(mContext);
         }
     }
 
-    /**
-     * Sender: hand the offer to a phone from the nearby list — POST the whole
-     * {@code FDS1.} code to its advertised {@code /offer}. The receiver then
-     * previews it like a scanned code; its Accept comes back over this
-     * session's {@code /answer} (same LAN, so the LAN return is what carries
-     * it). 204 = delivered (the state names the device and waits); 409 = the
-     * phone is busy with another transfer; anything else = unreachable. The
-     * offer stays valid through all three — the user picks another phone or
-     * sends a link.
-     */
-    @UiThread
-    public void sendOfferToNearby(@NonNull P2pNearbyDiscovery.Device device) {
-        if (!isSend() || mOfferCode == null || mState.stage != ShareState.Stage.READY) {
-            return;
-        }
-        final String name = device.name;
-        if (name.equals(mState.peerDevice)) {
-            // Already sent there and waiting: a second POST would meet that
-            // phone busy with our own first one and read as "X is busy".
-            return;
-        }
-        final int gen = mSessionGen;
-        Request request;
-        try {
-            request = new Request.Builder()
-                    .url(device.offerUrl())
-                    .post(RequestBody.create(mOfferCode, MediaType.parse("text/plain; charset=utf-8")))
-                    .build();
-        } catch (IllegalArgumentException e) {
-            // Not a valid URL host (discovery lists IPv4 only, but never
-            // crash the main thread over what a LAN peer advertised).
-            notice(ShareState.NOTICE_UNREACHABLE, name);
-            return;
-        }
-        mState.peerDevice = name;
-        publish();
-        mAnswerClient.newCall(request).enqueue(new Callback() {
-            @Override
-            public void onFailure(@NonNull Call call, @NonNull IOException e) {
-                if (BuildConfig.DEBUG) {
-                    Log.d(TAG, "nearby offer push failed: " + e.getMessage());
-                }
-                mMainHandler.post(() -> onNearbyOfferResult(gen, name, false, false));
-            }
-
-            @Override
-            public void onResponse(@NonNull Call call, @NonNull Response response) {
-                int code = response.code();
-                response.close();
-                mMainHandler.post(() -> onNearbyOfferResult(gen, name,
-                        code >= 200 && code < 300, code == 409));
-            }
-        });
-    }
-
-    private void onNearbyOfferResult(int gen, @NonNull String name, boolean delivered, boolean busy) {
-        if (!isCurrent(gen) || !isSend() || !name.equals(mState.peerDevice)) {
-            return; // torn down, or the user already picked another phone
-        }
-        if (delivered) {
-            return; // waiting for that phone's Accept (its answer lands on /answer)
-        }
-        mState.peerDevice = null;
-        notice(busy ? ShareState.NOTICE_BUSY : ShareState.NOTICE_UNREACHABLE, name);
-    }
-
-    /** The receiver of a nearby/LAN offer said no — back to choosing. */
+    /** The receiver said no. The link stays open for someone else. */
     private void onPeerDeclined() {
         if (isSend() && mState.stage == ShareState.Stage.READY) {
-            mState.peerDevice = null;
-            notice(ShareState.NOTICE_DECLINED, null);
+            notice(ShareState.NOTICE_DECLINED);
         }
-    }
-
-    /**
-     * Sender: an ANSWER arrived from OUTSIDE the share screen — the receiver's
-     * reply link tapped in a messenger (deep link via DownloadsActivity), on
-     * this same phone. Applied like a scanned reply when a send session is
-     * live; returns false when there is none (app relaunched, share closed) so
-     * the caller can say so honestly instead of dropping the tap.
-     */
-    @UiThread
-    public boolean provideExternalAnswer(@NonNull String raw) {
-        if (!isSend()) {
-            return false;
-        }
-        applyIncomingAnswer(raw, "deep link");
-        return true;
     }
 
     /**
      * Sender: an answer arrived over the LAN listener (same-network) or the
-     * relay poll (cross-network) — validate and apply like a scanned reply.
+     * mailbox (cross-network) — validate and apply.
      * First one wins; the engine ignores a later duplicate. Runs on main.
      */
     private void onDirectAnswer(@NonNull String raw) {
@@ -1335,16 +1080,9 @@ public class P2pShareController {
 
     private void onRendezvousAnswer(@Nullable String raw) {
         if (raw == null) {
-            return; // poll gave up / cancelled — LAN or reply still stand
+            return; // gave up or cancelled; the LAN answer still stands
         }
         applyIncomingAnswer(raw, "rendezvous");
-    }
-
-    private void onRelayAnswer(@Nullable String raw) {
-        if (raw == null) {
-            return; // poll gave up / cancelled — LAN or reply QR still stand
-        }
-        applyIncomingAnswer(raw, "relay");
     }
 
     private void applyIncomingAnswer(@Nullable String raw, String via) {
@@ -1358,8 +1096,7 @@ public class P2pShareController {
             }
             // Not an answer at all: the path that delivered it must not stay
             // consumed (the LAN listener would 409 the real one, the mailbox
-            // would never be polled again). No notice — the user handed in
-            // nothing.
+            // would never be polled again).
             if (!mAnswerApplied) {
                 reopenAnswerPaths();
             }
@@ -1401,81 +1138,47 @@ public class P2pShareController {
                 });
                 return true;
             }
-
-            @Override
-            public boolean onOffer(@NonNull String body) {
-                return false; // the sender serves no /offer
-            }
         };
     }
 
     /**
-     * Receiver: parse a scanned/pasted/pushed FDS1. offer code. The state
+     * Receiver: parse a scanned or tapped FDS1. offer code. The state
      * moves to OFFERED with the preview metadata; nothing connects until
-     * {@link #acceptOffer()}. {@code arrivedRemote} = via link or paste (the
+     * {@link #acceptOffer()}. {@code arrivedRemote} = via link (the
      * phones are apart), which shapes the error copy.
      */
     @UiThread
     public void startReceive(@NonNull String code, boolean arrivedRemote) {
-        if (!beginReceiveSession(arrivedRemote, false)) {
+        if (!beginReceiveSession(arrivedRemote)) {
             return;
         }
         beginReceive(code);
     }
 
     /**
-     * Receiver: open a relay link — fetch the offer from the signaling relay by
-     * {@code id}, then proceed as a normal receive. On accept, the answer is
-     * posted back to the SAME relay (and/or the LAN), so a shared link needs no
-     * reply code. {@code base} is the relay origin the link was opened with.
+     * Receiver: a short link or code, {@code FDO1.<id>}: fetch the offer the
+     * sender left in the mailbox, then as with a full one.
      */
     @UiThread
-    public void startReceiveFromRelay(@NonNull String base, @NonNull String id) {
-        if (!beginReceiveSession(true, false)) {
+    public void startReceiveFromOfferRef(@NonNull String id, boolean arrivedRemote) {
+        if (!beginReceiveSession(arrivedRemote)) {
             return;
         }
         final int gen = mSessionGen;
-        mRecvSignalingBase = base;
-        mRecvSignalingId = id;
-        mSignaling = new P2pSignalingClient(mOkHttpClient);
-        mSignaling.fetchOffer(base, id, offer -> mMainHandler.post(() -> {
-            if (!isCurrent(gen) || !isReceive()) {
-                return; // torn down while fetching
-            }
-            if (offer == null) {
-                // The link is expired or wrong — a terminal "bad code" the
-                // screen dismisses back to its idle state.
-                postError(ShareState.NOTICE_BAD_CODE, "link expired");
-                return;
-            }
-            beginReceive(offer);
-        }));
-    }
-
-    /**
-     * Receiver: open a SHORT offer link — {@code FDO1.<id>}. Fetch the full
-     * self-contained offer the sender brokered at the rendezvous offer mailbox
-     * ({@code /v1/p2p/o/<id>}), then run the normal receive. The answer still
-     * returns via the offer's own {@code ans}/{@code rvz} (deliverAnswer), so we
-     * do NOT set a signaling answer-back here — {@code mSignaling} is kept only
-     * so teardown can cancel the in-flight fetch.
-     */
-    @UiThread
-    public void startReceiveFromOfferRef(@NonNull String id) {
-        if (!beginReceiveSession(true, false)) {
-            return;
-        }
-        final int gen = mSessionGen;
-        mSignaling = new P2pSignalingClient(mOkHttpClient);
-        mSignaling.fetchOffer(Preferences.P2P_RENDEZVOUS_URL, id, offer ->
+        mOfferFetch = new P2pSignalingClient(mOkHttpClient);
+        mOfferFetch.fetchOffer(Preferences.P2P_RENDEZVOUS_URL, id, offer ->
                 mMainHandler.post(() -> {
                     if (!isCurrent(gen) || !isReceive()) {
                         return; // torn down while fetching
                     }
                     if (offer == null || !offer.startsWith(OFFER_PREFIX)) {
-                        // 204/expired or a garbage body — the link is no longer
-                        // valid; say so and let the screen go idle.
-                        postError(ShareState.NOTICE_BAD_CODE, "link expired");
+                        // Expired or garbage, or this phone is offline.
+                        boolean online = networkAllowsRelayFetch();
+                        if (!online) {
+                            mState.relayAvailable = false;
+                        }
+                        postError(online ? ShareState.ERROR_BAD_CODE : ShareState.ERROR_NO_PATH,
+                                "no offer behind the link");
                         return;
                     }
                     beginReceive(offer);
@@ -1487,16 +1190,14 @@ public class P2pShareController {
      * (and nothing touched) while another transfer is connecting or moving
      * bytes — the screen checked {@link #isBusyWithTransfer()} and said so.
      */
-    private boolean beginReceiveSession(boolean arrivedRemote, boolean arrivedNearby) {
+    private boolean beginReceiveSession(boolean arrivedRemote) {
         if (isBusyWithTransfer()) {
             return false;
         }
         stopSession(false);
         mState = new ShareState(ShareState.Role.RECEIVE);
         mState.arrivedRemote = arrivedRemote;
-        mState.arrivedNearby = arrivedNearby;
         mSessionActive = true;
-        mNearbyBusy.set(true);
         publish();
         return true;
     }
@@ -1628,6 +1329,7 @@ public class P2pShareController {
                 try {
                     command.put("type", "recv-accept");
                     command.put("writeUrl", server.getWriteUrl());
+                    command.put("device", deviceName());
                     if (recvResumeOff > 0 && recvResumeTail != null) {
                         command.put("resumeOff", recvResumeOff);
                         command.put("resumeTail", recvResumeTail);
@@ -1653,10 +1355,8 @@ public class P2pShareController {
 
     /**
      * Receiver: say no to the offer being previewed (or still being read).
-     * A LAN offer's sender is told at once (its {@code /answer} takes
-     * {@code declined}) so it can pick another phone instead of waiting out
-     * the offer's lifetime; a link/QR offer's sender is told too when its
-     * {@code ans} is reachable, best-effort. Then the session is gone.
+     * Its sender is told when the LAN address in the offer can be reached.
+     * Then the session is gone.
      */
     @UiThread
     public void declineOffer() {
@@ -1731,84 +1431,10 @@ public class P2pShareController {
         }
     }
 
-    /* ── nearby (the receiver's visibility) ─────────────────────────────── */
-
-    /**
-     * Receiver: be discoverable by nearby senders — bind the {@code /offer}
-     * LAN listener and advertise it over NSD under this phone's name. On only
-     * while the Receive screen is open AND idle (the screen toggles it);
-     * {@link #getVisibleAs()} reports the registered name, or null when the
-     * phone could not be made visible. Idempotent.
-     */
-    @UiThread
-    public void setNearbyListening(boolean on) {
-        if (on == mNearbyListening) {
-            return;
-        }
-        mNearbyListening = on;
-        if (!on) {
-            if (mAdvertiser != null) {
-                mAdvertiser.stop();
-                mAdvertiser = null;
-            }
-            if (mNearbyServer != null) {
-                mNearbyServer.stop();
-                mNearbyServer = null;
-            }
-            mVisibleAs.setValue(null);
-            return;
-        }
-        mNearbyServer = new P2pLanServer(mReceiverLanHandler, false, true);
-        if (!mNearbyServer.start()) {
-            // No LAN address (no Wi-Fi) — nothing to advertise.
-            mNearbyServer = null;
-            mVisibleAs.setValue(null);
-            return;
-        }
-        mAdvertiser = new P2pNearbyAdvertiser(mContext, deviceName(),
-                mNearbyServer.getPort(), mNearbyServer.getToken(), name -> {
-            if (mNearbyListening) {
-                mVisibleAs.setValue(name);
-            }
-        });
-        mAdvertiser.start();
-    }
-
-    /** The receiver's LAN route: a nearby sender's offer. */
-    private final P2pLanServer.Handler mReceiverLanHandler = new P2pLanServer.Handler() {
-        @Override
-        public boolean onAnswer(@NonNull String body) {
-            return false; // the receiver serves no /answer
-        }
-
-        @Override
-        public boolean onOffer(@NonNull String body) {
-            if (!body.startsWith(OFFER_PREFIX) || !mNearbyBusy.compareAndSet(false, true)) {
-                return false; // garbage, or already previewing/transferring
-            }
-            mMainHandler.post(() -> onNearbyOffer(body));
-            return true;
-        }
-    };
-
-    private void onNearbyOffer(@NonNull String code) {
-        if (!mNearbyListening || (mState != null && mState.isLive())) {
-            if (mState == null || !mState.isLive()) {
-                mNearbyBusy.set(false);
-            }
-            return; // the screen closed, or a session slipped in first
-        }
-        if (!beginReceiveSession(false, true)) {
-            return;
-        }
-        beginReceive(code);
-    }
-
     /**
      * What the other phone sees this one as: the user's device name
      * (Settings → About → Device name), else the model. Also the offer's
-     * {@code dev} field, so the receiver's "from X" and the sender's list
-     * entry agree.
+     * {@code dev} field and the answer's.
      */
     @NonNull
     private String deviceName() {
@@ -1876,7 +1502,8 @@ public class P2pShareController {
                     mMainHandler.postDelayed(mPreviewTimeout, OFFER_LIFETIME_MS);
                 }
             }
-            case "state" -> onConnectionState(json.optString("state", ""));
+            case "state" -> onConnectionState(json.optString("state", ""),
+                    json.optString("device", ""));
             case "transport" -> {
                 if (mState != null) {
                     mState.relayed = json.optBoolean("relayed", false);
@@ -1896,10 +1523,9 @@ public class P2pShareController {
             case "done" -> handleDone(json);
             case "error" -> {
                 String code = json.optString("code", ShareState.ERROR_ENGINE);
-                if (ShareState.NOTICE_BAD_CODE.equals(code) && isSend()) {
-                    // Soft on the sender: the offer stays valid, the user just
-                    // re-pastes or re-scans the reply, and every answer path
-                    // stays (or is put back) open.
+                if (ShareState.ERROR_BAD_CODE.equals(code) && isSend()) {
+                    // Soft on the sender: the offer stays valid, and every
+                    // answer path stays (or is put back) open.
                     onSenderBadCode();
                 } else {
                     postError(code, json.optString("detail", ""));
@@ -1921,7 +1547,7 @@ public class P2pShareController {
      * The snapshot instead carries {@code reconnecting} (bar frozen, spinner
      * shown) until progress or "connected" clears it.
      */
-    private void onConnectionState(@NonNull String state) {
+    private void onConnectionState(@NonNull String state, @NonNull String device) {
         if (mState == null) {
             return;
         }
@@ -1936,6 +1562,7 @@ public class P2pShareController {
             // the answer paths can close.
             if (isSend()) {
                 onAnswerApplied();
+                mState.peerDevice = device;
             }
             setStage(ShareState.Stage.CONNECTING);
         } else if ("connected".equals(state)) {
@@ -2248,7 +1875,7 @@ public class P2pShareController {
         mPendingEngineAction = action;
         if (mEngineSession == null && !mEngineOpening) {
             mEngineOpening = true;
-            applyWebRtcPrefs(obfuscationOff, () -> {
+            applyWebRtcPrefs(gen, obfuscationOff, () -> {
                 // A write from a session already torn down must not open an
                 // engine for (or clear the flag of) the one that replaced it.
                 if (!isCurrent(gen)) {
@@ -2285,12 +1912,14 @@ public class P2pShareController {
      * session honestly instead of hanging it).
      */
     @OptIn(markerClass = ExperimentalGeckoViewApi.class)
-    private void applyWebRtcPrefs(boolean obfuscationOff, @NonNull Runnable then) {
+    private void applyWebRtcPrefs(int gen, boolean obfuscationOff, @NonNull Runnable then) {
         GeckoPreferenceController
                 .setGeckoPref("media.peerconnection.enabled", true,
                         GeckoPreferenceController.PREF_BRANCH_USER)
                 .accept(unused -> {
-                    if (obfuscationOff) {
+                    if (obfuscationOff && isCurrent(gen)) {
+                        // Only for a share still open: nothing would put it
+                        // back after one that ended meanwhile.
                         setObfuscation(false, then);
                     } else {
                         then.run();
@@ -2381,95 +2010,57 @@ public class P2pShareController {
     }
 
     /**
-     * Receiver: get the answer back to the sender. Tries, in order of best UX:
-     * (1) the LAN answer listener (serverless, same-network, instant),
-     * (2) the signaling relay (cross-network, if the receiver opened a relay
-     *     link), (3) the reply code (last resort — a human carries it).
-     * Each step falls through to the next on failure.
+     * Receiver: get the answer back to the sender, straight to its LAN address
+     * and, shortly after, through the mailbox. Not one after the other: a
+     * sender behind a VPN is unreachable at its LAN address, and waiting out
+     * that timeout first brought the answer so late that the relay had already
+     * given up. On one network the LAN answers in milliseconds, so the mailbox
+     * is never used. A second answer is harmless. With both failed nobody can
+     * connect.
      */
     private void deliverAnswer(@NonNull String code) {
         final int gen = mSessionGen;
-        boolean hasLan = mRecvAnswerUrl != null && !mRecvAnswerUrl.isEmpty();
-        boolean hasRvz = mRecvRendezvousUrl != null && !mRecvRendezvousUrl.isEmpty();
-        if (!hasLan) {
-            // Cross-network offer (no site-local `ans`): straight to the mailbox,
-            // then the human-relayed reply if even that fails.
-            if (hasRvz) {
-                postAnswer(mRecvRendezvousUrl, code, ok -> {
-                    if (!ok && isCurrent(gen)) {
-                        relayOrReply(gen, code);
-                    }
-                });
-            } else {
-                relayOrReply(gen, code);
-            }
-            return;
-        }
-        // LAN + rendezvous, HAPPY-EYEBALLS (not strictly sequential). Fire the
-        // LAN return now; if it hasn't delivered within a short head-start, ALSO
-        // fire the mailbox in parallel. First to arrive wins — the sender treats
-        // a later duplicate answer as a soft no-op (signalingState). This keeps a
-        // real same-LAN share fully on the LAN (the listener answers in a few ms,
-        // so the mailbox never fires), while a sender behind a full-tunnel
-        // VPN/proxy — unreachable on its advertised `ans` endpoint — no longer
-        // pays that path's full ~4s connect timeout BEFORE the mailbox starts.
-        // That delay was fatal: the answer landed so late the sender installed
-        // its TURN permissions after the peer's ICE had already given up (relay
-        // candidates on both sides, yet no-path).
-        final boolean[] settled = {false};      // a path delivered — suppress the rest
-        final boolean[] lanFailed = {false};
-        final String rendezvousUrl = mRecvRendezvousUrl;
-        postAnswer(mRecvAnswerUrl, code, ok -> {
-            if (!isCurrent(gen)) {
+        final String lan = mRecvAnswerUrl;
+        final String mailbox = mRecvRendezvousUrl;
+        final boolean hasLan = lan != null && !lan.isEmpty();
+        final boolean hasMailbox = mailbox != null && !mailbox.isEmpty();
+        final boolean[] delivered = {false};
+        final int[] pending = {(hasLan ? 1 : 0) + (hasMailbox ? 1 : 0)};
+        final Consumer<Boolean> settle = ok -> {
+            if (delivered[0] || !isCurrent(gen)) {
                 return;
             }
             if (ok) {
-                settled[0] = true;
-            } else {
-                lanFailed[0] = true;
-                if (!hasRvz && !settled[0]) {
-                    relayOrReply(gen, code);    // LAN failed, no mailbox → human reply
-                }
+                delivered[0] = true;
+            } else if (--pending[0] <= 0) {
+                postError(ShareState.ERROR_ANSWER, "answer not delivered");
             }
-        });
-        if (hasRvz) {
+        };
+        if (pending[0] == 0) {
+            settle.accept(false);
+            return;
+        }
+        if (hasLan) {
+            postAnswer(lan, code, settle);
+        }
+        if (hasMailbox) {
             mMainHandler.postDelayed(() -> {
-                if (settled[0] || !isCurrent(gen) || !isReceive()) {
-                    return;                     // LAN already won (stays local), or session gone
+                if (delivered[0] || !isCurrent(gen)) {
+                    return; // the LAN had it: it stays local
                 }
-                postAnswer(rendezvousUrl, code, ok -> {
-                    if (!isCurrent(gen)) {
+                postAnswer(mailbox, code, ok -> {
+                    if (ok) {
+                        settle.accept(true);
                         return;
                     }
-                    if (ok) {
-                        settled[0] = true;
-                    } else if (lanFailed[0] && !settled[0]) {
-                        relayOrReply(gen, code); // both push paths failed
-                    }
+                    // Once more: a blip here would end the whole share.
+                    mMainHandler.postDelayed(() -> {
+                        if (!delivered[0] && isCurrent(gen)) {
+                            postAnswer(mailbox, code, settle);
+                        }
+                    }, ANSWER_RETRY_MS);
                 });
-            }, ANSWER_RENDEZVOUS_HEADSTART_MS);
-        }
-    }
-
-    private void relayOrReply(int gen, @NonNull String code) {
-        if (mSignaling != null && mRecvSignalingId != null
-                && mRecvSignalingBase != null && !mRecvSignalingBase.isEmpty()) {
-            mSignaling.postAnswer(mRecvSignalingBase, mRecvSignalingId, code, r ->
-                    mMainHandler.post(() -> {
-                        if (!isCurrent(gen)) {
-                            return;
-                        }
-                        if (r != null) {
-                            if (BuildConfig.DEBUG) {
-                                Log.d(TAG, "answer posted to relay");
-                            }
-                            // Success: sender's poll picks it up; ICE proceeds.
-                        } else {
-                            deliverReplyFallback(gen, code);
-                        }
-                    }));
-        } else {
-            deliverReplyFallback(gen, code);
+            }, hasLan ? ANSWER_RENDEZVOUS_HEADSTART_MS : 0);
         }
     }
 
@@ -2501,15 +2092,6 @@ public class P2pShareController {
                 mMainHandler.post(() -> done.accept(ok));
             }
         });
-    }
-
-    private void deliverReplyFallback(int gen, @NonNull String code) {
-        // The session may have moved on (connected anyway, or torn down).
-        if (isCurrent(gen) && isReceive()) {
-            mRecvAnswerUrl = null; // don't re-attempt LAN on a re-emit
-            mState.answerCode = code;
-            publish();
-        }
     }
 
     private void runPendingIfReady() {
@@ -2564,7 +2146,6 @@ public class P2pShareController {
             mState.bytes = bytes;
             mState.received = received;
             mState.reconnecting = false;
-            mState.answerCode = null;
             publish();
         }
     }
@@ -2583,7 +2164,6 @@ public class P2pShareController {
         // every callback still in flight for it a no-op (isCurrent).
         mSessionActive = false;
         mSessionGen++;
-        mNearbyBusy.set(false);
         mAnswerTaken.set(false);
         mAnswerApplied = false;
         mRendezvousPolling = false;
@@ -2608,18 +2188,12 @@ public class P2pShareController {
             mRendezvous.cancel();
             mRendezvous = null;
         }
-        if (mSignaling != null) {
-            mSignaling.cancel();
-            mSignaling = null;
+        if (mOfferFetch != null) {
+            mOfferFetch.cancel();
+            mOfferFetch = null;
         }
-        mSignalingBase = null;
-        mSignalingId = null;
-        mShareLink = null;
-        mOfferCode = null;
         mRendezvousId = null;
         mRecvRendezvousUrl = null;
-        mRecvSignalingBase = null;
-        mRecvSignalingId = null;
         mRecvAnswerUrl = null;
         if (deletePartial && mRecvPartFile != null && !mRecvFinalized) {
             // Off the main thread — exists()/delete() are disk I/O (StrictMode

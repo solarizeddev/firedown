@@ -22,19 +22,18 @@
  * - File bytes NEVER cross messaging: the SENDER fetch()es the file from the
  *   same loopback (GET /read) and pumps it into the DataChannel; the RECEIVER
  *   POSTs chunks back (/write), which Java writes to disk.
- * - Signaling is OFFLINE: offer/answer are FDS1./FDR1. codes shown as QR or
- *   sent via the share sheet. The only external party is the user's STUN
- *   server, and none at all on a shared LAN.
+ * - Signaling is Java's: the page mints FDS1. offers and FDR1. answers, Java
+ *   carries them.
  *
  * Protocol (Java -> cmd):
  *   {type:"__init", debug}                             bridge handshake
  *   {type:"send-start", readUrl, name, size, mime, device, iceServers[],
  *       answerUrl?, rendezvousUrl?}
  *   {type:"send-answer", code} · {type:"recv-start", code, iceServers[]}
- *   {type:"recv-accept", writeUrl, resumeOff?, resumeTail?} · {type:"stop"}
+ *   {type:"recv-accept", writeUrl, device, resumeOff?, resumeTail?} · {type:"stop"}
  * (evt -> Java):
  *   {type:"ready", rtc} · {type:"code", role, code} · {type:"offer-parsed", …}
- *   {type:"state", state} · {type:"progress", …} · {type:"done", role, bytes}
+ *   {type:"state", state, device?} · {type:"progress", …} · {type:"done", role, bytes}
  *   {type:"error", code, detail}   ("bad-code" is soft — session survives;
 *       "no-path" never connected, "lost" a path that carried bytes died,
 *       "stalled" no flow for STALL_TIMEOUT_MS, "transfer" everything else)
@@ -56,9 +55,8 @@
  * OFFER BINDING (optional field, same versioning by presence):
  *   The offer carries oid (9 random bytes, base64url); a receiver of this
  *   build copies it into its answer. The sender refuses, SOFTLY, an answer
- *   whose oid is another offer's (a reply left in the clipboard from an
- *   earlier share used to be applied and then die in ICE as "no-path"). An
- *   answer without oid (older receiver) is accepted as before.
+ *   whose oid is another offer's (applied, it would die in ICE as "no-path").
+ *   An answer without oid (older receiver) is accepted as before.
  */
 
 "use strict";
@@ -761,8 +759,7 @@ async function acceptAnswer(msg) {
   if (s.answering) {
     // A second answer while the first is still being checked (the tail-hash
     // fetch widens the window): keep the newest and try it if the first is
-    // refused. It used to be dropped, so a stale clipboard reply racing the
-    // real LAN answer lost the real one, and nothing re-sent it.
+    // refused. It used to be dropped, and nothing re-sent it.
     log("answer queued behind the one in progress");
     s.queuedAnswer = msg;
     return;
@@ -808,7 +805,7 @@ async function acceptAnswer(msg) {
   try {
     await s.pc.setRemoteDescription({ type: "answer", sdp: payload.sdp });
     s.queuedAnswer = null; // applied: a queued one can only be a duplicate
-    post({ type: "state", state: "connecting" });
+    post({ type: "state", state: "connecting", device: String(payload.dev || "").slice(0, 64) });
   } catch (e) {
     // A decodable-but-unapplicable answer (mismatched/corrupt SDP) before we
     // ever connect is still recoverable: the offer stands, treat as soft.
@@ -937,7 +934,7 @@ async function startReceive(msg) {
     name: String(offer.name || ""),
     size: offer.size,
     mime: String(offer.mime || ""),
-    device: String(offer.dev || ""),
+    device: String(offer.dev || "").slice(0, 64),
     // Sender's answer-return URLs — Java POSTs the answer to the LAN one,
     // then the rendezvous; both empty = human-relayed reply only.
     ans: String(offer.ans || ""),
@@ -975,6 +972,9 @@ async function acceptReceive(msg) {
     await waitIceComplete(s.pc, s.wantRelay);
     if (s !== session || s.stopped) { return; }
     const payload = { v: 1, sdp: s.pc.localDescription.sdp };
+    if (msg.device) {
+      payload.dev = String(msg.device);
+    }
     if (typeof s.offer.oid === "string" && s.offer.oid.length > 0) {
       payload.oid = s.offer.oid;
     }

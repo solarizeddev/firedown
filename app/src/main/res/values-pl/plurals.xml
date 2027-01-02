@@ -64,10 +64,16 @@
         <item quantity="other">%d otwartych kart prywatnych</item>
     </plurals>
     <plurals name="p2p_link_open_for">
-        <item quantity="one">Udostępniono · otwarte jeszcze przez %d minutę.</item>
-        <item quantity="few">Udostępniono · otwarte jeszcze przez %d minuty.</item>
-        <item quantity="many">Udostępniono · otwarte jeszcze przez %d minut.</item>
-        <item quantity="other">Udostępniono · otwarte jeszcze przez %d minuty.</item>
+        <item quantity="one">Link działa jeszcze przez %d minutę.</item>
+        <item quantity="few">Link działa jeszcze przez %d minuty.</item>
+        <item quantity="many">Link działa jeszcze przez %d minut.</item>
+        <item quantity="other">Link działa jeszcze przez %d minuty.</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="one">Kod działa jeszcze przez %d minutę.</item>
+        <item quantity="few">Kod działa jeszcze przez %d minuty.</item>
+        <item quantity="many">Kod działa jeszcze przez %d minut.</item>
+        <item quantity="other">Kod działa jeszcze przez %d minuty.</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="one">%d dozwolone</item>

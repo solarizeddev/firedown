@@ -1134,16 +1134,8 @@ public class SyncSettingsFragment extends BasePreferenceFragment
     }
 
     /**
-     * Opens the SHARED scanner ({@code P2pScanFragment}) for a recovery code.
-     * Reuses that whole screen — CameraX bind, the lazy camera-permission
-     * request, the zxing Y-plane decode, the paste fallback — with only a title
-     * override; its {@code ARG_PREFIX} already defaults to "" (accept any
-     * decoded text), which is right here because a recovery code carries no
-     * prefix and is verifiable only by trying to decode it. Registered as a
-     * {@code <dialog>} in nav_graph_settings for the same reason it is one in
-     * nav_graph_downloads, plus one specific to this caller: the result is
-     * delivered to the PREVIOUS back-stack entry, so this fragment must still be
-     * alive when the scan lands.
+     * The shared scanner, for a recovery code: any text counts, and the code is
+     * checked here. A dialog, so that this screen is still there for the result.
      */
     private void openRecoveryCodeScanner() {
         NavController nav = NavHostFragment.findNavController(this);

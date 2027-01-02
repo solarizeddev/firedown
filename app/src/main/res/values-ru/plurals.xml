@@ -64,10 +64,16 @@
         <item quantity="other">%d приватной вкладки открыто</item>
     </plurals>
     <plurals name="p2p_link_open_for">
-        <item quantity="one">Отправлено · открыто ещё %d минуту.</item>
-        <item quantity="few">Отправлено · открыто ещё %d минуты.</item>
-        <item quantity="many">Отправлено · открыто ещё %d минут.</item>
-        <item quantity="other">Отправлено · открыто ещё %d минуты.</item>
+        <item quantity="one">Ссылка открыта ещё %d минуту.</item>
+        <item quantity="few">Ссылка открыта ещё %d минуты.</item>
+        <item quantity="many">Ссылка открыта ещё %d минут.</item>
+        <item quantity="other">Ссылка открыта ещё %d минуты.</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="one">Код открыт ещё %d минуту.</item>
+        <item quantity="few">Код открыт ещё %d минуты.</item>
+        <item quantity="many">Код открыт ещё %d минут.</item>
+        <item quantity="other">Код открыт ещё %d минуты.</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="one">%d разрешено</item>

@@ -48,53 +48,29 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * QR scanner for the P2P share codes — CameraX preview + a zxing decode on
- * the analysis stream, with a clipboard-paste fallback so the flow works
- * without granting the camera permission at all.
+ * QR scanner: an offer on the Receive screen, a recovery code on the Backup
+ * screen. CameraX and a zxing decode, with a paste button so that it works
+ * without the camera permission, which is asked for only here.
  *
- * <p><b>It is a full-screen {@link DialogFragment}, NOT a plain fragment</b>
- * (a {@code <dialog>} nav destination). This is load-bearing: navigating to a
- * sibling {@code <fragment>} destination would destroy the send/receive
- * fragment's view → {@code P2pShareBaseFragment.onDestroyView} →
- * {@code controller.stop()}, killing the live WebRTC session the scan is part
- * of, and the returning fragment would mint a fresh offer that the scanned
- * answer can never match. A dialog shows on top, leaving the caller's view —
- * and its session — intact. Don't turn this back into a {@code <fragment>}.
+ * <p>A full-screen {@link DialogFragment}, not a plain destination: it shows
+ * on top, so the screen behind it keeps its view.
  *
- * <p>The camera permission is requested lazily, only here — this screen is
- * the app's ONLY camera use.
- *
- * <p>Result contract: the accepted code (validated against the expected
- * FDS1./FDR1. prefix in {@link #ARG_PREFIX}) is set on the PREVIOUS
- * back-stack entry's SavedStateHandle under {@link #RESULT_CODE}, then the
- * dialog pops — the CancelOperationDialogFragment pattern.
+ * <p>The code is set on the previous back-stack entry's SavedStateHandle under
+ * {@link #RESULT_CODE}, then the dialog pops.
  */
 public class P2pScanFragment extends DialogFragment {
 
     private static final String TAG = P2pScanFragment.class.getSimpleName();
 
-    public static final String ARG_PREFIX = "p2p.scan.prefix";
-    /** Optional title-resource-name toggle: true = "Scan reply". */
-    public static final String ARG_REPLY = "p2p.scan.reply";
-    /**
-     * Optional toolbar title string-resource override. Added for the Cloud
-     * screen's recovery-code scan, which reuses this whole screen (camera,
-     * permission, zxing decode, paste fallback, result contract) but is not a
-     * P2P share, so "Scan code"/"Scan reply" would misname it. 0 = keep the
-     * {@link #ARG_REPLY} behaviour, so every existing caller is unaffected.
-     *
-     * <p>Note the prefix contract already generalises: {@link #ARG_PREFIX}
-     * defaults to "" and a recovery code carries no prefix, so the scan accepts
-     * any decoded text and the CALLER validates it (a recovery code is only
-     * verifiable by trying to decode it). That is why this screen needed a
-     * title argument and nothing more.
-     */
+    /** Only an offer counts; without it any text does, and the caller checks it. */
+    private static final String ARG_OFFER = "p2p.scan.offer";
+    /** The toolbar title; 0 = "Scan code". */
     public static final String ARG_TITLE_RES = "p2p.scan.title.res";
     public static final String RESULT_CODE = "p2p.scan.result";
 
     private View mView;
     private NavController mNavController;
-    private String mExpectedPrefix = "";
+    private boolean mOfferOnly;
     private ExecutorService mAnalysisExecutor;
     private ProcessCameraProvider mCameraProvider;
     private final MultiFormatReader mReader = new MultiFormatReader();
@@ -125,13 +101,20 @@ public class P2pScanFragment extends DialogFragment {
         if (requireActivity() instanceof BaseActivity activity) {
             mNavController = activity.getNavController();
         }
-        Bundle args = getArguments();
-        if (args != null) {
-            String prefix = args.getString(ARG_PREFIX);
-            if (prefix != null) {
-                mExpectedPrefix = prefix;
-            }
-        }
+        mOfferOnly = getArguments() != null && getArguments().getBoolean(ARG_OFFER);
+    }
+
+    /** The args for scanning what another phone's Send screen shows. */
+    @NonNull
+    public static Bundle forOffer() {
+        Bundle args = new Bundle();
+        args.putBoolean(ARG_OFFER, true);
+        return args;
+    }
+
+    private boolean accepts(@NonNull String code) {
+        return !mOfferOnly || code.startsWith(P2pShareController.OFFER_PREFIX)
+                || code.startsWith(P2pShareController.OFFER_REF_PREFIX);
     }
 
     @Nullable
@@ -142,13 +125,8 @@ public class P2pScanFragment extends DialogFragment {
         mView = inflater.inflate(R.layout.fragment_p2p_scan, container, false);
 
         Toolbar toolbar = mView.findViewById(R.id.toolbar);
-        boolean reply = getArguments() != null && getArguments().getBoolean(ARG_REPLY, false);
         int titleRes = getArguments() == null ? 0 : getArguments().getInt(ARG_TITLE_RES, 0);
-        if (titleRes != 0) {
-            toolbar.setTitle(titleRes);
-        } else {
-            toolbar.setTitle(reply ? R.string.p2p_scan_reply : R.string.p2p_scan_code);
-        }
+        toolbar.setTitle(titleRes != 0 ? titleRes : R.string.p2p_scan_code);
         toolbar.setNavigationOnClickListener(v -> dismiss());
 
         // Edge-to-edge insets (enforced on 15+, where the dialog theme's
@@ -306,10 +284,9 @@ public class P2pScanFragment extends DialogFragment {
         if (text == null) {
             return;
         }
-        // A deep-linked offer QR reads as firedown://p2p/FDS1.… — unwrap it so
-        // the FDS1./FDR1. prefix check below matches (bare codes pass through).
+        // The code is wrapped in a link, for the phone's own camera.
         String code = P2pShareController.stripDeepLink(text);
-        if (!code.startsWith(mExpectedPrefix)) {
+        if (!accepts(code)) {
             return;
         }
         if (mDelivered) {
@@ -328,7 +305,7 @@ public class P2pScanFragment extends DialogFragment {
             snack(R.string.p2p_clipboard_empty);
             return;
         }
-        if (!code.startsWith(mExpectedPrefix)) {
+        if (!accepts(code)) {
             snack(R.string.p2p_error_bad_code);
             return;
         }

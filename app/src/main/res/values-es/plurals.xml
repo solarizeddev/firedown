@@ -45,9 +45,14 @@
         <item quantity="other">%d pestañas privadas abiertas</item>
     </plurals>
     <plurals name="p2p_link_open_for">
-        <item quantity="one">Compartido · abierto %d minuto más.</item>
-        <item quantity="many">Compartido · abierto %d minutos más.</item>
-        <item quantity="other">Compartido · abierto %d minutos más.</item>
+        <item quantity="one">El enlace está abierto %d minuto más.</item>
+        <item quantity="many">El enlace está abierto %d minutos más.</item>
+        <item quantity="other">El enlace está abierto %d minutos más.</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="one">El código está abierto %d minuto más.</item>
+        <item quantity="many">El código está abierto %d minutos más.</item>
+        <item quantity="other">El código está abierto %d minutos más.</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="one">%d permitido</item>

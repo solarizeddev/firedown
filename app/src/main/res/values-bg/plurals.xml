@@ -46,8 +46,12 @@
         <item quantity="other">%d отворени поверителни раздела</item>
     </plurals>
     <plurals name="p2p_link_open_for">
-        <item quantity="one">Споделено · отворено още %d минута.</item>
-        <item quantity="other">Споделено · отворено още %d минути.</item>
+        <item quantity="one">Линкът е отворен още %d минута.</item>
+        <item quantity="other">Линкът е отворен още %d минути.</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="one">Кодът е отворен още %d минута.</item>
+        <item quantity="other">Кодът е отворен още %d минути.</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="one">%d разрешено</item>

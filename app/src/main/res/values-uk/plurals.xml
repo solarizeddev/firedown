@@ -64,10 +64,16 @@
         <item quantity="other">%d приватної вкладки відкрито</item>
     </plurals>
     <plurals name="p2p_link_open_for">
-        <item quantity="one">Надіслано · відкрито ще %d хвилину.</item>
-        <item quantity="few">Надіслано · відкрито ще %d хвилини.</item>
-        <item quantity="many">Надіслано · відкрито ще %d хвилин.</item>
-        <item quantity="other">Надіслано · відкрито ще %d хвилини.</item>
+        <item quantity="one">Посилання відкрите ще %d хвилину.</item>
+        <item quantity="few">Посилання відкрите ще %d хвилини.</item>
+        <item quantity="many">Посилання відкрите ще %d хвилин.</item>
+        <item quantity="other">Посилання відкрите ще %d хвилини.</item>
+    </plurals>
+    <plurals name="p2p_code_open_for">
+        <item quantity="one">Код відкритий ще %d хвилину.</item>
+        <item quantity="few">Код відкритий ще %d хвилини.</item>
+        <item quantity="many">Код відкритий ще %d хвилин.</item>
+        <item quantity="other">Код відкритий ще %d хвилини.</item>
     </plurals>
     <plurals name="site_permissions_allowed">
         <item quantity="one">%d дозволено</item>

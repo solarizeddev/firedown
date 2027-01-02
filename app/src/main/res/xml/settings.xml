@@ -154,16 +154,6 @@
             app:icon="@drawable/ic_storage_24"/>
 
 
-        <!-- DOOR to Direct share networking (DirectShareFragment): STUN/TURN
-             overrides — expert set-once config, off the root (its STUN summary
-             is a raw stun: URL). Lives with Downloads because P2P share is a
-             Downloads feature (the Send button / Receive a file). -->
-        <Preference
-            android:key="com.solarized.firedown.preferences.p2p.screen"
-            android:title="@string/settings_p2p_category"
-            android:summary="@string/settings_direct_share_summary"
-            app:icon="@drawable/ic_share_24" />
-
     </PreferenceCategory>
 
     <PreferenceCategory
