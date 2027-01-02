@@ -42,9 +42,6 @@ public class SyncManager {
     public static final int STATE_SYNCING = 2; // a sync is running now
     public static final int STATE_ERROR = 3;   // last terminal run failed
 
-    /** Debounce window so a burst of bookmark edits coalesces into one push. */
-    private static final long DEBOUNCE_MILLIS = 8000;
-
     /** Excluded from Auto Backup (see {@link #deviceId}). */
     private static final String LOCAL_PREFS = "backup_local";
     private static final String KEY_DEVICE_ID = "com.solarized.firedown.preferences.sync.device.id";
@@ -56,7 +53,6 @@ public class SyncManager {
     private final Executor diskExecutor;
     private final Executor networkExecutor;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Runnable debounced = this::syncNow;
 
     @Inject
     public SyncManager(@ApplicationContext Context context,
@@ -280,7 +276,6 @@ public class SyncManager {
         prefs.edit().putBoolean(Preferences.SYNC_ENABLED, false).apply();
         repo.setSyncEnabled(false);
         repo.setSyncChangeTrigger(null);
-        main.removeCallbacks(debounced);
         scheduler.cancel();
     }
 
@@ -376,8 +371,8 @@ public class SyncManager {
     }
 
     private void onLocalChange() {
-        // Coalesce a burst of edits into one push (debounced on the main thread).
-        main.removeCallbacks(debounced);
-        main.postDelayed(debounced, DEBOUNCE_MILLIS);
+        if (isEnabled()) {
+            scheduler.syncSoon();
+        }
     }
 }

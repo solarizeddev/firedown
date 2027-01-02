@@ -31,6 +31,7 @@ public class SyncScheduler {
     /** Shared tag on BOTH the periodic and one-shot work, so the UI can observe
      *  "is a sync running right now?" across either via one tag query. */
     private static final String SYNC_TAG = "bookmarks_sync";
+    private static final long CHANGE_DELAY_SECONDS = 8;
 
     private final Context context;
 
@@ -54,10 +55,24 @@ public class SyncScheduler {
 
     /**
      * Runs a sync as soon as the place allows. REPLACE so a newer change
-     * supersedes an already-queued (debounced) push rather than stacking.
+     * supersedes an already-queued one rather than stacking.
      */
     public UUID syncNow() {
+        return enqueueOnce(0);
+    }
+
+    /**
+     * {@link #syncNow} a few seconds from now: each change starts the wait
+     * again, so a burst is one pass. The wait is WorkManager's, not a timer of
+     * ours, so a change is sent though the app is killed right after it.
+     */
+    public void syncSoon() {
+        enqueueOnce(CHANGE_DELAY_SECONDS);
+    }
+
+    private UUID enqueueOnce(long delaySeconds) {
         OneTimeWorkRequest req = new OneTimeWorkRequest.Builder(SyncWorker.class)
+                .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
                 .setConstraints(BackupStores.transferConstraints(context))
                 .addTag(ONESHOT)
                 .addTag(SYNC_TAG)
