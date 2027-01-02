@@ -441,7 +441,7 @@ function watchConnection(s) {
       // A path that carried bytes and then died is a LOST connection (the
       // network changed under a long transfer), not a no-path — the copy
       // differs: re-share the same file to resume, not "try the same Wi-Fi".
-      fail(s, flowMoved(s) ? "lost" : "no-path", "connection failed");
+      if (!hasWholeFile(s)) { fail(s, flowMoved(s) ? "lost" : "no-path", "connection failed"); }
     } else if (pc.connectionState === "disconnected") {
       if (!s.disconnectedSince) { s.disconnectedSince = Date.now(); }
       // Transient (NOT terminal — "failed" is): ICE consent checks are missing
@@ -491,12 +491,16 @@ function reportTransport(s, pc) {
     // anything with "relay" (through the TURN server).
     log("selected pair:", pair.local.candidateType || "?", "<->",
         pair.remote.candidateType || "?");
-    s.relayed = isRelayed(pair);
-    s.relayTcp = /^(tcp|tls)$/i.test(pair.local.relayProtocol || "");
-    s.localPath = isLocalPath(pair);
+    notePath(s, pair);
     post({ type: "transport", relayed: s.relayed });
     openLanes(s);
   }).catch((e) => { log("transport probe failed:", e); });
+}
+
+function notePath(s, pair) {
+  s.relayed = isRelayed(pair);
+  s.relayTcp = /^(tcp|tls)$/i.test(pair.local.relayProtocol || "");
+  s.localPath = isLocalPath(pair);
 }
 
 // The candidates of the pair in use, null when the stats name none.
@@ -615,7 +619,7 @@ function watchdogTick(s) {
     s.flowStarted = true;
   }
   if (s.pc && s.pc.connectionState === "disconnected" && s.disconnectedSince
-      && now - s.disconnectedSince >= LOST_TIMEOUT_MS) {
+      && now - s.disconnectedSince >= LOST_TIMEOUT_MS && !hasWholeFile(s)) {
     fail(s, "lost", "disconnected for " + (now - s.disconnectedSince) + " ms");
     return;
   }
@@ -736,9 +740,15 @@ function leaveSession(s) {
   closeSession(s);
 }
 
+// Receiver: every byte is here, only the disk is still at work. The sender is
+// not needed any more: its leaving, or the line's end, must not cost the file.
+function hasWholeFile(s) {
+  return s.role !== "send" && s.eofBytes >= 0 && (!s.parts || s.next >= s.eofBytes);
+}
+
 // The other phone left: nobody there to tell.
 function peerLeft(s) {
-  if (s !== session || s.stopped) { return; }
+  if (s !== session || s.stopped || hasWholeFile(s)) { return; }
   closeSession(s);
   post({ type: "error", code: "ended", detail: "the other side left" });
 }
@@ -1246,6 +1256,7 @@ function scheduleFlush(s, isFinal) {
         s.dc.send(JSON.stringify({ t: "rcvd" }));
         await waitBufferedDrain(s.dc);
       } catch (e) { /* peer gone */ }
+      if (s.stopped) { return; }
       postProgress(s, true);
       post({ type: "done", role: "receive", bytes: s.written });
       closeSession(s);
@@ -1615,6 +1626,11 @@ async function answerLane(s, ctrl) {
   const lane = { i: i, pc: null, dc: null };
   s.extras.push(lane);
   try {
+    if (s.relayed === undefined) {
+      // Asked before this side knows its own way: see laneServers().
+      const pair = await selectedPair(s.pc);
+      if (pair) { notePath(s, pair); }
+    }
     const servers = laneServers(s);
     lane.pc = await newPeerConnection(servers);
     if (s !== session || s.stopped) { closeLane(lane); return; }

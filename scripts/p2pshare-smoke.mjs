@@ -896,6 +896,18 @@ check("data before begin fails the transfer",
   run("peerLeft(session)");
   check("hearing it ends the share, with no answer", run("__said.length") === 0 && run("session === null")
       && postedEvents.length === 1 && postedEvents[0].code === "ended");
+  const left = (state) => {
+    open("open");
+    postedEvents.length = 0;
+    run(`Object.assign(session, { role: "recv" }, ${state}); peerLeft(session)`);
+    const ended = postedEvents.some((e) => e.code === "ended");
+    run("closeSession(session)");
+    return ended;
+  };
+  check("a file that is all here is finished without the sender",
+      !left("{ parts: true, next: 9, eofBytes: 9 }") && !left("{ parts: false, eofBytes: 9 }"));
+  check("one with a piece missing is not", left("{ parts: true, next: 6, eofBytes: 9 }")
+      && left("{ parts: true, next: 9, eofBytes: -1 }"));
 }
 
 // ── stop is safe with no session ────────────────────────────────────────────

@@ -1392,18 +1392,6 @@ public class P2pShareController {
      */
     @UiThread
     public void stop() {
-        // Best-effort tell the engine to close; NEVER route through postCommand
-        // (its no-port path posts a fatal error back into a screen that is
-        // being torn down). Teardown proceeds regardless of the port state.
-        if (mPort != null) {
-            try {
-                JSONObject command = new JSONObject();
-                command.put("type", "stop");
-                mPort.postMessage(command);
-            } catch (JSONException e) {
-                // Teardown proceeds regardless.
-            }
-        }
         stopSession(true);
         mState = null;
         publish();
@@ -2205,6 +2193,18 @@ public class P2pShareController {
         mMainHandler.removeCallbacks(mPreviewTimeout);
         mPendingEngineAction = null;
         mEngineReady = false;
+        // Tell the engine, which tells the other phone. Never through
+        // postCommand: its no-port path posts a fatal error back into a screen
+        // that is being torn down.
+        if (mPort != null) {
+            try {
+                JSONObject command = new JSONObject();
+                command.put("type", "stop");
+                mPort.postMessage(command);
+            } catch (JSONException e) {
+                // Teardown proceeds regardless.
+            }
+        }
         closeEngineSession();
         setObfuscation(true, null);
         if (mServer != null) {
