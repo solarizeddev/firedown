@@ -99,6 +99,9 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
     /** The tile that spans the row (see {@link #isWide}). A type of its own,
      *  so its larger caption is set once and no small tile inherits it. */
     public static final int VIEW_WIDE_TILE = 101;
+    /** The earlier pages' only tile, a card across the row (see
+     *  {@link CaptureItem#lone}). */
+    public static final int VIEW_TILE_CARD = 102;
     /** The only tile count at which a page's only video spans the row (a
      *  phone in portrait). With three or more tile columns (landscape, a
      *  tablet) height is the short side and a full-width 16:10 tile would be
@@ -127,6 +130,10 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
      *  arrow with its word on the wide tile (besides the word's own width). */
     private static final int CARET_ROOM_DP = 18;
     private static final int WORD_ROOM_DP = 24;
+    /** What the card's arrow is wide besides its word (see onCard). */
+    private static final int CARD_ARROW_DP = 45;
+    /** The gaps between the card's lines (capture_tile_card). */
+    private static final int CARD_LINE_GAPS_DP = 5;
     /** The media label's halo on a picture (see applyTileGround). */
     private static final float MEDIA_SHADOW_RADIUS_DP = 3f;
     private static final int MEDIA_SHADOW = 0xD9000000;
@@ -192,7 +199,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         CaptureItem item = getItem(position);
         if (item.type == CaptureItem.TYPE_SQUARE) return spanCount / Math.max(1, squareColumns);
         if (item.type == CaptureItem.TYPE_TILE) {
-            if (item.onlyVideo && tileColumns == WIDE_TILE_COLUMNS) {
+            if ((item.onlyVideo || item.lone) && tileColumns == WIDE_TILE_COLUMNS) {
                 return spanCount;
             }
             return spanCount / Math.max(1, tileColumns);
@@ -245,6 +252,9 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         if (item.type == CaptureItem.TYPE_TILE && isWide(item)) {
             return VIEW_WIDE_TILE;
         }
+        if (item.type == CaptureItem.TYPE_TILE && item.lone && mWideVideo) {
+            return VIEW_TILE_CARD;
+        }
         return item.type;
     }
 
@@ -276,11 +286,14 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             }
             case CaptureItem.TYPE_FOLD -> new FoldHolder(
                     inflater.inflate(R.layout.fragment_browser_options_fold, parent, false));
+            case VIEW_TILE_CARD -> new TileHolder(
+                    inflater.inflate(R.layout.capture_tile_card, parent, false),
+                    mOnItemClickListener, false, true);
             // The Downloads grid tile itself, so the two screens can't drift
             // apart: a change to that layout is a change to both.
             default -> new TileHolder(
                     inflater.inflate(R.layout.fragment_download_item_grid, parent, false),
-                    mOnItemClickListener, viewType == VIEW_WIDE_TILE);
+                    mOnItemClickListener, viewType == VIEW_WIDE_TILE, false);
         };
     }
 
@@ -392,6 +405,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         holder.boundUid = boundUid;
 
         holder.setTextOrHide(holder.fileName, tileTitle(context, entity));
+        if (holder.card) holder.fileName.setMaxLines(cardTitleLines(holder));
         holder.bottomBlock.setVisibility(View.VISIBLE);
 
         holder.statusText.setVisibility(View.GONE);
@@ -414,7 +428,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
                 }
             }
         });
-        bindProgress(holder.progress, item.mark, holder.photo ? PHOTO_TRACK : mProgressTrack);
+        bindProgress(holder.progress, item.mark, trackOf(holder));
         bindSelection(holder, item);
     }
 
@@ -422,7 +436,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
      *  percent) and the bar. The picture stays as it is. */
     private void bindTileMark(@NonNull TileHolder holder, @NonNull CaptureItem item) {
         bindTileFacts(holder, item);
-        bindProgress(holder.progress, item.mark, holder.photo ? PHOTO_TRACK : mProgressTrack);
+        bindProgress(holder.progress, item.mark, trackOf(holder));
     }
 
     /**
@@ -444,7 +458,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
                 : FileUriHelper.getLongMimeText(context, entity.getMimeType());
         holder.setTextOrHide(holder.mimeText, label);
         String word = label;
-        if (item.markOnly) {
+        if (item.markOnly && !holder.card) {
             label = "";
             holder.mimeText.setText("");
         }
@@ -462,10 +476,13 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         // goes first (its mark says it), then the duration; a running
         // download drops "Downloading", which its bar says.
         boolean mimeShown = holder.mimeText.getVisibility() == View.VISIBLE;
-        float arrow = hasCaret(item) ? CARET_ROOM_DP * mDensity : 0;
+        // The card's arrow has a line of its own.
+        float arrow = hasCaret(item) && !holder.card ? CARET_ROOM_DP * mDensity : 0;
         if (kind != KIND_NONE && mimeShown && label != null && !fits(holder, item, label, facts, badge, arrow)) {
             if (downloading && !item.mark.indeterminate) {
                 facts = joinFacts(downloadingFacts(context, item.mark, entity), percent(item.mark));
+            } else if (holder.card && !downloading) {
+                facts = tileFacts(context, item, entity, false);
             } else if (!downloading) {
                 label = "";
                 holder.mimeText.setText("");
@@ -475,11 +492,14 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         // The wide tile's arrow has its word before it, where the facts leave
         // room for it: the word goes first, never a fact.
         holder.word = null;
-        if (holder.wide && hasCaret(item)) {
+        if ((holder.wide || holder.card) && hasCaret(item)) {
             String options = context.getString(item.mark != null && item.mark.isActive()
                     ? R.string.capture_change : R.string.capture_options);
             float room = holder.options.getPaint().measureText(options) + WORD_ROOM_DP * mDensity;
-            if (fits(holder, item, label != null ? label : "", facts, badge, room)) {
+            if (holder.card) {
+                room += (CARD_ARROW_DP - WORD_ROOM_DP) * mDensity;
+                if (room <= cardColumn()) holder.word = options;
+            } else if (fits(holder, item, label != null ? label : "", facts, badge, room)) {
                 holder.word = options;
                 arrow = room;
             }
@@ -488,10 +508,10 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         // starting or ending never re-cuts the line.
         holder.factsRow.setPaddingRelative(0, 0, Math.round(arrow), 0);
         bindOptions(holder, item);
-        String shown = TextUtils.isEmpty(facts) ? "" : (mimeShown && !TextUtils.isEmpty(label) ? " · " + facts : facts);
+        String shown = TextUtils.isEmpty(facts) ? "" : (mimeShown && !holder.card && !TextUtils.isEmpty(label) ? " · " + facts : facts);
         if (badge != 0) {
             holder.meta.setText(mBadges.trailingBadge(holder.meta, shown, badge,
-                    !shown.isEmpty() || mimeShown));
+                    !shown.isEmpty() || mimeShown && !holder.card));
             holder.meta.setContentDescription(joinFacts(full, statusText(context, item.mark)));
             holder.meta.setVisibility(View.VISIBLE);
         } else {
@@ -507,6 +527,10 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
     private boolean fits(@NonNull TileHolder holder, @NonNull CaptureItem item, @NonNull String label,
                          @Nullable String facts, int badge, float end) {
         if (mRecyclerView == null || mRecyclerView.getWidth() == 0 || TextUtils.isEmpty(facts)) return true;
+        if (holder.card) {
+            return holder.meta.getPaint().measureText(facts) + (badge != 0 ? holder.meta.getTextSize() * 2 : 0)
+                    <= cardColumn() - holder.bottomBlock.getPaddingLeft() - holder.bottomBlock.getPaddingRight();
+        }
         int columns = isWide(item) ? 1 : mRecyclerView.getResources().getInteger(R.integer.capture_tile_columns);
         int gap = mRecyclerView.getResources().getDimensionPixelSize(R.dimen.list_spacing);
         float room = (mRecyclerView.getWidth() - mRecyclerView.getPaddingLeft() - mRecyclerView.getPaddingRight())
@@ -516,6 +540,21 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         float text = holder.mimeText.getPaint().measureText(label.toUpperCase(Locale.getDefault()))
                 + holder.meta.getPaint().measureText(label.isEmpty() ? facts : " · " + facts);
         return mark + text + (badge != 0 ? holder.meta.getTextSize() * 2 : 0) <= room;
+    }
+
+    /** The card's width beside its picture: half the row. */
+    private float cardColumn() {
+        if (mRecyclerView == null || mRecyclerView.getWidth() == 0) return Float.MAX_VALUE;
+        int gap = mRecyclerView.getResources().getDimensionPixelSize(R.dimen.list_spacing);
+        return (mRecyclerView.getWidth() - mRecyclerView.getPaddingLeft() - mRecyclerView.getPaddingRight() - gap) / 2f;
+    }
+
+    /** Two lines of title where they leave the card at its picture's height,
+     *  else one (a narrow phone with large text). */
+    private int cardTitleLines(@NonNull TileHolder holder) {
+        float free = cardColumn() * 10 / 16 - holder.bottomBlock.getPaddingTop() - holder.bottomBlock.getPaddingBottom()
+                - holder.mimeText.getLineHeight() - holder.meta.getLineHeight() - CARD_LINE_GAPS_DP * mDensity;
+        return free >= 2 * holder.fileName.getLineHeight() ? 2 : 1;
     }
 
     @Nullable
@@ -718,6 +757,13 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
     private void applyTileGround(@NonNull TileHolder holder) {
         FallbackInks inks = mFallbackInks;
         if (inks == null) return;
+        if (holder.card) {
+            // Its words sit on the card, never on the picture: the layout's inks.
+            int ink = labelInk(holder);
+            holder.mimeText.setTextColor(ink);
+            TextViewCompat.setCompoundDrawableTintList(holder.mimeText, ColorStateList.valueOf(ink));
+            return;
+        }
         boolean photo = holder.photo;
         if (photo) {
             holder.bottomBlock.setBackgroundResource(holder.wide
@@ -764,6 +810,9 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
     private int labelInk(@NonNull TileHolder holder) {
         FallbackInks inks = mFallbackInks;
         boolean media = holder.kind != KIND_NONE;
+        if (holder.card) {
+            return media ? holder.cardMediaInk : holder.photoTitleInk;
+        }
         if (holder.photo) {
             return media ? holder.mediaInk : holder.photoLabelInk;
         }
@@ -903,6 +952,11 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         if (holder.progress.getVisibility() == View.VISIBLE) {
             holder.progress.setTrackColor(holder.photo ? PHOTO_TRACK : mProgressTrack);
         }
+    }
+
+    /** The card's bar runs under its words too: the track for a plain ground. */
+    private int trackOf(@NonNull TileHolder holder) {
+        return holder.photo && !holder.card ? PHOTO_TRACK : mProgressTrack;
     }
 
     private void bindProgress(@NonNull LinearProgressIndicator progress, @Nullable CaptureMark mark,
@@ -1357,6 +1411,9 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         /** This tile spans the row; the word its arrow has there, or null. */
         final boolean wide;
         @Nullable String word;
+        /** The words are beside the picture (capture_tile_card), on the card. */
+        final boolean card;
+        int cardMediaInk;
         /** The layout's own photo inks, restored on a holder that last showed
          *  a placeholder: read once here, never written down twice. */
         final int photoTitleInk;
@@ -1372,9 +1429,10 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         int kind = KIND_NONE;
         int markKind = -1;
 
-        TileHolder(@NonNull View view, OnItemClickListener listener, boolean wide) {
+        TileHolder(@NonNull View view, OnItemClickListener listener, boolean wide, boolean card) {
             super(view, listener, R.id.item_download_selected);
             this.wide = wide;
+            this.card = card;
             bottomBlock = view.findViewById(R.id.bottom_block);
             fileName = view.findViewById(R.id.file_name);
             mimeText = view.findViewById(R.id.mime_text);
@@ -1384,7 +1442,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             // The Downloads tile's ⋮: this sheet has none. The sentence above
             // the list says what a tap saves; one video's own options are
             // behind the arrow on its facts line.
-            view.findViewById(R.id.item_download_action).setVisibility(View.GONE);
+            if (!card) view.findViewById(R.id.item_download_action).setVisibility(View.GONE);
             photoTitleInk = fileName.getCurrentTextColor();
             photoLabelInk = mimeText.getCurrentTextColor();
             photoMetaInk = meta.getCurrentTextColor();
@@ -1402,6 +1460,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
                 }
             });
             if (wide) widen();
+            if (card) onCard();
             image.setClipToOutline(true);
             checkedView.setOnClickListener(this);
         }
@@ -1475,6 +1534,22 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             // is only known once it is laid out.
             ((View) bottomBlock.getParent()).addOnLayoutChangeListener(
                     (v, l, t, r, b, ol, ot, or, ob) -> levelWord());
+        }
+
+        /** The arrow and the label on the card's own ground, not a picture's. */
+        private void onCard() {
+            float d = itemView.getResources().getDisplayMetrics().density;
+            int ink = meta.getCurrentTextColor();
+            options.setTextColor(ink);
+            TextViewCompat.setCompoundDrawableTintList(options, ColorStateList.valueOf(ink));
+            options.setTextSize(WIDE_FACTS_SP);
+            options.setPaddingRelative(Math.round(20 * d), Math.round(20 * d), Math.round(4 * d), 0);
+            options.setCompoundDrawablePadding(Math.round(-3 * d));
+            // The brand ink is under 4.5:1 on a light card.
+            int ground = MaterialColors.getColor(itemView,
+                    com.google.android.material.R.attr.colorSurfaceContainerLow);
+            cardMediaInk = ColorUtils.calculateContrast(mediaInk, ColorUtils.setAlphaComponent(ground, 255)) >= 4.5 ? mediaInk
+                    : ContextCompat.getColor(itemView.getContext(), R.color.mime_fallback_status);
         }
 
         @Override

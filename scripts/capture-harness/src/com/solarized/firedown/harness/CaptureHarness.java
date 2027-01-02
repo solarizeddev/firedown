@@ -28,11 +28,11 @@ public class CaptureHarness {
     return b.toString().trim();
   }
   static CaptureSections.Earlier earlier(int total, boolean open, String... domains) {
-    return new CaptureSections.Earlier(total, 2, open, true, List.of(domains), List.of());
+    return new CaptureSections.Earlier(total, open, true, List.of(domains), List.of());
   }
   /** Nothing of the page listed: open, and a heading rather than a toggle. */
   static CaptureSections.Earlier earlierOnly(int total, String... domains) {
-    return new CaptureSections.Earlier(total, 2, true, false, List.of(domains), List.of());
+    return new CaptureSections.Earlier(total, true, false, List.of(domains), List.of());
   }
   static CaptureDownloadState row(String url, int status, int progress, boolean live, int err) {
     CaptureDownloadState s = new CaptureDownloadState(); s.url = url; s.status = status; s.progress = progress; s.live = live; s.errorType = err; return s;
@@ -820,22 +820,28 @@ public class CaptureHarness {
     BrowserDownloadEntity podcast = e(43, "video/mp4", "ad.m4a", "https://r.example/a"); podcast.audio = true;
     BrowserDownloadEntity noOrigin = e(49, "video/mp4", "nv", null);
     CaptureChoice.Captions cap = CaptureChoice.Captions.of(List.of(one, q1, q2, podcast, noOrigin));
-    // A lone video of the earlier pages spans the row like the page's own.
+    // The earlier pages' only tile, of any kind, is the card; never the big one.
     {
-      BrowserDownloadEntity now = e(311, "video/mp4", "Now", P), was = e(312, "video/mp4", "Was", Q), song = e(313, "audio/mpeg", "Song", Q), was2 = e(314, "video/mp4", "Was 2", Q);
-      java.util.function.BiFunction<List<BrowserDownloadEntity>, CaptureSections.Earlier, String> wide = (list, fold) -> {
+      BrowserDownloadEntity now = e(311, "video/mp4", "Now", P), was = e(312, "video/mp4", "Was", Q), song = e(313, "audio/mpeg", "Song", Q), pic = e(314, "image/png", "Pic", Q);
+      java.util.function.BiFunction<List<BrowserDownloadEntity>, int[], String> shape = (list, n) -> {
         StringBuilder b = new StringBuilder();
-        for (CaptureItem i : CaptureSections.build(list, x -> x == now, x -> false, 0, 0, fold, Map.of(), plainChoice)) if (i.onlyVideo) b.append(i.uid()).append(' ');
+        for (CaptureItem i : CaptureSections.build(list, x -> x == now, x -> false, 0, n[1],
+            new CaptureSections.Earlier(n[0], n[2] == 1, true, List.of("q.example", "r.example"), List.of()), Map.of(), plainChoice))
+          if (i.type == CaptureItem.TYPE_TILE) b.append(i.uid()).append(i.onlyVideo ? "big" : i.lone ? "card" : "").append(i.showDomain ? "@ " : " ");
         return b.toString().trim();
       };
-      java.util.function.BiFunction<Integer, Boolean, CaptureSections.Earlier> fold = (videos, open) -> new CaptureSections.Earlier(9, videos, open, true, List.of("q.example", "r.example"), List.of());
-      check("earlier video: alone it is wide, with a song too",
-          wide.apply(List.of(now, was), fold.apply(1, true)).equals("311 312") && wide.apply(List.of(was, song), fold.apply(1, true)).equals("312"));
-      check("earlier video: two are not, nor one the limit left of several, nor a closed fold's",
-          wide.apply(List.of(now, was, was2), fold.apply(2, true)).equals("311") && wide.apply(List.of(now, was), fold.apply(5, true)).equals("311")
-          && wide.apply(List.of(now, was), fold.apply(1, false)).equals("311"));
-      check("earlier video: wide, it still names its site",
-          CaptureSections.build(List.of(was), x -> false, x -> false, 0, 0, fold.apply(1, true), Map.of(), plainChoice).get(1).showDomain);
+      check("earlier tile: alone it is the card, a sound too, and names its site",
+          shape.apply(List.of(now, was), new int[]{1, 0, 1}).equals("311big 312card@") && shape.apply(List.of(song), new int[]{1, 0, 1}).equals("313card@"));
+      check("earlier tile: pictures beside it do not count",
+          shape.apply(List.of(was, pic), new int[]{5, 4, 1}).equals("312card@"));
+      check("earlier tile: two are tiles, one the limit left of several too, a closed fold has none",
+          shape.apply(List.of(now, was, song), new int[]{2, 0, 1}).equals("311big 312@ 313@") && shape.apply(List.of(now, was), new int[]{5, 0, 1}).equals("311big 312@")
+          && shape.apply(List.of(now, was), new int[]{1, 0, 0}).equals("311big"));
+      check("page's only sound: a tile, never the card",
+          !CaptureSections.build(List.of(song), x -> true, x -> false, 0, 0, CaptureSections.Earlier.NONE, Map.of(), plainChoice).get(0).lone);
+      CaptureItemDiffCallback d = new CaptureItemDiffCallback();
+      CaptureItem half = CaptureItem.tile(was, 1, false, false, false, CaptureChoice.NONE, null), card = CaptureItem.loneTile(was, false, false, CaptureChoice.NONE, null);
+      check("earlier tile: a second one landing rebinds it", d.areItemsTheSame(half, card) && !d.areContentsTheSame(half, card) && d.getChangePayload(half, card) == null);
     }
     // Subtitle files named after the video's own file.
     {

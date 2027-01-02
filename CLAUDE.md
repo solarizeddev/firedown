@@ -4401,9 +4401,7 @@ type, not a mode.
   resizing as the count goes odd and even); widen in landscape or on a
   tablet (3+ tile columns: height is the short side, and a full-width 16:10
   tile would be taller than the visible sheet); widen an audio-only page's
-  tile (a wide audio tile is mostly an empty placeholder). The earlier
-  captures count as one page: their only video spans the row too (asked for
-  on a phone, 2027-01), counted before the list limit (`Earlier.videos`). The one reflow it costs is a single-video page whose second
+  tile (a wide audio tile is mostly an empty placeholder). The one reflow it costs is a single-video page whose second
   embed is captured later: the first shrinks back to a column, once. It is
   still the Downloads tile, just spanning, decoded at 1024x640
   (`WIDE_THUMB_*`, applied after GlideHelper's 512x320 so it wins) rather
@@ -4412,6 +4410,17 @@ type, not a mode.
   list's date sections; here the hero reading is the point, which is why
   it is limited to this one tile. No "Video" heading over it (board I):
   the tiles group mixes types and each tile already says VIDEO.
+- **The earlier pages' only tile, of any kind, is a CARD across the row**
+  (`CaptureItem.lone`, `capture_tile_card.xml`, 2027-01; sketched with the
+  user, reviewed by Fable): the picture at a tile's own size, title, label,
+  facts and the arrow beside it on the card's ground. Counted before the list
+  limit, pictures left out (`Earlier.total - earlierImages == 1`), two-column
+  grid only. Tried or sketched and turned down: half width (half the row
+  empty), the big tile (two equal videos, so nothing says which is the
+  page's), the row at a tile's height (the picture loses its top and bottom).
+  Not for the current page: captures keep landing there. Its inks are the
+  theme's, never the photo's, the media label `brandInk` only where it clears
+  4.5:1; the title drops to one line before the card outgrows its picture.
 - **Order inside each group**: video, audio, subtitle, other, then images
   (`CaptureSections.typeRank`, for both groups), then most recent first.
   Ranks 0–3 are all tiles; the images must be contiguous for the header.

@@ -48,8 +48,12 @@ public final class CaptureItem {
      *  two-column grid the tile spans the row (BrowserOptionAdapter#spanSize),
      *  so a single-video page doesn't leave half a row empty beside it. False
      *  for a page with several videos (none is "the" video) and for every other
-     *  kind of tile. The earlier captures count as one page. */
+     *  kind of tile. */
     public final boolean onlyVideo;
+    /** The one tile the tab's earlier pages have, whatever its kind: on a
+     *  two-column grid it is a card across the row, its words beside the
+     *  picture (capture_tile_card). */
+    public final boolean lone;
     /** A header's count, or the fold's: the earlier group's captures. */
     public final int count;
     /** A video's label is its play mark alone: some video of the list has
@@ -72,7 +76,7 @@ public final class CaptureItem {
     @NonNull public final List<BrowserDownloadEntity> preview;
 
     private CaptureItem(int type, int group, @Nullable BrowserDownloadEntity entity,
-                        boolean showDomain, boolean onlyVideo, boolean markOnly,
+                        boolean showDomain, boolean onlyVideo, boolean lone, boolean markOnly,
                         int count, @NonNull CaptureChoice choice,
                         @Nullable CaptureMark mark, boolean open, boolean collapsible,
                         @NonNull List<String> domains,
@@ -82,6 +86,7 @@ public final class CaptureItem {
         this.entity = entity;
         this.showDomain = showDomain;
         this.onlyVideo = onlyVideo;
+        this.lone = lone;
         this.markOnly = markOnly;
         this.count = count;
         this.choice = choice;
@@ -93,9 +98,9 @@ public final class CaptureItem {
     }
 
     private static CaptureItem capture(int type, @NonNull BrowserDownloadEntity entity, int group,
-                                       boolean showDomain, boolean onlyVideo, boolean markOnly,
+                                       boolean showDomain, boolean onlyVideo, boolean lone, boolean markOnly,
                                        @NonNull CaptureChoice choice, @Nullable CaptureMark mark) {
-        return new CaptureItem(type, group, entity, showDomain, onlyVideo, markOnly, 0,
+        return new CaptureItem(type, group, entity, showDomain, onlyVideo, lone, markOnly, 0,
                 choice, mark, false, false, Collections.emptyList(), Collections.emptyList());
     }
 
@@ -103,23 +108,29 @@ public final class CaptureItem {
     public static CaptureItem tile(@NonNull BrowserDownloadEntity entity, int group,
                                    boolean showDomain, boolean onlyVideo, boolean markOnly,
                                    @NonNull CaptureChoice choice, @Nullable CaptureMark mark) {
-        return capture(TYPE_TILE, entity, group, showDomain, onlyVideo, markOnly, choice, mark);
+        return capture(TYPE_TILE, entity, group, showDomain, onlyVideo, false, markOnly, choice, mark);
+    }
+
+    /** The earlier pages' only tile (see {@link #lone}). */
+    public static CaptureItem loneTile(@NonNull BrowserDownloadEntity entity, boolean showDomain, boolean markOnly,
+                                       @NonNull CaptureChoice choice, @Nullable CaptureMark mark) {
+        return capture(TYPE_TILE, entity, GROUP_EARLIER, showDomain, false, true, markOnly, choice, mark);
     }
 
     public static CaptureItem square(@NonNull BrowserDownloadEntity entity, int group,
                                      @Nullable CaptureMark mark) {
-        return capture(TYPE_SQUARE, entity, group, false, false, false, CaptureChoice.NONE, mark);
+        return capture(TYPE_SQUARE, entity, group, false, false, false, false, CaptureChoice.NONE, mark);
     }
 
     public static CaptureItem header(int group, int count) {
-        return new CaptureItem(TYPE_HEADER, group, null, false, false, false, count, CaptureChoice.NONE, null,
+        return new CaptureItem(TYPE_HEADER, group, null, false, false, false, false, count, CaptureChoice.NONE, null,
                 false, false, Collections.emptyList(), Collections.emptyList());
     }
 
     public static CaptureItem fold(int count, boolean open, boolean collapsible,
                                    @NonNull List<String> domains,
                                    @NonNull List<BrowserDownloadEntity> preview) {
-        return new CaptureItem(TYPE_FOLD, GROUP_EARLIER, null, false, false, false, count, CaptureChoice.NONE,
+        return new CaptureItem(TYPE_FOLD, GROUP_EARLIER, null, false, false, false, false, count, CaptureChoice.NONE,
                 null, open, collapsible, domains, preview);
     }
 
@@ -147,6 +158,7 @@ public final class CaptureItem {
     public boolean samePresentationAs(@NonNull CaptureItem other) {
         return showDomain == other.showDomain
                 && onlyVideo == other.onlyVideo
+                && lone == other.lone
                 && markOnly == other.markOnly
                 && count == other.count
                 && choice.sameAs(other.choice)

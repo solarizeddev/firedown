@@ -45,6 +45,7 @@ import com.solarized.firedown.StoragePaths;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.capture.CaptureItem;
+import com.solarized.firedown.data.capture.CaptureMark;
 import com.solarized.firedown.data.di.RepositoryEntryPoint;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.entity.DownloadEntity;
@@ -661,6 +662,78 @@ public class CaptureChoiceDeviceTest {
                 Log.i(TAG, "word " + tags[i] + " (384 x1.15, 360 x1, x1.3, 320 x1.3, 360 x2): " + words);
             }
             save(all, "14-languages-wide");
+            assertEquals("", wrong.toString());
+        });
+    }
+
+    /** The earlier pages' only tile, a card: in every language, at four widths
+     *  and font sizes, no fact is cut, the arrow and its word are clear of the
+     *  facts, the picture fills the card's height, and up to font size 1.15
+     *  that is a tile's.
+     *  Draws one of each language, at rest and while it downloads. */
+    @Test
+    public void theLoneEarlierCardInEveryLanguage() {
+        choose(1080, true);
+        openPage();
+        seedOne();
+        openSheet();
+        String[] tags = {"en", "bg", "cs", "de", "es", "et", "fi", "fr", "hi", "in", "ja", "nl", "pl", "pt", "ru", "tr", "uk", "vi", "zh-CN", "ar"};
+        BrowserMainActivity a = browser();
+        onMain(() -> {
+            float d = a.getResources().getDisplayMetrics().density;
+            CaptureItem big = ((BrowserOptionAdapter) list().getAdapter()).getItemAt(0);
+            big.entity.setFileName("Interview at sunrise above the valley, the whole conversation");
+            CaptureMark running = CaptureMark.fromRow(Download.PROGRESS, 42, false, 0, "1920x1080");
+            CaptureItem[] states = {CaptureItem.loneTile(big.entity, false, false, big.choice, null),
+                    CaptureItem.loneTile(big.entity, false, false, big.choice, running)};
+            int cell = Math.round(384 * d), high = Math.round(135 * d);
+            Bitmap all = Bitmap.createBitmap(cell * 4, high * 10, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(all);
+            canvas.drawColor(MaterialColors.getColor(a, com.google.android.material.R.attr.colorSurfaceContainerHigh, Color.WHITE));
+            StringBuilder wrong = new StringBuilder();
+            for (int i = 0; i < tags.length * 2; i++) {
+                String tag = tags[i / 2];
+                for (float[] c : new float[][]{{384, 1.15f}, {360, 1f}, {360, 1.15f}, {360, 1.3f}, {411, 1.15f}}) {
+                    Configuration config = new Configuration(a.getResources().getConfiguration());
+                    config.setLocale(Locale.forLanguageTag(tag));
+                    config.fontScale = c[1];
+                    Context context = new ContextThemeWrapper(a.createConfigurationContext(config), R.style.Theme_FireDown);
+                    RecyclerView rv = new RecyclerView(context);
+                    rv.setItemAnimator(null);
+                    rv.setLayoutDirection(config.getLayoutDirection());
+                    rv.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(context));
+                    BrowserOptionAdapter adapter = new BrowserOptionAdapter(context, (OnItemClickListener) mSheet);
+                    rv.setAdapter(adapter);
+                    int width = Math.round((c[0] - 32) * d);
+                    for (int pass = 0; pass < 2; pass++) {
+                        rv.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                                View.MeasureSpec.makeMeasureSpec(high, View.MeasureSpec.EXACTLY));
+                        rv.layout(0, 0, width, high);
+                        if (pass == 0) adapter.submitList(List.of(states[i % 2]));
+                    }
+                    View card = rv.getChildAt(0), image = card.findViewById(R.id.image);
+                    TextView word = card.findViewById(R.id.tile_options), meta = card.findViewById(R.id.mime_duration);
+                    String at = tag + (i % 2 == 1 ? " downloading " : " ") + c[0] + " x" + c[1] + " ";
+                    android.graphics.Rect w = new android.graphics.Rect(), m = new android.graphics.Rect();
+                    rv.offsetDescendantRectToMyCoords(word, w);
+                    rv.offsetDescendantRectToMyCoords(meta, m);
+                    // The glyph's ink starts 5dp into its 24dp box.
+                    float gap = (w.top + word.getBaseline() + word.getPaint().ascent() - m.top - meta.getHeight()) / d;
+                    if (meta.getLayout().getEllipsisCount(0) > 0) wrong.append(at).append("cut: ").append(meta.getText()).append("; ");
+                    if (gap < 0) wrong.append(at).append("word on the facts ").append(gap).append("; ");
+                    if (image.getHeight() < image.getWidth() * 10f / 16 - 2 || Math.abs(card.getHeight() - image.getHeight()) > 1) wrong.append(at).append("picture ").append(image.getWidth()).append('x').append(image.getHeight()).append("; ");
+                    if (c[1] < 1.2f && image.getHeight() > image.getWidth() * 10f / 16 + 3 * d) wrong.append(at).append("taller by ").append((image.getHeight() - image.getWidth() * 10f / 16) / d).append("; ");
+                    if (c[1] < 1.2f && word.length() == 0) wrong.append(at).append("no word; ");
+                    if (c[0] == 384) {
+                        canvas.save();
+                        canvas.translate((i % 4) * cell + 16 * d, (i / 4) * high + 8 * d);
+                        rv.draw(canvas);
+                        canvas.restore();
+                    }
+                    rv.setAdapter(null);
+                }
+            }
+            save(all, "15-languages-card");
             assertEquals("", wrong.toString());
         });
     }

@@ -64,7 +64,8 @@ public class CaptureSpacingDecoration extends RecyclerView.ItemDecoration {
         outRect.left = mHalfGap;
         outRect.right = mHalfGap;
         if (type == CaptureItem.TYPE_SQUARE || type == CaptureItem.TYPE_TILE
-                || type == BrowserOptionAdapter.VIEW_WIDE_TILE) {
+                || type == BrowserOptionAdapter.VIEW_WIDE_TILE
+                || type == BrowserOptionAdapter.VIEW_TILE_CARD) {
             outRect.top = 0;
             outRect.bottom = 2 * mHalfGap;
         } else if (type == CaptureItem.TYPE_FOLD) {
