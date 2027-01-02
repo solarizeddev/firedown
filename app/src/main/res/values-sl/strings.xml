@@ -284,11 +284,7 @@
     <string name="settings_sync_code_unavailable">Obnovitvena koda ni na voljo</string>
     <string name="settings_sync_code_warning">Ta obnovitvena koda je edini ključ do vaših sinhroniziranih zaznamkov. Shranite jo v upravitelja gesel ali na drugo varno mesto. Če jo izgubite, je ni mogoče obnoviti.</string>
     <string name="settings_sync_delete_action">Izbriši</string>
-    <string name="settings_sync_delete_done">Vaši podatki so bili izbrisani s strežnika</string>
     <string name="settings_sync_delete_failed">Brisanje ni uspelo. Preverite povezavo in poskusite znova</string>
-    <string name="settings_sync_delete_message">S tem trajno izbrišete svoje šifrirane zaznamke s strežnika in izklopite sinhronizacijo na tej napravi. Zaznamki na tej napravi ostanejo. Druge naprave ne bodo več mogle obnoviti s strežnika.</string>
-    <string name="settings_sync_delete_started">Brisanje vaših podatkov s strežnika…</string>
-    <string name="settings_sync_delete_title">Izbriši podatke s strežnika</string>
     <string name="settings_sync_export_caveat_message">Ta datoteka je shranjena nešifrirana. Uvozite kodo v upravitelja gesel, nato pa datoteko izbrišite.</string>
     <string name="settings_sync_export_continue">Nadaljuj</string>
     <string name="settings_sync_export_done">Obnovitvena koda shranjena</string>
@@ -298,16 +294,11 @@
     <string name="settings_sync_help_title">Kako deluje šifriranje sinhronizacije</string>
     <string name="settings_sync_last_synced">Vklopljeno. Nazadnje sinhronizirano %1$s</string>
     <string name="settings_sync_never_synced">Vklopljeno. Še ni sinhronizirano</string>
-    <string name="settings_sync_now_failed">Zaznamkov ni bilo mogoče sinhronizirati. Preverite povezavo in poskusite znova</string>
     <string name="settings_sync_restore_action">Obnovi</string>
     <string name="settings_sync_show_code_title">Pokaži obnovitveno kodo</string>
-    <string name="settings_sync_sign_out_action">Izklopi</string>
-    <string name="settings_sync_sign_out_message">Sinhronizacija zaznamkov bo izklopljena in obnovitvena koda odstranjena s te naprave. Vaši zaznamki ostanejo tukaj. Če želite pozneje znova sinhronizirati, se prepričajte, da ste shranili svojo obnovitveno kodo.</string>
-    <string name="settings_sync_sign_out_title">Izklopi sinhronizacijo</string>
     <string name="settings_sync_signed_out">Sinhronizacija zaznamkov izklopljena</string>
     <string name="settings_sync_switch_summary">Izklopljeno. Vaši zaznamki ostanejo na tej napravi</string>
     <string name="settings_sync_title">Sinhroniziraj zaznamke</string>
-    <string name="sync_banner_subtitle">Šifrirano od konca do konca. Brez računa, brez e-pošte.</string>
     <string name="sync_banner_action">Vklopite sinhronizacijo</string>
     <string name="sync_banner_title">Sinhronizirajte svoje zaznamke</string>
 </resources>

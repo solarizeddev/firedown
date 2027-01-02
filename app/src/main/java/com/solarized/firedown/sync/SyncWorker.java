@@ -6,7 +6,6 @@ import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.hilt.work.HiltWorker;
-import androidx.work.Data;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
@@ -15,43 +14,40 @@ import com.solarized.firedown.Preferences;
 import com.solarized.firedown.data.repository.WebBookmarkDataRepository;
 import com.solarized.firedown.sync.crypto.SyncIdentity;
 
+import java.io.IOException;
+import java.util.concurrent.locks.ReentrantLock;
+
 import dagger.assisted.Assisted;
 import dagger.assisted.AssistedInject;
-import okhttp3.OkHttpClient;
 
 /**
  * Runs one bookmark sync pass (mirrors {@code UpdateWorker}). Loads the recovery
  * code from {@link SyncSecrets}, derives the identity, and runs {@link SyncEngine}
- * against the configured backend. No bookmark/key/credential data is ever logged.
+ * against the backup place. No bookmark/key/credential data is ever logged.
  */
 @HiltWorker
 public class SyncWorker extends Worker {
 
     private static final String TAG = "SyncWorker";
-
-    /** Output-data keys read by SyncSettingsFragment to report a "Sync now" result. */
-    public static final String KEY_STATUS = "status";
-    public static final String KEY_COUNT = "count";
-    public static final String STATUS_OK = "ok";
-    public static final String STATUS_ERROR = "error";
+    /** Tries of one run before the failure is shown. */
+    private static final int MAX_RETRIES = 5;
+    /** Held for one pass, and while {@link SyncManager} deletes the files. */
+    static final ReentrantLock RUNNING = new ReentrantLock();
 
     private final Context mContext;
     private final WebBookmarkDataRepository mRepo;
     private final SharedPreferences mPrefs;
-    private final OkHttpClient mClient;
 
     @AssistedInject
     public SyncWorker(
             @Assisted @NonNull Context context,
             @Assisted @NonNull WorkerParameters params,
             WebBookmarkDataRepository repo,
-            SharedPreferences prefs,
-            OkHttpClient client) {
+            SharedPreferences prefs) {
         super(context, params);
         this.mContext = context;
         this.mRepo = repo;
         this.mPrefs = prefs;
-        this.mClient = client;
     }
 
     @NonNull
@@ -74,37 +70,44 @@ public class SyncWorker extends Worker {
             SyncSecrets.wipe(code);
         }
 
-        // Bookmark sync is pinned to the hosted server (no BYO backend — see
-        // SyncManager#backendUrl). A configurable backend is a vault concern.
-        SyncApiClient api = new SyncApiClient(mClient, Preferences.SYNC_DEFAULT_BACKEND);
-        SyncEngine.Result r = new SyncEngine(mRepo, api, identity).run();
-
-        if (r.ok) {
-            mPrefs.edit()
-                    .putLong(Preferences.SYNC_LAST_SYNCED_AT, System.currentTimeMillis())
-                    .putLong(Preferences.SYNC_LAST_VERSION, r.version)
-                    .putBoolean(Preferences.SYNC_LAST_ERROR, false)
-                    .apply();
-            return Result.success(new Data.Builder()
-                    .putString(KEY_STATUS, STATUS_OK)
-                    .putInt(KEY_COUNT, r.count)
-                    .build());
+        BackupStore store = BackupStores.open(mContext, mPrefs);
+        if (!store.isConfigured()) {
+            return failed(new IOException("the backup place cannot be read"));
         }
-        if (r.error != null && r.error.startsWith("transient")) {
-            // Network / 429 / 503 / 5xx — let WorkManager retry with backoff. No
-            // output data: a retry isn't a terminal "Sync now" result.
+        // A change and the periodic run can meet; two first passes at once
+        // would each create our file.
+        if (!RUNNING.tryLock()) {
             return Result.retry();
         }
-        // A permanent error (e.g. account-taken, bad-request). Don't spin; the
-        // next change/periodic run retries. Detail is never logged on release.
-        // Terminal SUCCEEDED (so it doesn't retry) but tagged error so the UI
-        // reports a failure rather than a false "synced".
+        try {
+            new SyncEngine(mRepo::update, store, identity, SyncManager.deviceId(mContext))
+                    .run(System.currentTimeMillis(), this::isStopped);
+        } catch (BackupStore.UnreachableException | BackupStore.FullException e) {
+            // The user must act first; the next change or the periodic run
+            // tries again.
+            return failed(e);
+        } catch (IOException | RuntimeException e) {
+            if (isStopped() || getRunAttemptCount() < MAX_RETRIES) {
+                return Result.retry();
+            }
+            return failed(e);
+        } finally {
+            RUNNING.unlock();
+        }
+        mPrefs.edit()
+                .putLong(Preferences.SYNC_LAST_SYNCED_AT, System.currentTimeMillis())
+                .putBoolean(Preferences.SYNC_LAST_ERROR, false)
+                .apply();
+        return Result.success();
+    }
+
+    /** Succeeded as work, so the periodic run goes on; the error is what the
+     *  Bookmarks screen shows. */
+    private Result failed(Exception e) {
         if (BuildConfig.DEBUG) {
-            Log.d(TAG, "sync did not complete (non-retryable)");
+            Log.w(TAG, "bookmarks not synced", e);
         }
         mPrefs.edit().putBoolean(Preferences.SYNC_LAST_ERROR, true).apply();
-        return Result.success(new Data.Builder()
-                .putString(KEY_STATUS, STATUS_ERROR)
-                .build());
+        return Result.success();
     }
 }

@@ -125,9 +125,9 @@ public interface WebBookmarkDao {
     @Query("UPDATE webbookmark SET deleted = 1, deleted_at = :t, updated_at = :t WHERE deleted = 0")
     int softDeleteAll(long t);
 
-    /** Hard-deletes tombstones older than the cutoff (GC after the propagation
-     *  TTL). Live rows are never touched. */
-    @Query("DELETE FROM webbookmark WHERE deleted = 1 AND deleted_at < :cutoff")
-    int gcTombstones(long cutoff);
+    /** Hard-deletes one tombstone every phone has seen. A live row with this
+     *  id is never touched. */
+    @Query("DELETE FROM webbookmark WHERE uid = :id AND deleted = 1")
+    int forgetDeleted(int id);
 
 }

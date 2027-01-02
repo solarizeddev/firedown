@@ -54,7 +54,7 @@ public final class AnonymousPost {
     }
 
     /**
-     * POSTs {@code body} to {@code SYNC_DEFAULT_BACKEND + path}; {@code
+     * POSTs {@code body} to {@code API_BACKEND + path}; {@code
      * callback} runs on the MAIN thread with {@code true} only for a 2xx.
      *
      * @param resource the server's PoW resource for this route, byte-for-byte
@@ -66,7 +66,7 @@ public final class AnonymousPost {
                             @NonNull JSONObject body,
                             @NonNull Consumer<Boolean> callback) {
         Handler main = new Handler(Looper.getMainLooper());
-        String endpoint = Preferences.SYNC_DEFAULT_BACKEND + path;
+        String endpoint = Preferences.API_BACKEND + path;
         byte[] powResource = resource.getBytes(StandardCharsets.US_ASCII);
         Request challengeRequest = new Request.Builder()
                 .url(endpoint + "/challenge")

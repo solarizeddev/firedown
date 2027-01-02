@@ -2,10 +2,10 @@
 
 Firedown is a browser and downloader for Android. It has no accounts and no
 analytics (the one thing it sends us on its own is a daily update check that
-counts installs with a token that changes every month), and its two sync features — Backup (encrypted
-downloads in a folder, WebDAV server or S3 bucket you choose) and bookmark
-sync — are built so that whoever holds the bytes **cannot read them**: not the
-storage provider, not the bookmark server, not us.
+counts installs with a token that changes every month), and Backup
+(encrypted downloads and, if you switch it on, bookmark sync, in a folder,
+WebDAV server or S3 bucket you choose) is built so that whoever holds the
+bytes **cannot read them**: not the storage provider, not us.
 
 This file is for people who want to check that claim in source rather than take
 it, and for anyone who has found a way to break it. There is a plain-language
@@ -34,7 +34,7 @@ read, and there is no Firedown server in the backup path at all.
 |---|---|
 | Key derivation from the recovery code | `app/src/main/java/com/solarized/firedown/sync/crypto/SyncIdentity.java` |
 | Per-file encryption for backed-up files | `.../sync/crypto/VaultCrypto.java` |
-| Encrypted bookmark blob + per-file sidecars | `.../sync/crypto/BookmarkBlob.java` |
+| Encrypted bookmarks + per-file sidecars | `.../sync/crypto/BookmarkBlob.java` |
 | What lands in the folder, server or bucket | `.../sync/BackupLayout.java` |
 | A bucket's keys and a server's password, sealed on the device | `.../sync/S3Settings.java`, `.../sync/WebDavSettings.java` |
 | Backup / restore pipeline | `.../sync/VaultEngine.java` |
@@ -79,10 +79,10 @@ on the signing key and on our word.
 
 ## Threat model
 
-Whoever holds the bytes is treated as **untrusted**. For Backup that is the
+Whoever holds the bytes is treated as **untrusted**: the
 provider behind the folder you picked (Google Drive, Dropbox, Nextcloud, the
-SD card's finder), or the WebDAV server or S3 bucket you signed in to; for
-bookmark sync it is our server. Assume either could be
+SD card's finder), or the WebDAV server or S3 bucket you signed in to. Assume
+it could be
 compromised, seized, subpoenaed, or misconfigured. Your files and bookmarks
 should stay unreadable in all of those cases.
 
@@ -98,8 +98,8 @@ What holds under that assumption:
   Nothing in the old place is deleted. Nothing about what is backed up, or
   where, is sent to us.
 - **Every key derives from a recovery code that never leaves the device.** It
-  is not written to the folder and not transmitted during bookmark sync. We
-  hold no copy and cannot generate one.
+  is not written to the backup place and never sent to us. We hold no copy and
+  cannot generate one.
 - **The file index is itself encrypted.** Each backed-up file sits beside a
   small encrypted sidecar holding its name, type, dates and preview image;
   the provider can list the pair, not open it.
@@ -152,7 +152,7 @@ old design and its security notes.
 ## Scope
 
 In scope: the Android app in this repository and the service behind
-`api.firedown.app` (bookmark sync, crash reports, feedback, P2P signaling).
+`api.firedown.app` (crash reports, feedback, P2P signaling).
 
 Out of scope: findings that require a rooted or already-compromised device;
 vulnerabilities in GeckoView itself (report those to

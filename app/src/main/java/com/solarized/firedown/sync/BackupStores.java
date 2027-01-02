@@ -115,6 +115,20 @@ public final class BackupStores {
         }
     }
 
+    /** Whether a place has been chosen (reachable or not): a folder, a
+     *  WebDAV server or an S3 bucket. Cheap: prefs only. */
+    static boolean hasPlace(@NonNull Context context, @NonNull SharedPreferences prefs) {
+        switch (place(context)) {
+            case WEBDAV:
+                return new WebDavSettings(context).isConfigured();
+            case S3:
+                return new S3Settings(context).isConfigured();
+            case FOLDER:
+            default:
+                return new FolderStore(context, prefs).isConfigured();
+        }
+    }
+
     /** The active place. Cheap after the first call (no keystore). */
     @NonNull
     public static BackupStore open(@NonNull Context context, @NonNull SharedPreferences prefs) {

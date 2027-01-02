@@ -283,11 +283,7 @@
     <string name="settings_sync_code_unavailable">ਰਿਕਵਰੀ ਕੋਡ ਉਪਲਬਧ ਨਹੀਂ ਹੈ</string>
     <string name="settings_sync_code_warning">ਇਹ ਰਿਕਵਰੀ ਕੋਡ ਹੀ ਤੁਹਾਡੇ ਸਿੰਕ ਕੀਤੇ ਬੁੱਕਮਾਰਕਾਂ ਦੀ ਇੱਕੋ-ਇੱਕ ਕੁੰਜੀ ਹੈ। ਇਸਨੂੰ ਆਪਣੇ ਪਾਸਵਰਡ ਮੈਨੇਜਰ ਵਿੱਚ ਜਾਂ ਕਿਸੇ ਹੋਰ ਸੁਰੱਖਿਅਤ ਥਾਂ ਸੰਭਾਲੋ। ਗੁਆਚ ਜਾਣ \'ਤੇ ਇਹ ਵਾਪਸ ਨਹੀਂ ਮਿਲ ਸਕਦਾ।</string>
     <string name="settings_sync_delete_action">ਮਿਟਾਓ</string>
-    <string name="settings_sync_delete_done">ਸਰਵਰ ਤੋਂ ਤੁਹਾਡਾ ਡਾਟਾ ਮਿਟਾ ਦਿੱਤਾ ਗਿਆ</string>
     <string name="settings_sync_delete_failed">ਮਿਟਾਇਆ ਨਹੀਂ ਜਾ ਸਕਿਆ। ਆਪਣਾ ਕਨੈਕਸ਼ਨ ਜਾਂਚੋ ਅਤੇ ਮੁੜ ਕੋਸ਼ਿਸ਼ ਕਰੋ</string>
-    <string name="settings_sync_delete_message">ਇਹ ਸਰਵਰ ਤੋਂ ਤੁਹਾਡੇ ਐਨਕ੍ਰਿਪਟ ਕੀਤੇ ਬੁੱਕਮਾਰਕ ਪੱਕੇ ਤੌਰ \'ਤੇ ਮਿਟਾ ਦਿੰਦਾ ਹੈ ਅਤੇ ਇਸ ਡਿਵਾਈਸ \'ਤੇ ਸਿੰਕ ਬੰਦ ਕਰ ਦਿੰਦਾ ਹੈ। ਇਸ ਡਿਵਾਈਸ ਦੇ ਬੁੱਕਮਾਰਕ ਰੱਖੇ ਜਾਂਦੇ ਹਨ। ਹੋਰ ਡਿਵਾਈਸ ਹੁਣ ਸਰਵਰ ਤੋਂ ਬਹਾਲ ਨਹੀਂ ਕਰ ਸਕਣਗੇ।</string>
-    <string name="settings_sync_delete_started">ਸਰਵਰ ਤੋਂ ਤੁਹਾਡਾ ਡਾਟਾ ਮਿਟਾਇਆ ਜਾ ਰਿਹਾ ਹੈ…</string>
-    <string name="settings_sync_delete_title">ਸਰਵਰ ਤੋਂ ਡਾਟਾ ਮਿਟਾਓ</string>
     <string name="settings_sync_export_caveat_message">ਇਹ ਫ਼ਾਈਲ ਬਿਨਾਂ ਐਨਕ੍ਰਿਪਸ਼ਨ ਦੇ ਸੰਭਾਲੀ ਜਾਂਦੀ ਹੈ। ਕੋਡ ਨੂੰ ਆਪਣੇ ਪਾਸਵਰਡ ਮੈਨੇਜਰ ਵਿੱਚ ਆਯਾਤ ਕਰੋ, ਫਿਰ ਫ਼ਾਈਲ ਮਿਟਾ ਦਿਓ।</string>
     <string name="settings_sync_export_continue">ਜਾਰੀ ਰੱਖੋ</string>
     <string name="settings_sync_export_done">ਰਿਕਵਰੀ ਕੋਡ ਸੰਭਾਲਿਆ</string>
@@ -297,16 +293,11 @@
     <string name="settings_sync_help_title">ਸਿੰਕ ਐਨਕ੍ਰਿਪਸ਼ਨ ਕਿਵੇਂ ਕੰਮ ਕਰਦੀ ਹੈ</string>
     <string name="settings_sync_last_synced">ਚਾਲੂ। ਆਖਰੀ ਸਿੰਕ %1$s</string>
     <string name="settings_sync_never_synced">ਚਾਲੂ। ਅਜੇ ਸਿੰਕ ਨਹੀਂ ਹੋਇਆ</string>
-    <string name="settings_sync_now_failed">ਬੁੱਕਮਾਰਕ ਸਿੰਕ ਨਹੀਂ ਹੋ ਸਕੇ। ਆਪਣਾ ਕਨੈਕਸ਼ਨ ਜਾਂਚੋ ਅਤੇ ਮੁੜ ਕੋਸ਼ਿਸ਼ ਕਰੋ</string>
     <string name="settings_sync_restore_action">ਬਹਾਲ ਕਰੋ</string>
     <string name="settings_sync_show_code_title">ਰਿਕਵਰੀ ਕੋਡ ਵਿਖਾਓ</string>
-    <string name="settings_sync_sign_out_action">ਬੰਦ ਕਰੋ</string>
-    <string name="settings_sync_sign_out_message">ਬੁੱਕਮਾਰਕ ਸਿੰਕ ਬੰਦ ਕਰ ਦਿੱਤਾ ਜਾਵੇਗਾ ਅਤੇ ਰਿਕਵਰੀ ਕੋਡ ਇਸ ਡਿਵਾਈਸ ਤੋਂ ਹਟਾ ਦਿੱਤਾ ਜਾਵੇਗਾ। ਤੁਹਾਡੇ ਬੁੱਕਮਾਰਕ ਇੱਥੇ ਹੀ ਰਹਿਣਗੇ। ਜੇ ਤੁਸੀਂ ਬਾਅਦ ਵਿੱਚ ਮੁੜ ਸਿੰਕ ਕਰਨਾ ਚਾਹੁੰਦੇ ਹੋ ਤਾਂ ਯਕੀਨੀ ਬਣਾਓ ਕਿ ਤੁਸੀਂ ਆਪਣਾ ਰਿਕਵਰੀ ਕੋਡ ਸੰਭਾਲ ਲਿਆ ਹੈ।</string>
-    <string name="settings_sync_sign_out_title">ਸਿੰਕ ਬੰਦ ਕਰੋ</string>
     <string name="settings_sync_signed_out">ਬੁੱਕਮਾਰਕ ਸਿੰਕ ਬੰਦ ਕੀਤਾ</string>
     <string name="settings_sync_switch_summary">ਬੰਦ। ਤੁਹਾਡੇ ਬੁੱਕਮਾਰਕ ਇਸ ਡਿਵਾਈਸ \'ਤੇ ਹੀ ਰਹਿੰਦੇ ਹਨ</string>
     <string name="settings_sync_title">ਬੁੱਕਮਾਰਕ ਸਿੰਕ ਕਰੋ</string>
-    <string name="sync_banner_subtitle">ਐਂਡ-ਟੂ-ਐਂਡ ਐਨਕ੍ਰਿਪਟ ਕੀਤਾ। ਕੋਈ ਖਾਤਾ ਨਹੀਂ, ਕੋਈ ਈਮੇਲ ਨਹੀਂ।</string>
     <string name="sync_banner_action">ਸਿੰਕ ਚਾਲੂ ਕਰੋ</string>
     <string name="sync_banner_title">ਆਪਣੇ ਬੁੱਕਮਾਰਕ ਸਿੰਕ ਕਰੋ</string>
 </resources>

@@ -60,11 +60,7 @@
     <string name="settings_sync_code_unavailable">ریکوری کوڈ دستیاب نئیں</string>
     <string name="settings_sync_code_warning">ایہہ ریکوری کوڈ ای تہاڈے سِنک کیتے بُک مارکاں دی اکو اک کنجی اے۔ ایہنوں اپنے پاس ورڈ مینیجر چ یا کسے ہور محفوظ تھاں سانبھو۔ گواچ جان تے ایہہ واپس نئیں مل سکدا۔</string>
     <string name="settings_sync_delete_action">مٹاؤ</string>
-    <string name="settings_sync_delete_done">سرور توں تہاڈا ڈیٹا مٹا دتا گیا</string>
     <string name="settings_sync_delete_failed">مٹایا نہ جا سکیا۔ اپنا کنکشن ویکھو تے مُڑ کوشش کرو</string>
-    <string name="settings_sync_delete_message">ایہہ سرور توں تہاڈے اینکرپٹ کیتے بُک مارک پکے طور تے مٹا دیندا اے تے ایس ڈیوائس تے سِنک بند کر دیندا اے۔ ایس ڈیوائس دے بُک مارک رکھے جاندے نیں۔ ہور ڈیوائس ہُن سرور توں بحال نئیں کر سکن گے۔</string>
-    <string name="settings_sync_delete_started">سرور توں تہاڈا ڈیٹا مٹایا جا رہیا اے…</string>
-    <string name="settings_sync_delete_title">سرور توں ڈیٹا مٹاؤ</string>
     <string name="settings_sync_export_caveat_message">ایہہ فائل بغیر اینکرپشن دے سانبھی جاندی اے۔ کوڈ نوں اپنے پاس ورڈ مینیجر چ درآمد کرو، فیر فائل مٹا دیو۔</string>
     <string name="settings_sync_export_continue">جاری رکھو</string>
     <string name="settings_sync_export_done">ریکوری کوڈ سانبھیا</string>
@@ -74,16 +70,11 @@
     <string name="settings_sync_help_title">سِنک اینکرپشن کِنج کم کردی اے</string>
     <string name="settings_sync_last_synced">چالو۔ آخری سِنک %1$s</string>
     <string name="settings_sync_never_synced">چالو۔ ہلے سِنک نئیں ہویا</string>
-    <string name="settings_sync_now_failed">بُک مارک سِنک نہ ہو سکے۔ اپنا کنکشن ویکھو تے مُڑ کوشش کرو</string>
     <string name="settings_sync_restore_action">بحال کرو</string>
     <string name="settings_sync_show_code_title">ریکوری کوڈ ویکھاؤ</string>
-    <string name="settings_sync_sign_out_action">بند کرو</string>
-    <string name="settings_sync_sign_out_message">بُک مارک سِنک بند کر دتا جاوے گا تے ریکوری کوڈ ایس ڈیوائس توں ہٹا دتا جاوے گا۔ تہاڈے بُک مارک ایتھے ای رہن گے۔ جے تُسیں بعد چ مُڑ سِنک کرنا چاہندے او تے یقینی بناؤ کہ تُسیں اپنا ریکوری کوڈ سانبھ لیا اے۔</string>
-    <string name="settings_sync_sign_out_title">سِنک بند کرو</string>
     <string name="settings_sync_signed_out">بُک مارک سِنک بند کیتا</string>
     <string name="settings_sync_switch_summary">بند۔ تہاڈے بُک مارک ایس ڈیوائس تے ای رہندے نیں</string>
     <string name="settings_sync_title">بُک مارک سِنک کرو</string>
-    <string name="sync_banner_subtitle">اینڈ ٹو اینڈ اینکرپٹ کیتا۔ کوئی کھاتہ نئیں، کوئی ای میل نئیں۔</string>
     <string name="sync_banner_action">سِنک چالو کرو</string>
     <string name="sync_banner_title">اپنے بُک مارک سِنک کرو</string>
 </resources>

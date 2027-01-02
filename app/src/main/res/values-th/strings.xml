@@ -286,11 +286,7 @@
     <string name="settings_sync_code_unavailable">รหัสกู้คืนไม่พร้อมใช้งาน</string>
     <string name="settings_sync_code_warning">รหัสกู้คืนนี้เป็นกุญแจเดียวสำหรับบุ๊กมาร์กที่ซิงค์ของคุณ บันทึกไว้ในตัวจัดการรหัสผ่าน หรือที่ปลอดภัยอื่น ไม่สามารถกู้คืนได้หากสูญหาย</string>
     <string name="settings_sync_delete_action">ลบ</string>
-    <string name="settings_sync_delete_done">ข้อมูลของคุณถูกลบออกจากเซิร์ฟเวอร์แล้ว</string>
     <string name="settings_sync_delete_failed">ลบไม่ได้ ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง</string>
-    <string name="settings_sync_delete_message">การดำเนินการนี้จะลบบุ๊กมาร์กที่เข้ารหัสของคุณออกจากเซิร์ฟเวอร์อย่างถาวรและปิดการซิงค์บนอุปกรณ์นี้ บุ๊กมาร์กบนอุปกรณ์นี้จะยังคงอยู่ ไม่สามารถเลิกทำได้ อุปกรณ์อื่นจะไม่สามารถกู้คืนจากเซิร์ฟเวอร์ได้อีก</string>
-    <string name="settings_sync_delete_started">กำลังลบข้อมูลของคุณจากเซิร์ฟเวอร์…</string>
-    <string name="settings_sync_delete_title">ลบข้อมูลจากเซิร์ฟเวอร์</string>
     <string name="settings_sync_export_caveat_message">ไฟล์นี้ไม่ได้เข้ารหัส นำโค้ดไปเก็บในตัวจัดการรหัสผ่าน แล้วลบไฟล์</string>
     <string name="settings_sync_export_continue">ดำเนินการต่อ</string>
     <string name="settings_sync_export_done">บันทึกรหัสกู้คืนแล้ว</string>
@@ -300,16 +296,11 @@
     <string name="settings_sync_help_title">การเข้ารหัสการซิงค์ทำงานอย่างไร</string>
     <string name="settings_sync_last_synced">เปิด ซิงค์ล่าสุด %1$s</string>
     <string name="settings_sync_never_synced">เปิด ยังไม่ได้ซิงค์</string>
-    <string name="settings_sync_now_failed">ไม่สามารถซิงค์บุ๊กมาร์กได้ ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง</string>
     <string name="settings_sync_restore_action">กู้คืน</string>
     <string name="settings_sync_show_code_title">แสดงรหัสกู้คืน</string>
-    <string name="settings_sync_sign_out_action">ปิด</string>
-    <string name="settings_sync_sign_out_message">การซิงค์บุ๊กมาร์กจะถูกปิดและรหัสกู้คืนจะถูกลบออกจากอุปกรณ์นี้ บุ๊กมาร์กของคุณยังคงอยู่ที่นี่ ตรวจสอบให้แน่ใจว่าคุณได้บันทึกรหัสกู้คืนไว้หากต้องการซิงค์อีกครั้งในภายหลัง</string>
-    <string name="settings_sync_sign_out_title">ปิดการซิงค์</string>
     <string name="settings_sync_signed_out">ปิดการซิงค์บุ๊กมาร์กแล้ว</string>
     <string name="settings_sync_switch_summary">ปิด บุ๊กมาร์กของคุณยังคงอยู่บนอุปกรณ์นี้</string>
     <string name="settings_sync_title">ซิงค์บุ๊กมาร์ก</string>
-    <string name="sync_banner_subtitle">เข้ารหัสครบวงจร ไม่ต้องมีบัญชี ไม่ต้องมีอีเมล</string>
     <string name="sync_banner_action">เปิดการซิงค์</string>
     <string name="sync_banner_title">ซิงค์บุ๊กมาร์กของคุณ</string>
 </resources>

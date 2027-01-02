@@ -289,11 +289,7 @@
     <string name="settings_sync_code_unavailable">رمز الاسترداد غير متوفر</string>
     <string name="settings_sync_code_warning">رمز الاسترداد هذا هو المفتاح الوحيد لإشاراتك المرجعية المتزامنة. احفظه في مدير كلمات المرور أو في مكان آمن آخر. لا يمكن استعادته إذا فُقد.</string>
     <string name="settings_sync_delete_action">حذف</string>
-    <string name="settings_sync_delete_done">تم حذف بياناتك من الخادم</string>
     <string name="settings_sync_delete_failed">تعذّر الحذف. تحقق من اتصالك وحاول مرة أخرى</string>
-    <string name="settings_sync_delete_message">يؤدي هذا إلى محو إشاراتك المرجعية المشفّرة من الخادم نهائيًا وإيقاف المزامنة على هذا الجهاز. تبقى الإشارات المرجعية على هذا الجهاز. لن تتمكن الأجهزة الأخرى من الاستعادة من الخادم بعد الآن.</string>
-    <string name="settings_sync_delete_started">جارٍ حذف بياناتك من الخادم…</string>
-    <string name="settings_sync_delete_title">حذف البيانات من الخادم</string>
     <string name="settings_sync_export_caveat_message">يُحفظ هذا الملف غير مشفّر. استورد الرمز إلى مدير كلمات المرور، ثم احذف الملف.</string>
     <string name="settings_sync_export_continue">متابعة</string>
     <string name="settings_sync_export_done">تم حفظ رمز الاسترداد</string>
@@ -303,16 +299,11 @@
     <string name="settings_sync_help_title">كيف يعمل تشفير المزامنة</string>
     <string name="settings_sync_last_synced">مفعّلة. آخر مزامنة %1$s</string>
     <string name="settings_sync_never_synced">مفعّلة. لم تتم المزامنة بعد</string>
-    <string name="settings_sync_now_failed">تعذّرت مزامنة الإشارات المرجعية. تحقق من اتصالك وحاول مرة أخرى</string>
     <string name="settings_sync_restore_action">استعادة</string>
     <string name="settings_sync_show_code_title">إظهار رمز الاسترداد</string>
-    <string name="settings_sync_sign_out_action">إيقاف التشغيل</string>
-    <string name="settings_sync_sign_out_message">سيتم إيقاف مزامنة الإشارات المرجعية وإزالة رمز الاسترداد من هذا الجهاز. تبقى إشاراتك المرجعية هنا. تأكد من حفظ رمز الاسترداد إذا أردت المزامنة مرة أخرى لاحقًا.</string>
-    <string name="settings_sync_sign_out_title">إيقاف المزامنة</string>
     <string name="settings_sync_signed_out">تم إيقاف مزامنة الإشارات المرجعية</string>
     <string name="settings_sync_switch_summary">مُعطّلة. تبقى إشاراتك المرجعية على هذا الجهاز</string>
     <string name="settings_sync_title">مزامنة الإشارات المرجعية</string>
-    <string name="sync_banner_subtitle">مشفّرة من طرف إلى طرف. بلا حساب، بلا بريد إلكتروني.</string>
     <string name="sync_banner_action">فعّل المزامنة</string>
     <string name="sync_banner_title">زامن إشاراتك المرجعية</string>
 </resources>

@@ -19,17 +19,16 @@ import dagger.hilt.android.AndroidEntryPoint;
 
 /**
  * "Delete backup data" — the sub-screen behind the ONE erasure door on the
- * Backup screen, holding the two SCOPED deletions as rows: bookmarks (the
- * server-side document; turns sync off too) and backed-up files (the account
- * directory in the backup FOLDER; keeps the code and the folder grant — see
- * {@link CloudBackupManager#deleteAllData}).
+ * Backup screen, holding the two SCOPED deletions as rows, both in the backup
+ * place: bookmarks (turns sync off too) and backed-up files (keeps the code
+ * and the folder grant — see {@link CloudBackupManager#deleteAllData}).
  * Each row confirms in its own dialog; the dialogs moved here verbatim from
  * {@code SyncSettingsFragment}, which used to offer them from two root rows and
  * then, briefly, from a chooser dialog. A destination was preferred over that
  * chooser so each row can state its consequence in place (see
  * {@code settings_cloud_delete.xml}).
  *
- * <p>Row visibility follows what applies RIGHT NOW — bookmark sync on, backup
+ * <p>Row visibility follows what applies RIGHT NOW — bookmarks synced, backup
  * set up — re-read on every resume and after each deletion completes, so a
  * finished erasure retires its own row. The Backup screen re-evaluates the door
  * itself when the user returns (its {@code onResume} → {@code updateState}).
@@ -86,11 +85,10 @@ public class CloudDeleteFragment extends BasePreferenceFragment
         return false;
     }
 
-    /** A row shows only while its deletion applies: bookmarks while sync is on
-     *  (the erasure also turns sync off), backups while an account is set up. */
+    /** A row shows only while its deletion applies. */
     private void applyVisibility() {
         if (mBookmarks != null) {
-            mBookmarks.setVisible(mSyncManager.isEnabled());
+            mBookmarks.setVisible(mSyncManager.hasBackedUpBookmarks());
         }
         if (mBackups != null) {
             mBackups.setVisible(mCloudBackup.isSetUp());
@@ -98,23 +96,21 @@ public class CloudDeleteFragment extends BasePreferenceFragment
     }
 
     /**
-     * Confirms and runs the bookmark server-side erasure (right-to-erasure) —
-     * distinct from turning sync off; on success it also turns sync off locally.
-     * SCOPED: bookmarks only.
+     * Confirms and deletes the bookmarks from the backup place, which also
+     * turns sync off. SCOPED: bookmarks only.
      */
     private void showDeleteBookmarksDialog() {
         new SecureDialogBuilder(requireContext())
-                .setTitle(R.string.settings_sync_delete_title)
-                .setMessage(R.string.settings_sync_delete_message)
+                .setTitle(R.string.settings_sync_delete_backup_title)
+                .setMessage(R.string.settings_sync_delete_backup_message)
                 .setPositiveButton(R.string.settings_sync_delete_action, (dialog, which) -> {
-                    snackbar(getString(R.string.settings_sync_delete_started));
-                    mSyncManager.deleteServerData(ok -> {
+                    mSyncManager.deleteFromBackup(ok -> {
                         if (!isAdded()) {
                             return;
                         }
                         applyVisibility();
                         snackbar(getString(ok
-                                ? R.string.settings_sync_delete_done
+                                ? R.string.settings_sync_delete_backup_done
                                 : R.string.settings_sync_delete_failed));
                     });
                 })

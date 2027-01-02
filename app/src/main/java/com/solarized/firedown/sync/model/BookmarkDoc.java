@@ -47,8 +47,8 @@ public final class BookmarkDoc {
                     b.put("url", it.url);
                     b.put("title", it.title == null ? JSONObject.NULL : it.title);
                     b.put("date", it.date);
-                    b.put("icon", it.icon == null ? JSONObject.NULL : it.icon);
-                    b.put("preview", it.preview == null ? JSONObject.NULL : it.preview);
+                    b.put("icon", link(it.icon));
+                    b.put("preview", link(it.preview));
                     b.put("updatedAt", it.updatedAt);
                     bookmarks.put(b);
                 }
@@ -59,6 +59,12 @@ public final class BookmarkDoc {
         } catch (JSONException e) {
             throw new IllegalStateException("bookmark doc serialize failed", e);
         }
+    }
+
+    /** A picture's address. One that IS the picture (data:) stays on its
+     *  phone: a few hundred of those make a file of many megabytes. */
+    private static Object link(String picture) {
+        return picture == null || picture.startsWith("data:") ? JSONObject.NULL : picture;
     }
 
     /** Parses the JSON string back to items (live + tombstones). */
@@ -100,6 +106,15 @@ public final class BookmarkDoc {
             throw new IllegalStateException("bookmark doc parse failed", e);
         }
         return out;
+    }
+
+    /** When the document was written; 0 when it does not say. */
+    public static long writtenAt(String json) {
+        try {
+            return new JSONObject(json).optLong("updated_at", 0);
+        } catch (JSONException e) {
+            throw new IllegalStateException("bookmark doc parse failed", e);
+        }
     }
 
     private static String optStringOrNull(JSONObject o, String key) {

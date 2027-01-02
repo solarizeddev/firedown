@@ -253,3 +253,9 @@ The app's part is done in release N. What remains:
   shredded and it was powered off; OVH deletes it at the end of the billing
   period (~2026-11-01). Left: merge `sunset/delete-storage-mint` (rebased on
   main as bb97f14, all checks green).
+- 2027-01-02 — bookmark sync leaves the server: from the release after 1.2.17
+  the app keeps bookmarks in the user's backup place. The maintainer decided
+  on no transition. On that day: 60 accounts, 22 synced in 30 days. After the
+  release `firedown-api` can drop its registration and `/v1/sync` routes and the tables
+  `accounts` and `bookmark_docs`; crash, feedback, P2P, relay credentials and
+  the R8 mappings stay. Older app versions then report a sync error.

@@ -297,11 +297,7 @@
     <string name="settings_sync_code_unavailable">קוד השחזור אינו זמין</string>
     <string name="settings_sync_code_warning">קוד שחזור זה הוא המפתח היחיד לסימניות המסונכרנות שלך. שמור אותו במנהל הסיסמאות שלך או במקום בטוח אחר. לא ניתן לשחזר אותו אם יאבד.</string>
     <string name="settings_sync_delete_action">מחק</string>
-    <string name="settings_sync_delete_done">הנתונים שלך נמחקו מהשרת</string>
     <string name="settings_sync_delete_failed">לא ניתן למחוק. בדוק את החיבור ונסה שוב</string>
-    <string name="settings_sync_delete_message">פעולה זו מוחקת לצמיתות את הסימניות המוצפנות שלך מהשרת ומכבה את הסנכרון במכשיר זה. הסימניות במכשיר זה נשמרות. מכשירים אחרים לא יוכלו עוד לשחזר מהשרת.</string>
-    <string name="settings_sync_delete_started">מוחק את הנתונים שלך מהשרת…</string>
-    <string name="settings_sync_delete_title">מחיקת נתונים מהשרת</string>
     <string name="settings_sync_export_caveat_message">קובץ זה נשמר ללא הצפנה. ייבא את הקוד למנהל הסיסמאות שלך, ואז מחק את הקובץ.</string>
     <string name="settings_sync_export_continue">המשך</string>
     <string name="settings_sync_export_done">קוד השחזור נשמר</string>
@@ -311,16 +307,11 @@
     <string name="settings_sync_help_title">כיצד פועלת הצפנת הסנכרון</string>
     <string name="settings_sync_last_synced">פעיל. סונכרן לאחרונה %1$s</string>
     <string name="settings_sync_never_synced">פעיל. עדיין לא סונכרן</string>
-    <string name="settings_sync_now_failed">לא ניתן לסנכרן סימניות. בדוק את החיבור ונסה שוב</string>
     <string name="settings_sync_restore_action">שחזר</string>
     <string name="settings_sync_show_code_title">הצג קוד שחזור</string>
-    <string name="settings_sync_sign_out_action">כבה</string>
-    <string name="settings_sync_sign_out_message">סנכרון הסימניות יכובה וקוד השחזור יוסר ממכשיר זה. הסימניות שלך נשארות כאן. ודא ששמרת את קוד השחזור שלך אם תרצה לסנכרן שוב מאוחר יותר.</string>
-    <string name="settings_sync_sign_out_title">כיבוי סנכרון</string>
     <string name="settings_sync_signed_out">סנכרון הסימניות כובה</string>
     <string name="settings_sync_switch_summary">כבוי. הסימניות שלך נשארות במכשיר זה</string>
     <string name="settings_sync_title">סנכרון סימניות</string>
-    <string name="sync_banner_subtitle">מוצפן מקצה לקצה. ללא חשבון, ללא אימייל.</string>
     <string name="sync_banner_action">הפעלת סנכרון</string>
     <string name="sync_banner_title">סנכרן את הסימניות שלך</string>
 </resources>

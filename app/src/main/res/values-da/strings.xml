@@ -297,11 +297,7 @@
     <string name="settings_sync_code_unavailable">Gendannelseskode ikke tilgængelig</string>
     <string name="settings_sync_code_warning">Denne gendannelseskode er den eneste nøgle til dine synkroniserede bogmærker. Gem den i din adgangskodeadministrator eller et andet sikkert sted. Den kan ikke gendannes, hvis den mistes.</string>
     <string name="settings_sync_delete_action">Slet</string>
-    <string name="settings_sync_delete_done">Dine data blev slettet fra serveren</string>
     <string name="settings_sync_delete_failed">Kunne ikke slette. Tjek din forbindelse og prøv igen</string>
-    <string name="settings_sync_delete_message">Dette sletter permanent dine krypterede bogmærker fra serveren og slår synkronisering fra på denne enhed. Bogmærkerne på denne enhed beholdes. Andre enheder vil ikke længere kunne gendanne fra serveren.</string>
-    <string name="settings_sync_delete_started">Sletter dine data fra serveren…</string>
-    <string name="settings_sync_delete_title">Slet data fra server</string>
     <string name="settings_sync_export_caveat_message">Denne fil gemmes ukrypteret. Importér koden i din adgangskodeadministrator, og slet derefter filen.</string>
     <string name="settings_sync_export_continue">Fortsæt</string>
     <string name="settings_sync_export_done">Gendannelseskode gemt</string>
@@ -311,16 +307,11 @@
     <string name="settings_sync_help_title">Sådan fungerer synkroniseringskryptering</string>
     <string name="settings_sync_last_synced">Til. Sidst synkroniseret %1$s</string>
     <string name="settings_sync_never_synced">Til. Ikke synkroniseret endnu</string>
-    <string name="settings_sync_now_failed">Kunne ikke synkronisere bogmærker. Tjek din forbindelse og prøv igen</string>
     <string name="settings_sync_restore_action">Gendan</string>
     <string name="settings_sync_show_code_title">Vis gendannelseskode</string>
-    <string name="settings_sync_sign_out_action">Slå fra</string>
-    <string name="settings_sync_sign_out_message">Bogmærkesynkronisering slås fra, og gendannelseskoden fjernes fra denne enhed. Dine bogmærker bliver her. Sørg for, at du har gemt din gendannelseskode, hvis du vil synkronisere igen senere.</string>
-    <string name="settings_sync_sign_out_title">Slå synkronisering fra</string>
     <string name="settings_sync_signed_out">Bogmærkesynkronisering slået fra</string>
     <string name="settings_sync_switch_summary">Fra. Dine bogmærker bliver på denne enhed</string>
     <string name="settings_sync_title">Synkronisér bogmærker</string>
-    <string name="sync_banner_subtitle">End-to-end-krypteret. Ingen konto, ingen e-mail.</string>
     <string name="sync_banner_action">Slå synkronisering til</string>
     <string name="sync_banner_title">Synkronisér dine bogmærker</string>
 </resources>

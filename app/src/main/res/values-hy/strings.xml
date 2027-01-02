@@ -282,11 +282,7 @@
     <string name="settings_sync_code_unavailable">Վերականգնման կոդը անհասանելի է</string>
     <string name="settings_sync_code_warning">Այս վերականգնման կոդը ձեր համաժամացված էջանիշերի միակ բանալին է։ Պահպանեք այն ձեր գաղտնաբառերի կառավարիչում՝ կամ այլ ապահով տեղում։ Կորստի դեպքում այն հնարավոր չէ վերականգնել։</string>
     <string name="settings_sync_delete_action">Ջնջել</string>
-    <string name="settings_sync_delete_done">Ձեր տվյալները ջնջվեցին սերվերից</string>
     <string name="settings_sync_delete_failed">Չհաջողվեց ջնջել՝ ստուգեք ձեր կապը և կրկին փորձեք</string>
-    <string name="settings_sync_delete_message">Սա ընդմիշտ ջնջում է ձեր գաղտնագրված էջանիշերը սերվերից և անջատում համաժամացումը այս սարքում։ Այս սարքի էջանիշերը պահպանվում են։ Սա հնարավոր չէ չեղարկել՝ այլ սարքերն այլևս չեն կարողանա վերականգնել սերվերից։</string>
-    <string name="settings_sync_delete_started">Ձեր տվյալները ջնջվում են սերվերից…</string>
-    <string name="settings_sync_delete_title">Ջնջել տվյալները սերվերից</string>
     <string name="settings_sync_export_caveat_message">Այս ֆայլը գաղտնագրված չէ։ Ներմուծեք կոդը ձեր գաղտնաբառերի կառավարիչ, ապա ջնջեք ֆայլը։</string>
     <string name="settings_sync_export_continue">Շարունակել</string>
     <string name="settings_sync_export_done">Վերականգնման կոդը պահպանվեց</string>
@@ -296,16 +292,11 @@
     <string name="settings_sync_help_title">Ինչպես է աշխատում համաժամացման գաղտնագրումը</string>
     <string name="settings_sync_last_synced">Միացված է՝ վերջին համաժամացումը %1$s</string>
     <string name="settings_sync_never_synced">Միացված է՝ դեռ չի համաժամացվել</string>
-    <string name="settings_sync_now_failed">Չհաջողվեց համաժամացնել էջանիշերը՝ ստուգեք ձեր կապը և կրկին փորձեք</string>
     <string name="settings_sync_restore_action">Վերականգնել</string>
     <string name="settings_sync_show_code_title">Ցույց տալ վերականգնման կոդը</string>
-    <string name="settings_sync_sign_out_action">Անջատել</string>
-    <string name="settings_sync_sign_out_message">Էջանիշերի համաժամացումը կանջատվի, և վերականգնման կոդը կհեռացվի այս սարքից։ Ձեր էջանիշերը մնում են այստեղ։ Համոզվեք, որ պահպանել եք ձեր վերականգնման կոդը, եթե ցանկանում եք ավելի ուշ կրկին համաժամացնել։</string>
-    <string name="settings_sync_sign_out_title">Անջատել համաժամացումը</string>
     <string name="settings_sync_signed_out">Էջանիշերի համաժամացումն անջատվեց</string>
     <string name="settings_sync_switch_summary">Անջատված է՝ ձեր էջանիշերը մնում են այս սարքում</string>
     <string name="settings_sync_title">Համաժամացնել էջանիշերը</string>
-    <string name="sync_banner_subtitle">Ծայրից ծայր գաղտնագրված։ Առանց հաշվի, առանց էլ. փոստի։</string>
     <string name="sync_banner_action">Միացնել համաժամացումը</string>
     <string name="sync_banner_title">Համաժամացրեք ձեր էջանիշերը</string>
 </resources>

@@ -257,11 +257,7 @@
     <string name="settings_sync_code_unavailable">ریکوری کوڈ دستیاب نہیں</string>
     <string name="settings_sync_code_warning">یہ ریکوری کوڈ آپ کے مطابقت پذیر بک مارکس کی واحد کنجی ہے۔ اسے اپنے پاس ورڈ مینیجر یا کسی اور محفوظ جگہ میں محفوظ کریں۔ کھو جانے پر اسے بحال نہیں کیا جا سکتا۔</string>
     <string name="settings_sync_delete_action">حذف کریں</string>
-    <string name="settings_sync_delete_done">آپ کا ڈیٹا سرور سے حذف کر دیا گیا</string>
     <string name="settings_sync_delete_failed">حذف نہیں ہو سکا۔ اپنا کنکشن چیک کریں اور دوبارہ کوشش کریں</string>
-    <string name="settings_sync_delete_message">یہ آپ کے خفیہ کردہ بک مارکس کو سرور سے مستقل طور پر مٹا دیتا ہے اور اس آلے پر مطابقت پذیری بند کر دیتا ہے۔ اس آلے کے بک مارکس برقرار رہتے ہیں۔ دیگر آلات اب سرور سے بحال نہیں کر سکیں گے۔</string>
-    <string name="settings_sync_delete_started">آپ کا ڈیٹا سرور سے حذف کیا جا رہا ہے…</string>
-    <string name="settings_sync_delete_title">سرور سے ڈیٹا حذف کریں</string>
     <string name="settings_sync_export_caveat_message">یہ فائل غیر خفیہ محفوظ ہوتی ہے۔ کوڈ کو اپنے پاس ورڈ مینیجر میں درآمد کریں، پھر فائل حذف کر دیں۔</string>
     <string name="settings_sync_export_continue">جاری رکھیں</string>
     <string name="settings_sync_export_done">ریکوری کوڈ محفوظ ہو گیا</string>
@@ -271,16 +267,11 @@
     <string name="settings_sync_help_title">مطابقت پذیری کی خفیہ کاری کیسے کام کرتی ہے</string>
     <string name="settings_sync_last_synced">آن۔ آخری مطابقت پذیری %1$s</string>
     <string name="settings_sync_never_synced">آن۔ ابھی تک مطابقت پذیر نہیں</string>
-    <string name="settings_sync_now_failed">بک مارکس مطابقت پذیر نہیں ہو سکے۔ اپنا کنکشن چیک کریں اور دوبارہ کوشش کریں</string>
     <string name="settings_sync_restore_action">بحال کریں</string>
     <string name="settings_sync_show_code_title">ریکوری کوڈ دکھائیں</string>
-    <string name="settings_sync_sign_out_action">بند کریں</string>
-    <string name="settings_sync_sign_out_message">بک مارک مطابقت پذیری بند کر دی جائے گی اور ریکوری کوڈ اس آلے سے ہٹا دیا جائے گا۔ آپ کے بک مارکس یہیں رہتے ہیں۔ اگر آپ بعد میں دوبارہ مطابقت پذیر کرنا چاہیں تو یقینی بنائیں کہ آپ نے اپنا ریکوری کوڈ محفوظ کر لیا ہے۔</string>
-    <string name="settings_sync_sign_out_title">مطابقت پذیری بند کریں</string>
     <string name="settings_sync_signed_out">بک مارک مطابقت پذیری بند کر دی گئی</string>
     <string name="settings_sync_switch_summary">بند۔ آپ کے بک مارکس اس آلے پر رہتے ہیں</string>
     <string name="settings_sync_title">بک مارکس مطابقت پذیر کریں</string>
-    <string name="sync_banner_subtitle">سرے تا سرے خفیہ۔ کوئی اکاؤنٹ نہیں، کوئی ای میل نہیں۔</string>
     <string name="sync_banner_action">مطابقت پذیری آن کریں</string>
     <string name="sync_banner_title">اپنے بک مارکس مطابقت پذیر کریں</string>
 </resources>

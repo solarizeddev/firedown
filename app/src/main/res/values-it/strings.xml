@@ -317,11 +317,7 @@
     <string name="settings_sync_code_unavailable">Codice di recupero non disponibile</string>
     <string name="settings_sync_code_warning">Questo codice di recupero è l\'unica chiave dei tuoi segnalibri sincronizzati. Salvalo nel tuo gestore di password o in un altro luogo sicuro. Non può essere recuperato se viene perso.</string>
     <string name="settings_sync_delete_action">Elimina</string>
-    <string name="settings_sync_delete_done">I tuoi dati sono stati eliminati dal server</string>
     <string name="settings_sync_delete_failed">Impossibile eliminare. Verifica la connessione e riprova</string>
-    <string name="settings_sync_delete_message">Questa operazione cancella definitivamente i tuoi segnalibri crittografati dal server e disattiva la sincronizzazione su questo dispositivo. I segnalibri su questo dispositivo vengono conservati. Gli altri dispositivi non potranno più ripristinare dal server.</string>
-    <string name="settings_sync_delete_started">Eliminazione dei tuoi dati dal server…</string>
-    <string name="settings_sync_delete_title">Elimina i dati dal server</string>
     <string name="settings_sync_export_caveat_message">Questo file viene salvato senza crittografia. Importa il codice nel tuo gestore di password, poi elimina il file.</string>
     <string name="settings_sync_export_continue">Continua</string>
     <string name="settings_sync_export_done">Codice di recupero salvato</string>
@@ -331,16 +327,11 @@
     <string name="settings_sync_help_title">Come funziona la crittografia della sincronizzazione</string>
     <string name="settings_sync_last_synced">Attivo. Ultima sincronizzazione %1$s</string>
     <string name="settings_sync_never_synced">Attivo. Non ancora sincronizzato</string>
-    <string name="settings_sync_now_failed">Impossibile sincronizzare i segnalibri. Verifica la connessione e riprova</string>
     <string name="settings_sync_restore_action">Ripristina</string>
     <string name="settings_sync_show_code_title">Mostra il codice di recupero</string>
-    <string name="settings_sync_sign_out_action">Disattiva</string>
-    <string name="settings_sync_sign_out_message">La sincronizzazione dei segnalibri verrà disattivata e il codice di recupero rimosso da questo dispositivo. I tuoi segnalibri restano qui. Assicurati di aver salvato il codice di recupero se vuoi sincronizzare di nuovo in seguito.</string>
-    <string name="settings_sync_sign_out_title">Disattiva la sincronizzazione</string>
     <string name="settings_sync_signed_out">Sincronizzazione dei segnalibri disattivata</string>
     <string name="settings_sync_switch_summary">Disattivata. I tuoi segnalibri restano su questo dispositivo</string>
     <string name="settings_sync_title">Sincronizza segnalibri</string>
-    <string name="sync_banner_subtitle">Crittografata end-to-end. Senza account, senza e-mail.</string>
     <string name="sync_banner_action">Attiva la sincronizzazione</string>
     <string name="sync_banner_title">Sincronizza i tuoi segnalibri</string>
 </resources>

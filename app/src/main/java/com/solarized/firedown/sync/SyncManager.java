@@ -15,8 +15,8 @@ import com.solarized.firedown.data.di.Qualifiers;
 import com.solarized.firedown.data.repository.WebBookmarkDataRepository;
 import com.solarized.firedown.sync.crypto.SyncIdentity;
 
+import java.io.IOException;
 import java.util.List;
-import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
@@ -24,14 +24,14 @@ import javax.inject.Inject;
 import javax.inject.Singleton;
 
 import dagger.hilt.android.qualifiers.ApplicationContext;
-import okhttp3.OkHttpClient;
 
 /**
- * The bookmarks-sync facade the UI talks to: enable/disable, show/restore the
- * recovery code, choose the backend, trigger a sync, sign out. It owns the wiring
- * between the bookmark repository (tombstone-on-delete + change trigger) and the
- * WorkManager scheduler. Network work runs in the {@link SyncWorker}; the manager
- * only debounces change triggers and flips state.
+ * The bookmarks-sync facade the UI talks to: turn it on or off, show or adopt
+ * the recovery code, delete what the backup place holds. Bookmarks travel
+ * through the backup place the user chose ({@link SyncEngine}); there is no
+ * Firedown server in it. This class owns the wiring between the bookmark
+ * repository (tombstone-on-delete + change trigger) and the WorkManager
+ * scheduler; the work itself runs in {@link SyncWorker}.
  */
 @Singleton
 public class SyncManager {
@@ -45,12 +45,16 @@ public class SyncManager {
     /** Debounce window so a burst of bookmark edits coalesces into one push. */
     private static final long DEBOUNCE_MILLIS = 8000;
 
+    /** Excluded from Auto Backup (see {@link #deviceId}). */
+    private static final String LOCAL_PREFS = "backup_local";
+    private static final String KEY_DEVICE_ID = "com.solarized.firedown.preferences.sync.device.id";
+
     private final Context context;
     private final WebBookmarkDataRepository repo;
     private final SharedPreferences prefs;
     private final SyncScheduler scheduler;
     private final Executor diskExecutor;
-    private final OkHttpClient httpClient;
+    private final Executor networkExecutor;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable debounced = this::syncNow;
 
@@ -60,17 +64,30 @@ public class SyncManager {
                        SharedPreferences prefs,
                        SyncScheduler scheduler,
                        @Qualifiers.DiskIO Executor diskExecutor,
-                       OkHttpClient httpClient) {
+                       @Qualifiers.Network Executor networkExecutor) {
         this.context = context;
         this.repo = repo;
         this.prefs = prefs;
         this.scheduler = scheduler;
         this.diskExecutor = diskExecutor;
-        this.httpClient = httpClient;
+        this.networkExecutor = networkExecutor;
     }
 
-    /** Wires repository semantics + scheduling from persisted state. Call at boot. */
+    /**
+     * Wires repository semantics + scheduling from persisted state. Call at
+     * boot. Sync switched on in a build that kept bookmarks on a server, with
+     * no backup place chosen, has nowhere to go: it is switched off, and the
+     * Bookmarks banner says so once. Bookmarks and recovery code stay.
+     */
     public void init() {
+        if (isEnabled() && !(hasCode() && hasPlace())) {
+            prefs.edit()
+                    .putBoolean(Preferences.SYNC_ENABLED, false)
+                    .putBoolean(Preferences.SYNC_STOPPED, true)
+                    .putBoolean(Preferences.SYNC_BANNER_DISMISSED, false)
+                    .apply();
+            scheduler.cancel();
+        }
         boolean enabled = isEnabled();
         repo.setSyncEnabled(enabled);
         if (enabled) {
@@ -83,87 +100,53 @@ public class SyncManager {
         return prefs.getBoolean(Preferences.SYNC_ENABLED, false);
     }
 
+    /** Whether a backup place is chosen; sync goes through it. */
+    private boolean hasPlace() {
+        return BackupStores.hasPlace(context, prefs);
+    }
+
     /**
-     * The sync backend base URL. Bookmark sync is a free, E2E-encrypted feature
-     * pinned to Firedown's hosted server — there is intentionally NO user-facing
-     * backend picker (the manual Netscape import/export is the escape hatch for
-     * anyone who doesn't want to use it). A configurable / self-hosted backend is
-     * reserved for the downloads vault, where pointing at your own object storage
-     * is the point. Kept as a method (not an inlined constant) so the sync engine
-     * has one source for the URL and so re-introducing configurability for the
-     * vault later is a one-line change.
+     * This phone's name among the account's bookmark files: random, made on
+     * first use, and kept out of Auto Backup, or a restored phone would write
+     * the other phone's file.
      */
-    public String backendUrl() {
-        return Preferences.SYNC_DEFAULT_BACKEND;
+    static synchronized String deviceId(Context context) {
+        SharedPreferences local = context.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE);
+        String id = local.getString(KEY_DEVICE_ID, null);
+        if (id == null) {
+            id = BackupLayout.newObjectId();
+            local.edit().putString(KEY_DEVICE_ID, id).apply();
+        }
+        return id;
     }
 
     public long lastSyncedAt() {
         return prefs.getLong(Preferences.SYNC_LAST_SYNCED_AT, 0);
     }
 
-    public long lastVersion() {
-        return prefs.getLong(Preferences.SYNC_LAST_VERSION, 0);
-    }
-
     /**
-     * Enables sync reusing the EXISTING shared recovery code. The account is
-     * shared with Backup (one code derives the bookmark account AND the backup
-     * folder's key), so a device that already holds a key — Backup set up
-     * first, or a key created on the hub — must never be walked through the
-     * create/restore setup again. Registration + first push happen in the
-     * worker, same as the new-code path. Callers guard on {@link #hasCode()}.
+     * Turns sync on, under the recovery code the backup already uses. Needs a
+     * code and a backup place ({@link CloudBackupManager#isSetUp()}); false
+     * when one is missing.
      */
-    public void enableWithExistingCode() {
-        turnOn();
-        syncNow();
-    }
-
-    /**
-     * Enables sync with a freshly generated recovery code. The grouped code is
-     * delivered to {@code onCode} (main thread) for the "save this, no recovery"
-     * screen; registration + first push happen in the worker.
-     *
-     * <p>MONEY-LOSS BACKSTOP: this never mints over an existing shared code.
-     * The code is the ONLY key to the shared account — for a user with a
-     * folder backup, overwriting it silently bricks every encrypted backup in
-     * that folder (unless they saved the old code; this exact hole shipped
-     * as the bookmarks toggle offering "start new" to an already-paid user).
-     * Callers should route through {@link #enableWithExistingCode} when
-     * {@link #hasCode()}; if one slips through, the existing code is reused and
-     * delivered to {@code onCode} so the "save this" dialog shows the REAL key.
-     */
-    public void enableWithNewCode(Consumer<String> onCode) {
-        SyncSecrets secrets = new SyncSecrets(context);
-        byte[] existing = secrets.load();
-        if (existing != null) {
-            String grouped = SyncIdentity.grouped(SyncIdentity.encodeRecoveryCode(existing));
-            SyncSecrets.wipe(existing);
-            turnOn();
-            if (onCode != null) {
-                onCode.accept(grouped);
-            }
-            syncNow();
-            return;
+    public boolean enable() {
+        if (!hasCode() || !hasPlace()) {
+            return false;
         }
-        byte[] code = SyncIdentity.generateRecoveryCode();
-        secrets.store(code);
-        String grouped = SyncIdentity.grouped(SyncIdentity.encodeRecoveryCode(code));
-        SyncSecrets.wipe(code);
-        turnOn();
-        if (onCode != null) {
-            onCode.accept(grouped);
-        }
+        prefs.edit().putBoolean(Preferences.SYNC_ENABLED, true)
+                .remove(Preferences.SYNC_STOPPED).apply();
+        init();
         syncNow();
+        return true;
     }
 
     /**
      * Creates the shared account key on this device WITHOUT enabling any feature.
      * The key is the gateway: it must exist before bookmarks sync or the folder
      * backup can be turned on (the Backup screen disables those rows until it
-     * does). Unlike {@link #enableWithNewCode} this does NOT turn on bookmark
-     * sync, and unlike {@link CloudBackupManager#createNewCode} it does NOT mark
-     * the backup in use
-     * — creating a key commits the user to nothing but holding the key. The grouped
+     * does). It does NOT turn on bookmark sync, and unlike
+     * {@link CloudBackupManager#createNewCode} it does NOT mark the backup in
+     * use — creating a key commits the user to nothing but holding the key. The grouped
      * code is delivered to {@code onCode} (caller shows the "save this — it's the
      * only key" dialog with the mandatory saved-gate). No-op-safe if a key already
      * exists is the CALLER's responsibility (guard on {@link #hasCode()}); this
@@ -185,60 +168,26 @@ public class SyncManager {
     }
 
     /**
-     * Enables sync by restoring from an existing recovery code (new device). The
-     * code is validated by deriving the identity; {@code onResult} reports
-     * success/failure on the main thread. On success a pull+merge runs.
-     */
-    public void restoreWithCode(String enteredCode, Consumer<Boolean> onResult) {
-        diskExecutor.execute(() -> {
-            boolean ok;
-            try {
-                byte[] code = SyncIdentity.decodeRecoveryCode(enteredCode);
-                SyncIdentity.fromCode(code); // validates shape
-                new SyncSecrets(context).store(code);
-                SyncSecrets.wipe(code);
-                ok = true;
-            } catch (Exception e) {
-                ok = false;
-            }
-            final boolean success = ok;
-            main.post(() -> {
-                if (success) {
-                    turnOn();
-                    syncNow();
-                }
-                if (onResult != null) {
-                    onResult.accept(success);
-                }
-            });
-        });
-    }
-
-    /**
      * Links this device to an existing account from its recovery code — the
      * account-level restore for a fresh install / new device. Stores the code
      * (which re-derives the shared account — the storage key that decrypts the
      * backup folder's files and the account directory that names them) and marks
-     * Backup in use so its screen reflects the restored data. Deliberately does NOT enable bookmark sync (that stays a separate
-     * opt-in — unlike {@link #restoreWithCode}, the bookmark-sync path): the code
-     * is simply now available for it too. {@code onResult} reports success/failure
-     * on the main thread.
+     * Backup in use so its screen reflects the restored data. Bookmark sync
+     * stays as it was; switched on, it goes on under the new code.
+     * {@code onResult} reports success/failure on the main thread.
      *
      * <p><b>Every cached per-account value is dropped with the old code</b> — this
      * is what makes adopting a code safe when the device ALREADY had one (the
      * two-devices-two-codes case, where the second device created its own before
      * being pointed at the first's account). The stored code is the account, so
      * anything derived from the previous one is now about a DIFFERENT account:
-     * {@code SYNC_LAST_VERSION} is the bookmark document's OCC version and would
-     * make the next push fight the adopted account's document (or, worse, look
-     * like a legitimate ancestor of it); the last-synced/last-error pair would
-     * report the old account's sync as this one's; and the durable backup
+     * the last-synced/last-error pair would report the old account's sync as
+     * this one's, and the durable backup
      * totals ({@code CLOUD_LAST_TOTAL_BYTES} / {@code CLOUD_LAST_FILE_COUNT})
      * paint the Backup hero before any folder read lands, so leaving them would
      * show the OTHER account's figures as this one's — confidently and with the
-     * folder unreachable. All of it is re-derived on the next load: the
-     * bookmark document from the server, the backup facts from the folder's
-     * account directory (a different account id = a different directory, so
+     * folder unreachable. All of it is re-derived on the next load, from the
+     * folder's account directory (a different account id = a different directory, so
      * the previous account's files survive untouched under their own code,
      * which is the only key to them — hence the warning the caller shows
      * before this runs).
@@ -253,7 +202,6 @@ public class SyncManager {
                 SyncSecrets.wipe(code);
                 prefs.edit()
                         .putBoolean(Preferences.CLOUD_BACKUP_ENABLED, true)
-                        .remove(Preferences.SYNC_LAST_VERSION)
                         .remove(Preferences.SYNC_LAST_SYNCED_AT)
                         .remove(Preferences.SYNC_LAST_ERROR)
                         .remove(Preferences.CLOUD_LAST_TOTAL_BYTES)
@@ -265,6 +213,9 @@ public class SyncManager {
             }
             final boolean success = ok;
             main.post(() -> {
+                if (success) {
+                    syncNow();
+                }
                 if (onResult != null) {
                     onResult.accept(success);
                 }
@@ -301,57 +252,52 @@ public class SyncManager {
         }
     }
 
-    /** Disables sync and wipes the local keys (the public bookmarks stay). */
+    /** Turns sync off. The bookmarks here, the files in the backup place and
+     *  the recovery code, which the backup uses too, all stay. */
     public void disable() {
         prefs.edit().putBoolean(Preferences.SYNC_ENABLED, false).apply();
         repo.setSyncEnabled(false);
         repo.setSyncChangeTrigger(null);
+        main.removeCallbacks(debounced);
         scheduler.cancel();
-        // The recovery code is SHARED with the folder backup (one code keys
-        // both). Only wipe it when no other feature still needs it —
-        // otherwise signing out of bookmark sync would silently lock the user
-        // out of their backed-up downloads. The backup wipes it symmetrically
-        // (gated on SYNC_ENABLED) in CloudBackupManager.deleteAllData.
-        if (!prefs.getBoolean(Preferences.CLOUD_BACKUP_ENABLED, false)) {
-            new SyncSecrets(context).clear();
-        }
+    }
+
+    /** Whether the backup place may hold bookmarks: sync is on, or was. */
+    public boolean hasBackedUpBookmarks() {
+        return hasCode() && hasPlace() && (isEnabled() || lastSyncedAt() > 0);
     }
 
     /**
-     * Erases the encrypted document from the server (right-to-erasure), then —
-     * only on success — tears down sync locally (disable + wipe key). Runs on the
-     * disk executor; {@code onResult} is posted to the main thread.
-     *
-     * <p>On a network/server failure NOTHING local changes: the user keeps their
-     * recovery key and can retry, so we never strand them "off locally but data
-     * still on the server with no key left to delete it". register() is called
-     * first (idempotent) so the signed DELETE authenticates even if this device
-     * never pushed.
+     * Turns sync off and deletes every phone's bookmarks file from the backup
+     * place. Another phone still syncing writes its own again. When the place
+     * refuses, sync is as it was and the user can retry. {@code onResult} is
+     * posted to the main thread.
      */
-    public void deleteServerData(Consumer<Boolean> onResult) {
-        diskExecutor.execute(() -> {
+    public void deleteFromBackup(Consumer<Boolean> onResult) {
+        boolean wasOn = isEnabled();
+        disable();
+        networkExecutor.execute(() -> {
             boolean ok;
             byte[] code = new SyncSecrets(context).load();
-            if (code == null) {
-                // No key here — nothing to delete server-side; just clean up locally.
-                ok = true;
-            } else {
-                try {
-                    SyncIdentity identity = SyncIdentity.fromCode(code);
-                    SyncApiClient api = new SyncApiClient(httpClient, backendUrl());
-                    api.register(identity); // idempotent — makes the signed DELETE resolvable
-                    api.delete(identity);
-                    ok = true;
-                } catch (Exception e) {
-                    ok = false;
-                } finally {
-                    SyncSecrets.wipe(code);
+            SyncWorker.RUNNING.lock(); // a pass under way may still write our file
+            try {
+                if (code != null) {
+                    BackupStores.open(context, prefs)
+                            .deleteBookmarks(SyncIdentity.fromCode(code).accountBase32());
                 }
+                ok = true;
+            } catch (IOException | RuntimeException e) {
+                ok = false;
+            } finally {
+                SyncWorker.RUNNING.unlock();
+                SyncSecrets.wipe(code);
             }
             final boolean success = ok;
             main.post(() -> {
                 if (success) {
-                    disable(); // safe now: server data gone → wipe local key + turn off
+                    prefs.edit().remove(Preferences.SYNC_LAST_SYNCED_AT).apply();
+                } else if (wasOn) {
+                    enable();
                 }
                 if (onResult != null) {
                     onResult.accept(success);
@@ -371,16 +317,11 @@ public class SyncManager {
         return grouped;
     }
 
-    /**
-     * Enqueues an immediate sync (e.g. "Sync now" / app foreground). Returns the
-     * WorkManager request id so the caller can observe the result, or null when
-     * sync is disabled (no work enqueued).
-     */
-    public UUID syncNow() {
+    /** Syncs as soon as the place allows; nothing when sync is off. */
+    public void syncNow() {
         if (isEnabled()) {
-            return scheduler.syncNow();
+            scheduler.syncNow();
         }
-        return null;
     }
 
     /**
@@ -410,13 +351,6 @@ public class SyncManager {
             return STATE_ERROR;
         }
         return STATE_SYNCED;
-    }
-
-    private void turnOn() {
-        prefs.edit().putBoolean(Preferences.SYNC_ENABLED, true).apply();
-        repo.setSyncEnabled(true);
-        repo.setSyncChangeTrigger(this::onLocalChange);
-        scheduler.schedulePeriodic();
     }
 
     private void onLocalChange() {

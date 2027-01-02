@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- "Delete cloud data" sub-screen (CloudDeleteFragment) — the two SCOPED
-     server-side erasures, one row each, behind the single door on the Cloud
+     erasures in the backup place, one row each, behind the single door on the Cloud
      screen. A destination rather than a chooser dialog (maintainer call: the
      door should open a screen, not a menu): a screen can carry each
      deletion's consequence AS THE ROW'S SUMMARY, so the user reads what
@@ -16,8 +16,8 @@
 
     <Preference
         android:key="com.solarized.firedown.preferences.cloud.delete.bookmarks"
-        android:title="@string/settings_sync_delete_title"
-        android:summary="@string/settings_sync_delete_message"
+        android:title="@string/settings_sync_delete_backup_title"
+        android:summary="@string/settings_sync_delete_backup_message"
         app:singleLineTitle="false"
         app:icon="@drawable/ic_bookmarks_24" />
 

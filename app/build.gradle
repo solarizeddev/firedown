@@ -257,17 +257,6 @@ dependencies {
 
     implementation 'com.caverock:androidsvg-aar:1.4'
 
-    // Bouncy Castle's RFC-8032 Ed25519 for the sync auth keypair. We need a
-    // DETERMINISTIC keypair from the HKDF-derived 32-byte seed (the recovery
-    // code), on minSdk 26. The platform java.security EdEC needs API 33, and
-    // Tink's subtle Ed25519 only exposes a RANDOM newKeyPair() publicly (its
-    // seed-based newKeyPair(secretSeed) is package-private — uncallable from app
-    // code). BC's lightweight crypto API builds a keypair from a raw seed on
-    // every API level; used directly (no JCE provider registration), so it does
-    // not clash with Android's repackaged bundled BouncyCastle.
-    // R8 keeps only the classes Ed25519Identity reaches (there is no keep rule).
-    implementation 'org.bouncycastle:bcprov-jdk18on:1.87'
-
     implementation 'androidx.core:core-splashscreen:1.2.0'
 
     // androidx.core is no longer pinned here — the geckoview-default POM now declares

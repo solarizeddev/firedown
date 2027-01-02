@@ -256,11 +256,7 @@
     <string name="settings_sync_code_unavailable">পুনরুদ্ধার কোড উপলব্ধ নেই</string>
     <string name="settings_sync_code_warning">এই পুনরুদ্ধার কোডটিই আপনার সিঙ্ক করা বুকমার্কের একমাত্র চাবি। এটি আপনার পাসওয়ার্ড ম্যানেজারে অথবা অন্য কোনো নিরাপদ স্থানে সংরক্ষণ করুন। হারিয়ে গেলে এটি পুনরুদ্ধার করা যায় না।</string>
     <string name="settings_sync_delete_action">মুছুন</string>
-    <string name="settings_sync_delete_done">সার্ভার থেকে আপনার ডেটা মুছে ফেলা হয়েছে</string>
     <string name="settings_sync_delete_failed">মুছে ফেলা যায়নি। আপনার সংযোগ পরীক্ষা করে আবার চেষ্টা করুন</string>
-    <string name="settings_sync_delete_message">এটি স্থায়ীভাবে সার্ভার থেকে আপনার এনক্রিপ্ট করা বুকমার্ক মুছে দেয় এবং এই ডিভাইসে সিঙ্ক বন্ধ করে। এই ডিভাইসের বুকমার্কগুলি রাখা হয়। অন্য ডিভাইসগুলি আর সার্ভার থেকে পুনরুদ্ধার করতে পারবে না।</string>
-    <string name="settings_sync_delete_started">সার্ভার থেকে আপনার ডেটা মুছে ফেলা হচ্ছে…</string>
-    <string name="settings_sync_delete_title">সার্ভার থেকে ডেটা মুছুন</string>
     <string name="settings_sync_export_caveat_message">এই ফাইলটি এনক্রিপ্ট ছাড়াই সংরক্ষিত হয়। কোডটি আপনার পাসওয়ার্ড ম্যানেজারে আমদানি করুন, তারপর ফাইলটি মুছে ফেলুন।</string>
     <string name="settings_sync_export_continue">চালিয়ে যান</string>
     <string name="settings_sync_export_done">পুনরুদ্ধার কোড সংরক্ষণ করা হয়েছে</string>
@@ -270,16 +266,11 @@
     <string name="settings_sync_help_title">সিঙ্ক এনক্রিপশন কীভাবে কাজ করে</string>
     <string name="settings_sync_last_synced">চালু। সর্বশেষ সিঙ্ক %1$s</string>
     <string name="settings_sync_never_synced">চালু। এখনও সিঙ্ক হয়নি</string>
-    <string name="settings_sync_now_failed">বুকমার্ক সিঙ্ক করা যায়নি। আপনার সংযোগ পরীক্ষা করে আবার চেষ্টা করুন</string>
     <string name="settings_sync_restore_action">পুনরুদ্ধার</string>
     <string name="settings_sync_show_code_title">পুনরুদ্ধার কোড দেখান</string>
-    <string name="settings_sync_sign_out_action">বন্ধ করুন</string>
-    <string name="settings_sync_sign_out_message">বুকমার্ক সিঙ্ক বন্ধ করা হবে এবং পুনরুদ্ধার কোড এই ডিভাইস থেকে সরানো হবে। আপনার বুকমার্ক এখানে থাকবে। আপনি যদি পরে আবার সিঙ্ক করতে চান তবে নিশ্চিত করুন আপনি আপনার পুনরুদ্ধার কোড সংরক্ষণ করেছেন।</string>
-    <string name="settings_sync_sign_out_title">সিঙ্ক বন্ধ করুন</string>
     <string name="settings_sync_signed_out">বুকমার্ক সিঙ্ক বন্ধ করা হয়েছে</string>
     <string name="settings_sync_switch_summary">বন্ধ। আপনার বুকমার্ক এই ডিভাইসেই থাকে</string>
     <string name="settings_sync_title">বুকমার্ক সিঙ্ক করুন</string>
-    <string name="sync_banner_subtitle">এন্ড-টু-এন্ড এনক্রিপ্ট করা। কোনো অ্যাকাউন্ট নেই, কোনো ইমেল নেই।</string>
     <string name="sync_banner_action">সিঙ্ক চালু করুন</string>
     <string name="sync_banner_title">আপনার বুকমার্ক সিঙ্ক করুন</string>
 </resources>

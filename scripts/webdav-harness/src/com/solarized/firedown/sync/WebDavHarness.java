@@ -474,7 +474,56 @@ public final class WebDavHarness {
             check("store: after delete-all the next backup makes the folders again",
                     engine.backupFile(second, "audio/mpeg", null, null, null, 0) != null
                             && engine.loadManifest().size() == 1);
+            engine.deleteAll();
+            bookmarks("store", store, id);
         }
+    }
+
+    // ---- bookmarks beside the backups ----
+
+    /** One small file per phone in its own directory: written, overwritten,
+     *  read by all, deleted, and neither deletion touching the other kind. */
+    private static void bookmarks(String label, BackupStore store, SyncIdentity id)
+            throws Exception {
+        String account = id.accountBase32();
+        VaultEngine engine = new VaultEngine(store, id);
+        String one = BackupLayout.newObjectId() + BackupLayout.BOOKMARKS_EXT;
+        String two = BackupLayout.newObjectId() + BackupLayout.BOOKMARKS_EXT;
+        byte[] first = new byte[]{1, 2, 3};
+        byte[] longer = new byte[70_000];
+        new java.util.Random(4).nextBytes(longer);
+        check(label + " bookmarks: none yet is an empty list",
+                store.readBookmarkFiles(account).isEmpty());
+        store.writeBookmarkFile(account, one, longer);
+        store.writeBookmarkFile(account, one, first);
+        store.writeBookmarkFile(account, two, longer);
+        java.util.Map<String, byte[]> read = new java.util.HashMap<>();
+        for (BackupStore.BookmarkFile f : store.readBookmarkFiles(account)) {
+            read.put(f.name, f.blob);
+        }
+        check(label + " bookmarks: both files, the last write of each", read.size() == 2
+                && Arrays.equals(read.get(one), first) && Arrays.equals(read.get(two), longer));
+        check(label + " bookmarks: not listed as backups", engine.loadManifest().isEmpty());
+        engine.backupFile(randomFile("beside.bin", 1000, 5), "text/plain", null, null, null, 0);
+        engine.deleteAll();
+        check(label + " bookmarks: deleting the backups leaves them",
+                store.readBookmarkFiles(account).size() == 2 && engine.loadManifest().isEmpty());
+        store.writeBookmarkFile(account, two,
+                new byte[(int) BackupLayout.MAX_BOOKMARKS_BYTES + 1]);
+        int empty = 0;
+        for (BackupStore.BookmarkFile f : store.readBookmarkFiles(account)) {
+            empty += f.blob.length == 0 ? 1 : 0;
+        }
+        check(label + " bookmarks: one too large does not stop the others", empty == 1);
+        store.deleteBookmarkFile(account, two);
+        store.deleteBookmarkFile(account, two);
+        check(label + " bookmarks: one deleted, twice is fine",
+                store.readBookmarkFiles(account).size() == 1);
+        engine.backupFile(randomFile("beside.bin", 1000, 5), "text/plain", null, null, null, 0);
+        store.deleteBookmarks(account);
+        check(label + " bookmarks: deleting them leaves the backups",
+                store.readBookmarkFiles(account).isEmpty() && engine.loadManifest().size() == 1);
+        engine.deleteAll();
     }
 
     /** A VaultObjectReader for try-with-resources. */
@@ -774,6 +823,7 @@ public final class WebDavHarness {
                         && !new File(objects, small.objectId + ".entry").exists());
         check(label + ": reachable", store.isReachable());
         engine.deleteAll();
+        bookmarks(label, store, id);
         check(label + ": delete-all removes the account directory",
                 !new File(dir, "Firedown Backup/" + id.accountBase32()).exists());
         return store;

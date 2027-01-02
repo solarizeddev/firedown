@@ -277,11 +277,7 @@
     <string name="settings_sync_code_unavailable">ລະຫັດກູ້ຄືນບໍ່ພ້ອມໃຊ້ງານ</string>
     <string name="settings_sync_code_warning">ລະຫັດກູ້ຄືນນີ້ແມ່ນກະແຈດຽວສຳລັບບຸກມາກທີ່ຊິງຄ໌ຂອງທ່ານ ບັນທຶກໄວ້ໃນຕົວຈັດການລະຫັດຜ່ານ ຫຼືບ່ອນປອດໄພອື່ນ ບໍ່ສາມາດກູ້ຄືນໄດ້ຫາກສູນເສຍ</string>
     <string name="settings_sync_delete_action">ລຶບ</string>
-    <string name="settings_sync_delete_done">ຂໍ້ມູນຂອງທ່ານຖືກລຶບອອກຈາກເຊີບເວີແລ້ວ</string>
     <string name="settings_sync_delete_failed">ລຶບບໍ່ໄດ້ ກວດສອບການເຊື່ອມຕໍ່ແລ້ວລອງໃໝ່</string>
-    <string name="settings_sync_delete_message">ການກະທຳນີ້ຈະລຶບບຸກມາກທີ່ເຂົ້າລະຫັດຂອງທ່ານອອກຈາກເຊີບເວີຢ່າງຖາວອນ ແລະປິດການຊິງຄ໌ໃນອຸປະກອນນີ້ ບຸກມາກໃນອຸປະກອນນີ້ຈະຍັງຄົງຢູ່ ບໍ່ສາມາດຍົກເລີກໄດ້ ອຸປະກອນອື່ນຈະບໍ່ສາມາດກູ້ຄືນຈາກເຊີບເວີໄດ້ອີກ</string>
-    <string name="settings_sync_delete_started">ກຳລັງລຶບຂໍ້ມູນຂອງທ່ານຈາກເຊີບເວີ…</string>
-    <string name="settings_sync_delete_title">ລຶບຂໍ້ມູນຈາກເຊີບເວີ</string>
     <string name="settings_sync_export_caveat_message">ໄຟລ໌ນີ້ບໍ່ໄດ້ເຂົ້າລະຫັດ ນຳລະຫັດໄປໄວ້ໃນຕົວຈັດການລະຫັດຜ່ານ ແລ້ວລຶບໄຟລ໌</string>
     <string name="settings_sync_export_continue">ສືບຕໍ່</string>
     <string name="settings_sync_export_done">ບັນທຶກລະຫັດກູ້ຄືນແລ້ວ</string>
@@ -291,16 +287,11 @@
     <string name="settings_sync_help_title">ການເຂົ້າລະຫັດການຊິງຄ໌ເຮັດວຽກແນວໃດ</string>
     <string name="settings_sync_last_synced">ເປີດ ຊິງຄ໌ຄັ້ງລ່າສຸດ %1$s</string>
     <string name="settings_sync_never_synced">ເປີດ ຍັງບໍ່ໄດ້ຊິງຄ໌</string>
-    <string name="settings_sync_now_failed">ບໍ່ສາມາດຊິງຄ໌ບຸກມາກໄດ້ ກວດສອບການເຊື່ອມຕໍ່ແລ້ວລອງໃໝ່</string>
     <string name="settings_sync_restore_action">ກູ້ຄືນ</string>
     <string name="settings_sync_show_code_title">ສະແດງລະຫັດກູ້ຄືນ</string>
-    <string name="settings_sync_sign_out_action">ປິດ</string>
-    <string name="settings_sync_sign_out_message">ການຊິງຄ໌ບຸກມາກຈະຖືກປິດ ແລະລະຫັດກູ້ຄືນຈະຖືກລຶບອອກຈາກອຸປະກອນນີ້ ບຸກມາກຂອງທ່ານຍັງຄົງຢູ່ທີ່ນີ້ ກວດໃຫ້ແນ່ໃຈວ່າທ່ານໄດ້ບັນທຶກລະຫັດກູ້ຄືນໄວ້ຫາກຕ້ອງການຊິງຄ໌ອີກຄັ້ງພາຍຫຼັງ</string>
-    <string name="settings_sync_sign_out_title">ປິດການຊິງຄ໌</string>
     <string name="settings_sync_signed_out">ປິດການຊິງຄ໌ບຸກມາກແລ້ວ</string>
     <string name="settings_sync_switch_summary">ປິດ ບຸກມາກຂອງທ່ານຍັງຄົງຢູ່ໃນອຸປະກອນນີ້</string>
     <string name="settings_sync_title">ຊິງຄ໌ບຸກມາກ</string>
-    <string name="sync_banner_subtitle">ເຂົ້າລະຫັດຕົ້ນທາງເຖິງປາຍທາງ ບໍ່ຕ້ອງມີບັນຊີ ບໍ່ຕ້ອງມີອີເມວ</string>
     <string name="sync_banner_action">ເປີດການຊິງຄ໌</string>
     <string name="sync_banner_title">ຊິງຄ໌ບຸກມາກຂອງທ່ານ</string>
 

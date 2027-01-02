@@ -227,11 +227,7 @@
     <string name="settings_sync_code_unavailable">ରିକଭରି କୋଡ୍ ଉପଲବ୍ଧ ନାହିଁ</string>
     <string name="settings_sync_code_warning">ଏହି ରିକଭରି କୋଡ୍ ହିଁ ଆପଣଙ୍କ ସିଙ୍କ କରାଯାଇଥିବା ବୁକମାର୍କର ଏକମାତ୍ର ଚାବି। ଏହାକୁ ଆପଣଙ୍କ ପାସୱାର୍ଡ ମ୍ୟାନେଜରରେ କିମ୍ବା ଅନ୍ୟ କୌଣସି ସୁରକ୍ଷିତ ସ୍ଥାନରେ ସଞ୍ଚୟ କରନ୍ତୁ। ହଜିଗଲେ ଏହାକୁ ପୁନରୁଦ୍ଧାର କରାଯାଇ ପାରିବ ନାହିଁ।</string>
     <string name="settings_sync_delete_action">ବିଲୋପ କରନ୍ତୁ</string>
-    <string name="settings_sync_delete_done">ସର୍ଭରରୁ ଆପଣଙ୍କ ଡାଟା ବିଲୋପ କରାଗଲା</string>
     <string name="settings_sync_delete_failed">ବିଲୋପ କରାଯାଇ ପାରିଲା ନାହିଁ। ଆପଣଙ୍କ ସଂଯୋଗ ଯାଞ୍ଚ କରି ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ</string>
-    <string name="settings_sync_delete_message">ଏହା ସର୍ଭରରୁ ଆପଣଙ୍କ ଏନକ୍ରିପ୍ଟ କରାଯାଇଥିବା ବୁକମାର୍କକୁ ସ୍ଥାୟୀ ଭାବେ ଲିଭାଇଦିଏ ଏବଂ ଏହି ଡିଭାଇସରେ ସିଙ୍କ ବନ୍ଦ କରିଦିଏ। ଏହି ଡିଭାଇସର ବୁକମାର୍କ ରଖାଯାଏ। ଏହାକୁ ପୂର୍ବାବସ୍ଥାକୁ ଆଣାଯାଇ ପାରିବ ନାହିଁ। ଅନ୍ୟ ଡିଭାଇସଗୁଡ଼ିକ ଆଉ ସର୍ଭରରୁ ପୁନରୁଦ୍ଧାର କରିପାରିବେ ନାହିଁ।</string>
-    <string name="settings_sync_delete_started">ସର୍ଭରରୁ ଆପଣଙ୍କ ଡାଟା ବିଲୋପ କରାଯାଉଛି…</string>
-    <string name="settings_sync_delete_title">ସର୍ଭରରୁ ଡାଟା ବିଲୋପ କରନ୍ତୁ</string>
     <string name="settings_sync_export_caveat_message">ଏହି ଫାଇଲ୍ ଏନକ୍ରିପ୍ଟ ବିନା ସଞ୍ଚୟ ହୁଏ। କୋଡ୍କୁ ଆପଣଙ୍କ ପାସୱାର୍ଡ ମ୍ୟାନେଜରରେ ଆମଦାନି କରନ୍ତୁ, ତା ପରେ ଫାଇଲ୍ ବିଲୋପ କରନ୍ତୁ।</string>
     <string name="settings_sync_export_continue">ଜାରି ରଖନ୍ତୁ</string>
     <string name="settings_sync_export_done">ରିକଭରି କୋଡ୍ ସଞ୍ଚୟ କରାଗଲା</string>
@@ -241,16 +237,11 @@
     <string name="settings_sync_help_title">ସିଙ୍କ ଏନକ୍ରିପ୍ସନ କିପରି କାମ କରେ</string>
     <string name="settings_sync_last_synced">ଚାଲୁ। ଶେଷ ସିଙ୍କ %1$s</string>
     <string name="settings_sync_never_synced">ଚାଲୁ। ଏ ପର୍ଯ୍ୟନ୍ତ ସିଙ୍କ ହୋଇନାହିଁ</string>
-    <string name="settings_sync_now_failed">ବୁକମାର୍କ ସିଙ୍କ ହୋଇ ପାରିଲା ନାହିଁ। ଆପଣଙ୍କ ସଂଯୋଗ ଯାଞ୍ଚ କରି ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ</string>
     <string name="settings_sync_restore_action">ପୁନରୁଦ୍ଧାର କରନ୍ତୁ</string>
     <string name="settings_sync_show_code_title">ରିକଭରି କୋଡ୍ ଦେଖାନ୍ତୁ</string>
-    <string name="settings_sync_sign_out_action">ବନ୍ଦ କରନ୍ତୁ</string>
-    <string name="settings_sync_sign_out_message">ବୁକମାର୍କ ସିଙ୍କ ବନ୍ଦ କରାଯିବ ଏବଂ ରିକଭରି କୋଡ୍ ଏହି ଡିଭାଇସରୁ ହଟାଯିବ। ଆପଣଙ୍କ ବୁକମାର୍କ ଏଠାରେ ରହିବ। ଆପଣ ପରେ ପୁଣି ସିଙ୍କ କରିବାକୁ ଚାହିଁଲେ ଆପଣଙ୍କ ରିକଭରି କୋଡ୍ ସଞ୍ଚୟ କରିଛନ୍ତି ବୋଲି ନିଶ୍ଚିତ କରନ୍ତୁ।</string>
-    <string name="settings_sync_sign_out_title">ସିଙ୍କ ବନ୍ଦ କରନ୍ତୁ</string>
     <string name="settings_sync_signed_out">ବୁକମାର୍କ ସିଙ୍କ ବନ୍ଦ କରାଗଲା</string>
     <string name="settings_sync_switch_summary">ବନ୍ଦ। ଆପଣଙ୍କ ବୁକମାର୍କ ଏହି ଡିଭାଇସରେ ହିଁ ରହେ</string>
     <string name="settings_sync_title">ବୁକମାର୍କ ସିଙ୍କ କରନ୍ତୁ</string>
-    <string name="sync_banner_subtitle">ଏଣ୍ଡ-ଟୁ-ଏଣ୍ଡ ଏନକ୍ରିପ୍ଟ କରାଯାଇଛି। ଏକାଉଣ୍ଟ ନାହିଁ, ଇମେଲ୍ ନାହିଁ।</string>
     <string name="sync_banner_action">ସିଙ୍କ ଚାଲୁ କରନ୍ତୁ</string>
     <string name="sync_banner_title">ଆପଣଙ୍କ ବୁକମାର୍କ ସିଙ୍କ କରନ୍ତୁ</string>
 </resources>

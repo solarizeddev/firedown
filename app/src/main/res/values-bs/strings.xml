@@ -283,11 +283,7 @@
     <string name="settings_sync_code_unavailable">Kôd za oporavak nije dostupan</string>
     <string name="settings_sync_code_warning">Ovaj kôd za oporavak jedini je ključ za vaše sinhronizirane zabilješke. Sačuvajte ga u upravitelju lozinki ili na drugom sigurnom mjestu. Ako ga izgubite, ne može se oporaviti.</string>
     <string name="settings_sync_delete_action">Izbriši</string>
-    <string name="settings_sync_delete_done">Vaši podaci su izbrisani sa servera</string>
     <string name="settings_sync_delete_failed">Brisanje nije uspjelo. Provjerite vezu i pokušajte ponovo</string>
-    <string name="settings_sync_delete_message">Ovo trajno briše vaše šifrirane zabilješke sa servera i isključuje sinhronizaciju na ovom uređaju. Zabilješke na ovom uređaju ostaju. Drugi uređaji više neće moći vraćati podatke sa servera.</string>
-    <string name="settings_sync_delete_started">Brisanje vaših podataka sa servera…</string>
-    <string name="settings_sync_delete_title">Izbriši podatke sa servera</string>
     <string name="settings_sync_export_caveat_message">Ova datoteka je sačuvana nešifrirana. Uvezite kôd u upravitelj lozinki, zatim izbrišite datoteku.</string>
     <string name="settings_sync_export_continue">Nastavi</string>
     <string name="settings_sync_export_done">Kôd za oporavak sačuvan</string>
@@ -297,16 +293,11 @@
     <string name="settings_sync_help_title">Kako funkcionira šifriranje sinhronizacije</string>
     <string name="settings_sync_last_synced">Uključeno. Zadnja sinhronizacija %1$s</string>
     <string name="settings_sync_never_synced">Uključeno. Još nije sinhronizirano</string>
-    <string name="settings_sync_now_failed">Zabilješke nije moguće sinhronizirati. Provjerite vezu i pokušajte ponovo</string>
     <string name="settings_sync_restore_action">Vrati</string>
     <string name="settings_sync_show_code_title">Prikaži kôd za oporavak</string>
-    <string name="settings_sync_sign_out_action">Isključi</string>
-    <string name="settings_sync_sign_out_message">Sinhronizacija zabilješki bit će isključena, a kôd za oporavak uklonjen s ovog uređaja. Vaše zabilješke ostaju ovdje. Ako želite kasnije ponovo sinhronizirati, provjerite jeste li sačuvali svoj kôd za oporavak.</string>
-    <string name="settings_sync_sign_out_title">Isključi sinhronizaciju</string>
     <string name="settings_sync_signed_out">Sinhronizacija zabilješki isključena</string>
     <string name="settings_sync_switch_summary">Isključeno. Vaše zabilješke ostaju na ovom uređaju</string>
     <string name="settings_sync_title">Sinhroniziraj zabilješke</string>
-    <string name="sync_banner_subtitle">Šifrirano od kraja do kraja. Bez naloga, bez e-pošte.</string>
     <string name="sync_banner_action">Uključite sinhronizaciju</string>
     <string name="sync_banner_title">Sinhronizirajte zabilješke</string>
 </resources>

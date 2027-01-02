@@ -256,11 +256,7 @@
     <string name="settings_sync_code_unavailable">ပြန်လည်ရယူရေးကုဒ် မရရှိနိုင်ပါ</string>
     <string name="settings_sync_code_warning">ဤပြန်လည်ရယူရေးကုဒ်သည် သင်ထပ်တူပြုထားသော ဘွတ်မှတ်များအတွက် တစ်ခုတည်းသော သော့ဖြစ်သည်။ ၎င်းကို စကားဝှက်စီမံခန့်ခွဲမှု သို့မဟုတ် အခြားလုံခြုံသောနေရာတွင် သိမ်းဆည်းပါ။ ပျောက်ဆုံးပါက ပြန်လည်ရယူ၍မရပါ။</string>
     <string name="settings_sync_delete_action">ဖျက်ရန်</string>
-    <string name="settings_sync_delete_done">သင့်ဒေတာကို ဆာဗာမှ ဖျက်ပစ်ပြီးပါပြီ</string>
     <string name="settings_sync_delete_failed">ဖျက်၍မရပါ။ သင့်ချိတ်ဆက်မှုကို စစ်ဆေးပြီး ထပ်ကြိုးစားပါ</string>
-    <string name="settings_sync_delete_message">ဤလုပ်ဆောင်ချက်သည် သင်ကုဒ်ဝှက်ထားသော ဘွတ်မှတ်များကို ဆာဗာမှ အပြီးတိုင် ဖျက်ပစ်ပြီး ဤစက်ပစ္စည်းတွင် ထပ်တူပြုခြင်းကို ပိတ်ပါသည်။ ဤစက်ပစ္စည်းရှိ ဘွတ်မှတ်များကို ထိန်းသိမ်းထားပါသည်။ အခြားစက်ပစ္စည်းများသည် ဆာဗာမှ ပြန်လည်ရယူနိုင်တော့မည် မဟုတ်ပါ။</string>
-    <string name="settings_sync_delete_started">သင့်ဒေတာကို ဆာဗာမှ ဖျက်နေသည်…</string>
-    <string name="settings_sync_delete_title">ဆာဗာမှ ဒေတာ ဖျက်ရန်</string>
     <string name="settings_sync_export_caveat_message">ဤဖိုင်ကို ကုဒ်ဝှက်မထားဘဲ သိမ်းဆည်းထားသည်။ ကုဒ်ကို စကားဝှက်စီမံခန့်ခွဲမှု သို့ ထည့်သွင်းပြီး ဖိုင်ကို ဖျက်ပါ။</string>
     <string name="settings_sync_export_continue">ဆက်လုပ်ရန်</string>
     <string name="settings_sync_export_done">ပြန်လည်ရယူရေးကုဒ် သိမ်းဆည်းပြီးပါပြီ</string>
@@ -270,16 +266,11 @@
     <string name="settings_sync_help_title">ထပ်တူပြုခြင်း ကုဒ်ဝှက်ခြင်း မည်သို့အလုပ်လုပ်သနည်း</string>
     <string name="settings_sync_last_synced">ဖွင့်ထား။ နောက်ဆုံးထပ်တူပြုသည် %1$s</string>
     <string name="settings_sync_never_synced">ဖွင့်ထား။ မထပ်တူပြုရသေးပါ</string>
-    <string name="settings_sync_now_failed">ဘွတ်မှတ်များ ထပ်တူပြု၍မရပါ။ သင့်ချိတ်ဆက်မှုကို စစ်ဆေးပြီး ထပ်ကြိုးစားပါ</string>
     <string name="settings_sync_restore_action">ပြန်လည်ရယူရန်</string>
     <string name="settings_sync_show_code_title">ပြန်လည်ရယူရေးကုဒ် ပြရန်</string>
-    <string name="settings_sync_sign_out_action">ပိတ်ရန်</string>
-    <string name="settings_sync_sign_out_message">ဘွတ်မှတ်ထပ်တူပြုခြင်းကို ပိတ်မည်ဖြစ်ပြီး ပြန်လည်ရယူရေးကုဒ်ကို ဤစက်ပစ္စည်းမှ ဖယ်ရှားမည်။ သင့်ဘွတ်မှတ်များ ဤနေရာတွင် ရှိနေဆဲဖြစ်သည်။ နောက်မှ ပြန်ထပ်တူပြုလိုပါက သင့်ပြန်လည်ရယူရေးကုဒ်ကို သိမ်းဆည်းထားကြောင်း သေချာပါစေ။</string>
-    <string name="settings_sync_sign_out_title">ထပ်တူပြုခြင်း ပိတ်ရန်</string>
     <string name="settings_sync_signed_out">ဘွတ်မှတ်ထပ်တူပြုခြင်း ပိတ်လိုက်ပြီ</string>
     <string name="settings_sync_switch_summary">ပိတ်။ သင့်ဘွတ်မှတ်များ ဤစက်ပစ္စည်းတွင် ရှိနေဆဲဖြစ်သည်</string>
     <string name="settings_sync_title">ဘွတ်မှတ်များ ထပ်တူပြုရန်</string>
-    <string name="sync_banner_subtitle">အစအဆုံး ကုဒ်ဝှက်ထား။ အကောင့်မလို၊ အီးမေးလ်မလို။</string>
     <string name="sync_banner_action">ထပ်တူပြုခြင်းကို ဖွင့်ပါ</string>
     <string name="sync_banner_title">ဘွတ်မှတ်များကို ထပ်တူပြုပါ</string>
 

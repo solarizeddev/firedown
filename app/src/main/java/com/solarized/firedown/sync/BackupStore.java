@@ -66,6 +66,21 @@ public interface BackupStore {
         void close();
     }
 
+    /** One phone's bookmarks file as it lies in the place: its name there
+     *  (a provider's conflict copy has its own) and its encrypted bytes,
+     *  none when it is larger than any of ours. */
+    final class BookmarkFile {
+        static final byte[] TOO_LARGE = new byte[0];
+
+        public final String name;
+        public final byte[] blob;
+
+        public BookmarkFile(String name, byte[] blob) {
+            this.name = name;
+            this.blob = blob;
+        }
+    }
+
     /** Whether a place has been chosen (not whether it answers now). */
     boolean isConfigured();
 
@@ -109,6 +124,21 @@ public interface BackupStore {
     /** Deletes one backup: the sidecar first, then the object, best-effort. */
     void deleteObject(String account, String objectId) throws IOException;
 
-    /** Deletes everything {@code account} holds, and its directory. */
-    void deleteAccount(String account) throws IOException;
+    /** Deletes every backed-up file of {@code account}. Its bookmarks stay. */
+    void deleteBackups(String account) throws IOException;
+
+    /** Every phone's bookmarks file of {@code account}, empty when there is
+     *  none yet. Never short: a file that is listed and cannot be read fails
+     *  the call, because a merge without it could forget a deletion. */
+    List<BookmarkFile> readBookmarkFiles(String account) throws IOException;
+
+    /** Writes the file called {@code name}, replacing it when it exists. */
+    void writeBookmarkFile(String account, String name, byte[] blob) throws IOException;
+
+    /** Deletes one bookmarks file; one that is not there is fine. */
+    void deleteBookmarkFile(String account, String name) throws IOException;
+
+    /** Deletes every phone's bookmarks file of {@code account}. Its
+     *  backed-up files stay. */
+    void deleteBookmarks(String account) throws IOException;
 }

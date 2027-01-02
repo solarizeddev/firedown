@@ -4173,7 +4173,7 @@ ride along so the bookmark is built from the row's own facts, mirroring
 fallback). **Delete acts in the sheet's own domain only** (bookmark id vs
 history id — the id spaces never meet): the old delete-from-both was a
 no-op on the other table except that, with bookmark sync ON, the bookmark
-side soft-deleted and fired a sync push for a nonexistent row on every
+side soft-deleted and started a sync for a nonexistent row on every
 history delete. Zero new strings: the row reuses
 `browser_menu_bookmark_this_page_2` and the `browser_bookmark_saved_toast`
 snackbar.
@@ -5729,7 +5729,7 @@ The crash sheet (`crash/CrashReportSheet`, shown on next launch from
 `filesDir/crashes/`) has FOUR actions: **Send report** (the filled hero) plus
 the demoted-to-outlined Report (pre-filled GitHub issue URL) / Copy / Dismiss.
 Send is `CrashUploader`: an anonymous POST of the stored report JSON —
-byte-identical to what the sheet displays — to `SYNC_DEFAULT_BACKEND` +
+byte-identical to what the sheet displays — to `API_BACKEND` +
 `/v1/crash` (the firedown-api collector; its CLAUDE.md carries the server
 half). No account, no identifiers; the server dedups by a trace signature it
 computes itself and mails the operator on NEW signatures only (SMTP to the
@@ -5830,7 +5830,7 @@ Design points that are easy to undo:
 Settings → Firedown → **Send feedback** (`SETTINGS_FEEDBACK` →
 `FeedbackFragment`, a full-page `<fragment>` in `nav_graph_settings`) posts a
 free-text note plus an OPTIONAL reply-to the user types to `/v1/feedback` on
-`SYNC_DEFAULT_BACKEND`. Added because the app had no channel short of a
+`API_BACKEND`. Added because the app had no channel short of a
 GitHub issue and the backup/payment numbers showed we don't know what users
 value. Same posture as the crash send; the server half (operator page
 `GET /v1/feedback`, a mail per note with Reply-To = the contact, retention) is in firedown-api's
@@ -8636,18 +8636,41 @@ and Storage-screen invariant below.
   (`accountBase32`) that names the folder's sub-directory. It is
   **action-driven**: a finished download's options sheet ("Back up to
   <provider>") sets it up on demand. `Preferences.CLOUD_BACKUP_ENABLED` only
-  tracks "a folder was chosen, keep the shared code" so signing out of one
-  feature can't strand the other. **`isSetUp()` = a folder is chosen AND a
-  code exists** — a code present only because bookmark sync is on does NOT
-  count, and a folder with no code is not addressable (the key gate below).
+  tracks "a folder was chosen, keep the shared code". **`isSetUp()` = a folder is chosen AND a
+  code exists**; bookmark sync needs both too. A folder with no code is not addressable (the key gate below).
   `SyncManager.linkWithCode` (adopting another device's code) drops every
-  cached per-account value — `SYNC_LAST_VERSION`, the last-synced/error
-  pair, `CLOUD_LAST_TOTAL_BYTES` / `CLOUD_LAST_FILE_COUNT` — and the caller
+  cached per-account value — the last-synced/error pair,
+  `CLOUD_LAST_TOTAL_BYTES` / `CLOUD_LAST_FILE_COUNT` — and the caller
   calls `CloudBackupManager.forgetCachedStatus()` BEFORE `updateState`, so
   no surface paints the previous account's figures: a different code is a
   different directory in the same folder, and the previous account's files
   survive there untouched under their own code, which is the only key to
   them (hence the replace-confirm the adopt dialog shows post-key).
+
+### Bookmark sync goes through the backup place (2027-01; there is no bookmark server)
+
+Each phone keeps ONE file, `<account>/bookmarks/<device id>.bookmarks`, and
+never writes another's; `SyncEngine.run` reads them all, merges, applies,
+rewrites its own when it says something else. Full rules in
+`docs/BOOKMARKS_SYNC.md`. The ones that are easy to break:
+- **Never a shared file or an index**: a folder another app syncs has nobody to
+  settle two writers.
+- **A deletion is forgotten after two years, and only when no file lists the
+  address live; dead files go after the same two years**: a phone can know an
+  address and have no file in the place, so a shorter time brings deleted
+  bookmarks back.
+- **A file that does not open stops forgetting and deleting for that pass.** One
+  that cannot be READ fails the pass: a short list must never look complete.
+- **The merge runs on the bookmark writes' own lane**
+  (`WebBookmarkDataRepository.update`), and writes only rows that changed.
+- **The two deletions stay apart**: `BackupStore.deleteBackups` leaves the
+  bookmarks, `deleteBookmarks` the files.
+- Sync that was on with no place chosen (the server's users) is switched off at
+  boot and the Bookmarks banner says so; bookmarks and code stay. No
+  carry-over from the server, by decision.
+- `SyncIdentity`'s derivation is pinned by `CryptoTest`; the signing key and
+  BouncyCastle went with the server.
+Checks: `SyncEngineTest`, the WebDAV and S3 harnesses' bookmark checks.
 
 ### `FolderStore` — the folder, its layout, and the one failure it names
 
@@ -9238,7 +9261,7 @@ either: everything is plain REST through the app's OkHttp.
   change it; stale marks across process death would have no read to correct
   them until the folder answers).
 - **`deleteAllData` = "delete the files", not "leave"**: erases this
-  account's sub-directory (objects, sidecars, the directory) off the folder
+  account's `objects` directory (its bookmarks stay) off the folder
   pool and KEEPS the folder grant and the recovery code — the next backup
   writes into the same folder again. Every in-flight/queued transfer is
   cancelled FIRST (`cancelAllWorkByTag(WORK_TAG)` — backups AND restores
@@ -9635,7 +9658,7 @@ children — the card edges do the grouping).
   check never runs because there was nothing to pick. The diagnostic for the next such report is
   the Import-picker test above.
 - **The KEY-FIRST GATE**: "Set up backup" creates the recovery code before
-  it opens the place chooser, and until one exists the Backups row is
+  it opens the place chooser, and until both exist the Backups row is
   hidden and the Bookmarks switch is disabled — a folder can only be chosen once there is
   a key to encrypt into it with. A code, once created, forces the "I've
   saved it" checkbox before Done (non-cancelable in create mode).
@@ -9679,13 +9702,13 @@ children — the card edges do the grouping).
   buttons** (export is something you do while LOOKING at the code), behind
   one device-auth prompt; the old separate export row doubled both.
 - **"Delete backup data" is ONE door → a SUB-SCREEN with two SCOPED rows**
-  (`CloudDeleteFragment`, `settings_cloud_delete.xml`): "Delete bookmarks
-  from server" (while sync is on) and "Delete backed-up files" (while set
-  up — erases this account's directory in the folder, keeps the code and the
-  folder grant). Each row's SUMMARY states its consequence before the
+  (`CloudDeleteFragment`, `settings_cloud_delete.xml`): "Delete
+  backed-up bookmarks" (once synced; turns sync off) and "Delete backed-up
+  files" (while set up — erases this account's `objects` in the folder, keeps
+  the code and the folder grant). Each row's SUMMARY states its consequence before the
   confirm (a chooser dialog shipped for one commit and could only name the
   two); a row hides when it does not apply, the door hides when neither
-  does. Never one "delete everything" that couples free bookmarks to the
+  does. Never one "delete everything" that couples bookmarks to the
   backed-up files.
 - Deep links: `EXTRA_OPEN_SYNC`, `EXTRA_OPEN_CLOUD_BACKUP` and
   `EXTRA_OPEN_BOOKMARKS_SYNC` all land here (three extras because callers

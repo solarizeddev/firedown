@@ -240,7 +240,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
         mSyncManager.observeState().observe(getViewLifecycleOwner(), state -> {
             int next = state == null ? SyncManager.STATE_OFF : state;
             if (next == SyncManager.STATE_ERROR && mSyncState == SyncManager.STATE_SYNCING) {
-                snackbar(getString(R.string.settings_sync_now_failed));
+                snackbar(getString(R.string.settings_sync_failed));
             }
             if (next != mSyncState) {
                 mSyncState = next;
@@ -280,17 +280,15 @@ public class SyncSettingsFragment extends BasePreferenceFragment
             // and the switch is re-synced from isEnabled() in updateState().
             mBookmarksSwitch.setOnPreferenceChangeListener((pref, newValue) -> {
                 boolean want = Boolean.TRUE.equals(newValue);
-                if (want && !mSyncManager.isEnabled()) {
-                    // The switch is disabled pre-key (key-first gate), so a code
-                    // always exists here — enable with it directly; no setup
-                    // chooser (one code, both features, by design).
-                    if (mSyncManager.hasCode()) {
-                        mSyncManager.enableWithExistingCode();
-                        updateState();
-                    }
-                } else if (!want && mSyncManager.isEnabled()) {
-                    showSignOutDialog();
+                if (want) {
+                    // The switch is disabled until there is a code and a
+                    // place, so this cannot fail here.
+                    mSyncManager.enable();
+                } else {
+                    mSyncManager.disable();
+                    snackbar(getString(R.string.settings_sync_signed_out));
                 }
+                updateState();
                 return false;
             });
         }
@@ -387,18 +385,18 @@ public class SyncSettingsFragment extends BasePreferenceFragment
             mKeyGroup.setOrder(setUp ? mUseGroupBaseOrder : mKeyGroupBaseOrder);
         }
         applyManageVisibility(setUp);
-        // Bookmarks switch: disabled without a key (key-first gate); checked
-        // state mirrors SyncManager (the switch never self-persists).
+        // Bookmarks switch: bookmarks go where the downloads go, so it waits
+        // for the same set-up; checked state mirrors SyncManager (the switch
+        // never self-persists).
         if (mBookmarksSwitch != null) {
-            mBookmarksSwitch.setEnabled(hasKey);
+            mBookmarksSwitch.setEnabled(setUp);
             mBookmarksSwitch.setChecked(on);
-            mBookmarksSwitch.setSummary(!hasKey
-                    ? getString(R.string.settings_sync_needs_key)
+            mBookmarksSwitch.setSummary(!setUp
+                    ? getString(R.string.settings_sync_needs_backup)
                     : on ? lastSyncedSummary()
                          : getString(R.string.settings_sync_switch_summary));
         }
-        // Bookmark erasure is meaningful only while sync is on.
-        mBookmarksDeletable = on;
+        mBookmarksDeletable = mSyncManager.hasBackedUpBookmarks();
         applyDeleteDoor();
         // The recovery-code row is SHARED → shown once a key exists.
         if (mShowCode != null) {
@@ -891,22 +889,6 @@ public class SyncSettingsFragment extends BasePreferenceFragment
                         | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
                 .build();
         prompt.authenticate(info);
-    }
-
-    /** Turning the bookmarks switch OFF = sign out of bookmark sync (the doc
-     *  stays on the server; the shared code is wiped only if the downloads
-     *  backup no longer needs it — see SyncManager.disable). */
-    private void showSignOutDialog() {
-        new SecureDialogBuilder(requireContext())
-                .setTitle(R.string.settings_sync_sign_out_title)
-                .setMessage(R.string.settings_sync_sign_out_message)
-                .setPositiveButton(R.string.settings_sync_sign_out_action, (dialog, which) -> {
-                    mSyncManager.disable();
-                    updateState();
-                    snackbar(getString(R.string.settings_sync_signed_out));
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
     }
 
     /**

@@ -274,11 +274,7 @@
     <string name="settings_sync_code_unavailable">Cod de recuperare indisponibil</string>
     <string name="settings_sync_code_warning">Acest cod de recuperare este singura cheie pentru marcajele tale sincronizate. Salvează-l în managerul tău de parole sau în alt loc sigur. Nu poate fi recuperat dacă este pierdut.</string>
     <string name="settings_sync_delete_action">Șterge</string>
-    <string name="settings_sync_delete_done">Datele tale au fost șterse de pe server</string>
     <string name="settings_sync_delete_failed">Nu s-a putut șterge. Verifică-ți conexiunea și încearcă din nou</string>
-    <string name="settings_sync_delete_message">Aceasta șterge definitiv marcajele tale criptate de pe server și dezactivează sincronizarea pe acest dispozitiv. Marcajele de pe acest dispozitiv sunt păstrate. Celelalte dispozitive nu vor mai putea restaura de pe server.</string>
-    <string name="settings_sync_delete_started">Se șterg datele tale de pe server…</string>
-    <string name="settings_sync_delete_title">Șterge datele de pe server</string>
     <string name="settings_sync_export_caveat_message">Acest fișier este salvat necriptat. Importă codul în managerul tău de parole, apoi șterge fișierul.</string>
     <string name="settings_sync_export_continue">Continuă</string>
     <string name="settings_sync_export_done">Cod de recuperare salvat</string>
@@ -288,16 +284,11 @@
     <string name="settings_sync_help_title">Cum funcționează criptarea sincronizării</string>
     <string name="settings_sync_last_synced">Activat. Ultima sincronizare %1$s</string>
     <string name="settings_sync_never_synced">Activat. Încă nesincronizat</string>
-    <string name="settings_sync_now_failed">Nu s-au putut sincroniza marcajele. Verifică-ți conexiunea și încearcă din nou</string>
     <string name="settings_sync_restore_action">Restaurează</string>
     <string name="settings_sync_show_code_title">Arată codul de recuperare</string>
-    <string name="settings_sync_sign_out_action">Dezactivează</string>
-    <string name="settings_sync_sign_out_message">Sincronizarea marcajelor va fi dezactivată, iar codul de recuperare va fi eliminat de pe acest dispozitiv. Marcajele tale rămân aici. Asigură-te că ți-ai salvat codul de recuperare dacă vrei să sincronizezi din nou mai târziu.</string>
-    <string name="settings_sync_sign_out_title">Dezactivează sincronizarea</string>
     <string name="settings_sync_signed_out">Sincronizarea marcajelor a fost dezactivată</string>
     <string name="settings_sync_switch_summary">Dezactivat. Marcajele tale rămân pe acest dispozitiv</string>
     <string name="settings_sync_title">Sincronizează marcajele</string>
-    <string name="sync_banner_subtitle">Criptat cap la cap. Fără cont, fără e-mail.</string>
     <string name="sync_banner_action">Activează sincronizarea</string>
     <string name="sync_banner_title">Sincronizează-ți marcajele</string>
 </resources>

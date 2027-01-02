@@ -220,11 +220,7 @@
     <string name="settings_sync_code_unavailable">復原碼無法使用</string>
     <string name="settings_sync_code_warning">此復原碼是您同步書籤的唯一金鑰。請將它儲存在密碼管理器或其他安全的地方。一旦遺失將無法復原。</string>
     <string name="settings_sync_delete_action">刪除</string>
-    <string name="settings_sync_delete_done">已從伺服器刪除您的資料</string>
     <string name="settings_sync_delete_failed">無法刪除。請檢查連線後再試一次</string>
-    <string name="settings_sync_delete_message">這會永久清除伺服器上加密的書籤，並關閉此裝置的同步。此裝置上的書籤會保留。其他裝置將無法再從伺服器復原。</string>
-    <string name="settings_sync_delete_started">正在從伺服器刪除您的資料…</string>
-    <string name="settings_sync_delete_title">從伺服器刪除資料</string>
     <string name="settings_sync_export_caveat_message">此檔案以未加密方式儲存。請將復原碼匯入密碼管理器，然後刪除檔案。</string>
     <string name="settings_sync_export_continue">繼續</string>
     <string name="settings_sync_export_done">已儲存復原碼</string>
@@ -234,16 +230,11 @@
     <string name="settings_sync_help_title">同步加密的運作方式</string>
     <string name="settings_sync_last_synced">開啟。上次同步 %1$s</string>
     <string name="settings_sync_never_synced">開啟。尚未同步</string>
-    <string name="settings_sync_now_failed">無法同步書籤。請檢查連線後再試一次</string>
     <string name="settings_sync_restore_action">復原</string>
     <string name="settings_sync_show_code_title">顯示復原碼</string>
-    <string name="settings_sync_sign_out_action">關閉</string>
-    <string name="settings_sync_sign_out_message">書籤同步將會關閉，復原碼也會從此裝置移除。您的書籤會保留在此處。如果日後想再次同步，請確定您已儲存復原碼。</string>
-    <string name="settings_sync_sign_out_title">關閉同步</string>
     <string name="settings_sync_signed_out">已關閉書籤同步</string>
     <string name="settings_sync_switch_summary">關閉。您的書籤只保留在此裝置</string>
     <string name="settings_sync_title">同步書籤</string>
-    <string name="sync_banner_subtitle">端對端加密。無需帳戶，無需電郵。</string>
     <string name="sync_banner_action">開啟同步</string>
     <string name="sync_banner_title">同步您的書籤</string>
 </resources>

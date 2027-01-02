@@ -316,11 +316,7 @@
     <string name="settings_sync_code_unavailable">복구 코드를 사용할 수 없습니다</string>
     <string name="settings_sync_code_warning">이 복구 코드는 동기화된 북마크의 유일한 키입니다. 비밀번호 관리자나 다른 안전한 곳에 저장하세요. 분실하면 복구할 수 없습니다.</string>
     <string name="settings_sync_delete_action">삭제</string>
-    <string name="settings_sync_delete_done">서버에서 데이터를 삭제했습니다</string>
     <string name="settings_sync_delete_failed">삭제할 수 없습니다. 연결을 확인하고 다시 시도하세요</string>
-    <string name="settings_sync_delete_message">서버에서 암호화된 북마크를 영구적으로 삭제하고 이 기기의 동기화를 끕니다. 이 기기의 북마크는 유지됩니다. 이 작업은 취소할 수 없으며, 다른 기기에서는 더 이상 서버에서 복원할 수 없습니다.</string>
-    <string name="settings_sync_delete_started">서버에서 데이터를 삭제하는 중…</string>
-    <string name="settings_sync_delete_title">서버에서 데이터 삭제</string>
     <string name="settings_sync_export_caveat_message">이 파일은 암호화되지 않은 상태로 저장됩니다. 코드를 비밀번호 관리자에 가져온 후 파일을 삭제하세요.</string>
     <string name="settings_sync_export_continue">계속</string>
     <string name="settings_sync_export_done">복구 코드를 저장했습니다</string>
@@ -330,16 +326,11 @@
     <string name="settings_sync_help_title">동기화 암호화 작동 방식</string>
     <string name="settings_sync_last_synced">켜짐. 마지막 동기화 %1$s</string>
     <string name="settings_sync_never_synced">켜짐. 아직 동기화되지 않음</string>
-    <string name="settings_sync_now_failed">북마크를 동기화할 수 없습니다. 연결을 확인하고 다시 시도하세요</string>
     <string name="settings_sync_restore_action">복원</string>
     <string name="settings_sync_show_code_title">복구 코드 표시</string>
-    <string name="settings_sync_sign_out_action">끄기</string>
-    <string name="settings_sync_sign_out_message">북마크 동기화가 꺼지고 복구 코드가 이 기기에서 제거됩니다. 북마크는 여기에 유지됩니다. 나중에 다시 동기화하려면 복구 코드를 저장해 두었는지 확인하세요.</string>
-    <string name="settings_sync_sign_out_title">동기화 끄기</string>
     <string name="settings_sync_signed_out">북마크 동기화를 껐습니다</string>
     <string name="settings_sync_switch_summary">꺼짐. 북마크가 이 기기에 유지됩니다</string>
     <string name="settings_sync_title">북마크 동기화</string>
-    <string name="sync_banner_subtitle">종단 간 암호화. 계정도, 이메일도 필요 없습니다.</string>
     <string name="sync_banner_action">동기화 켜기</string>
     <string name="sync_banner_title">북마크 동기화</string>
 </resources>

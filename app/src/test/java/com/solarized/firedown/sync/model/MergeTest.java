@@ -84,20 +84,6 @@ public class MergeTest {
     }
 
     @Test
-    public void gcDropsOldTombstonesKeepsLiveAndRecent() {
-        long now = 1_000_000_000L;
-        long ttl = 100;
-        List<SyncItem> kept = Merge.gcTombstones(
-                Arrays.asList(live("a", now), tomb("b", now - 50), tomb("c", now - 500)),
-                now, ttl);
-        Map<String, SyncItem> m = byUrl(kept);
-        assertEquals(2, kept.size());
-        assertTrue(m.containsKey("a"));   // live kept
-        assertTrue(m.containsKey("b"));   // recent tombstone kept
-        assertNull(m.get("c"));           // old tombstone dropped
-    }
-
-    @Test
     public void blobJsonRoundTrip() {
         List<SyncItem> items = Arrays.asList(live("https://a/", 10), tomb("https://b/", 20));
         String json = BookmarkDoc.toJson(items, 99);
@@ -107,5 +93,14 @@ public class MergeTest {
         assertEquals(10, m.get("https://a/").updatedAt);
         assertTrue(m.get("https://b/").deleted);
         assertEquals(20, m.get("https://b/").deletedAt);
+    }
+
+    @Test
+    public void picturesTravelAsAddressesOnly() {
+        List<SyncItem> back = BookmarkDoc.fromJson(BookmarkDoc.toJson(Arrays.asList(
+                new SyncItem("https://a/", "t", 1, "data:image/png;base64,AAAA",
+                        "https://a/p.png", 1, false, 0)), 1));
+        assertNull(back.get(0).icon);
+        assertEquals("https://a/p.png", back.get(0).preview);
     }
 }

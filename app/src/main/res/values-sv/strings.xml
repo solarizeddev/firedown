@@ -297,11 +297,7 @@
     <string name="settings_sync_code_unavailable">Återställningskod ej tillgänglig</string>
     <string name="settings_sync_code_warning">Den här återställningskoden är den enda nyckeln till dina synkroniserade bokmärken. Spara den i din lösenordshanterare eller på en annan säker plats. Den kan inte återställas om den förloras.</string>
     <string name="settings_sync_delete_action">Radera</string>
-    <string name="settings_sync_delete_done">Dina data raderades från servern</string>
     <string name="settings_sync_delete_failed">Det gick inte att radera. Kontrollera din anslutning och försök igen</string>
-    <string name="settings_sync_delete_message">Detta raderar permanent dina krypterade bokmärken från servern och stänger av synkronisering på den här enheten. Bokmärkena på den här enheten behålls. Andra enheter kommer inte längre att kunna återställa från servern.</string>
-    <string name="settings_sync_delete_started">Raderar dina data från servern…</string>
-    <string name="settings_sync_delete_title">Radera data från server</string>
     <string name="settings_sync_export_caveat_message">Den här filen sparas okrypterad. Importera koden i din lösenordshanterare och radera sedan filen.</string>
     <string name="settings_sync_export_continue">Fortsätt</string>
     <string name="settings_sync_export_done">Återställningskod sparad</string>
@@ -311,16 +307,11 @@
     <string name="settings_sync_help_title">Så fungerar synkroniseringskryptering</string>
     <string name="settings_sync_last_synced">På. Senast synkroniserad %1$s</string>
     <string name="settings_sync_never_synced">På. Inte synkroniserad än</string>
-    <string name="settings_sync_now_failed">Det gick inte att synkronisera bokmärken. Kontrollera din anslutning och försök igen</string>
     <string name="settings_sync_restore_action">Återställ</string>
     <string name="settings_sync_show_code_title">Visa återställningskod</string>
-    <string name="settings_sync_sign_out_action">Stäng av</string>
-    <string name="settings_sync_sign_out_message">Bokmärkessynkronisering stängs av och återställningskoden tas bort från den här enheten. Dina bokmärken stannar här. Se till att du har sparat din återställningskod om du vill synkronisera igen senare.</string>
-    <string name="settings_sync_sign_out_title">Stäng av synkronisering</string>
     <string name="settings_sync_signed_out">Bokmärkessynkronisering avstängd</string>
     <string name="settings_sync_switch_summary">Av. Dina bokmärken stannar på den här enheten</string>
     <string name="settings_sync_title">Synkronisera bokmärken</string>
-    <string name="sync_banner_subtitle">Totalsträckskrypterad. Inget konto, ingen e-post.</string>
     <string name="sync_banner_action">Slå på synkronisering</string>
     <string name="sync_banner_title">Synkronisera dina bokmärken</string>
 </resources>

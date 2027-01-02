@@ -218,11 +218,7 @@
     <string name="settings_sync_code_unavailable">Atkopšanas kods nav pieejams</string>
     <string name="settings_sync_code_warning">Šis atkopšanas kods ir vienīgā atslēga jūsu sinhronizētajām grāmatzīmēm. Saglabājiet to paroļu pārvaldniekā vai citā drošā vietā. Ja to pazaudēsiet, to nevar atjaunot.</string>
     <string name="settings_sync_delete_action">Dzēst</string>
-    <string name="settings_sync_delete_done">Jūsu dati tika dzēsti no servera</string>
     <string name="settings_sync_delete_failed">Neizdevās dzēst. Pārbaudiet savienojumu un mēģiniet vēlreiz</string>
-    <string name="settings_sync_delete_message">Tas neatgriezeniski izdzēš jūsu šifrētās grāmatzīmes no servera un izslēdz sinhronizāciju šajā ierīcē. Grāmatzīmes šajā ierīcē tiek saglabātas. Citas ierīces vairs nevarēs atjaunot no servera.</string>
-    <string name="settings_sync_delete_started">Dzēš jūsu datus no servera…</string>
-    <string name="settings_sync_delete_title">Dzēst datus no servera</string>
     <string name="settings_sync_export_caveat_message">Šis fails ir saglabāts nešifrēts. Importējiet kodu paroļu pārvaldniekā, pēc tam izdzēsiet failu.</string>
     <string name="settings_sync_export_continue">Turpināt</string>
     <string name="settings_sync_export_done">Atkopšanas kods saglabāts</string>
@@ -232,16 +228,11 @@
     <string name="settings_sync_help_title">Kā darbojas sinhronizācijas šifrēšana</string>
     <string name="settings_sync_last_synced">Ieslēgts. Pēdējoreiz sinhronizēts %1$s</string>
     <string name="settings_sync_never_synced">Ieslēgts. Vēl nav sinhronizēts</string>
-    <string name="settings_sync_now_failed">Neizdevās sinhronizēt grāmatzīmes. Pārbaudiet savienojumu un mēģiniet vēlreiz</string>
     <string name="settings_sync_restore_action">Atjaunot</string>
     <string name="settings_sync_show_code_title">Rādīt atkopšanas kodu</string>
-    <string name="settings_sync_sign_out_action">Izslēgt</string>
-    <string name="settings_sync_sign_out_message">Grāmatzīmju sinhronizācija tiks izslēgta, un atkopšanas kods tiks noņemts no šīs ierīces. Jūsu grāmatzīmes paliek šeit. Ja vēlaties vēlāk atkal sinhronizēt, pārliecinieties, ka esat saglabājis savu atkopšanas kodu.</string>
-    <string name="settings_sync_sign_out_title">Izslēgt sinhronizāciju</string>
     <string name="settings_sync_signed_out">Grāmatzīmju sinhronizācija izslēgta</string>
     <string name="settings_sync_switch_summary">Izslēgts. Jūsu grāmatzīmes paliek šajā ierīcē</string>
     <string name="settings_sync_title">Sinhronizēt grāmatzīmes</string>
-    <string name="sync_banner_subtitle">Pilnībā šifrēts. Bez konta, bez e-pasta.</string>
     <string name="sync_banner_action">Ieslēgt sinhronizāciju</string>
     <string name="sync_banner_title">Sinhronizējiet grāmatzīmes</string>
 </resources>

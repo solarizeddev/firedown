@@ -235,11 +235,7 @@
     <string name="settings_sync_code_unavailable">रिकभरी कोड उपलब्ध छैन</string>
     <string name="settings_sync_code_warning">यो रिकभरी कोड नै तपाईंका सिङ्क गरिएका बुकमार्कको एक मात्र साँचो हो। यसलाई आफ्नो पासवर्ड म्यानेजरमा वा अन्य सुरक्षित ठाउँमा सुरक्षित गर्नुहोस्। हराएमा यो फिर्ता पाउन सकिँदैन।</string>
     <string name="settings_sync_delete_action">मेटाउनुहोस्</string>
-    <string name="settings_sync_delete_done">सर्भरबाट तपाईंको डेटा मेटाइयो</string>
     <string name="settings_sync_delete_failed">मेटाउन सकिएन। आफ्नो जडान जाँच गरी पुनः प्रयास गर्नुहोस्</string>
-    <string name="settings_sync_delete_message">यसले सर्भरबाट तपाईंका इन्क्रिप्ट गरिएका बुकमार्क स्थायी रूपमा मेटाउँछ र यस यन्त्रमा सिङ्क बन्द गर्छ। यस यन्त्रका बुकमार्क राखिन्छन्। अन्य यन्त्रहरूले अब सर्भरबाट पुनर्स्थापना गर्न सक्दैनन्।</string>
-    <string name="settings_sync_delete_started">सर्भरबाट तपाईंको डेटा मेटाइँदै…</string>
-    <string name="settings_sync_delete_title">सर्भरबाट डेटा मेटाउनुहोस्</string>
     <string name="settings_sync_export_caveat_message">यो फाइल इन्क्रिप्शनबिना सुरक्षित गरिन्छ। कोडलाई आफ्नो पासवर्ड म्यानेजरमा आयात गर्नुहोस्, त्यसपछि फाइल मेटाउनुहोस्।</string>
     <string name="settings_sync_export_continue">जारी राख्नुहोस्</string>
     <string name="settings_sync_export_done">रिकभरी कोड सुरक्षित गरियो</string>
@@ -249,16 +245,11 @@
     <string name="settings_sync_help_title">सिङ्क इन्क्रिप्शन कसरी काम गर्छ</string>
     <string name="settings_sync_last_synced">सक्रिय। पछिल्लो सिङ्क %1$s</string>
     <string name="settings_sync_never_synced">सक्रिय। अहिलेसम्म सिङ्क भएको छैन</string>
-    <string name="settings_sync_now_failed">बुकमार्क सिङ्क गर्न सकिएन। आफ्नो जडान जाँच गरी पुनः प्रयास गर्नुहोस्</string>
     <string name="settings_sync_restore_action">पुनर्स्थापना गर्नुहोस्</string>
     <string name="settings_sync_show_code_title">रिकभरी कोड देखाउनुहोस्</string>
-    <string name="settings_sync_sign_out_action">बन्द गर्नुहोस्</string>
-    <string name="settings_sync_sign_out_message">बुकमार्क सिङ्क बन्द गरिनेछ र रिकभरी कोड यस यन्त्रबाट हटाइनेछ। तपाईंका बुकमार्क यहीँ रहन्छन्। तपाईं पछि फेरि सिङ्क गर्न चाहनुहुन्छ भने आफ्नो रिकभरी कोड सुरक्षित गरेको कुरा सुनिश्चित गर्नुहोस्।</string>
-    <string name="settings_sync_sign_out_title">सिङ्क बन्द गर्नुहोस्</string>
     <string name="settings_sync_signed_out">बुकमार्क सिङ्क बन्द गरियो</string>
     <string name="settings_sync_switch_summary">बन्द। तपाईंका बुकमार्क यसै यन्त्रमा रहन्छन्</string>
     <string name="settings_sync_title">बुकमार्क सिङ्क गर्नुहोस्</string>
-    <string name="sync_banner_subtitle">एन्ड-टु-एन्ड इन्क्रिप्ट गरिएको। कुनै खाता छैन, कुनै इमेल छैन।</string>
     <string name="sync_banner_action">सिङ्क सक्रिय गर्नुहोस्</string>
     <string name="sync_banner_title">आफ्ना बुकमार्क सिङ्क गर्नुहोस्</string>
 </resources>

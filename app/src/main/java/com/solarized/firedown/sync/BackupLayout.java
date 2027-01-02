@@ -23,6 +23,8 @@ import java.util.concurrent.TimeUnit;
  *   &lt;place&gt;/Firedown Backup/&lt;account base32&gt;/objects/
  *       &lt;objectId&gt;.fdvc    the ciphertext: FDVC2 chunks, back to back
  *       &lt;objectId&gt;.entry   the encrypted sidecar: ONE VaultEntry
+ *   &lt;place&gt;/Firedown Backup/&lt;account base32&gt;/bookmarks/
+ *       &lt;deviceId&gt;.bookmarks   one phone's encrypted bookmarks ({@link SyncEngine})
  * </pre>
  * The sidecar is written LAST and is the commit marker. An object without
  * one is an upload that never finished and is swept once it is older than
@@ -38,19 +40,23 @@ final class BackupLayout {
     /** The root made inside the chosen place, visible to the user there. */
     static final String ROOT_DIR = "Firedown Backup";
     static final String OBJECTS_DIR = "objects";
+    static final String BOOKMARKS_DIR = "bookmarks";
     static final String OBJECT_EXT = ".fdvc";
     static final String ENTRY_EXT = ".entry";
+    static final String BOOKMARKS_EXT = ".bookmarks";
     /** An object with no sidecar younger than this is an upload in flight. */
     static final long ORPHAN_MIN_AGE_MS = TimeUnit.HOURS.toMillis(24);
     /** A sidecar is a few KB (one entry + a thumbnail); anything larger is
      *  not one, and is not read into memory. */
     static final long MAX_ENTRY_BYTES = 512 * 1024;
+    /** One phone's bookmarks, compressed: a few hundred KB for thousands. */
+    static final long MAX_BOOKMARKS_BYTES = 8L * 1024 * 1024;
 
     private BackupLayout() {
     }
 
     /** A fresh object id: 16 random bytes as lowercase hex, the id shape the
-     *  FDVC2 chunk AAD hex-decodes. */
+     *  FDVC2 chunk AAD hex-decodes. Device ids have the same shape. */
     static String newObjectId() {
         byte[] id = new byte[16];
         new SecureRandom().nextBytes(id);
@@ -262,8 +268,23 @@ final class BackupLayout {
         }
     }
 
+    static final class TooLargeException extends IOException {
+        TooLargeException(long max) {
+            super("more than " + max + " bytes");
+        }
+    }
+
     /** Reads a stream whole, refusing more than {@code max} bytes. */
     static byte[] readAll(InputStream in, long max) throws IOException {
+        byte[] bytes = readUpTo(in, max);
+        if (bytes == null) {
+            throw new TooLargeException(max);
+        }
+        return bytes;
+    }
+
+    /** Reads a stream whole; null when it is longer than {@code max}. */
+    static byte[] readUpTo(InputStream in, long max) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[16 * 1024];
         long total = 0;
@@ -271,7 +292,7 @@ final class BackupLayout {
         while ((n = in.read(buf)) != -1) {
             total += n;
             if (total > max) {
-                throw new IOException("more than " + max + " bytes");
+                return null;
             }
             out.write(buf, 0, n);
         }

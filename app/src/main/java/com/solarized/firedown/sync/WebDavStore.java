@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.security.GeneralSecurityException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -116,14 +117,17 @@ public final class WebDavStore implements BackupStore {
     }
 
     private HttpUrl objectsDir(String account) {
-        return base.newBuilder().addPathSegment(BackupLayout.ROOT_DIR)
-                .addPathSegment(account).addPathSegment(BackupLayout.OBJECTS_DIR)
-                .addPathSegment("").build();
+        return path(account, BackupLayout.OBJECTS_DIR, "");
     }
 
     private HttpUrl file(String account, String name) {
-        return base.newBuilder().addPathSegment(BackupLayout.ROOT_DIR)
-                .addPathSegment(account).addPathSegment(BackupLayout.OBJECTS_DIR)
+        return path(account, BackupLayout.OBJECTS_DIR, name);
+    }
+
+    /** {@code name} in one of the account's collections; "" = the collection. */
+    private HttpUrl path(String account, String dir, String name) {
+        return accountDir(account).newBuilder()
+                .setPathSegment(accountDir(account).pathSize() - 1, dir)
                 .addPathSegment(name).build();
     }
 
@@ -140,13 +144,13 @@ public final class WebDavStore implements BackupStore {
     }
 
     /**
-     * Makes {@code Firedown Backup/<account>/objects/} when it is missing.
+     * Makes {@code Firedown Backup/<account>/<dir>/} when it is missing.
      * One PROPFIND when it exists (every call, so a collection deleted on the
      * server is noticed before an upload goes into the void); three MKCOLs
      * the first time.
      */
-    private void ensureObjectsDir(String account) throws IOException {
-        WebDavClient.Propfind p = dav.propfind(objectsDir(account), 0);
+    private void ensureDir(String account, String dir) throws IOException {
+        WebDavClient.Propfind p = dav.propfind(path(account, dir, ""), 0);
         if (p.code == 207) {
             return;
         }
@@ -156,7 +160,7 @@ public final class WebDavStore implements BackupStore {
         requireBase();
         mkcol(rootDir());
         mkcol(accountDir(account));
-        mkcol(objectsDir(account));
+        mkcol(path(account, dir, ""));
     }
 
     private void mkcol(HttpUrl url) throws IOException {
@@ -169,20 +173,29 @@ public final class WebDavStore implements BackupStore {
 
     private BackupLayout.Listing<WebDavClient.Resource> list(String account) throws IOException {
         BackupLayout.Listing<WebDavClient.Resource> listing = new BackupLayout.Listing<>();
-        WebDavClient.Propfind p = dav.propfind(objectsDir(account), 1);
+        for (WebDavClient.Resource r : filesIn(objectsDir(account), "list backups")) {
+            listing.add(new BackupLayout.Item<>(r, r.name, r.size, r.modified));
+        }
+        return listing;
+    }
+
+    /** The files of a collection; none when it is not there yet. */
+    private List<WebDavClient.Resource> filesIn(HttpUrl dir, String what) throws IOException {
+        List<WebDavClient.Resource> files = new ArrayList<>();
+        WebDavClient.Propfind p = dav.propfind(dir, 1);
         if (p.code == 404) {
             requireBase();
-            return listing;
+            return files;
         }
         if (p.code != 207) {
-            throw WebDavClient.statusError(p.code, "list backups");
+            throw WebDavClient.statusError(p.code, what);
         }
         for (WebDavClient.Resource r : p.children) {
             if (!r.collection) {
-                listing.add(new BackupLayout.Item<>(r, r.name, r.size, r.modified));
+                files.add(r);
             }
         }
-        return listing;
+        return files;
     }
 
     // ---- entries ----
@@ -213,7 +226,7 @@ public final class WebDavStore implements BackupStore {
     @Override
     public void writeEntry(String account, VaultEntry entry, byte[] storageKey)
             throws IOException, GeneralSecurityException {
-        ensureObjectsDir(account);
+        ensureDir(account, BackupLayout.OBJECTS_DIR);
         byte[] blob = BackupLayout.encodeEntry(entry, storageKey);
         cache.remove(account, entry.objectId);
         int code = dav.put(file(account, entry.objectId + BackupLayout.ENTRY_EXT), blob);
@@ -227,7 +240,7 @@ public final class WebDavStore implements BackupStore {
     @Override
     public OutputStream openNewObject(String account, String objectId, long length)
             throws IOException {
-        ensureObjectsDir(account);
+        ensureDir(account, BackupLayout.OBJECTS_DIR);
         return dav.putStream(file(account, objectId + BackupLayout.OBJECT_EXT), length,
                 "upload the backup");
     }
@@ -275,13 +288,13 @@ public final class WebDavStore implements BackupStore {
 
     /**
      * Every sidecar first, so a listing racing this sees the entries leave
-     * before their objects, then the account collection in one DELETE (a
+     * before their objects, then the objects collection in one DELETE (a
      * collection DELETE is recursive in WebDAV). Nextcloud moves deleted
      * files to its trash bin, where they count against the quota until it is
      * emptied; that is the server's policy, not something a client can skip.
      */
     @Override
-    public void deleteAccount(String account) throws IOException {
+    public void deleteBackups(String account) throws IOException {
         BackupLayout.Listing<WebDavClient.Resource> listing = list(account);
         for (BackupLayout.Item<WebDavClient.Resource> item : listing.entries.values()) {
             int code = dav.delete(item.handle.url);
@@ -289,11 +302,71 @@ public final class WebDavStore implements BackupStore {
                 throw WebDavClient.statusError(code, "delete a sidecar");
             }
         }
-        int code = dav.delete(accountDir(account));
-        if (!WebDavClient.isSuccess(code) && code != 404) {
-            throw WebDavClient.statusError(code, "delete the backups");
-        }
+        deleteDir(account, BackupLayout.OBJECTS_DIR, "delete the backups");
         cache.clearAccount(account);
+    }
+
+    /** One of the account's collections, then the account's own when nothing
+     *  else is in it. */
+    private void deleteDir(String account, String dir, String what) throws IOException {
+        int code = dav.delete(path(account, dir, ""));
+        if (!WebDavClient.isSuccess(code) && code != 404) {
+            throw WebDavClient.statusError(code, what);
+        }
+        try {
+            WebDavClient.Propfind p = dav.propfind(accountDir(account), 1);
+            if (p.code == 207 && p.children.isEmpty()) {
+                deleteQuietly(accountDir(account));
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // an empty collection left behind harms nothing
+        }
+    }
+
+    // ---- bookmarks ----
+
+    @Override
+    public List<BookmarkFile> readBookmarkFiles(String account) throws IOException {
+        List<BookmarkFile> out = new ArrayList<>();
+        HttpUrl dir = path(account, BackupLayout.BOOKMARKS_DIR, "");
+        for (WebDavClient.Resource r : filesIn(dir, "list the bookmarks")) {
+            if (BackupLayout.objectIdOf(r.name, BackupLayout.BOOKMARKS_EXT) == null) {
+                continue;
+            }
+            byte[] blob;
+            try {
+                blob = dav.getBytes(r.url, BackupLayout.MAX_BOOKMARKS_BYTES,
+                        "read the bookmarks");
+            } catch (BackupLayout.TooLargeException e) {
+                blob = BookmarkFile.TOO_LARGE;
+            }
+            if (blob != null) { // null: deleted since the listing
+                out.add(new BookmarkFile(r.name, blob));
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public void writeBookmarkFile(String account, String name, byte[] blob) throws IOException {
+        ensureDir(account, BackupLayout.BOOKMARKS_DIR);
+        int code = dav.put(path(account, BackupLayout.BOOKMARKS_DIR, name), blob);
+        if (!WebDavClient.isSuccess(code)) {
+            throw WebDavClient.statusError(code, "write the bookmarks");
+        }
+    }
+
+    @Override
+    public void deleteBookmarkFile(String account, String name) throws IOException {
+        int code = dav.delete(path(account, BackupLayout.BOOKMARKS_DIR, name));
+        if (!WebDavClient.isSuccess(code) && code != 404) {
+            throw WebDavClient.statusError(code, "delete a bookmarks file");
+        }
+    }
+
+    @Override
+    public void deleteBookmarks(String account) throws IOException {
+        deleteDir(account, BackupLayout.BOOKMARKS_DIR, "delete the bookmarks");
     }
 
     private void deleteQuietly(HttpUrl url) {

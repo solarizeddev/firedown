@@ -239,7 +239,8 @@
     <string name="restore_downloads_wrong_device">This backup belongs to a different device</string>
     <!-- Bookmark sync (docs/BOOKMARKS_SYNC.md) -->
     <string name="sync_banner_title">Sync your bookmarks</string>
-    <string name="sync_banner_subtitle">End-to-end encrypted. No account, no email.</string>
+    <string name="sync_banner_stopped_title">Bookmark sync needs a backup place</string>
+    <string name="sync_banner_place">Encrypted, in the backup place you choose.</string>
     <string name="sync_banner_action">Turn on sync</string>
     <!-- Downloads list announce banner for the folder backup (same adapter/layout as
          the bookmarks one above, different copy). One-time, dismissible. -->
@@ -256,12 +257,12 @@
     <string name="settings_sync_never_synced">On. Not synced yet</string>
     <string name="settings_sync_last_synced">On. Last synced %1$s</string>
     <string name="settings_sync_restore_action">Restore</string>
-    <!-- Disabled-row summary shown on Bookmarks + Downloads backup until a key exists. -->
-    <string name="settings_sync_needs_key">Create or enter a recovery code first</string>
+    <!-- The bookmarks switch until there is a code and a backup place. -->
+    <string name="settings_sync_needs_backup">Set up backup first</string>
     <string name="settings_sync_link_title">I have a recovery code</string>
     <string name="settings_sync_link_summary">Use another device\'s code, then choose its backup folder</string>
     <string name="settings_sync_link_dialog_title">Enter your recovery code</string>
-    <string name="settings_sync_link_dialog_message">Paste the code from your other device. Its backups are readable here once this device also uses the same backup folder. Bookmark sync stays off.</string>
+    <string name="settings_sync_link_dialog_message">Paste the code from your other device. Its backups are readable here once this device also uses the same backup folder.</string>
     <string name="settings_sync_link_action">Restore</string>
     <string name="settings_sync_link_ok">Code restored</string>
     <string name="settings_sync_link_ok_choose_folder">Code restored. Now choose the same backup folder</string>
@@ -301,7 +302,7 @@
     <string name="settings_sync_export_failed">Couldn\'t save the file</string>
     <string name="settings_sync_code_copied">Recovery code copied</string>
     <string name="settings_sync_code_unavailable">Recovery code unavailable</string>
-    <string name="settings_sync_now_failed">Couldn\'t sync bookmarks. Check your connection and try again</string>
+    <string name="settings_sync_failed">Couldn\'t sync bookmarks. Check your backup</string>
     <string name="settings_sync_auth_subtitle">Verify it\'s you to reveal the recovery code</string>
     <!-- Sync settings section headers. -->
     <string name="settings_sync_cat_code">Recovery code</string>
@@ -314,11 +315,10 @@
     <string name="settings_sync_help_title">How sync &amp; encryption work</string>
     <string name="settings_sync_help_url" translatable="false">https://firedown.app/security</string>
     <string name="settings_sync_help_url_display" translatable="false">firedown.app/security</string>
-    <string name="settings_sync_delete_title">Delete bookmarks from server</string>
-    <string name="settings_sync_delete_message">Permanently erases your bookmarks from the server and turns off sync. The copies on this device are kept. Other devices can no longer restore.</string>
+    <string name="settings_sync_delete_backup_title">Delete backed-up bookmarks</string>
+    <string name="settings_sync_delete_backup_message">Deletes your bookmarks from your backup and turns off sync. The bookmarks on this device are kept. Other devices that still sync add theirs again.</string>
     <string name="settings_sync_delete_action">Delete</string>
-    <string name="settings_sync_delete_started">Deleting your data from the server…</string>
-    <string name="settings_sync_delete_done">Your data was deleted from the server</string>
+    <string name="settings_sync_delete_backup_done">Bookmarks deleted from your backup</string>
     <string name="settings_sync_delete_failed">Couldn\'t delete. Check your connection and try again</string>
 
     <!-- Backup (downloads encrypted into a folder the user picks — Google Drive,
@@ -526,9 +526,6 @@
         <item quantity="one">%d of the selected files is being restored. Removing it will cancel that restore.</item>
         <item quantity="other">%d of the selected files are being restored. Removing them will cancel those restores.</item>
     </plurals>
-    <string name="settings_sync_sign_out_title">Turn off sync</string>
-    <string name="settings_sync_sign_out_message">Sync turns off and the recovery code is removed from this device. Your bookmarks stay. Save the code first if you want to sync again.</string>
-    <string name="settings_sync_sign_out_action">Turn off</string>
     <string name="settings_sync_signed_out">Bookmark sync turned off</string>
     <string name="delete_needs_grant">Storage access is needed to delete restored files</string>
     <string name="delete_grant_action">Grant access</string>

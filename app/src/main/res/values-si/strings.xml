@@ -276,11 +276,7 @@
     <string name="settings_sync_code_unavailable">ප්‍රතිසාධන කේතය නොමැත</string>
     <string name="settings_sync_code_warning">මෙම ප්‍රතිසාධන කේතය ඔබේ සමමුහුර්ත කළ පිටුසන් සඳහා ඇති එකම යතුරයි. එය ඔබේ මුරපද කළමනාකරුවෙහි හෝ වෙනත් ආරක්ෂිත ස්ථානයක සුරකින්න. නැති වුවහොත් එය ප්‍රතිසාධනය කළ නොහැක.</string>
     <string name="settings_sync_delete_action">මකන්න</string>
-    <string name="settings_sync_delete_done">ඔබේ දත්ත සේවාදායකයෙන් මකා දමන ලදී</string>
     <string name="settings_sync_delete_failed">මැකිය නොහැකි විය. ඔබේ සම්බන්ධතාවය පරීක්ෂා කර නැවත උත්සාහ කරන්න</string>
-    <string name="settings_sync_delete_message">මෙය ඔබේ සංකේතාත්මක පිටුසන් සේවාදායකයෙන් ස්ථිරවම මකා දමන අතර මෙම උපාංගයේ සමමුහුර්ත කිරීම ක්‍රියාවිරහිත කරයි. මෙම උපාංගයේ පිටුසන් රඳවා ගනු ලැබේ. වෙනත් උපාංගවලට තවදුරටත් සේවාදායකයෙන් ප්‍රතිසාධනය කළ නොහැක.</string>
-    <string name="settings_sync_delete_started">ඔබේ දත්ත සේවාදායකයෙන් මකමින්…</string>
-    <string name="settings_sync_delete_title">සේවාදායකයෙන් දත්ත මකන්න</string>
     <string name="settings_sync_export_caveat_message">මෙම ගොනුව සංකේතනය නොකර සුරැකේ. කේතය ඔබේ මුරපද කළමනාකරුවට ආයාත කර, පසුව ගොනුව මකන්න.</string>
     <string name="settings_sync_export_continue">ඉදිරියට</string>
     <string name="settings_sync_export_done">ප්‍රතිසාධන කේතය සුරකින ලදී</string>
@@ -290,16 +286,11 @@
     <string name="settings_sync_help_title">සමමුහුර්ත සංකේතනය ක්‍රියා කරන ආකාරය</string>
     <string name="settings_sync_last_synced">ක්‍රියාත්මකයි. අවසන් වරට සමමුහුර්ත කළේ %1$s</string>
     <string name="settings_sync_never_synced">ක්‍රියාත්මකයි. තවම සමමුහුර්ත කර නැත</string>
-    <string name="settings_sync_now_failed">පිටුසන් සමමුහුර්ත කළ නොහැකි විය. ඔබේ සම්බන්ධතාවය පරීක්ෂා කර නැවත උත්සාහ කරන්න</string>
     <string name="settings_sync_restore_action">ප්‍රතිසාධනය කරන්න</string>
     <string name="settings_sync_show_code_title">ප්‍රතිසාධන කේතය පෙන්වන්න</string>
-    <string name="settings_sync_sign_out_action">ක්‍රියාවිරහිත කරන්න</string>
-    <string name="settings_sync_sign_out_message">පිටුසන් සමමුහුර්ත කිරීම ක්‍රියාවිරහිත වන අතර ප්‍රතිසාධන කේතය මෙම උපාංගයෙන් ඉවත් කරනු ලැබේ. ඔබේ පිටුසන් මෙහි රැඳී පවතී. පසුව නැවත සමමුහුර්ත කිරීමට අවශ්‍ය නම් ඔබේ ප්‍රතිසාධන කේතය සුරැකූ බව තහවුරු කර ගන්න.</string>
-    <string name="settings_sync_sign_out_title">සමමුහුර්ත කිරීම ක්‍රියාවිරහිත කරන්න</string>
     <string name="settings_sync_signed_out">පිටුසන් සමමුහුර්ත කිරීම ක්‍රියාවිරහිත කරන ලදී</string>
     <string name="settings_sync_switch_summary">ක්‍රියාවිරහිතයි. ඔබේ පිටුසන් මෙම උපාංගයේ රැඳී පවතී</string>
     <string name="settings_sync_title">පිටුසන් සමමුහුර්ත කරන්න</string>
-    <string name="sync_banner_subtitle">කෙළවරේ සිට කෙළවරට සංකේතනය කර ඇත. ගිණුමක් නැත, විද්‍යුත් තැපෑලක් නැත.</string>
     <string name="sync_banner_action">සමමුහුර්තය සක්‍රිය කරන්න</string>
     <string name="sync_banner_title">ඔබේ පිටුසන් සමමුහුර්ත කරන්න</string>
 </resources>

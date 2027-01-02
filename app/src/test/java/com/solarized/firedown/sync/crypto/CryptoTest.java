@@ -2,17 +2,15 @@ package com.solarized.firedown.sync.crypto;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
 /**
- * JVM unit tests for the sync crypto primitives. The canonical + Crockford cases
- * are pinned against the Go server's interop vectors (firedown-api
- * tests/api-vectors) so any drift between the two implementations fails here —
- * the early warning for the auth-breaking class of bug.
+ * JVM unit tests for the sync crypto primitives. The Crockford
+ * and HKDF cases are pinned: a drift here would give every existing recovery
+ * code another account directory and other keys.
  */
 public class CryptoTest {
 
@@ -60,25 +58,6 @@ public class CryptoTest {
         Crockford.decode("UUUU");
     }
 
-    // ---- Canonical (matches canonical.json) ----
-
-    @Test
-    public void canonicalMatchesServerVector() {
-        byte[] account = hex("000102030405060708090a0b0c0d0e0f");
-        byte[] c = Canonical.build(account, "GET", "/v1/sync/bookmarks", "", 1718841600L, null);
-        // From firedown-api tests/api-vectors/canonical.json (empty body/query).
-        assertEquals(
-                "000102030405060708090a0b0c0d0e0f0a4745540a2f76312f73796e632f626f6f6b6d61726b730a0a313731383834313630300ae3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                hex(c));
-    }
-
-    @Test
-    public void canonicalEmptyBodyUsesEmptySha() {
-        byte[] c = Canonical.build(new byte[16], "GET", "/x", "", 0, new byte[0]);
-        String h = hex(c);
-        assertTrue(h.endsWith("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
-    }
-
     // ---- HKDF (RFC 5869 test case 1) ----
 
     @Test
@@ -112,24 +91,7 @@ public class CryptoTest {
         assertEquals(16, Pow.leadingZeroBits(new byte[]{0x00, 0x00, (byte) 0x80}));
     }
 
-    // ---- Ed25519 + identity ----
-
-    @Test
-    public void ed25519SignVerifyRoundTrip() {
-        byte[] seed = new byte[32];
-        for (int i = 0; i < 32; i++) {
-            seed[i] = (byte) i;
-        }
-        Ed25519Identity signer = new Ed25519Identity(seed);
-        byte[] msg = "firedown".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        byte[] sig = signer.sign(msg);
-        assertEquals(64, sig.length);
-        assertEquals(32, signer.publicKey().length);
-        assertTrue(Ed25519Identity.verify(signer.publicKey(), msg, sig));
-        byte[] tampered = msg.clone();
-        tampered[0] ^= 1;
-        assertFalse(Ed25519Identity.verify(signer.publicKey(), tampered, sig));
-    }
+    // ---- identity ----
 
     @Test
     public void identityIsDeterministicAndShaped() {
@@ -141,16 +103,13 @@ public class CryptoTest {
         SyncIdentity b = SyncIdentity.fromCode(code.clone());
         // Deterministic: same code -> same identity on any device.
         assertEquals(a.accountBase32(), b.accountBase32());
-        assertArrayEquals(a.authPublicKey(), b.authPublicKey());
         assertArrayEquals(a.fileKey(), b.fileKey());
         assertEquals(16, a.accountId().length);
         assertEquals(26, a.accountBase32().length());
-        assertEquals(32, a.authPublicKey().length);
         assertEquals(32, a.fileKey().length);
-
-        // A signature from the identity verifies against its own pubkey.
-        byte[] canonical = Canonical.build(a.accountId(), "GET", "/v1/quota", "", 1L, null);
-        assertTrue(Ed25519Identity.verify(a.authPublicKey(), canonical, a.sign(canonical)));
+        // Pinned: this names the directory existing backups are in.
+        assertEquals("69XRD6YA4AQCX05XE1M52WZQZW", a.accountBase32());
+        assertEquals("3866ae3c97d90547392a19d20d5323bf4fa471d3f0b5ab0bd49424abc200c3a0", hex(a.fileKey()));
     }
 
     @Test

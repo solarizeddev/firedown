@@ -252,7 +252,7 @@ public class WebBookmarkFragment extends BaseFocusFragment implements OnItemClic
                 // on the transition means opening the screen with a pre-existing
                 // error shows only the icon — never a nagging snackbar.
                 if (next == SyncManager.STATE_ERROR && mSyncState == SyncManager.STATE_SYNCING) {
-                    showSnack(getString(R.string.settings_sync_now_failed));
+                    showSnack(getString(R.string.settings_sync_failed));
                 }
                 mSyncState = next;
                 applySyncIcon();
@@ -409,6 +409,11 @@ public class WebBookmarkFragment extends BaseFocusFragment implements OnItemClic
             mSyncBannerAdapter.setVisible(false);
             return;
         }
+        if (mSyncPrefs.getBoolean(Preferences.SYNC_STOPPED, false)) {
+            mSyncBannerAdapter.setContent(R.string.sync_banner_stopped_title,
+                    R.string.sync_banner_place, R.string.sync_banner_action,
+                    R.drawable.cloud_outline_24);
+        }
         mSyncBannerAdapter.setVisible(!isSyncBannerDismissed());
     }
 
@@ -417,7 +422,8 @@ public class WebBookmarkFragment extends BaseFocusFragment implements OnItemClic
     }
 
     private void setSyncBannerDismissed(boolean dismissed) {
-        mSyncPrefs.edit().putBoolean(Preferences.SYNC_BANNER_DISMISSED, dismissed).apply();
+        mSyncPrefs.edit().putBoolean(Preferences.SYNC_BANNER_DISMISSED, dismissed)
+                .remove(Preferences.SYNC_STOPPED).apply();
     }
 
     @Override

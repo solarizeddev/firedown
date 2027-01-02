@@ -218,11 +218,7 @@
     <string name="settings_sync_code_unavailable">Msimbo wa kurejesha haupatikani</string>
     <string name="settings_sync_code_warning">Msimbo huu wa kurejesha ndio ufunguo pekee wa alamisho zako zilizosawazishwa. Hifadhi kwenye kidhibiti chako cha nenosiri au mahali pengine salama. Hauwezi kurejeshwa ukipotea.</string>
     <string name="settings_sync_delete_action">Futa</string>
-    <string name="settings_sync_delete_done">Data yako imefutwa kutoka kwa seva</string>
     <string name="settings_sync_delete_failed">Haikuweza kufuta. Angalia muunganisho wako na ujaribu tena</string>
-    <string name="settings_sync_delete_message">Hii inafuta kabisa alamisho zako zilizosimbwa kutoka kwa seva na kuzima usawazishaji kwenye kifaa hiki. Alamisho kwenye kifaa hiki zinabaki. Vifaa vingine havitaweza tena kurejesha kutoka kwa seva.</string>
-    <string name="settings_sync_delete_started">Inafuta data yako kutoka kwa seva…</string>
-    <string name="settings_sync_delete_title">Futa data kutoka kwa seva</string>
     <string name="settings_sync_export_caveat_message">Faili hili limehifadhiwa bila kusimbwa. Leta msimbo kwenye kidhibiti chako cha nenosiri, kisha ufute faili.</string>
     <string name="settings_sync_export_continue">Endelea</string>
     <string name="settings_sync_export_done">Msimbo wa kurejesha umehifadhiwa</string>
@@ -232,16 +228,11 @@
     <string name="settings_sync_help_title">Jinsi usimbaji wa usawazishaji unavyofanya kazi</string>
     <string name="settings_sync_last_synced">Imewashwa. Ilisawazishwa mwisho %1$s</string>
     <string name="settings_sync_never_synced">Imewashwa. Haijasawazishwa bado</string>
-    <string name="settings_sync_now_failed">Haikuweza kusawazisha alamisho. Angalia muunganisho wako na ujaribu tena</string>
     <string name="settings_sync_restore_action">Rejesha</string>
     <string name="settings_sync_show_code_title">Onyesha msimbo wa kurejesha</string>
-    <string name="settings_sync_sign_out_action">Zima</string>
-    <string name="settings_sync_sign_out_message">Usawazishaji wa alamisho utazimwa na msimbo wa kurejesha utaondolewa kwenye kifaa hiki. Alamisho zako zinabaki hapa. Hakikisha umehifadhi msimbo wako wa kurejesha ikiwa unataka kusawazisha tena baadaye.</string>
-    <string name="settings_sync_sign_out_title">Zima usawazishaji</string>
     <string name="settings_sync_signed_out">Usawazishaji wa alamisho umezimwa</string>
     <string name="settings_sync_switch_summary">Imezimwa. Alamisho zako zinabaki kwenye kifaa hiki</string>
     <string name="settings_sync_title">Sawazisha alamisho</string>
-    <string name="sync_banner_subtitle">Imesimbwa mwanzo hadi mwisho. Hakuna akaunti, hakuna barua pepe.</string>
     <string name="sync_banner_action">Washa usawazishaji</string>
     <string name="sync_banner_title">Sawazisha alamisho zako</string>
 </resources>

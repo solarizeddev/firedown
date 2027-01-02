@@ -295,11 +295,7 @@
     <string name="settings_sync_code_saved_check">Αποθήκευσα τον κωδικό ανάκτησής μου</string>
     <string name="settings_sync_code_warning">Αυτός ο κωδικός ανάκτησης είναι το μοναδικό κλειδί για τους συγχρονισμένους σελιδοδείκτες σας. Αποθηκεύστε τον στον διαχειριστή κωδικών σας ή σε άλλο ασφαλές μέρος. Δεν μπορεί να ανακτηθεί αν χαθεί.</string>
     <string name="settings_sync_delete_action">Διαγραφή</string>
-    <string name="settings_sync_delete_done">Τα δεδομένα σας διαγράφηκαν από τον διακομιστή</string>
     <string name="settings_sync_delete_failed">Δεν ήταν δυνατή η διαγραφή. Ελέγξτε τη σύνδεσή σας και δοκιμάστε ξανά</string>
-    <string name="settings_sync_delete_message">Αυτό διαγράφει οριστικά τους κρυπτογραφημένους σελιδοδείκτες σας από τον διακομιστή και απενεργοποιεί τον συγχρονισμό σε αυτήν τη συσκευή. Οι σελιδοδείκτες σε αυτήν τη συσκευή διατηρούνται. Άλλες συσκευές δεν θα μπορούν πλέον να ανακτήσουν από τον διακομιστή.</string>
-    <string name="settings_sync_delete_started">Διαγραφή των δεδομένων σας από τον διακομιστή…</string>
-    <string name="settings_sync_delete_title">Διαγραφή δεδομένων από τον διακομιστή</string>
     <string name="settings_sync_export_caveat_message">Αυτό το αρχείο αποθηκεύεται μη κρυπτογραφημένο. Εισαγάγετε τον κωδικό στον διαχειριστή κωδικών σας, στη συνέχεια διαγράψτε το αρχείο.</string>
     <string name="settings_sync_export_continue">Συνέχεια</string>
     <string name="settings_sync_export_done">Ο κωδικός ανάκτησης αποθηκεύτηκε</string>
@@ -309,16 +305,11 @@
     <string name="settings_sync_help_title">Πώς λειτουργεί η κρυπτογράφηση συγχρονισμού</string>
     <string name="settings_sync_last_synced">Ενεργό. Τελευταίος συγχρονισμός %1$s</string>
     <string name="settings_sync_never_synced">Ενεργό. Δεν έχει συγχρονιστεί ακόμη</string>
-    <string name="settings_sync_now_failed">Δεν ήταν δυνατός ο συγχρονισμός των σελιδοδεικτών. Ελέγξτε τη σύνδεσή σας και δοκιμάστε ξανά</string>
     <string name="settings_sync_restore_action">Επαναφορά</string>
     <string name="settings_sync_show_code_title">Εμφάνιση κωδικού ανάκτησης</string>
-    <string name="settings_sync_sign_out_action">Απενεργοποίηση</string>
-    <string name="settings_sync_sign_out_message">Ο συγχρονισμός σελιδοδεικτών θα απενεργοποιηθεί και ο κωδικός ανάκτησης θα αφαιρεθεί από αυτήν τη συσκευή. Οι σελιδοδείκτες σας παραμένουν εδώ. Βεβαιωθείτε ότι έχετε αποθηκεύσει τον κωδικό ανάκτησής σας αν θέλετε να συγχρονίσετε ξανά αργότερα.</string>
-    <string name="settings_sync_sign_out_title">Απενεργοποίηση συγχρονισμού</string>
     <string name="settings_sync_signed_out">Ο συγχρονισμός σελιδοδεικτών απενεργοποιήθηκε</string>
     <string name="settings_sync_switch_summary">Ανενεργό. Οι σελιδοδείκτες σας παραμένουν σε αυτήν τη συσκευή</string>
     <string name="settings_sync_title">Συγχρονισμός σελιδοδεικτών</string>
-    <string name="sync_banner_subtitle">Κρυπτογραφημένο από άκρο σε άκρο. Χωρίς λογαριασμό, χωρίς email.</string>
     <string name="sync_banner_action">Ενεργοποίηση συγχρονισμού</string>
     <string name="sync_banner_title">Συγχρονίστε τους σελιδοδείκτες</string>
 </resources>

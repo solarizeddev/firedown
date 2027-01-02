@@ -78,7 +78,27 @@ public class FolderStore implements BackupStore {
     }
 
     @Override
-    public void deleteAccount(String account) throws IOException {
+    public void deleteBackups(String account) throws IOException {
+        throw no();
+    }
+
+    @Override
+    public List<BookmarkFile> readBookmarkFiles(String account) throws IOException {
+        throw no();
+    }
+
+    @Override
+    public void writeBookmarkFile(String account, String name, byte[] blob) throws IOException {
+        throw no();
+    }
+
+    @Override
+    public void deleteBookmarkFile(String account, String name) throws IOException {
+        throw no();
+    }
+
+    @Override
+    public void deleteBookmarks(String account) throws IOException {
         throw no();
     }
 }

@@ -34,6 +34,7 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -520,27 +521,31 @@ public final class FolderStore implements BackupStore {
     }
 
     /**
-     * The {@code Firedown Backup/<account>/objects} directory of the tree,
+     * The {@code Firedown Backup/<account>/<name>} directory of the tree,
      * created when {@code create} and missing; null when absent and not
      * creating. Three listings on a cold path; cheap against a local provider,
      * a network round trip each against a cold Drive cache.
      */
     @Nullable
-    private Uri objectsDir(String account, boolean create) throws IOException {
+    private Uri dir(String account, String name, boolean create) throws IOException {
+        Uri accountDir = accountDir(account, create);
+        return accountDir == null ? null : childDir(requireTree(), accountDir, name, create);
+    }
+
+    @Nullable
+    private Uri accountDir(String account, boolean create) throws IOException {
         Uri tree = requireTree();
         Uri root = rootDocument(tree);
         if (!exists(root)) {
             throw new UnreachableException("backup folder is gone");
         }
         Uri backupRoot = childDir(tree, root, ROOT_DIR, create);
-        if (backupRoot == null) {
-            return null;
-        }
-        Uri accountDir = childDir(tree, backupRoot, account, create);
-        if (accountDir == null) {
-            return null;
-        }
-        return childDir(tree, accountDir, OBJECTS_DIR, create);
+        return backupRoot == null ? null : childDir(tree, backupRoot, account, create);
+    }
+
+    @Nullable
+    private Uri objectsDir(String account, boolean create) throws IOException {
+        return dir(account, OBJECTS_DIR, create);
     }
 
     /** The named child directory of {@code parent}, created on demand. */
@@ -727,7 +732,13 @@ public final class FolderStore implements BackupStore {
             throw new IOException("objects directory unavailable");
         }
         byte[] blob = BackupLayout.encodeEntry(entry, storageKey);
-        Uri existing = findDoc(account, entry.objectId, ENTRY_EXT);
+        writeFile(dir, entry.objectId + ENTRY_EXT,
+                findDoc(account, entry.objectId, ENTRY_EXT), blob);
+    }
+
+    /** One small file, over {@code existing} when there is one. */
+    private void writeFile(Uri dir, String name, @Nullable Uri existing, byte[] blob)
+            throws IOException {
         if (existing != null) {
             try (OutputStream out = openWrite(existing)) {
                 out.write(blob);
@@ -739,15 +750,14 @@ public final class FolderStore implements BackupStore {
         }
         Uri created;
         try {
-            created = DocumentsContract.createDocument(resolver, dir, OBJECT_MIME,
-                    entry.objectId + ENTRY_EXT);
+            created = DocumentsContract.createDocument(resolver, dir, OBJECT_MIME, name);
         } catch (SecurityException e) {
-            throw new UnreachableException("cannot create sidecar", e);
+            throw new UnreachableException("cannot create " + name, e);
         } catch (RuntimeException e) {
-            throw new IOException("cannot create sidecar", e);
+            throw new IOException("cannot create " + name, e);
         }
         if (created == null) {
-            throw new IOException("provider refused to create the sidecar");
+            throw new IOException("provider refused to create " + name);
         }
         try (OutputStream out = openWrite(created)) {
             out.write(blob);
@@ -942,39 +952,155 @@ public final class FolderStore implements BackupStore {
     }
 
     /**
-     * Deletes everything this account holds in the folder — every object and
-     * sidecar, then the account directory. Only this account's directory:
-     * another code's files beside it are untouched, as is the folder itself.
+     * Deletes every backed-up file of this account: sidecars, objects, then
+     * their directory. The account's bookmarks, another code's files beside
+     * it and the folder itself are untouched.
      */
     @Override
-    public void deleteAccount(String account) throws IOException {
-        Uri tree = requireTree();
-        Uri root = rootDocument(tree);
-        if (!exists(root)) {
-            throw new UnreachableException("backup folder is gone");
-        }
-        Uri backupRoot = childDir(tree, root, ROOT_DIR, false);
-        if (backupRoot == null) {
+    public void deleteBackups(String account) throws IOException {
+        Uri objects = objectsDir(account, false);
+        if (objects == null) {
             return;
         }
-        Uri accountDir = childDir(tree, backupRoot, account, false);
-        if (accountDir == null) {
-            return;
-        }
-        Uri objects = childDir(tree, accountDir, OBJECTS_DIR, false);
-        if (objects != null) {
-            // Sidecars first, so a listing that races this delete sees the
-            // entries disappear before their objects do.
-            for (Doc d : listChildren(tree, objects, false)) {
-                if (BackupLayout.objectIdOf(d.name, ENTRY_EXT) != null) {
-                    delete(d.uri);
-                }
-            }
-            for (Doc d : listChildren(tree, objects, false)) {
+        // Sidecars first, so a listing that races this delete sees the
+        // entries disappear before their objects do.
+        for (Doc d : listChildren(requireTree(), objects, false)) {
+            if (BackupLayout.objectIdOf(d.name, ENTRY_EXT) != null) {
                 delete(d.uri);
             }
-            delete(objects);
         }
-        delete(accountDir);
+        deleteDir(account, objects);
+    }
+
+    /** A directory with its files, then the account's when nothing else is
+     *  in it. */
+    private void deleteDir(String account, Uri dir) throws IOException {
+        Uri tree = requireTree();
+        for (Doc d : listChildren(tree, dir, false)) {
+            delete(d.uri);
+        }
+        delete(dir);
+        Uri accountDir = accountDir(account, false);
+        if (accountDir != null && listChildren(tree, accountDir, true).isEmpty()
+                && listChildren(tree, accountDir, false).isEmpty()) {
+            deleteQuietly(accountDir);
+        }
+    }
+
+    // ---- bookmarks ----
+
+    /** Every {@code bookmarks} directory of the account: two phones making it
+     *  at once leave two of that name on a provider that allows it. */
+    private List<Uri> bookmarkDirs(String account) throws IOException {
+        List<Uri> out = new ArrayList<>();
+        Uri accountDir = accountDir(account, false);
+        if (accountDir != null) {
+            for (Doc d : listChildren(requireTree(), accountDir, true)) {
+                if (BackupLayout.BOOKMARKS_DIR.equals(d.name)) {
+                    out.add(d.uri);
+                }
+            }
+        }
+        return out;
+    }
+
+    private List<Doc> bookmarkDocs(String account) throws IOException {
+        List<Doc> out = new ArrayList<>();
+        for (Uri dir : bookmarkDirs(account)) {
+            for (Doc d : listChildren(requireTree(), dir, false)) {
+                if (BackupLayout.objectIdOf(d.name, BackupLayout.BOOKMARKS_EXT) != null) {
+                    out.add(d);
+                }
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public List<BookmarkFile> readBookmarkFiles(String account) throws IOException {
+        List<BookmarkFile> out = new ArrayList<>();
+        for (Doc d : bookmarkDocs(account)) {
+            byte[] blob = readBookmarks(d.uri);
+            if (blob != null) {
+                out.add(new BookmarkFile(d.name, blob));
+            }
+        }
+        return out;
+    }
+
+    /** The bytes of one bookmarks file; null when it is gone. */
+    @Nullable
+    private byte[] readBookmarks(Uri doc) throws IOException {
+        try (InputStream in = resolver.openInputStream(doc)) {
+            if (in == null) {
+                throw new IOException("provider returned no stream");
+            }
+            byte[] blob = BackupLayout.readUpTo(in, BackupLayout.MAX_BOOKMARKS_BYTES);
+            return blob == null ? BookmarkFile.TOO_LARGE : blob;
+        } catch (FileNotFoundException e) {
+            // Deleted since the listing, or one the provider cannot fetch
+            // now, which must fail the pass.
+            if (exists(doc)) {
+                throw e;
+            }
+            return null;
+        } catch (SecurityException e) {
+            throw new UnreachableException("cannot read the bookmarks", e);
+        } catch (RuntimeException e) {
+            throw new IOException("cannot read the bookmarks", e);
+        }
+    }
+
+    /** Over the existing file. A provider that does not shorten a file it
+     *  overwrites leaves the old end behind the new bytes, and such a file
+     *  never opens: when the file gets shorter it is read back, and made anew
+     *  if it is not what was written. */
+    @Override
+    public void writeBookmarkFile(String account, String name, byte[] blob) throws IOException {
+        Uri existing = null;
+        boolean shorter = false;
+        for (Doc d : bookmarkDocs(account)) {
+            if (name.equals(d.name)) {
+                existing = d.uri;
+                shorter = d.size <= 0 || blob.length < d.size; // 0: not stated
+                break;
+            }
+        }
+        if (existing != null) {
+            try {
+                try (OutputStream out = openWrite(existing)) {
+                    out.write(blob);
+                }
+                if (!shorter || Arrays.equals(blob, readBookmarks(existing))) {
+                    return;
+                }
+            } catch (UnreachableException e) {
+                throw e;
+            } catch (IOException e) {
+                // made anew below
+            }
+            deleteQuietly(existing);
+        }
+        Uri dir = dir(account, BackupLayout.BOOKMARKS_DIR, true);
+        if (dir == null) {
+            throw new IOException("bookmarks directory unavailable");
+        }
+        writeFile(dir, name, null, blob);
+    }
+
+    @Override
+    public void deleteBookmarkFile(String account, String name) throws IOException {
+        for (Doc d : bookmarkDocs(account)) {
+            if (name.equals(d.name)) {
+                delete(d.uri);
+            }
+        }
+    }
+
+    @Override
+    public void deleteBookmarks(String account) throws IOException {
+        for (Uri dir : bookmarkDirs(account)) {
+            deleteDir(account, dir);
+        }
     }
 }

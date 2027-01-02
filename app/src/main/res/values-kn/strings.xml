@@ -248,11 +248,7 @@
     <string name="settings_sync_code_unavailable">ಮರುಪಡೆಯುವ ಕೋಡ್ ಲಭ್ಯವಿಲ್ಲ</string>
     <string name="settings_sync_code_warning">ಈ ಮರುಪಡೆಯುವ ಕೋಡ್ ನಿಮ್ಮ ಸಿಂಕ್ ಮಾಡಿದ ಬುಕ್‌ಮಾರ್ಕ್‌ಗಳಿಗೆ ಏಕೈಕ ಕೀ. ಅದನ್ನು ನಿಮ್ಮ ಪಾಸ್‌ವರ್ಡ್ ಮ್ಯಾನೇಜರ್‌ನಲ್ಲಿ ಅಥವಾ ಬೇರೆ ಸುರಕ್ಷಿತ ಸ್ಥಳದಲ್ಲಿ ಉಳಿಸಿ. ಕಳೆದುಹೋದರೆ ಅದನ್ನು ಮರುಪಡೆಯಲಾಗುವುದಿಲ್ಲ.</string>
     <string name="settings_sync_delete_action">ಅಳಿಸಿ</string>
-    <string name="settings_sync_delete_done">ನಿಮ್ಮ ಡೇಟಾವನ್ನು ಸರ್ವರ್‌ನಿಂದ ಅಳಿಸಲಾಗಿದೆ</string>
     <string name="settings_sync_delete_failed">ಅಳಿಸಲಾಗಲಿಲ್ಲ. ನಿಮ್ಮ ಸಂಪರ್ಕವನ್ನು ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ</string>
-    <string name="settings_sync_delete_message">ಇದು ನಿಮ್ಮ ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡಿದ ಬುಕ್‌ಮಾರ್ಕ್‌ಗಳನ್ನು ಸರ್ವರ್‌ನಿಂದ ಶಾಶ್ವತವಾಗಿ ಅಳಿಸುತ್ತದೆ ಮತ್ತು ಈ ಸಾಧನದಲ್ಲಿ ಸಿಂಕ್ ಅನ್ನು ಆಫ್ ಮಾಡುತ್ತದೆ. ಈ ಸಾಧನದಲ್ಲಿರುವ ಬುಕ್‌ಮಾರ್ಕ್‌ಗಳನ್ನು ಉಳಿಸಿಕೊಳ್ಳಲಾಗುತ್ತದೆ. ಇತರ ಸಾಧನಗಳು ಇನ್ನು ಮುಂದೆ ಸರ್ವರ್‌ನಿಂದ ಮರುಸ್ಥಾಪಿಸಲಾಗುವುದಿಲ್ಲ.</string>
-    <string name="settings_sync_delete_started">ನಿಮ್ಮ ಡೇಟಾವನ್ನು ಸರ್ವರ್‌ನಿಂದ ಅಳಿಸಲಾಗುತ್ತಿದೆ…</string>
-    <string name="settings_sync_delete_title">ಸರ್ವರ್‌ನಿಂದ ಡೇಟಾವನ್ನು ಅಳಿಸಿ</string>
     <string name="settings_sync_export_caveat_message">ಈ ಫೈಲ್ ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡದೆ ಉಳಿಸಲಾಗಿದೆ. ಕೋಡ್ ಅನ್ನು ನಿಮ್ಮ ಪಾಸ್‌ವರ್ಡ್ ಮ್ಯಾನೇಜರ್‌ಗೆ ಆಮದು ಮಾಡಿ, ನಂತರ ಫೈಲ್ ಅನ್ನು ಅಳಿಸಿ.</string>
     <string name="settings_sync_export_continue">ಮುಂದುವರಿಸಿ</string>
     <string name="settings_sync_export_done">ಮರುಪಡೆಯುವ ಕೋಡ್ ಉಳಿಸಲಾಗಿದೆ</string>
@@ -262,16 +258,11 @@
     <string name="settings_sync_help_title">ಸಿಂಕ್ ಎನ್‌ಕ್ರಿಪ್ಶನ್ ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತದೆ</string>
     <string name="settings_sync_last_synced">ಆನ್. ಕೊನೆಯದಾಗಿ ಸಿಂಕ್ ಮಾಡಲಾಗಿದೆ %1$s</string>
     <string name="settings_sync_never_synced">ಆನ್. ಇನ್ನೂ ಸಿಂಕ್ ಮಾಡಿಲ್ಲ</string>
-    <string name="settings_sync_now_failed">ಬುಕ್‌ಮಾರ್ಕ್‌ಗಳನ್ನು ಸಿಂಕ್ ಮಾಡಲಾಗಲಿಲ್ಲ. ನಿಮ್ಮ ಸಂಪರ್ಕವನ್ನು ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ</string>
     <string name="settings_sync_restore_action">ಮರುಸ್ಥಾಪಿಸಿ</string>
     <string name="settings_sync_show_code_title">ಮರುಪಡೆಯುವ ಕೋಡ್ ತೋರಿಸಿ</string>
-    <string name="settings_sync_sign_out_action">ಆಫ್ ಮಾಡಿ</string>
-    <string name="settings_sync_sign_out_message">ಬುಕ್‌ಮಾರ್ಕ್ ಸಿಂಕ್ ಅನ್ನು ಆಫ್ ಮಾಡಲಾಗುತ್ತದೆ ಮತ್ತು ಮರುಪಡೆಯುವ ಕೋಡ್ ಅನ್ನು ಈ ಸಾಧನದಿಂದ ತೆಗೆದುಹಾಕಲಾಗುತ್ತದೆ. ನಿಮ್ಮ ಬುಕ್‌ಮಾರ್ಕ್‌ಗಳು ಇಲ್ಲಿಯೇ ಉಳಿಯುತ್ತವೆ. ನಂತರ ಮತ್ತೆ ಸಿಂಕ್ ಮಾಡಲು ಬಯಸಿದರೆ ನಿಮ್ಮ ಮರುಪಡೆಯುವ ಕೋಡ್ ಅನ್ನು ಉಳಿಸಿರುವಿರಿ ಎಂದು ಖಚಿತಪಡಿಸಿಕೊಳ್ಳಿ.</string>
-    <string name="settings_sync_sign_out_title">ಸಿಂಕ್ ಅನ್ನು ಆಫ್ ಮಾಡಿ</string>
     <string name="settings_sync_signed_out">ಬುಕ್‌ಮಾರ್ಕ್ ಸಿಂಕ್ ಆಫ್ ಮಾಡಲಾಗಿದೆ</string>
     <string name="settings_sync_switch_summary">ಆಫ್. ನಿಮ್ಮ ಬುಕ್‌ಮಾರ್ಕ್‌ಗಳು ಈ ಸಾಧನದಲ್ಲಿಯೇ ಉಳಿಯುತ್ತವೆ</string>
     <string name="settings_sync_title">ಬುಕ್‌ಮಾರ್ಕ್‌ಗಳನ್ನು ಸಿಂಕ್ ಮಾಡಿ</string>
-    <string name="sync_banner_subtitle">ಎಂಡ್-ಟು-ಎಂಡ್ ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡಲಾಗಿದೆ. ಖಾತೆ ಇಲ್ಲ, ಇಮೇಲ್ ಇಲ್ಲ.</string>
     <string name="sync_banner_action">ಸಿಂಕ್ ಆನ್ ಮಾಡಿ</string>
     <string name="sync_banner_title">ಬುಕ್‌ಮಾರ್ಕ್‌ಗಳನ್ನು ಸಿಂಕ್ ಮಾಡಿ</string>
 </resources>

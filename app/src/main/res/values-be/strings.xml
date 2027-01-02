@@ -277,11 +277,7 @@
     <string name="settings_sync_code_unavailable">Код аднаўлення недаступны</string>
     <string name="settings_sync_code_warning">Толькі гэты код аднаўлення адкрывае вашы сінхранізаваныя закладкі. Захавайце яго ў менеджары пароляў ці ў іншым бяспечным месцы. Яго немагчыма аднавіць у выпадку страты.</string>
     <string name="settings_sync_delete_action">Выдаліць</string>
-    <string name="settings_sync_delete_done">Вашы дадзеныя выдалены з сервера</string>
     <string name="settings_sync_delete_failed">Не ўдалося выдаліць. Праверце падключэнне і паспрабуйце зноў</string>
-    <string name="settings_sync_delete_message">Гэта назаўсёды выдаляе вашы зашыфраваныя закладкі з сервера і адключае сінхранізацыю на гэтай прыладзе. Закладкі на гэтай прыладзе захоўваюцца. Іншыя прылады больш не змогуць аднавіцца з сервера.</string>
-    <string name="settings_sync_delete_started">Выдаленне вашых дадзеных з сервера…</string>
-    <string name="settings_sync_delete_title">Выдаліць дадзеныя з сервера</string>
     <string name="settings_sync_export_caveat_message">Гэты файл захоўваецца незашыфраваным. Імпартуйце код у свой менеджар пароляў, затым выдаліце файл.</string>
     <string name="settings_sync_export_continue">Працягнуць</string>
     <string name="settings_sync_export_done">Код аднаўлення захаваны</string>
@@ -291,16 +287,11 @@
     <string name="settings_sync_help_title">Як працуе шыфраванне сінхранізацыі</string>
     <string name="settings_sync_last_synced">Уключана. Апошняя сінхранізацыя %1$s</string>
     <string name="settings_sync_never_synced">Уключана. Яшчэ не сінхранізавана</string>
-    <string name="settings_sync_now_failed">Не ўдалося сінхранізаваць закладкі. Праверце падключэнне і паспрабуйце зноў</string>
     <string name="settings_sync_restore_action">Аднавіць</string>
     <string name="settings_sync_show_code_title">Паказаць код аднаўлення</string>
-    <string name="settings_sync_sign_out_action">Адключыць</string>
-    <string name="settings_sync_sign_out_message">Сінхранізацыя закладак будзе адключана, а код аднаўлення выдалены з гэтай прылады. Вашы закладкі застануцца тут. Пераканайцеся, што вы захавалі свой код аднаўлення, калі захочаце сінхранізавацца зноў пазней.</string>
-    <string name="settings_sync_sign_out_title">Адключыць сінхранізацыю</string>
     <string name="settings_sync_signed_out">Сінхранізацыя закладак адключана</string>
     <string name="settings_sync_switch_summary">Выключана. Вашы закладкі застаюцца на гэтай прыладзе</string>
     <string name="settings_sync_title">Сінхранізаваць закладкі</string>
-    <string name="sync_banner_subtitle">Зашыфравана ад канца да канца. Без акаўнта, без электроннай пошты.</string>
     <string name="sync_banner_action">Уключыць сінхранізацыю</string>
     <string name="sync_banner_title">Сінхранізуйце свае закладкі</string>
 </resources>

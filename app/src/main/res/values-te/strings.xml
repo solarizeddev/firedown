@@ -257,11 +257,7 @@
     <string name="settings_sync_code_unavailable">రికవరీ కోడ్ అందుబాటులో లేదు</string>
     <string name="settings_sync_code_warning">ఈ రికవరీ కోడ్ మీ సింక్ చేయబడిన బుక్‌మార్క్‌లకు ఏకైక కీ. దీన్ని మీ పాస్‌వర్డ్ మేనేజర్‌లో లేదా మరో సురక్షిత స్థలంలో భద్రపరచండి. పోతే దీన్ని తిరిగి పొందలేరు.</string>
     <string name="settings_sync_delete_action">తొలగించు</string>
-    <string name="settings_sync_delete_done">మీ డేటా సర్వర్ నుండి తొలగించబడింది</string>
     <string name="settings_sync_delete_failed">తొలగించలేకపోయాం. మీ కనెక్షన్‌ను తనిఖీ చేసి మళ్లీ ప్రయత్నించండి</string>
-    <string name="settings_sync_delete_message">ఇది మీ గుప్తీకరించిన బుక్‌మార్క్‌లను సర్వర్ నుండి శాశ్వతంగా తొలగిస్తుంది మరియు ఈ పరికరంలో సింక్‌ను ఆపివేస్తుంది. ఈ పరికరంలోని బుక్‌మార్క్‌లు అలాగే ఉంచబడతాయి. ఇతర పరికరాలు ఇకపై సర్వర్ నుండి పునరుద్ధరించలేవు.</string>
-    <string name="settings_sync_delete_started">మీ డేటాను సర్వర్ నుండి తొలగిస్తోంది…</string>
-    <string name="settings_sync_delete_title">సర్వర్ నుండి డేటాను తొలగించు</string>
     <string name="settings_sync_export_caveat_message">ఈ ఫైల్ గుప్తీకరణ లేకుండా సేవ్ చేయబడుతుంది. కోడ్‌ను మీ పాస్‌వర్డ్ మేనేజర్‌లోకి దిగుమతి చేసి, ఆపై ఫైల్‌ను తొలగించండి.</string>
     <string name="settings_sync_export_continue">కొనసాగించు</string>
     <string name="settings_sync_export_done">రికవరీ కోడ్ భద్రపరచబడింది</string>
@@ -271,16 +267,11 @@
     <string name="settings_sync_help_title">సింక్ గుప్తీకరణ ఎలా పనిచేస్తుంది</string>
     <string name="settings_sync_last_synced">ఆన్. చివరిగా సింక్ చేయబడింది %1$s</string>
     <string name="settings_sync_never_synced">ఆన్. ఇంకా సింక్ చేయలేదు</string>
-    <string name="settings_sync_now_failed">బుక్‌మార్క్‌లను సింక్ చేయలేకపోయాం. మీ కనెక్షన్‌ను తనిఖీ చేసి మళ్లీ ప్రయత్నించండి</string>
     <string name="settings_sync_restore_action">పునరుద్ధరించు</string>
     <string name="settings_sync_show_code_title">రికవరీ కోడ్‌ను చూపించు</string>
-    <string name="settings_sync_sign_out_action">ఆపివేయి</string>
-    <string name="settings_sync_sign_out_message">బుక్‌మార్క్ సింక్ ఆపివేయబడుతుంది మరియు రికవరీ కోడ్ ఈ పరికరం నుండి తొలగించబడుతుంది. మీ బుక్‌మార్క్‌లు ఇక్కడే ఉంటాయి. తర్వాత మళ్లీ సింక్ చేయాలనుకుంటే మీ రికవరీ కోడ్‌ను భద్రపరిచారని నిర్ధారించుకోండి.</string>
-    <string name="settings_sync_sign_out_title">సింక్‌ను ఆపివేయి</string>
     <string name="settings_sync_signed_out">బుక్‌మార్క్ సింక్ ఆపివేయబడింది</string>
     <string name="settings_sync_switch_summary">ఆఫ్. మీ బుక్‌మార్క్‌లు ఈ పరికరంలోనే ఉంటాయి</string>
     <string name="settings_sync_title">బుక్‌మార్క్‌లను సింక్ చేయి</string>
-    <string name="sync_banner_subtitle">ఎండ్-టు-ఎండ్ గుప్తీకరించబడింది. ఖాతా లేదు, ఇమెయిల్ లేదు.</string>
     <string name="sync_banner_action">సింక్‌ను ఆన్ చేయి</string>
     <string name="sync_banner_title">మీ బుక్‌మార్క్‌లను సింక్ చేయి</string>
 </resources>

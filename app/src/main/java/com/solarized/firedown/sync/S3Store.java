@@ -177,6 +177,10 @@ public final class S3Store implements BackupStore {
         return accountPrefix(account) + BackupLayout.OBJECTS_DIR + "/";
     }
 
+    private String bookmarksPrefix(String account) {
+        return accountPrefix(account) + BackupLayout.BOOKMARKS_DIR + "/";
+    }
+
     private String key(String account, String name) {
         return objectsPrefix(account) + name;
     }
@@ -339,14 +343,14 @@ public final class S3Store implements BackupStore {
     }
 
     /**
-     * Every key of the account, sidecars first so a listing racing this sees
+     * Every backup of the account, sidecars first so a listing racing this sees
      * the entries leave before their objects, in {@code DeleteObjects}
      * batches; then the account's unfinished uploads. S3 has no directories,
      * so nothing else is left.
      */
     @Override
-    public void deleteAccount(String account) throws IOException {
-        String prefix = accountPrefix(account);
+    public void deleteBackups(String account) throws IOException {
+        String prefix = objectsPrefix(account);
         List<S3Client.ObjectInfo> all = listAll(prefix, "list the backups");
         List<String> sidecars = new ArrayList<>();
         List<String> rest = new ArrayList<>();
@@ -371,6 +375,51 @@ public final class S3Store implements BackupStore {
         } catch (IOException | RuntimeException ignored) {
             // best-effort: the parts are not backups, a lifecycle rule ends them
         }
+    }
+
+    // ---- bookmarks ----
+
+    @Override
+    public List<BookmarkFile> readBookmarkFiles(String account) throws IOException {
+        List<BookmarkFile> out = new ArrayList<>();
+        String prefix = bookmarksPrefix(account);
+        for (S3Client.ObjectInfo o : listAll(prefix, "list the bookmarks")) {
+            String name = o.key.substring(prefix.length());
+            if (BackupLayout.objectIdOf(name, BackupLayout.BOOKMARKS_EXT) == null) {
+                continue;
+            }
+            byte[] blob;
+            try {
+                blob = s3.getObjectBytes(o.key, BackupLayout.MAX_BOOKMARKS_BYTES,
+                        "read the bookmarks");
+            } catch (BackupLayout.TooLargeException e) {
+                blob = BookmarkFile.TOO_LARGE;
+            }
+            if (blob != null) { // null: deleted since the listing
+                out.add(new BookmarkFile(name, blob));
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public void writeBookmarkFile(String account, String name, byte[] blob) throws IOException {
+        s3.putObject(bookmarksPrefix(account) + name, blob, 0, blob.length,
+                "write the bookmarks");
+    }
+
+    @Override
+    public void deleteBookmarkFile(String account, String name) throws IOException {
+        s3.deleteObject(bookmarksPrefix(account) + name, "delete a bookmarks file");
+    }
+
+    @Override
+    public void deleteBookmarks(String account) throws IOException {
+        List<String> keys = new ArrayList<>();
+        for (S3Client.ObjectInfo o : listAll(bookmarksPrefix(account), "list the bookmarks")) {
+            keys.add(o.key);
+        }
+        s3.deleteObjects(keys, "delete the bookmarks");
     }
 
     private void deleteQuietly(String key) {

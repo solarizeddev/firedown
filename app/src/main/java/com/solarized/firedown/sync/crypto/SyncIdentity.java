@@ -5,16 +5,14 @@ import java.security.SecureRandom;
 import java.util.Arrays;
 
 /**
- * The sync account identity derived deterministically from the recovery code
- * (docs/BOOKMARKS_SYNC.md §2). The server is zero-knowledge about keys — it only
- * ever sees account_id, the Ed25519 pubkey, signatures, and ciphertext — so the
- * client owns this derivation; it just has to be deterministic (same code -&gt;
- * same identity on every device).
+ * The account derived deterministically from the recovery code
+ * (docs/BOOKMARKS_SYNC.md): the same code gives the same directory name and
+ * the same keys on every device, which is all two phones need to read each
+ * other's files in a shared backup place.
  *
  * <pre>
  *   PRK        = HKDF-Extract(salt="firedown/sync/v1", ikm=recovery_code_bytes)
  *   account_id = HKDF-Expand(PRK, "firedown/sync/account-id/v1",   16)
- *   auth_seed  = HKDF-Expand(PRK, "firedown/sync/auth-ed25519/v1", 32) -> Ed25519 keypair
  *   master_enc = HKDF-Expand(PRK, "firedown/sync/master-enc/v1",   32)
  *   file_key   = HKDF(master_enc, "firedown/bookmarks/v1",         32)  // AES-256-GCM blob key
  * </pre>
@@ -26,7 +24,6 @@ public final class SyncIdentity {
 
     private static final byte[] ROOT_SALT = "firedown/sync/v1".getBytes(StandardCharsets.US_ASCII);
     private static final String INFO_ACCOUNT = "firedown/sync/account-id/v1";
-    private static final String INFO_AUTH = "firedown/sync/auth-ed25519/v1";
     private static final String INFO_MASTER = "firedown/sync/master-enc/v1";
     private static final String INFO_FILE = "firedown/bookmarks/v1";
     private static final String INFO_STORAGE = "firedown/storage/v1";
@@ -39,12 +36,10 @@ public final class SyncIdentity {
     private final byte[] masterEnc;   // 32 bytes
     private final byte[] fileKey;     // 32 bytes — AES-256-GCM bookmark-blob key
     private final byte[] storageKey;  // 32 bytes — storage master key (wraps per-file DEKs)
-    private final Ed25519Identity signer;
 
     private SyncIdentity(byte[] code) {
         byte[] prk = Hkdf.extract(ROOT_SALT, code);
         this.accountId = Hkdf.expand(prk, INFO_ACCOUNT.getBytes(StandardCharsets.US_ASCII), 16);
-        byte[] authSeed = Hkdf.expand(prk, INFO_AUTH.getBytes(StandardCharsets.US_ASCII), 32);
         this.masterEnc = Hkdf.expand(prk, INFO_MASTER.getBytes(StandardCharsets.US_ASCII), 32);
         this.fileKey = Hkdf.derive(masterEnc, new byte[0],
                 INFO_FILE, 32); // file_key = HKDF(master_enc, "firedown/bookmarks/v1")
@@ -52,8 +47,6 @@ public final class SyncIdentity {
                 INFO_STORAGE, 32); // storage_key = HKDF(master_enc, "firedown/storage/v1")
         Arrays.fill(prk, (byte) 0);
 
-        this.signer = new Ed25519Identity(authSeed);
-        Arrays.fill(authSeed, (byte) 0);
         this.accountBase32 = Crockford.encode(accountId);
     }
 
@@ -112,10 +105,6 @@ public final class SyncIdentity {
         return accountBase32;
     }
 
-    public byte[] authPublicKey() {
-        return signer.publicKey();
-    }
-
     public byte[] fileKey() {
         return fileKey.clone();
     }
@@ -123,14 +112,9 @@ public final class SyncIdentity {
     /**
      * The storage master key (distinct from {@link #fileKey()} via a separate
      * HKDF info string, so the bookmark and storage content keys never coincide).
-     * Per-file data keys (DEKs) are wrapped under this; the server never sees it.
+     * Per-file data keys (DEKs) are wrapped under this; nobody who stores the files has it.
      */
     public byte[] storageMasterKey() {
         return storageKey.clone();
-    }
-
-    /** Signs the canonical bytes for an authenticated request. */
-    public byte[] sign(byte[] canonical) {
-        return signer.sign(canonical);
     }
 }

@@ -10,6 +10,8 @@ import com.solarized.firedown.data.dao.WebBookmarkDao;
 import com.solarized.firedown.data.di.Qualifiers;
 import com.solarized.firedown.data.entity.WebBookmarkEntity;
 import com.solarized.firedown.geckoview.GeckoState;
+import com.solarized.firedown.sync.SyncEngine;
+import com.solarized.firedown.sync.model.SyncItem;
 import com.solarized.firedown.utils.BookmarkHtml;
 import com.solarized.firedown.utils.UrlStringUtils;
 import com.solarized.firedown.utils.Utils;
@@ -19,6 +21,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -28,8 +31,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.FutureTask;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
@@ -322,35 +328,78 @@ public class WebBookmarkDataRepository {
 
     // ---- sync engine support ----
 
-    /** Snapshot of ALL rows incl. tombstones, for a merge. Disk-thread call. */
-    public List<WebBookmarkEntity> getAllForSync() {
-        return mWebBookmarkDao.getAllForSync();
+    /**
+     * Hands every row, deletions included, to {@code merge} and applies its
+     * answer. Runs on the lane every other bookmark write runs on, so no edit
+     * can land between the two and be overwritten. Blocks; worker thread only.
+     */
+    public void update(Function<List<SyncItem>, SyncEngine.Change> merge) throws IOException {
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            SyncEngine.Change change = merge.apply(toItems(mWebBookmarkDao.getAllForSync()));
+            apply(change);
+            return null;
+        });
+        mDiskExecutor.execute(task);
+        try {
+            task.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("bookmark merge interrupted");
+        } catch (ExecutionException e) {
+            throw new IOException("bookmark merge failed", e.getCause());
+        }
     }
 
-    /** Applies a merged set (live rows + tombstones) in one REPLACE batch and
-     *  refreshes the in-memory present-set. Disk-thread call. */
-    public void applyMerged(List<WebBookmarkEntity> merged) {
-        if (merged == null || merged.isEmpty()) {
+    private void apply(SyncEngine.Change change) {
+        if (change.put.isEmpty() && change.forget.isEmpty()) {
             return;
         }
-        mWebBookmarkDao.insertAll(merged);
-        for (WebBookmarkEntity e : merged) {
-            if (e.isDeleted()) {
-                mSyncEntities.remove(e.getId());
+        List<WebBookmarkEntity> rows = new ArrayList<>(change.put.size());
+        for (SyncItem item : change.put) {
+            rows.add(toEntity(item));
+        }
+        mWebBookmarkDao.insertAll(rows);
+        for (WebBookmarkEntity row : rows) {
+            if (row.isDeleted()) {
+                mSyncEntities.remove(row.getId());
             } else {
-                mSyncEntities.add(e.getId());
+                mSyncEntities.add(row.getId());
             }
+        }
+        for (String url : change.forget) {
+            mWebBookmarkDao.forgetDeleted(bookmarkIdFor(url));
         }
         invalidateActivePagingSources();
     }
 
-    /** Hard-deletes tombstones older than the cutoff. Disk-thread call. */
-    public int gcTombstones(long cutoff) {
-        int removed = mWebBookmarkDao.gcTombstones(cutoff);
-        if (removed > 0) {
-            invalidateActivePagingSources();
+    private static List<SyncItem> toItems(List<WebBookmarkEntity> rows) {
+        List<SyncItem> out = new ArrayList<>(rows == null ? 0 : rows.size());
+        if (rows == null) {
+            return out;
         }
-        return removed;
+        for (WebBookmarkEntity e : rows) {
+            String url = canonicalUrl(e.getUrl());
+            if (url == null || url.isEmpty()) {
+                continue;
+            }
+            out.add(new SyncItem(url, e.getTitle(), e.getDate(), e.getIcon(), e.getPreview(),
+                    e.getUpdatedAt(), e.isDeleted(), e.getDeletedAt()));
+        }
+        return out;
+    }
+
+    private static WebBookmarkEntity toEntity(SyncItem item) {
+        WebBookmarkEntity e = new WebBookmarkEntity();
+        e.setFileUrl(item.url);
+        e.setId(bookmarkIdFor(item.url));
+        e.setFileTitle(item.title);
+        e.setFileDate(item.date);
+        e.setFileIcon(item.icon);
+        e.setFilePreview(item.preview);
+        e.setUpdatedAt(item.updatedAt);
+        e.setDeleted(item.deleted);
+        e.setDeletedAt(item.deletedAt);
+        return e;
     }
 
     /**

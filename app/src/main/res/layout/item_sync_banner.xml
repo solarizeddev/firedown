@@ -121,7 +121,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:importantForAccessibility="no"
-            android:text="@string/sync_banner_subtitle"
+            android:text="@string/sync_banner_place"
             android:textAppearance="?attr/textAppearanceBodyMedium"
             android:textColor="?attr/colorOnSurfaceVariant"
             app:layout_constraintStart_toStartOf="@id/sync_banner_title"

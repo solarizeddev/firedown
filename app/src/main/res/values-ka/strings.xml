@@ -283,11 +283,7 @@
     <string name="settings_sync_code_unavailable">აღდგენის კოდი მიუწვდომელია</string>
     <string name="settings_sync_code_warning">ეს აღდგენის კოდი თქვენი სინქრონიზებული სანიშნეების ერთადერთი გასაღებია. შეინახეთ იგი თქვენს პაროლების მმართველში ან სხვა უსაფრთხო ადგილას. დაკარგვის შემთხვევაში მისი აღდგენა შეუძლებელია.</string>
     <string name="settings_sync_delete_action">წაშლა</string>
-    <string name="settings_sync_delete_done">თქვენი მონაცემები წაიშალა სერვერიდან</string>
     <string name="settings_sync_delete_failed">წაშლა ვერ მოხერხდა. Შეამოწმეთ კავშირი და სცადეთ ხელახლა</string>
-    <string name="settings_sync_delete_message">ეს სამუდამოდ შლის თქვენს დაშიფრულ სანიშნეებს სერვერიდან და გამორთავს სინქრონიზაციას ამ მოწყობილობაზე. ამ მოწყობილობის სანიშნეები რჩება. Სხვა მოწყობილობები ვეღარ შეძლებენ სერვერიდან აღდგენას.</string>
-    <string name="settings_sync_delete_started">თქვენი მონაცემები იშლება სერვერიდან…</string>
-    <string name="settings_sync_delete_title">მონაცემების წაშლა სერვერიდან</string>
     <string name="settings_sync_export_caveat_message">ეს ფაილი ინახება დაუშიფრავად. დააიმპორტეთ კოდი თქვენს პაროლების მმართველში, შემდეგ კი წაშალეთ ფაილი.</string>
     <string name="settings_sync_export_continue">გაგრძელება</string>
     <string name="settings_sync_export_done">აღდგენის კოდი შენახულია</string>
@@ -297,16 +293,11 @@
     <string name="settings_sync_help_title">როგორ მუშაობს სინქრონიზაციის დაშიფვრა</string>
     <string name="settings_sync_last_synced">ჩართულია. Ბოლო სინქრონიზაცია %1$s</string>
     <string name="settings_sync_never_synced">ჩართულია. Ჯერ არ სინქრონიზებულა</string>
-    <string name="settings_sync_now_failed">სანიშნეების სინქრონიზაცია ვერ მოხერხდა. Შეამოწმეთ კავშირი და სცადეთ ხელახლა</string>
     <string name="settings_sync_restore_action">აღდგენა</string>
     <string name="settings_sync_show_code_title">აღდგენის კოდის ჩვენება</string>
-    <string name="settings_sync_sign_out_action">გამორთვა</string>
-    <string name="settings_sync_sign_out_message">სანიშნეების სინქრონიზაცია გამოირთვება და აღდგენის კოდი ამ მოწყობილობიდან წაიშლება. თქვენი სანიშნეები აქ რჩება. დარწმუნდით, რომ შეინახეთ თქვენი აღდგენის კოდი, თუ მოგვიანებით ხელახლა გსურთ სინქრონიზაცია.</string>
-    <string name="settings_sync_sign_out_title">სინქრონიზაციის გამორთვა</string>
     <string name="settings_sync_signed_out">სანიშნეების სინქრონიზაცია გამოირთო</string>
     <string name="settings_sync_switch_summary">გამორთული. Თქვენი სანიშნეები ამ მოწყობილობაზე რჩება</string>
     <string name="settings_sync_title">სანიშნეების სინქრონიზაცია</string>
-    <string name="sync_banner_subtitle">ბოლომდე დაშიფრული. ანგარიშის გარეშე, ელფოსტის გარეშე.</string>
     <string name="sync_banner_action">სინქრონიზაციის ჩართვა</string>
     <string name="sync_banner_title">სანიშნეების სინქრონიზაცია</string>
 </resources>

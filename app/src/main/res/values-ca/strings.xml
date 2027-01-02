@@ -294,11 +294,7 @@
     <string name="settings_sync_code_unavailable">Codi de recuperació no disponible</string>
     <string name="settings_sync_code_warning">Aquest codi de recuperació és l\'única clau de les teves adreces d\'interès sincronitzades. Desa\'l al teu gestor de contrasenyes o en un altre lloc segur. No es pot recuperar si el perds.</string>
     <string name="settings_sync_delete_action">Suprimeix</string>
-    <string name="settings_sync_delete_done">Les teves dades s\'han suprimit del servidor</string>
     <string name="settings_sync_delete_failed">No s\'ha pogut suprimir. Comprova la connexió i torna-ho a provar</string>
-    <string name="settings_sync_delete_message">Això esborra permanentment les teves adreces d\'interès xifrades del servidor i desactiva la sincronització en aquest dispositiu. Les adreces d\'interès d\'aquest dispositiu es conserven. Els altres dispositius ja no podran restaurar des del servidor.</string>
-    <string name="settings_sync_delete_started">S\'estan suprimint les teves dades del servidor…</string>
-    <string name="settings_sync_delete_title">Suprimeix les dades del servidor</string>
     <string name="settings_sync_export_caveat_message">Aquest fitxer es desa sense xifrar. Importa el codi al teu gestor de contrasenyes i després suprimeix el fitxer.</string>
     <string name="settings_sync_export_continue">Continua</string>
     <string name="settings_sync_export_done">S\'ha desat el codi de recuperació</string>
@@ -308,16 +304,11 @@
     <string name="settings_sync_help_title">Com funciona el xifratge de la sincronització</string>
     <string name="settings_sync_last_synced">Activat. Última sincronització %1$s</string>
     <string name="settings_sync_never_synced">Activat. Encara sense sincronitzar</string>
-    <string name="settings_sync_now_failed">No s\'han pogut sincronitzar les adreces d\'interès. Comprova la connexió i torna-ho a provar</string>
     <string name="settings_sync_restore_action">Restaura</string>
     <string name="settings_sync_show_code_title">Mostra el codi de recuperació</string>
-    <string name="settings_sync_sign_out_action">Desactiva</string>
-    <string name="settings_sync_sign_out_message">La sincronització d\'adreces d\'interès es desactivarà i el codi de recuperació s\'eliminarà d\'aquest dispositiu. Les teves adreces d\'interès es queden aquí. Assegura\'t d\'haver desat el teu codi de recuperació si vols tornar a sincronitzar més endavant.</string>
-    <string name="settings_sync_sign_out_title">Desactiva la sincronització</string>
     <string name="settings_sync_signed_out">S\'ha desactivat la sincronització d\'adreces d\'interès</string>
     <string name="settings_sync_switch_summary">Desactivat. Les teves adreces d\'interès es queden en aquest dispositiu</string>
     <string name="settings_sync_title">Sincronitza les adreces d\'interès</string>
-    <string name="sync_banner_subtitle">Xifrat d\'extrem a extrem. Sense compte, sense correu electrònic.</string>
     <string name="sync_banner_action">Activa la sincronització</string>
     <string name="sync_banner_title">Sincronitza les adreces d\'interès</string>
 </resources>

@@ -311,7 +311,7 @@ public final class VaultEngine {
 
     /** Removes everything this account holds in the folder. */
     public void deleteAll() throws IOException {
-        store.deleteAccount(account);
+        store.deleteBackups(account);
     }
 
     /** Reads up to buf.length bytes, tolerating short reads; returns the count. */

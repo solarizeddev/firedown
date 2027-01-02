@@ -218,11 +218,7 @@
     <string name="settings_sync_code_unavailable">Kod pemulihan tidak tersedia</string>
     <string name="settings_sync_code_warning">Kod pemulihan ini ialah satu-satunya kunci kepada penanda halaman tersegerak anda. Simpan ia dalam pengurus kata laluan atau tempat selamat lain. Ia tidak boleh dipulihkan jika hilang.</string>
     <string name="settings_sync_delete_action">Padam</string>
-    <string name="settings_sync_delete_done">Data anda telah dipadamkan daripada pelayan</string>
     <string name="settings_sync_delete_failed">Tidak dapat memadam. Semak sambungan anda dan cuba lagi</string>
-    <string name="settings_sync_delete_message">Ini memadamkan penanda halaman tersulit anda daripada pelayan secara kekal dan mematikan penyegerakan pada peranti ini. Penanda halaman pada peranti ini dikekalkan. Peranti lain tidak lagi dapat memulihkan daripada pelayan.</string>
-    <string name="settings_sync_delete_started">Memadamkan data anda daripada pelayan…</string>
-    <string name="settings_sync_delete_title">Padam data daripada pelayan</string>
     <string name="settings_sync_export_caveat_message">Fail ini disimpan tanpa disulitkan. Import kod ke dalam pengurus kata laluan anda, kemudian padamkan fail tersebut.</string>
     <string name="settings_sync_export_continue">Teruskan</string>
     <string name="settings_sync_export_done">Kod pemulihan disimpan</string>
@@ -232,16 +228,11 @@
     <string name="settings_sync_help_title">Bagaimana penyulitan penyegerakan berfungsi</string>
     <string name="settings_sync_last_synced">Hidup. Disegerakkan terakhir %1$s</string>
     <string name="settings_sync_never_synced">Hidup. Belum disegerakkan</string>
-    <string name="settings_sync_now_failed">Tidak dapat menyegerakkan penanda halaman. Semak sambungan anda dan cuba lagi</string>
     <string name="settings_sync_restore_action">Pulihkan</string>
     <string name="settings_sync_show_code_title">Tunjukkan kod pemulihan</string>
-    <string name="settings_sync_sign_out_action">Matikan</string>
-    <string name="settings_sync_sign_out_message">Penyegerakan penanda halaman akan dimatikan dan kod pemulihan dialih keluar daripada peranti ini. Penanda halaman anda kekal di sini. Pastikan anda telah menyimpan kod pemulihan anda jika anda mahu menyegerak semula kemudian.</string>
-    <string name="settings_sync_sign_out_title">Matikan penyegerakan</string>
     <string name="settings_sync_signed_out">Penyegerakan penanda halaman dimatikan</string>
     <string name="settings_sync_switch_summary">Mati. Penanda halaman anda kekal pada peranti ini</string>
     <string name="settings_sync_title">Segerakkan penanda halaman</string>
-    <string name="sync_banner_subtitle">Tersulit hujung ke hujung. Tiada akaun, tiada e-mel.</string>
     <string name="sync_banner_action">Hidupkan penyegerakan</string>
     <string name="sync_banner_title">Segerakkan penanda halaman</string>
 

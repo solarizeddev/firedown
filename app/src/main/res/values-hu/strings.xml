@@ -295,11 +295,7 @@
     <string name="settings_sync_code_unavailable">A helyreállítási kód nem érhető el</string>
     <string name="settings_sync_code_warning">Ez a helyreállítási kód az egyetlen kulcs a szinkronizált könyvjelzőidhez. Mentsd el a jelszókezelődben vagy más biztonságos helyen. Ha elveszik, nem állítható vissza.</string>
     <string name="settings_sync_delete_action">Törlés</string>
-    <string name="settings_sync_delete_done">Az adataid törölve lettek a szerverről</string>
     <string name="settings_sync_delete_failed">Nem sikerült törölni. Ellenőrizd a kapcsolatot és próbáld újra</string>
-    <string name="settings_sync_delete_message">Ez véglegesen törli a titkosított könyvjelzőidet a szerverről, és kikapcsolja a szinkronizálást ezen az eszközön. Az eszközön lévő könyvjelzők megmaradnak. A többi eszköz többé nem tud visszaállítani a szerverről.</string>
-    <string name="settings_sync_delete_started">Adatok törlése a szerverről…</string>
-    <string name="settings_sync_delete_title">Adatok törlése a szerverről</string>
     <string name="settings_sync_export_caveat_message">Ez a fájl titkosítatlanul kerül mentésre. Importáld a kódot a jelszókezelődbe, majd töröld a fájlt.</string>
     <string name="settings_sync_export_continue">Folytatás</string>
     <string name="settings_sync_export_done">Helyreállítási kód elmentve</string>
@@ -309,16 +305,11 @@
     <string name="settings_sync_help_title">Hogyan működik a szinkronizálás titkosítása</string>
     <string name="settings_sync_last_synced">Bekapcsolva. Utoljára szinkronizálva: %1$s</string>
     <string name="settings_sync_never_synced">Bekapcsolva. Még nincs szinkronizálva</string>
-    <string name="settings_sync_now_failed">Nem sikerült szinkronizálni a könyvjelzőket. Ellenőrizd a kapcsolatot és próbáld újra</string>
     <string name="settings_sync_restore_action">Visszaállítás</string>
     <string name="settings_sync_show_code_title">Helyreállítási kód megjelenítése</string>
-    <string name="settings_sync_sign_out_action">Kikapcsolás</string>
-    <string name="settings_sync_sign_out_message">A könyvjelző-szinkronizálás kikapcsol, és a helyreállítási kód törlődik erről az eszközről. A könyvjelzőid itt maradnak. Győződj meg róla, hogy elmentetted a helyreállítási kódodat, ha később újra szinkronizálni szeretnél.</string>
-    <string name="settings_sync_sign_out_title">Szinkronizálás kikapcsolása</string>
     <string name="settings_sync_signed_out">Könyvjelző-szinkronizálás kikapcsolva</string>
     <string name="settings_sync_switch_summary">Kikapcsolva. A könyvjelzőid ezen az eszközön maradnak</string>
     <string name="settings_sync_title">Könyvjelzők szinkronizálása</string>
-    <string name="sync_banner_subtitle">Végpontok között titkosítva. Nincs fiók, nincs e-mail.</string>
     <string name="sync_banner_action">Szinkronizálás bekapcsolása</string>
     <string name="sync_banner_title">Szinkronizáld a könyvjelzőidet</string>
 </resources>

@@ -216,11 +216,7 @@
     <string name="settings_sync_code_unavailable">Ikhodi yokubuyisela ayitholakali</string>
     <string name="settings_sync_code_warning">Le khodi yokubuyisela iwukuphela kokhiye wamabhukumaka akho avumelanisiwe. Yilondoloze kumphathi wakho wamaphasiwedi noma kwenye indawo ephephile. Ngeke ibuyiselwe uma ilahleka.</string>
     <string name="settings_sync_delete_action">Susa</string>
-    <string name="settings_sync_delete_done">Idatha yakho isusiwe kuseva</string>
     <string name="settings_sync_delete_failed">Ayikwazanga ukususa. Hlola uxhumano lwakho bese uzama futhi</string>
-    <string name="settings_sync_delete_message">Lokhu kususa unomphela amabhukumaka akho abethelwe kuseva futhi kuvale ukuvumelanisa kule divayisi. Amabhukumaka kule divayisi agcinwa. Ezinye izidivayisi ngeke zisakwazi ukubuyisela kuseva.</string>
-    <string name="settings_sync_delete_started">Isusa idatha yakho kuseva…</string>
-    <string name="settings_sync_delete_title">Susa idatha kuseva</string>
     <string name="settings_sync_export_caveat_message">Leli fayela lilondolozwe lingabethelwe. Ngenisa ikhodi kumphathi wakho wamaphasiwedi, bese ususa ifayela.</string>
     <string name="settings_sync_export_continue">Qhubeka</string>
     <string name="settings_sync_export_done">Ikhodi yokubuyisela ilondoloziwe</string>
@@ -230,16 +226,11 @@
     <string name="settings_sync_help_title">Ukuthi ukubethela kokuvumelanisa kusebenza kanjani</string>
     <string name="settings_sync_last_synced">Kuvuliwe. Kuvumelaniswe okokugcina %1$s</string>
     <string name="settings_sync_never_synced">Kuvuliwe. Akukavumelaniswa okwamanje</string>
-    <string name="settings_sync_now_failed">Ayikwazanga ukuvumelanisa amabhukumaka. Hlola uxhumano lwakho bese uzama futhi</string>
     <string name="settings_sync_restore_action">Buyisela</string>
     <string name="settings_sync_show_code_title">Bonisa ikhodi yokubuyisela</string>
-    <string name="settings_sync_sign_out_action">Vala</string>
-    <string name="settings_sync_sign_out_message">Ukuvumelanisa kwamabhukumaka kuzovalwa futhi ikhodi yokubuyisela isuswe kule divayisi. Amabhukumaka akho ahlala lapha. Qiniseka ukuthi uyilondolozile ikhodi yakho yokubuyisela uma ufuna ukuvumelanisa futhi kamuva.</string>
-    <string name="settings_sync_sign_out_title">Vala ukuvumelanisa</string>
     <string name="settings_sync_signed_out">Ukuvumelanisa kwamabhukumaka kuvaliwe</string>
     <string name="settings_sync_switch_summary">Kuvaliwe. Amabhukumaka akho ahlala kule divayisi</string>
     <string name="settings_sync_title">Vumelanisa amabhukumaka</string>
-    <string name="sync_banner_subtitle">Kubethelwe ukusuka ekuqaleni kuya ekugcineni. Akukho akhawunti noma i-imeyili.</string>
     <string name="sync_banner_action">Vula ukuvumelanisa</string>
     <string name="sync_banner_title">Vumelanisa amabhukumaka akho</string>
 </resources>

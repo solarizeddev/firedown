@@ -280,11 +280,7 @@
     <string name="settings_sync_code_unavailable">Код за опоравак није доступан</string>
     <string name="settings_sync_code_warning">Овај код за опоравак је једини кључ за ваше синхронизоване обележиваче. Сачувајте га у свом менаџеру лозинки или на другом безбедном месту. Не може се повратити ако се изгуби.</string>
     <string name="settings_sync_delete_action">Избриши</string>
-    <string name="settings_sync_delete_done">Ваши подаци су избрисани са сервера</string>
     <string name="settings_sync_delete_failed">Брисање није успело. Проверите везу и покушајте поново</string>
-    <string name="settings_sync_delete_message">Ово трајно брише ваше шифроване обележиваче са сервера и искључује синхронизацију на овом уређају. Обележивачи на овом уређају се задржавају. Други уређаји више неће моћи да се поврате са сервера.</string>
-    <string name="settings_sync_delete_started">Брисање ваших података са сервера…</string>
-    <string name="settings_sync_delete_title">Избриши податке са сервера</string>
     <string name="settings_sync_export_caveat_message">Ова датотека је сачувана нешифрована. Увезите код у свој менаџер лозинки, а затим избришите датотеку.</string>
     <string name="settings_sync_export_continue">Настави</string>
     <string name="settings_sync_export_done">Код за опоравак је сачуван</string>
@@ -294,16 +290,11 @@
     <string name="settings_sync_help_title">Како функционише шифровање синхронизације</string>
     <string name="settings_sync_last_synced">Укључено. Последња синхронизација %1$s</string>
     <string name="settings_sync_never_synced">Укључено. Још није синхронизовано</string>
-    <string name="settings_sync_now_failed">Синхронизација обележивача није успела. Проверите везу и покушајте поново</string>
     <string name="settings_sync_restore_action">Поврати</string>
     <string name="settings_sync_show_code_title">Прикажи код за опоравак</string>
-    <string name="settings_sync_sign_out_action">Искључи</string>
-    <string name="settings_sync_sign_out_message">Синхронизација обележивача ће бити искључена, а код за опоравак уклоњен са овог уређаја. Ваши обележивачи остају овде. Уверите се да сте сачували свој код за опоравак ако желите да поново синхронизујете касније.</string>
-    <string name="settings_sync_sign_out_title">Искључи синхронизацију</string>
     <string name="settings_sync_signed_out">Синхронизација обележивача је искључена</string>
     <string name="settings_sync_switch_summary">Искључено. Ваши обележивачи остају на овом уређају</string>
     <string name="settings_sync_title">Синхронизуј обележиваче</string>
-    <string name="sync_banner_subtitle">Шифровано с краја на крај. Без налога, без имејла.</string>
     <string name="sync_banner_action">Укључите синхронизацију</string>
     <string name="sync_banner_title">Синхронизујте обележиваче</string>
 </resources>

@@ -173,7 +173,7 @@
              (settings_cloud_delete.xml / CloudDeleteFragment), two rows of the
              SCOPED erasures (never one "delete everything", which would couple
              wiping free bookmarks to destroying the backed-up files):
-             bookmarks-from-server while sync is on, backed-up-files under the
+             bookmarks once they were synced, backed-up-files under the
              Backups row's set-up gate. A screen, not a chooser dialog (which
              shipped for a commit): its rows carry each deletion's consequence as
              the summary, so the choice is informed before the confirm. Deleting

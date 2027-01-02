@@ -104,17 +104,20 @@ public class CloudBackupManager {
 
     private final Executor heavyExecutor;
     private final DownloadDataRepository downloads;
+    private final SyncScheduler syncScheduler;
     private final Handler main = new Handler(Looper.getMainLooper());
 
     @Inject
     public CloudBackupManager(@ApplicationContext Context context,
                               SharedPreferences prefs,
                               @Qualifiers.HeavyIO Executor heavyExecutor,
-                              DownloadDataRepository downloads) {
+                              DownloadDataRepository downloads,
+                              SyncScheduler syncScheduler) {
         this.context = context;
         this.prefs = prefs;
         this.heavyExecutor = heavyExecutor;
         this.downloads = downloads;
+        this.syncScheduler = syncScheduler;
         this.folders = new FolderStore(context, prefs);
     }
 
@@ -165,18 +168,21 @@ public class CloudBackupManager {
         return hasFolder() && hasAccount();
     }
 
-    /** Whether a backup place has been chosen (reachable or not): a folder,
-     *  a WebDAV server or an S3 bucket. */
-    public boolean hasFolder() {
-        switch (place()) {
-            case WEBDAV:
-                return new WebDavSettings(context).isConfigured();
-            case S3:
-                return new S3Settings(context).isConfigured();
-            case FOLDER:
-            default:
-                return folders.isConfigured();
+    /** A place was just chosen: every cached figure is about the previous
+     *  one, and bookmarks go into the new one at once. */
+    private void placeChanged() {
+        markEnabled();
+        forgetCachedStatus();
+        storeTotals(-1, -1);
+        if (prefs.getBoolean(Preferences.SYNC_ENABLED, false)) {
+            syncScheduler.schedulePeriodic();
+            syncScheduler.syncNow();
         }
+    }
+
+    /** {@link BackupStores#hasPlace}. */
+    public boolean hasFolder() {
+        return BackupStores.hasPlace(context, prefs);
     }
 
     /** Marks Backup as in use (a folder was chosen). */
@@ -218,9 +224,7 @@ public class CloudBackupManager {
         // sign-in goes with it (nothing on the server is touched).
         folders.adopt(treeUri);
         BackupStores.choose(context, BackupStores.Place.FOLDER);
-        markEnabled();
-        forgetCachedStatus();
-        storeTotals(-1, -1);
+        placeChanged();
     }
 
     /**
@@ -298,9 +302,7 @@ public class CloudBackupManager {
         new WebDavSettings(context).save(config);
         folders.forget();
         BackupStores.choose(context, BackupStores.Place.WEBDAV);
-        markEnabled();
-        forgetCachedStatus();
-        storeTotals(-1, -1);
+        placeChanged();
     }
 
     /**
@@ -346,9 +348,7 @@ public class CloudBackupManager {
         new S3Settings(context).save(config);
         folders.forget();
         BackupStores.choose(context, BackupStores.Place.S3);
-        markEnabled();
-        forgetCachedStatus();
-        storeTotals(-1, -1);
+        placeChanged();
     }
 
     /**

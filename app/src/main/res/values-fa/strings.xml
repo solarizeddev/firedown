@@ -282,11 +282,7 @@
     <string name="settings_sync_code_unavailable">کد بازیابی در دسترس نیست</string>
     <string name="settings_sync_code_warning">این کد بازیابی تنها کلید نشانک‌های همگام‌شدهٔ شماست. آن را در مدیر گذرواژهٔ خود یا جای امن دیگری ذخیره کنید. در صورت گم شدن قابل بازیابی نیست.</string>
     <string name="settings_sync_delete_action">حذف</string>
-    <string name="settings_sync_delete_done">داده‌های شما از سرور حذف شد</string>
     <string name="settings_sync_delete_failed">حذف ممکن نشد. اتصال خود را بررسی کرده و دوباره تلاش کنید</string>
-    <string name="settings_sync_delete_message">این کار نشانک‌های رمزگذاری‌شدهٔ شما را برای همیشه از سرور پاک می‌کند و همگام‌سازی را روی این دستگاه خاموش می‌کند. نشانک‌های روی این دستگاه نگه داشته می‌شوند. دستگاه‌های دیگر دیگر نمی‌توانند از سرور بازیابی کنند.</string>
-    <string name="settings_sync_delete_started">در حال حذف داده‌های شما از سرور…</string>
-    <string name="settings_sync_delete_title">حذف داده‌ها از سرور</string>
     <string name="settings_sync_export_caveat_message">این پرونده بدون رمزگذاری ذخیره می‌شود. کد را به مدیر گذرواژه درون‌ریزی کنید، سپس پرونده را حذف کنید.</string>
     <string name="settings_sync_export_continue">ادامه</string>
     <string name="settings_sync_export_done">کد بازیابی ذخیره شد</string>
@@ -296,16 +292,11 @@
     <string name="settings_sync_help_title">رمزگذاری همگام‌سازی چگونه کار می‌کند</string>
     <string name="settings_sync_last_synced">روشن. آخرین همگام‌سازی %1$s</string>
     <string name="settings_sync_never_synced">روشن. هنوز همگام نشده</string>
-    <string name="settings_sync_now_failed">همگام‌سازی نشانک‌ها ممکن نشد. اتصال خود را بررسی کرده و دوباره تلاش کنید</string>
     <string name="settings_sync_restore_action">بازیابی</string>
     <string name="settings_sync_show_code_title">نمایش کد بازیابی</string>
-    <string name="settings_sync_sign_out_action">خاموش کردن</string>
-    <string name="settings_sync_sign_out_message">همگام‌سازی نشانک خاموش شده و کد بازیابی از این دستگاه حذف می‌شود. نشانک‌های شما همین‌جا می‌مانند. اگر می‌خواهید بعداً دوباره همگام‌سازی کنید، مطمئن شوید که کد بازیابی خود را ذخیره کرده‌اید.</string>
-    <string name="settings_sync_sign_out_title">خاموش کردن همگام‌سازی</string>
     <string name="settings_sync_signed_out">همگام‌سازی نشانک خاموش شد</string>
     <string name="settings_sync_switch_summary">خاموش. نشانک‌های شما روی این دستگاه می‌مانند</string>
     <string name="settings_sync_title">همگام‌سازی نشانک‌ها</string>
-    <string name="sync_banner_subtitle">رمزگذاری‌شدهٔ سرتاسری. بدون حساب، بدون رایانامه.</string>
     <string name="sync_banner_action">روشن کردن همگام‌سازی</string>
     <string name="sync_banner_title">نشانک‌های خود را همگام کنید</string>
 </resources>

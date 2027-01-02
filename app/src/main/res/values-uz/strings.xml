@@ -272,11 +272,7 @@
     <string name="settings_sync_code_unavailable">Tiklash kodi mavjud emas</string>
     <string name="settings_sync_code_warning">Bu tiklash kodi sinxronlangan xatcho\'plaringizga yagona kalitdir. Uni parol menejeringizda yoki boshqa xavfsiz joyda saqlang. Yo\'qotilsa, uni tiklab bo\'lmaydi.</string>
     <string name="settings_sync_delete_action">O\'chirish</string>
-    <string name="settings_sync_delete_done">Ma\'lumotlaringiz serverdan o\'chirildi</string>
     <string name="settings_sync_delete_failed">O\'chirib bo\'lmadi. Ulanishingizni tekshirib, qayta urinib ko\'ring</string>
-    <string name="settings_sync_delete_message">Bu shifrlangan xatcho\'plaringizni serverdan butunlay o\'chiradi va bu qurilmada sinxronlashni o\'chiradi. Bu qurilmadagi xatcho\'plar saqlanadi. Boshqa qurilmalar endi serverdan tiklay olmaydi.</string>
-    <string name="settings_sync_delete_started">Ma\'lumotlaringiz serverdan o\'chirilmoqda…</string>
-    <string name="settings_sync_delete_title">Ma\'lumotlarni serverdan o\'chirish</string>
     <string name="settings_sync_export_caveat_message">Bu fayl shifrlanmagan holda saqlanadi. Kodni parol menejeringizga import qiling, so\'ng faylni o\'chiring.</string>
     <string name="settings_sync_export_continue">Davom etish</string>
     <string name="settings_sync_export_done">Tiklash kodi saqlandi</string>
@@ -286,16 +282,11 @@
     <string name="settings_sync_help_title">Sinxronlash shifrlash qanday ishlaydi</string>
     <string name="settings_sync_last_synced">Yoniq. Oxirgi sinxronlangan %1$s</string>
     <string name="settings_sync_never_synced">Yoniq. Hali sinxronlanmagan</string>
-    <string name="settings_sync_now_failed">Xatcho\'plarni sinxronlab bo\'lmadi. Ulanishingizni tekshirib, qayta urinib ko\'ring</string>
     <string name="settings_sync_restore_action">Tiklash</string>
     <string name="settings_sync_show_code_title">Tiklash kodini ko\'rsatish</string>
-    <string name="settings_sync_sign_out_action">O\'chirish</string>
-    <string name="settings_sync_sign_out_message">Xatcho\'p sinxronlashi o\'chiriladi va tiklash kodi bu qurilmadan olib tashlanadi. Xatcho\'plaringiz shu yerda qoladi. Keyinroq qayta sinxronlamoqchi bo\'lsangiz, tiklash kodingizni saqlaganingizga ishonch hosil qiling.</string>
-    <string name="settings_sync_sign_out_title">Sinxronlashni o\'chirish</string>
     <string name="settings_sync_signed_out">Xatcho\'p sinxronlashi o\'chirildi</string>
     <string name="settings_sync_switch_summary">O\'chiq. Xatcho\'plaringiz bu qurilmada qoladi</string>
     <string name="settings_sync_title">Xatcho\'plarni sinxronlash</string>
-    <string name="sync_banner_subtitle">Uchidan-uchigacha shifrlangan. Hisob yo\'q, e-pochta yo\'q.</string>
     <string name="sync_banner_action">Sinxronlashni yoqish</string>
     <string name="sync_banner_title">Xatcho\'plaringizni sinxronlang</string>
 </resources>

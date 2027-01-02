@@ -53,8 +53,10 @@ MUTANTS = {
         "another phone's rewrite of a sidecar is never seen (WebDAV)"),
     "delete-all-takes-every-account": (
         "S3Store.java",
-        "        String prefix = accountPrefix(account);",
-        "        String prefix = rootPrefix();",
+        "        String prefix = objectsPrefix(account);\n"
+        "        List<S3Client.ObjectInfo> all",
+        "        String prefix = rootPrefix();\n"
+        "        List<S3Client.ObjectInfo> all",
         "delete-all erases every recovery code's backups in the bucket"),
     "no-skew-learning": (
         "S3Client.java",

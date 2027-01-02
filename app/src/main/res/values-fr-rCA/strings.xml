@@ -216,11 +216,7 @@
     <string name="settings_sync_code_unavailable">Code de récupération indisponible</string>
     <string name="settings_sync_code_warning">Ce code de récupération est la seule clé de vos favoris synchronisés. Enregistrez-le dans votre gestionnaire de mots de passe ou un autre endroit sûr. Il ne peut pas être récupéré s\'il est perdu.</string>
     <string name="settings_sync_delete_action">Supprimer</string>
-    <string name="settings_sync_delete_done">Vos données ont été supprimées du serveur</string>
     <string name="settings_sync_delete_failed">Échec de la suppression. Vérifiez votre connexion et réessayez</string>
-    <string name="settings_sync_delete_message">Cette action efface définitivement vos favoris chiffrés du serveur et désactive la synchronisation sur cet appareil. Les favoris de cet appareil sont conservés. Les autres appareils ne pourront plus restaurer depuis le serveur.</string>
-    <string name="settings_sync_delete_started">Suppression de vos données du serveur…</string>
-    <string name="settings_sync_delete_title">Supprimer les données du serveur</string>
     <string name="settings_sync_export_caveat_message">Ce fichier est enregistré sans chiffrement. Importez le code dans votre gestionnaire de mots de passe, puis supprimez le fichier.</string>
     <string name="settings_sync_export_continue">Continuer</string>
     <string name="settings_sync_export_done">Code de récupération enregistré</string>
@@ -230,16 +226,11 @@
     <string name="settings_sync_help_title">Comment fonctionne le chiffrement de la synchronisation</string>
     <string name="settings_sync_last_synced">Activé. Dernière synchronisation %1$s</string>
     <string name="settings_sync_never_synced">Activé. Pas encore synchronisé</string>
-    <string name="settings_sync_now_failed">Impossible de synchroniser les favoris. Vérifiez votre connexion et réessayez</string>
     <string name="settings_sync_restore_action">Restaurer</string>
     <string name="settings_sync_show_code_title">Afficher le code de récupération</string>
-    <string name="settings_sync_sign_out_action">Désactiver</string>
-    <string name="settings_sync_sign_out_message">La synchronisation des favoris sera désactivée et le code de récupération supprimé de cet appareil. Vos favoris restent ici. Assurez-vous d\'avoir enregistré votre code de récupération si vous souhaitez synchroniser à nouveau plus tard.</string>
-    <string name="settings_sync_sign_out_title">Désactiver la synchronisation</string>
     <string name="settings_sync_signed_out">Synchronisation des favoris désactivée</string>
     <string name="settings_sync_switch_summary">Désactivé. Vos favoris restent sur cet appareil</string>
     <string name="settings_sync_title">Synchroniser les favoris</string>
-    <string name="sync_banner_subtitle">Chiffré de bout en bout. Sans compte, sans courriel.</string>
     <string name="sync_banner_action">Activer la synchronisation</string>
     <string name="sync_banner_title">Synchronisez vos favoris</string>
 

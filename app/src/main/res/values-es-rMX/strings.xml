@@ -86,11 +86,7 @@
     <string name="settings_sync_code_unavailable">Código de recuperación no disponible</string>
     <string name="settings_sync_code_warning">Este código de recuperación es la única clave de tus marcadores sincronizados. Guárdalo en tu gestor de contraseñas o en otro lugar seguro. No se puede recuperar si lo pierdes.</string>
     <string name="settings_sync_delete_action">Eliminar</string>
-    <string name="settings_sync_delete_done">Tus datos se eliminaron del servidor</string>
     <string name="settings_sync_delete_failed">No se pudo eliminar. Verifica tu conexión e inténtalo de nuevo</string>
-    <string name="settings_sync_delete_message">Esto borra de forma permanente tus marcadores cifrados del servidor y desactiva la sincronización en este dispositivo. Los marcadores de este dispositivo se conservan. Otros dispositivos ya no podrán restaurar desde el servidor.</string>
-    <string name="settings_sync_delete_started">Eliminando tus datos del servidor…</string>
-    <string name="settings_sync_delete_title">Eliminar datos del servidor</string>
     <string name="settings_sync_export_caveat_message">Este archivo se guarda sin cifrar. Importa el código a tu gestor de contraseñas y luego elimina el archivo.</string>
     <string name="settings_sync_export_continue">Continuar</string>
     <string name="settings_sync_export_done">Código de recuperación guardado</string>
@@ -100,16 +96,11 @@
     <string name="settings_sync_help_title">Cómo funciona el cifrado de la sincronización</string>
     <string name="settings_sync_last_synced">Activado. Última sincronización %1$s</string>
     <string name="settings_sync_never_synced">Activado. Aún sin sincronizar</string>
-    <string name="settings_sync_now_failed">No se pudieron sincronizar los marcadores. Verifica tu conexión e inténtalo de nuevo</string>
     <string name="settings_sync_restore_action">Restaurar</string>
     <string name="settings_sync_show_code_title">Mostrar código de recuperación</string>
-    <string name="settings_sync_sign_out_action">Desactivar</string>
-    <string name="settings_sync_sign_out_message">La sincronización de marcadores se desactivará y el código de recuperación se eliminará de este dispositivo. Tus marcadores permanecen aquí. Asegúrate de haber guardado tu código de recuperación si quieres volver a sincronizar más adelante.</string>
-    <string name="settings_sync_sign_out_title">Desactivar sincronización</string>
     <string name="settings_sync_signed_out">Sincronización de marcadores desactivada</string>
     <string name="settings_sync_switch_summary">Desactivado. Tus marcadores permanecen en este dispositivo</string>
     <string name="settings_sync_title">Sincronizar marcadores</string>
-    <string name="sync_banner_subtitle">Cifrado de extremo a extremo. Sin cuenta, sin correo electrónico.</string>
     <string name="sync_banner_action">Activar sincronización</string>
     <string name="sync_banner_title">Sincroniza tus marcadores</string>
 </resources>

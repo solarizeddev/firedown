@@ -283,11 +283,7 @@
     <string name="settings_sync_code_unavailable">Kodi i rikuperimit nuk është i disponueshëm</string>
     <string name="settings_sync_code_warning">Ky kod rikuperimi është çelësi i vetëm i faqeshënuesve të tu të sinkronizuar. Ruaje në menaxherin tënd të fjalëkalimeve ose në një vend tjetër të sigurt. Nuk mund të rikuperohet nëse humbet.</string>
     <string name="settings_sync_delete_action">Fshi</string>
-    <string name="settings_sync_delete_done">Të dhënat e tua u fshinë nga serveri</string>
     <string name="settings_sync_delete_failed">Fshirja nuk u krye dot. Kontrollo lidhjen dhe provo përsëri</string>
-    <string name="settings_sync_delete_message">Kjo fshin përgjithmonë faqeshënuesit e tu të enkriptuar nga serveri dhe çaktivizon sinkronizimin në këtë pajisje. Faqeshënuesit në këtë pajisje ruhen. Pajisjet e tjera nuk do të mund të rikuperojnë më nga serveri.</string>
-    <string name="settings_sync_delete_started">Po fshihen të dhënat e tua nga serveri…</string>
-    <string name="settings_sync_delete_title">Fshi të dhënat nga serveri</string>
     <string name="settings_sync_export_caveat_message">Ky skedar ruhet i paenkriptuar. Importo kodin në menaxherin tënd të fjalëkalimeve, pastaj fshi skedarin.</string>
     <string name="settings_sync_export_continue">Vazhdo</string>
     <string name="settings_sync_export_done">Kodi i rikuperimit u ruajt</string>
@@ -297,16 +293,11 @@
     <string name="settings_sync_help_title">Si funksionon enkriptimi i sinkronizimit</string>
     <string name="settings_sync_last_synced">Aktiv. Sinkronizuar së fundi %1$s</string>
     <string name="settings_sync_never_synced">Aktiv. Ende i pasinkronizuar</string>
-    <string name="settings_sync_now_failed">Faqeshënuesit nuk u sinkronizuan dot. Kontrollo lidhjen dhe provo përsëri</string>
     <string name="settings_sync_restore_action">Rikupero</string>
     <string name="settings_sync_show_code_title">Shfaq kodin e rikuperimit</string>
-    <string name="settings_sync_sign_out_action">Çaktivizo</string>
-    <string name="settings_sync_sign_out_message">Sinkronizimi i faqeshënuesve do të çaktivizohet dhe kodi i rikuperimit do të hiqet nga kjo pajisje. Faqeshënuesit e tu mbeten këtu. Sigurohu që e ke ruajtur kodin tënd të rikuperimit nëse dëshiron të sinkronizosh përsëri më vonë.</string>
-    <string name="settings_sync_sign_out_title">Çaktivizo sinkronizimin</string>
     <string name="settings_sync_signed_out">Sinkronizimi i faqeshënuesve u çaktivizua</string>
     <string name="settings_sync_switch_summary">Joaktiv. Faqeshënuesit e tu mbeten në këtë pajisje</string>
     <string name="settings_sync_title">Sinkronizo faqeshënuesit</string>
-    <string name="sync_banner_subtitle">I enkriptuar fund-e-fund. Pa llogari, pa email.</string>
     <string name="sync_banner_action">Aktivizo sinkronizimin</string>
     <string name="sync_banner_title">Sinkronizo faqeshënuesit e tu</string>
 </resources>

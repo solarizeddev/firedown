@@ -63,7 +63,7 @@ public class SyncBannerAdapter extends RecyclerView.Adapter<SyncBannerAdapter.Ba
 
     /** The bookmarks-sync banner (the original copy + glyph). */
     public SyncBannerAdapter(@Nullable OnBannerListener listener) {
-        this(listener, R.string.sync_banner_title, R.string.sync_banner_subtitle,
+        this(listener, R.string.sync_banner_title, R.string.sync_banner_place,
                 R.string.sync_banner_action, R.drawable.cloud_outline_24);
     }
 

@@ -248,11 +248,7 @@
     <string name="settings_sync_code_unavailable">પુનઃપ્રાપ્તિ કોડ ઉપલબ્ધ નથી</string>
     <string name="settings_sync_code_warning">આ પુનઃપ્રાપ્તિ કોડ જ તમારા સિંક કરેલા બુકમાર્કની એકમાત્ર ચાવી છે. તેને તમારા પાસવર્ડ મેનેજરમાં અથવા બીજી કોઈ સલામત જગ્યાએ સાચવો. ખોવાઈ જાય તો તે પાછી મેળવી શકાતી નથી.</string>
     <string name="settings_sync_delete_action">કાઢી નાખો</string>
-    <string name="settings_sync_delete_done">સર્વરમાંથી તમારો ડેટા કાઢી નાખવામાં આવ્યો</string>
     <string name="settings_sync_delete_failed">કાઢી શકાયું નહીં. તમારું કનેક્શન તપાસો અને ફરી પ્રયાસ કરો</string>
-    <string name="settings_sync_delete_message">આ સર્વરમાંથી તમારા એન્ક્રિપ્ટ કરેલા બુકમાર્ક કાયમ માટે ભૂંસી નાખે છે અને આ ઉપકરણ પર સિંક બંધ કરે છે. આ ઉપકરણ પરના બુકમાર્ક રાખવામાં આવે છે. અન્ય ઉપકરણો હવે સર્વરમાંથી પુનઃસ્થાપિત કરી શકશે નહીં.</string>
-    <string name="settings_sync_delete_started">સર્વરમાંથી તમારો ડેટા કાઢી રહ્યા છીએ…</string>
-    <string name="settings_sync_delete_title">સર્વરમાંથી ડેટા કાઢી નાખો</string>
     <string name="settings_sync_export_caveat_message">આ ફાઇલ એન્ક્રિપ્શન વિના સાચવાય છે. કોડને તમારા પાસવર્ડ મેનેજરમાં આયાત કરો, પછી ફાઇલ કાઢી નાખો.</string>
     <string name="settings_sync_export_continue">ચાલુ રાખો</string>
     <string name="settings_sync_export_done">પુનઃપ્રાપ્તિ કોડ સાચવ્યો</string>
@@ -262,16 +258,11 @@
     <string name="settings_sync_help_title">સિંક એન્ક્રિપ્શન કેવી રીતે કામ કરે છે</string>
     <string name="settings_sync_last_synced">ચાલુ. છેલ્લે સિંક %1$s</string>
     <string name="settings_sync_never_synced">ચાલુ. હજી સિંક થયું નથી</string>
-    <string name="settings_sync_now_failed">બુકમાર્ક સિંક થઈ શક્યા નહીં. તમારું કનેક્શન તપાસો અને ફરી પ્રયાસ કરો</string>
     <string name="settings_sync_restore_action">પુનઃસ્થાપિત કરો</string>
     <string name="settings_sync_show_code_title">પુનઃપ્રાપ્તિ કોડ બતાવો</string>
-    <string name="settings_sync_sign_out_action">બંધ કરો</string>
-    <string name="settings_sync_sign_out_message">બુકમાર્ક સિંક બંધ થશે અને પુનઃપ્રાપ્તિ કોડ આ ઉપકરણમાંથી દૂર થશે. તમારા બુકમાર્ક અહીં જ રહેશે. જો તમે પછીથી ફરી સિંક કરવા માગતા હો તો ખાતરી કરો કે તમે તમારો પુનઃપ્રાપ્તિ કોડ સાચવ્યો છે.</string>
-    <string name="settings_sync_sign_out_title">સિંક બંધ કરો</string>
     <string name="settings_sync_signed_out">બુકમાર્ક સિંક બંધ કર્યું</string>
     <string name="settings_sync_switch_summary">બંધ. તમારા બુકમાર્ક આ ઉપકરણ પર જ રહે છે</string>
     <string name="settings_sync_title">બુકમાર્ક સિંક કરો</string>
-    <string name="sync_banner_subtitle">એન્ડ-ટુ-એન્ડ એન્ક્રિપ્ટ કરેલ. કોઈ એકાઉન્ટ નહીં, કોઈ ઇમેઇલ નહીં.</string>
     <string name="sync_banner_action">સિંક ચાલુ કરો</string>
     <string name="sync_banner_title">તમારા બુકમાર્ક સિંક કરો</string>
 </resources>

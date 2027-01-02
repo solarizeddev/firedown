@@ -283,11 +283,7 @@
     <string name="settings_sync_code_unavailable">Қалпына келтіру коды қолжетімді емес</string>
     <string name="settings_sync_code_warning">Бұл қалпына келтіру коды синхрондалған бетбелгілеріңіздің жалғыз кілті болып табылады. Оны құпиясөз менеджеріңізде немесе басқа қауіпсіз жерде сақтаңыз. Жоғалса, оны қалпына келтіру мүмкін емес.</string>
     <string name="settings_sync_delete_action">Жою</string>
-    <string name="settings_sync_delete_done">Деректеріңіз серверден жойылды</string>
     <string name="settings_sync_delete_failed">Жою мүмкін болмады. Байланысыңызды тексеріп, қайталап көріңіз</string>
-    <string name="settings_sync_delete_message">Бұл шифрланған бетбелгілеріңізді серверден біржола өшіреді және осы құрылғыда синхрондауды өшіреді. Осы құрылғыдағы бетбелгілер сақталады. Басқа құрылғылар енді серверден қалпына келтіре алмайды.</string>
-    <string name="settings_sync_delete_started">Деректеріңіз серверден жойылуда…</string>
-    <string name="settings_sync_delete_title">Деректерді серверден жою</string>
     <string name="settings_sync_export_caveat_message">Бұл файл шифрланбай сақталады. Кодты құпиясөз менеджеріңізге импорттап, содан кейін файлды жойыңыз.</string>
     <string name="settings_sync_export_continue">Жалғастыру</string>
     <string name="settings_sync_export_done">Қалпына келтіру коды сақталды</string>
@@ -297,16 +293,11 @@
     <string name="settings_sync_help_title">Синхрондау шифрлауы қалай жұмыс істейді</string>
     <string name="settings_sync_last_synced">Қосулы. Соңғы синхрондалғаны %1$s</string>
     <string name="settings_sync_never_synced">Қосулы. Әлі синхрондалмаған</string>
-    <string name="settings_sync_now_failed">Бетбелгілерді синхрондау мүмкін болмады. Байланысыңызды тексеріп, қайталап көріңіз</string>
     <string name="settings_sync_restore_action">Қалпына келтіру</string>
     <string name="settings_sync_show_code_title">Қалпына келтіру кодын көрсету</string>
-    <string name="settings_sync_sign_out_action">Өшіру</string>
-    <string name="settings_sync_sign_out_message">Бетбелгі синхрондауы өшіріледі және қалпына келтіру коды осы құрылғыдан жойылады. Бетбелгілеріңіз осында қалады. Кейін қайта синхрондағыңыз келсе, қалпына келтіру кодыңызды сақтап қойғаныңызға көз жеткізіңіз.</string>
-    <string name="settings_sync_sign_out_title">Синхрондауды өшіру</string>
     <string name="settings_sync_signed_out">Бетбелгі синхрондауы өшірілді</string>
     <string name="settings_sync_switch_summary">Өшірулі. Бетбелгілеріңіз осы құрылғыда қалады</string>
     <string name="settings_sync_title">Бетбелгілерді синхрондау</string>
-    <string name="sync_banner_subtitle">Ұштан-ұшқа шифрланған. Тіркелгі жоқ, электрондық пошта жоқ.</string>
     <string name="sync_banner_action">Синхрондауды қосу</string>
     <string name="sync_banner_title">Бетбелгілеріңізді синхрондаңыз</string>
 </resources>

@@ -3,10 +3,8 @@ package com.solarized.firedown.sync;
 import android.content.Context;
 
 import androidx.lifecycle.LiveData;
-import androidx.work.Constraints;
 import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.ExistingWorkPolicy;
-import androidx.work.NetworkType;
 import androidx.work.OneTimeWorkRequest;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkInfo;
@@ -23,7 +21,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext;
 /**
  * WorkManager scheduling for bookmark sync — mirrors {@code UpdateScheduler}.
  * A periodic job keeps devices converged; a one-time job runs an immediate sync
- * (change-triggered or "Sync now"). Both require network.
+ * (change-triggered). Both carry the backup place's constraints: a connection
+ * for a server, none for a folder.
  */
 public class SyncScheduler {
 
@@ -40,31 +39,26 @@ public class SyncScheduler {
         this.context = context;
     }
 
-    private static Constraints networkConstraint() {
-        return new Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build();
-    }
-
-    /** Periodic convergence sync (every ~6h). KEEP so it isn't restarted each call. */
+    /** Periodic convergence sync (every ~6h). UPDATE keeps the running period
+     *  and takes a new place's constraints. */
     public void schedulePeriodic() {
         PeriodicWorkRequest req = new PeriodicWorkRequest.Builder(
                 SyncWorker.class, 6, TimeUnit.HOURS)
-                .setConstraints(networkConstraint())
+                .setConstraints(BackupStores.transferConstraints(context))
                 .addTag(PERIODIC)
                 .addTag(SYNC_TAG)
                 .build();
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                PERIODIC, ExistingPeriodicWorkPolicy.KEEP, req);
+                PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, req);
     }
 
     /**
-     * Runs a sync as soon as the network allows. REPLACE so a newer change
+     * Runs a sync as soon as the place allows. REPLACE so a newer change
      * supersedes an already-queued (debounced) push rather than stacking.
      */
     public UUID syncNow() {
         OneTimeWorkRequest req = new OneTimeWorkRequest.Builder(SyncWorker.class)
-                .setConstraints(networkConstraint())
+                .setConstraints(BackupStores.transferConstraints(context))
                 .addTag(ONESHOT)
                 .addTag(SYNC_TAG)
                 .build();

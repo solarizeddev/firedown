@@ -281,11 +281,7 @@
     <string name="settings_sync_code_unavailable">Endurheimtarkóði ekki tiltækur</string>
     <string name="settings_sync_code_warning">Þessi endurheimtarkóði er eini lykillinn að samstilltu bókamerkjunum þínum. Vistaðu hann í lykilorðastjóranum þínum eða á öðrum öruggum stað. Ekki er hægt að endurheimta hann ef hann týnist.</string>
     <string name="settings_sync_delete_action">Eyða</string>
-    <string name="settings_sync_delete_done">Gögnunum þínum var eytt af þjóninum</string>
     <string name="settings_sync_delete_failed">Tókst ekki að eyða. Athugaðu tenginguna og reyndu aftur</string>
-    <string name="settings_sync_delete_message">Þetta eyðir varanlega dulkóðuðu bókamerkjunum þínum af þjóninum og slekkur á samstillingu á þessu tæki. Bókamerkin á þessu tæki haldast. Önnur tæki geta ekki lengur endurheimt af þjóninum.</string>
-    <string name="settings_sync_delete_started">Eyði gögnunum þínum af þjóninum…</string>
-    <string name="settings_sync_delete_title">Eyða gögnum af þjóni</string>
     <string name="settings_sync_export_caveat_message">Þessi skrá er vistuð ódulkóðuð. Flyttu kóðann inn í lykilorðastjórann þinn og eyddu síðan skránni.</string>
     <string name="settings_sync_export_continue">Halda áfram</string>
     <string name="settings_sync_export_done">Endurheimtarkóði vistaður</string>
@@ -295,16 +291,11 @@
     <string name="settings_sync_help_title">Hvernig dulkóðun samstillingar virkar</string>
     <string name="settings_sync_last_synced">Kveikt. Síðast samstillt %1$s</string>
     <string name="settings_sync_never_synced">Kveikt. Ekki samstillt enn</string>
-    <string name="settings_sync_now_failed">Tókst ekki að samstilla bókamerki. Athugaðu tenginguna og reyndu aftur</string>
     <string name="settings_sync_restore_action">Endurheimta</string>
     <string name="settings_sync_show_code_title">Sýna endurheimtarkóða</string>
-    <string name="settings_sync_sign_out_action">Slökkva</string>
-    <string name="settings_sync_sign_out_message">Slökkt verður á bókamerkjasamstillingu og endurheimtarkóðinn fjarlægður af þessu tæki. Bókamerkin þín haldast hér. Gakktu úr skugga um að þú hafir vistað endurheimtarkóðann þinn ef þú vilt samstilla aftur síðar.</string>
-    <string name="settings_sync_sign_out_title">Slökkva á samstillingu</string>
     <string name="settings_sync_signed_out">Slökkt á bókamerkjasamstillingu</string>
     <string name="settings_sync_switch_summary">Slökkt. Bókamerkin þín haldast á þessu tæki</string>
     <string name="settings_sync_title">Samstilla bókamerki</string>
-    <string name="sync_banner_subtitle">Dulkóðað enda á milli. Enginn reikningur, enginn tölvupóstur.</string>
     <string name="sync_banner_action">Kveikja á samstillingu</string>
     <string name="sync_banner_title">Samstilltu bókamerkin þín</string>
 

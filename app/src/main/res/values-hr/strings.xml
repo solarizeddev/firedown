@@ -284,11 +284,7 @@
     <string name="settings_sync_code_unavailable">Kôd za oporavak nije dostupan</string>
     <string name="settings_sync_code_warning">Ovaj kôd za oporavak jedini je ključ za vaše sinkronizirane knjižne oznake. Spremite ga u upravitelj lozinki ili na drugo sigurno mjesto. Ako ga izgubite, ne može se oporaviti.</string>
     <string name="settings_sync_delete_action">Izbriši</string>
-    <string name="settings_sync_delete_done">Vaši su podaci izbrisani s poslužitelja</string>
     <string name="settings_sync_delete_failed">Brisanje nije uspjelo. Provjerite vezu i pokušajte ponovno</string>
-    <string name="settings_sync_delete_message">Ovo trajno briše vaše šifrirane knjižne oznake s poslužitelja i isključuje sinkronizaciju na ovom uređaju. Knjižne oznake na ovom uređaju ostaju. Drugi uređaji više neće moći vraćati podatke s poslužitelja.</string>
-    <string name="settings_sync_delete_started">Brisanje vaših podataka s poslužitelja…</string>
-    <string name="settings_sync_delete_title">Izbriši podatke s poslužitelja</string>
     <string name="settings_sync_export_caveat_message">Ova je datoteka spremljena nešifrirana. Uvezite kôd u upravitelj lozinki, zatim izbrišite datoteku.</string>
     <string name="settings_sync_export_continue">Nastavi</string>
     <string name="settings_sync_export_done">Kôd za oporavak spremljen</string>
@@ -298,16 +294,11 @@
     <string name="settings_sync_help_title">Kako funkcionira šifriranje sinkronizacije</string>
     <string name="settings_sync_last_synced">Uključeno. Zadnja sinkronizacija %1$s</string>
     <string name="settings_sync_never_synced">Uključeno. Još nije sinkronizirano</string>
-    <string name="settings_sync_now_failed">Knjižne oznake nije moguće sinkronizirati. Provjerite vezu i pokušajte ponovno</string>
     <string name="settings_sync_restore_action">Vrati</string>
     <string name="settings_sync_show_code_title">Prikaži kôd za oporavak</string>
-    <string name="settings_sync_sign_out_action">Isključi</string>
-    <string name="settings_sync_sign_out_message">Sinkronizacija knjižnih oznaka bit će isključena, a kôd za oporavak uklonjen s ovog uređaja. Vaše knjižne oznake ostaju ovdje. Ako želite kasnije ponovno sinkronizirati, provjerite jeste li spremili svoj kôd za oporavak.</string>
-    <string name="settings_sync_sign_out_title">Isključi sinkronizaciju</string>
     <string name="settings_sync_signed_out">Sinkronizacija knjižnih oznaka isključena</string>
     <string name="settings_sync_switch_summary">Isključeno. Vaše knjižne oznake ostaju na ovom uređaju</string>
     <string name="settings_sync_title">Sinkroniziraj knjižne oznake</string>
-    <string name="sync_banner_subtitle">Šifrirano od kraja do kraja. Bez računa, bez e-pošte.</string>
     <string name="sync_banner_action">Uključite sinkronizaciju</string>
     <string name="sync_banner_title">Sinkronizirajte knjižne oznake</string>
 </resources>

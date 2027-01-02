@@ -86,18 +86,16 @@ public class Preferences {
     // ---- bookmarks sync (docs/BOOKMARKS_SYNC.md) ----
     /** Whether bookmark sync is enabled (off by default; user opts in). */
     public static final String SYNC_ENABLED = "com.solarized.firedown.preferences.sync.enabled";
-    /** The hosted backend base URL (api.firedown.app): bookmark sync, crash
-     *  reports, feedback, the P2P mailboxes and relay credentials. Bookmark sync
-     *  is pinned to this — there is no BYO-backend picker. See
-     *  {@code SyncManager#backendUrl}. */
-    public static final String SYNC_DEFAULT_BACKEND = "https://api.firedown.app";
+    /** Crash reports, feedback, the P2P mailboxes and relay credentials. */
+    public static final String API_BACKEND = "https://api.firedown.app";
     /** Epoch millis of the last successful sync (0 = never). */
     public static final String SYNC_LAST_SYNCED_AT = "com.solarized.firedown.preferences.sync.last.synced.at";
-    /** Last server document version observed (status display). */
-    public static final String SYNC_LAST_VERSION = "com.solarized.firedown.preferences.sync.last.version";
     /** True when the last terminal sync was a (non-transient) failure — drives
      *  the toolbar indicator's error state. Cleared on the next success. */
     public static final String SYNC_LAST_ERROR = "com.solarized.firedown.preferences.sync.last.error";
+    /** Sync was switched off because no backup place is chosen; the Bookmarks
+     *  banner says that instead of announcing sync. */
+    public static final String SYNC_STOPPED = "com.solarized.firedown.preferences.sync.stopped";
     /** True once the Bookmarks "sync is available" announce banner has been
      *  dismissed (or sync was enabled) — retires it permanently. */
     public static final String SYNC_BANNER_DISMISSED = "com.solarized.firedown.preferences.sync.banner.dismissed";
@@ -105,14 +103,11 @@ public class Preferences {
     public static final String SETTINGS_SYNC = "com.solarized.firedown.preferences.settings.sync";
     /** Sync screen actions (clickable preferences). */
     public static final String SETTINGS_SYNC_SHOW_CODE = "com.solarized.firedown.preferences.sync.show.code";
-    /** Exports the recovery code to a user-chosen text file (SAF). */
-    public static final String SETTINGS_SYNC_RESTORE = "com.solarized.firedown.preferences.sync.restore";
     /** Opens the offline "How sync encryption works" FAQ dialog. */
     public static final String SETTINGS_SYNC_HELP = "com.solarized.firedown.preferences.sync.help";
     /** "I have a recovery code" — adopt another phone's code on this device (the
      *  new-phone door: the same code + the same folder = the same backups). */
     public static final String SETTINGS_SYNC_LINK_CODE = "com.solarized.firedown.preferences.sync.link.code";
-    /** Right-to-erasure: delete the encrypted document from the server. */
     // (No category-header keys: the Backup screen is header-FREE — the last
     // header, Bookmarks, umbrella'd every row after it as its children, and
     // every category on the merged screen had collapsed to a single child.)
@@ -452,13 +447,13 @@ public class Preferences {
      *  {@code {urls[], username, credential, ttl_seconds}} (coturn REST API);
      *  404 while the server side isn't deployed, which the controller treats
      *  as "no relay" and proceeds without one. */
-    public static final String P2P_RELAY_CREDS_URL = SYNC_DEFAULT_BACKEND + "/v1/relay/creds";
+    public static final String P2P_RELAY_CREDS_URL = API_BACKEND + "/v1/relay/creds";
 
     /** PoW challenge endpoint gating the relay-creds mint (anti-abuse): the
      *  client fetches {@code {challenge, pow_bits}}, solves the hashcash, and
      *  passes challenge+nonce to {@link #P2P_RELAY_CREDS_URL}. 404 when relay
      *  or PoW is off → the client skips straight to a relay-less share. */
-    public static final String P2P_RELAY_CHALLENGE_URL = SYNC_DEFAULT_BACKEND + "/v1/relay/challenge";
+    public static final String P2P_RELAY_CHALLENGE_URL = API_BACKEND + "/v1/relay/challenge";
 
     /** P2P answer-rendezvous BASE — the one-time mailbox that removes the
      *  reply step from a cross-network share. The sender mints an id, embeds
@@ -467,7 +462,7 @@ public class Preferences {
      *  uploaded); the LAN answer return is tried first, this second, the
      *  reply link/QR only if this is unreachable. Server half:
      *  firedown-api handler_rendezvous.go. */
-    public static final String P2P_RENDEZVOUS_URL = SYNC_DEFAULT_BACKEND + "/v1/p2p";
+    public static final String P2P_RENDEZVOUS_URL = API_BACKEND + "/v1/p2p";
 
     /** A configured TURN relay, or {@code null} when none is set. */
     public static final class P2pTurn {
