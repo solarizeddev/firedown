@@ -429,6 +429,11 @@ public class GeckoState {
         mGeckoStateEntity.setTabId(tabId);
     }
 
+    /** See {@link GeckoStateEntity#ownsTab}. */
+    public boolean ownsTab(int tabId) {
+        return mGeckoStateEntity.ownsTab(tabId);
+    }
+
     public int getTabId(){
         return mGeckoStateEntity.getTabId();
     }

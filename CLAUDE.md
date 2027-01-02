@@ -4084,6 +4084,12 @@ a path segment (`/@40.41,-3.69,17z`) and the panel state as another
 fell behind the fold one by one. `pageKeyTail` drops segments matching
 `MAP_CAMERA_SEGMENT` (`@<lat>,<lng>…` or `data=!…` — a shape, never a
 host; `/@user` handles have no coordinate pair and stay).
+**A tab's id goes to the tab of ITS mode** (2027-01): `onActivated` carries
+`incognito`, and captures, DRM marks and the sheet's anchor ask the private
+tabs first (`IncognitoStateRepository.geckoStateForTab`, `ownsTab`: never the
+default id of a tab not named yet). The id of a private tab used to be written
+on the regular tab, so private captures took that tab's visits and a private
+tab had no "Earlier in this tab".
 **The sheet has a SECOND test for "this page": the capture's origin**
 (`GeckoState.originNamesPage`, used by `BrowserDownloadViewModel
 .currentPage`). The visit stamp alone cannot handle the feed-then-open
@@ -4375,6 +4381,11 @@ type, not a mode.
   - One line of pictures has no header of its own. A row names its site only
     when the earlier pages span several, and gives up its title's second line
     for it.
+- **Every dialog and sheet follows its screen's FLAG_SECURE**
+  (`ui/SecureWindows`, from `ApplicationLifeCycleHandler` for DialogFragments,
+  from `GeckoPromptManager` for page prompts): a dialog's window has flags of
+  its own, and the Captured sheet over a private tab could be captured in a
+  screenshot. A dialog shown any other way must call it.
 - **The VIEW MODEL builds the items** (`CaptureSections.build` →
   `CaptureItem`): the sections, the headings' facts, each item's
   type-label and domain flags, the choice and the download mark all ride

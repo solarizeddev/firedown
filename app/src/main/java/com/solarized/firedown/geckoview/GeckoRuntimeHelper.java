@@ -699,19 +699,13 @@ public class GeckoRuntimeHelper {
          * A parser found a DRM-protected stream in {@code tabId} and offers
          * nothing for it (its renditions are encrypted). The tab's state is
          * resolved like a capture's anchor (the page on screen first, then a
-         * state that is not a stale duplicate; private tabs: the one on
-         * screen), and the capture sheet is nudged so an open one shows the
+         * state that is not a stale duplicate), and the capture sheet is nudged so an open one shows the
          * notice at once.
          */
         private void markProtectedMedia(int tabId) {
             if (tabId < 0) return;
-            GeckoState state = mGeckoStateDataRepository.geckoStateForTab(tabId);
-            if (state == null) {
-                GeckoState incognito = mIncognitoStateRepository.peekCurrentGeckoState();
-                if (incognito != null && !incognito.isHome() && incognito.getTabId() == tabId) {
-                    state = incognito;
-                }
-            }
+            GeckoState state = mIncognitoStateRepository.geckoStateForTab(tabId);
+            if (state == null) state = mGeckoStateDataRepository.geckoStateForTab(tabId);
             if (state == null) return;
             state.markProtectedMedia();
             mBrowserDownloadRepository.postComplete();
@@ -723,7 +717,14 @@ public class GeckoRuntimeHelper {
             switch (listener) {
                 case "onActivated", "onUpdated" -> {
                     mTabId = json.getInt("id");
-                    mGeckoStateDataRepository.setCurrentTabId(mTabId);
+                    // To the tab on screen in ITS mode: a private tab's id on
+                    // the regular tab gave the private captures that tab's
+                    // visits, so a private tab had no earlier pages.
+                    if (json.optBoolean("incognito", false)) {
+                        mIncognitoStateRepository.setCurrentTabId(mTabId);
+                    } else if (json.has("incognito")) {
+                        mGeckoStateDataRepository.setCurrentTabId(mTabId);
+                    }
                     // Re-prioritize the pending inspect queue for the new
                     // foreground tab (no-op if unchanged).
                     mPriorityExecutor.setCurrentTab(mTabId);
@@ -970,13 +971,16 @@ public class GeckoRuntimeHelper {
                 // Captured view — it groups by which page visit a capture
                 // belongs to, independent of how the extension spelled the
                 // origin URL (m./www., feed vs deep-link).
-                entity.setVisitId(mGeckoStateDataRepository.visitIdForTab(entity.getTabId()));
+                GeckoState privateTab = mIncognitoStateRepository.geckoStateForTab(entity.getTabId());
+                entity.setVisitId(privateTab != null ? privateTab.getVisitId()
+                        : mGeckoStateDataRepository.visitIdForTab(entity.getTabId()));
                 // Pre-commit stamp: a capture that arrives while a document
                 // load is still in flight (document-filter parsers emit
                 // before the commit) carries that load's sequence so the
                 // commit can re-stamp it with the id it should have had —
                 // see GeckoState.mLoadSeq.
-                entity.setPendingLoadSeq(mGeckoStateDataRepository.pendingLoadSeqForTab(entity.getTabId()));
+                entity.setPendingLoadSeq(privateTab != null ? privateTab.pendingLoadSeq()
+                        : mGeckoStateDataRepository.pendingLoadSeqForTab(entity.getTabId()));
                 // VisitTrace: the stamp side of the Captured pin — pairs with
                 // GeckoState.updateVisit's id-move lines and the sheet's
                 // anchor dump (BrowserDownloadViewModel.filter).

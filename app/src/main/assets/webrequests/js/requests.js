@@ -207,13 +207,23 @@ browser.tabs.onRemoved.addListener((tabId) => {
 browser.tabs.onActivated.addListener((activeInfo) => {
   lastActiveTabId = activeInfo.tabId;
   setActiveTab(activeInfo.tabId);
-  browser.runtime.sendNativeMessage('browser', {
-    listener: 'onActivated',
-    id: activeInfo.tabId,
-    previousId: activeInfo.previousTabId,
-    windows: activeInfo.windowId,
+  browser.tabs.get(activeInfo.tabId).catch(() => null).then((tab) => {
+    // Overtaken by another switch, which reports its own tab.
+    if (lastActiveTabId !== activeInfo.tabId) return;
+    sendActivated(activeInfo.tabId, activeInfo.previousTabId, activeInfo.windowId, tab);
   });
 });
+
+// The tab on screen and its mode: Java files the id under that mode's tab.
+function sendActivated(id, previousId, windows, tab) {
+  browser.runtime.sendNativeMessage('browser', {
+    listener: 'onActivated',
+    id,
+    previousId,
+    windows,
+    incognito: tab ? tab.incognito === true : undefined,
+  });
+}
 
 browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.url) {
@@ -244,12 +254,7 @@ function syncActiveTab() {
       const previousId = lastActiveTabId;
       lastActiveTabId = tabs[0].id;
       setActiveTab(tabs[0].id);
-      browser.runtime.sendNativeMessage('browser', {
-        listener: 'onActivated',
-        id: tabs[0].id,
-        previousId,
-        windows: tabs[0].windowId,
-      });
+      sendActivated(tabs[0].id, previousId, tabs[0].windowId, tabs[0]);
     })
     .catch(() => {});
 }
@@ -267,12 +272,7 @@ browser.tabs.query({ active: true, currentWindow: true })
     // switches tabs, while captured content lands with the real Gecko
     // tabId. BrowserDownloadViewModel.filter compares the two for
     // strict equality and silently drops everything on the mismatch.
-    browser.runtime.sendNativeMessage('browser', {
-      listener: 'onActivated',
-      id: tabs[0].id,
-      previousId: -1,
-      windows: tabs[0].windowId,
-    });
+    sendActivated(tabs[0].id, -1, tabs[0].windowId, tabs[0]);
   })
   .catch(() => {});
 

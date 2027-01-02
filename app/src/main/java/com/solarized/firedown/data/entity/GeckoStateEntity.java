@@ -200,6 +200,12 @@ public class GeckoStateEntity implements TabState, Parcelable {
         this.mTabId = mTabId;
     }
 
+    /** True once the browser named this tab {@code tabId}: {@link #getTabId}
+     *  answers a default for a tab it has not named yet. */
+    public boolean ownsTab(int tabId) {
+        return mTabId != 0 && mTabId == tabId;
+    }
+
     public void setCertificateState(CertificateInfoEntity certificateInfoEntity) {
         this.mCertificateState = certificateInfoEntity;
     }

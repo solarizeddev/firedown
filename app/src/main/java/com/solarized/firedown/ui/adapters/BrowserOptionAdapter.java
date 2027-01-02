@@ -495,7 +495,7 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         holder.factsRow.setPaddingRelative(0, 0, Math.round(arrow), 0);
         bindOptions(holder, item);
         String shown = DownloadFacts.inReadingOrder(TextUtils.isEmpty(facts) ? ""
-                : (mimeShown && !TextUtils.isEmpty(label) ? " · " + facts : facts), rightToLeft(context));
+                : (mimeShown && !TextUtils.isEmpty(label) ? " · " + facts : facts), rightToLeft());
         if (badge != 0) {
             holder.meta.setText(mBadges.trailingBadge(holder.meta, shown, badge,
                     !shown.isEmpty() || mimeShown));
@@ -1159,8 +1159,8 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         };
     }
 
-    private static boolean rightToLeft(@NonNull Context context) {
-        return context.getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+    private boolean rightToLeft() {
+        return mRecyclerView != null && mRecyclerView.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
     }
 
     @Nullable

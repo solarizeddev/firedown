@@ -101,6 +101,26 @@ public class IncognitoStateRepository {
         return getGeckoState(mCurrentId);
     }
 
+    /** See {@link GeckoStateDataRepository#setCurrentTabId}. */
+    public void setCurrentTabId(int tabId) {
+        GeckoState state = peekCurrentGeckoState();
+        if (state != null) state.setTabId(tabId);
+    }
+
+    /** The private tab the browser calls {@code tabId}, the one on screen
+     *  first; null when it is none of them. */
+    @Nullable
+    public GeckoState geckoStateForTab(int tabId) {
+        GeckoState current = peekCurrentGeckoState();
+        if (current != null && !current.isHome() && current.ownsTab(tabId)) return current;
+        synchronized (mGeckoStates) {
+            for (GeckoState state : mGeckoStates) {
+                if (!state.isHome() && state.ownsTab(tabId)) return state;
+            }
+        }
+        return null;
+    }
+
     public GeckoState getCurrentGeckoState() {
         GeckoState state = getGeckoState(mCurrentId);
         if (state == null) {

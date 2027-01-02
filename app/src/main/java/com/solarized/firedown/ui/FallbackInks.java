@@ -2,11 +2,14 @@ package com.solarized.firedown.ui;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.ColorUtils;
 
 import com.solarized.firedown.R;
+import com.solarized.firedown.glide.MimeTypeThumbnail;
 
 /**
  * The caption inks a GRID tile takes while it sits on the mime fallback
@@ -47,8 +50,16 @@ public final class FallbackInks {
                 ContextCompat.getColor(context, R.color.mime_fallback_action));
     }
 
+    /**
+     * The inks for the ground this context paints, not for the phone's theme: a
+     * private tab and the Safe Folder are dark under a light theme too.
+     */
     @NonNull
     public static FallbackInks resolve(@NonNull Context context) {
-        return new FallbackInks(context);
+        boolean dark = ColorUtils.calculateLuminance(MimeTypeThumbnail.groundColor(context)) < 0.5;
+        Configuration config = new Configuration(context.getResources().getConfiguration());
+        config.uiMode = (config.uiMode & ~Configuration.UI_MODE_NIGHT_MASK)
+                | (dark ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
+        return new FallbackInks(context.createConfigurationContext(config));
     }
 }

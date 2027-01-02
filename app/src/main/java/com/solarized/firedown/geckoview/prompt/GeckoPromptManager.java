@@ -11,6 +11,7 @@ import com.solarized.firedown.data.repository.GeckoStateDataRepository;
 import com.solarized.firedown.data.repository.IncognitoStateRepository;
 import com.solarized.firedown.geckoview.GeckoComponents;
 import com.solarized.firedown.geckoview.GeckoState;
+import com.solarized.firedown.ui.SecureWindows;
 
 import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoSession;
@@ -77,6 +78,7 @@ public class GeckoPromptManager {
         state.setOnDeactivateAction(dialog::dismiss);
         state.setPromptDisplaying(true);
         state.recordPromptShown();
+        SecureWindows.follow(dialog);
         dialog.show();
     }
 

@@ -2994,7 +2994,26 @@ expect(!matchInParserBlocklist("https://e-cdns-images.dzcdn.net/images/cover/x/5
     if (failRemove) throw new Error("gone");
   };
   // The tab the file saw activated last (tabs.onActivated) is the fallback.
-  for (const fn of registrations["tabs.onActivated"]) fn({ tabId: 42 });
+  // Its mode goes to Java with it: a private tab's id filed under the regular
+  // tab left private tabs without earlier pages.
+  const modes = { 41: true, 42: false };
+  const realGet = browser.tabs.get;
+  browser.tabs.get = async (id) => { if (!(id in modes)) throw new Error("gone"); return { id, incognito: modes[id] }; };
+  const activated = () => nativeSent.map((e) => e.msg).filter((m) => m.listener === "onActivated");
+  const switchTo = async (id) => { for (const fn of registrations["tabs.onActivated"]) fn({ tabId: id }); };
+  nativeSent.length = 0;
+  switchTo(41); await new Promise((r) => setTimeout(r, 5));
+  expect(activated().length === 1 && activated()[0].id === 41 && activated()[0].incognito === true,
+    "activated: a private tab is reported as private");
+  nativeSent.length = 0;
+  switchTo(99); await new Promise((r) => setTimeout(r, 5));
+  expect(activated().length === 1 && activated()[0].id === 99 && activated()[0].incognito === undefined,
+    "activated: a tab that can't be read is reported without a mode");
+  nativeSent.length = 0;
+  switchTo(41); switchTo(42); await new Promise((r) => setTimeout(r, 5));
+  expect(activated().length === 1 && activated()[0].id === 42 && activated()[0].incognito === false,
+    "activated: of two quick switches only the last is reported");
+  browser.tabs.get = realGet;
   const send = (msg) => { for (const fn of portMessage) fn(msg); };
   const settleChain = () => new Promise((r) => setTimeout(r, 20));
   const seq = () => calls.map((c) => c[0] + c[1]).join(",");

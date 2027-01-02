@@ -11,6 +11,10 @@ import android.util.Log;
 import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
+import androidx.fragment.app.DialogFragment;
+import androidx.fragment.app.Fragment;
+import androidx.fragment.app.FragmentActivity;
+import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.Observer;
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.OneTimeWorkRequest;
@@ -29,6 +33,7 @@ import com.solarized.firedown.phone.DownloadsActivity;
 import com.solarized.firedown.phone.LockActivity;
 import com.solarized.firedown.phone.VaultActivity;
 import com.solarized.firedown.data.workers.MediaListenerWorker;
+import com.solarized.firedown.ui.SecureWindows;
 
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
@@ -117,7 +122,20 @@ public class ApplicationLifeCycleHandler implements Application.ActivityLifecycl
     }
 
     @Override
-    public void onActivityCreated(@NonNull Activity activity, Bundle bundle) { }
+    public void onActivityCreated(@NonNull Activity activity, Bundle bundle) {
+        if (activity instanceof FragmentActivity screen) {
+            screen.getSupportFragmentManager().registerFragmentLifecycleCallbacks(mSecureDialogs, true);
+        }
+    }
+
+    /** Every dialog and sheet follows its screen's FLAG_SECURE (SecureWindows). */
+    private final FragmentManager.FragmentLifecycleCallbacks mSecureDialogs =
+            new FragmentManager.FragmentLifecycleCallbacks() {
+                @Override
+                public void onFragmentStarted(@NonNull FragmentManager fm, @NonNull Fragment fragment) {
+                    if (fragment instanceof DialogFragment dialog) SecureWindows.follow(dialog.getDialog());
+                }
+            };
 
     /**
      * Firedown screens other than the browser that are started (visible).

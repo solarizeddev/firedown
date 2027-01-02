@@ -24,6 +24,7 @@ import com.solarized.firedown.data.entity.OptionEntity;
 import com.solarized.firedown.data.repository.BrowserDownloadRepository;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
 import com.solarized.firedown.data.repository.GeckoStateDataRepository;
+import com.solarized.firedown.data.repository.IncognitoStateRepository;
 import com.solarized.firedown.data.repository.LiveProgressStore;
 import com.solarized.firedown.media.StreamEntity;
 import com.solarized.firedown.media.MediaUtils;
@@ -61,6 +62,7 @@ public class BrowserDownloadViewModel extends ViewModel {
     private final BrowserDownloadRepository mBrowserDownloadRepository;
     private final GeckoRuntimeHelper mGeckoRuntimeHelper;
     private final GeckoStateDataRepository mGeckoStateDataRepository;
+    private final IncognitoStateRepository mIncognitoStateRepository;
     private final PriorityTaskThreadPoolExecutor mPriorityExecutor;
     private final MutableLiveData<Integer> mObservableBrowserType = new MutableLiveData<>();
 
@@ -113,12 +115,14 @@ public class BrowserDownloadViewModel extends ViewModel {
             DownloadDataRepository downloadDataRepository,
             GeckoRuntimeHelper geckoRuntimeHelper,
             GeckoStateDataRepository geckoStateDataRepository,
+            IncognitoStateRepository incognitoStateRepository,
             PriorityTaskThreadPoolExecutor priorityExecutor,
             SharedPreferences preferences) {
 
         this.mBrowserDownloadRepository = repository;
         this.mGeckoRuntimeHelper = geckoRuntimeHelper;
         this.mGeckoStateDataRepository = geckoStateDataRepository;
+        this.mIncognitoStateRepository = incognitoStateRepository;
         this.mPriorityExecutor = priorityExecutor;
         this.mPreferences = preferences;
         this.mLiveProgress = downloadDataRepository.liveProgress();
@@ -376,7 +380,8 @@ public class BrowserDownloadViewModel extends ViewModel {
 
         // Note: Using the injected mGeckoRuntimeHelper instead of static call
         int currentTabId = mGeckoRuntimeHelper.getTabId();
-        GeckoState state = mGeckoStateDataRepository.peekCurrentGeckoState();
+        GeckoState privateTab = mIncognitoStateRepository.geckoStateForTab(currentTabId);
+        GeckoState state = privateTab != null ? privateTab : mGeckoStateDataRepository.peekCurrentGeckoState();
         boolean onPage = state != null && !state.isHome();
         final int currentVisitId = onPage ? state.getVisitId() : 0;
         final String currentPageKey = onPage ? state.getPageIdentityKey() : null;

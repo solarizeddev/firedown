@@ -468,7 +468,10 @@ public class CaptureChoiceDeviceTest {
         openPage();
         seedOne();
         openSheet();
-        onMain(() -> mSheet.requireView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL));
+        onMain(() -> {
+            mSheet.requireView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+            list().getAdapter().notifyDataSetChanged();
+        });
         SystemClock.sleep(800);
         shot("10-rtl");
         onMain(() -> {
