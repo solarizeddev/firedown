@@ -251,7 +251,7 @@ multi-name pattern in `GeckoRuntimeHelper`). Java handles captures in
 
 Firedown ships the official, Mozilla-signed uBlock Origin
 (`assets/addons/ublock-origin.xpi`, the `uBlock0_<ver>.firefox.signed.xpi`
-of uBlock's GitHub release; 1.75.0 today) and installs it as an ORDINARY
+of uBlock's GitHub release; 1.78.2 today) and installs it as an ORDINARY
 user add-on through `AddonManager`, not as a built-in. Until 1.2.x the app
 bundled a stripped, patched build (`assets/ublock/`, a `firedown.js`
 native-port bridge, `scripts/ublock-smoke.mjs`, `UblockBridgeLiveTest`):
@@ -270,6 +270,14 @@ site exceptions from the patched copy were not carried over.
   `PermissionPromptResponse(true, private=true, false)` with no prompt and no
   snackbar (`mQuietInstalls`). It is Firedown's ad blocker, as the built-in
   was, and it runs in private tabs from the start.
+- **Bundle the newest stable release before each of ours.** The xpi holds the
+  ADDRESSES of uBlock's lists, and the first start downloads them all. 1.75.0
+  pointed at a malicious-site list whose file had grown from 0.8 to 40 MB
+  (396,000 lines): compiling it took 2 GB, and Android closed the app on most
+  first starts (Galaxy A42, 2027-01; the main process, since the extensions
+  run there). 1.78.2 names the small one; same run, 390 MB. Check with every
+  default list downloaded, not with a phone that has them already. An
+  installed copy gets the new one from addons.mozilla.org by itself.
 - **The old built-in is replaced**: a uBlock that Gecko lists with
   `isBuiltIn` is the patched copy of an older version; it is uninstalled
   first (same id), then the official one installed. `GeckoRuntimeHelper` no
@@ -506,7 +514,7 @@ user runs (sketch: `sketches/shield-blockers.html`).
   needs uBlock's popup); the harness pins the rule, not the transport of a
   per-tab title to the session override.
 - Verify with `sh scripts/addons-harness/run.sh` (the blocker and shield
-  rules, the known-ID list, the switch, uBlock's 1.75.0 manifest; mutants
+  rules, the known-ID list, the switch, uBlock's 1.78.2 manifest; mutants
   for each, including permissions counted as a blocker, the list read
   case-sensitively and the switch offered to every add-on) and on a device
   `AddonsDeviceTest` t1 (installed from the app's copy, private allowed,
