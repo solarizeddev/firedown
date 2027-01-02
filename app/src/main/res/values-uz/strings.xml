@@ -279,7 +279,6 @@
     <string name="settings_sync_export_failed">Faylni saqlab bo\'lmadi</string>
     <string name="settings_sync_export_file_body">Firedown: xatcho\'p sinxronlash tiklash kodi\n\n%1$s\n\nBu kod sinxronlangan xatcho\'plaringizga yagona kalitdir. Unga ega bo\'lgan har kim ularni o\'qiy oladi va yo\'qotilsa, uni tiklab bo\'lmaydi.\n\nBu fayl shifrlanMAGAN. Kodni parol menejeringizga import qiling, so\'ng bu faylni o\'chiring.</string>
     <string name="settings_sync_export_title">Tiklash kodini faylga saqlash</string>
-    <string name="settings_sync_help_title">Sinxronlash shifrlash qanday ishlaydi</string>
     <string name="settings_sync_last_synced">Yoniq. Oxirgi sinxronlangan %1$s</string>
     <string name="settings_sync_never_synced">Yoniq. Hali sinxronlanmagan</string>
     <string name="settings_sync_restore_action">Tiklash</string>

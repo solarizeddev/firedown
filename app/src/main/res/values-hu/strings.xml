@@ -302,7 +302,6 @@
     <string name="settings_sync_export_failed">Nem sikerült menteni a fájlt</string>
     <string name="settings_sync_export_file_body">Firedown: könyvjelző-szinkronizálás helyreállítási kódja\n\n%1$s\n\nEz a kód az egyetlen kulcs a szinkronizált könyvjelzőidhez. Bárki, akinek megvan, el tudja olvasni őket, és ha elveszik, nem állítható vissza.\n\nEz a fájl NINCS titkosítva. Importáld a kódot a jelszókezelődbe, majd töröld ezt a fájlt.</string>
     <string name="settings_sync_export_title">Helyreállítási kód mentése fájlba</string>
-    <string name="settings_sync_help_title">Hogyan működik a szinkronizálás titkosítása</string>
     <string name="settings_sync_last_synced">Bekapcsolva. Utoljára szinkronizálva: %1$s</string>
     <string name="settings_sync_never_synced">Bekapcsolva. Még nincs szinkronizálva</string>
     <string name="settings_sync_restore_action">Visszaállítás</string>

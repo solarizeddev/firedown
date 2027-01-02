@@ -36,19 +36,12 @@
         android:paddingTop="8dp"
         android:paddingBottom="16dp">
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/s3_intro"
-            android:textAppearance="?attr/textAppearanceBodyMedium"
-            android:textColor="?attr/colorOnSurfaceVariant" />
-
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/s3_endpoint_layout"
             style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="8dp"
             android:hint="@string/s3_endpoint"
             app:helperText="@string/s3_endpoint_help"
             app:helperTextEnabled="true">

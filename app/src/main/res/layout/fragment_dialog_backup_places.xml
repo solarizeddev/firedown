@@ -94,64 +94,6 @@
                     </com.google.android.material.card.MaterialCardView>
 
                     <com.google.android.material.card.MaterialCardView
-                        android:id="@+id/place_webdav"
-                        style="@style/Firedown.Widget.SheetRowCard"
-                        app:shapeAppearanceOverlay="@style/ShapeAppearanceOverlay.FireDown.SheetGroupMiddle">
-
-                        <LinearLayout style="@style/Firedown.Widget.SheetPlaceRow">
-
-                            <ImageView
-                                style="@style/Firedown.Widget.SheetPlaceIcon"
-                                android:src="@drawable/dns_24" />
-
-                            <LinearLayout style="@style/Firedown.Widget.SheetPlaceText">
-
-                                <TextView
-                                    style="@style/Firedown.Widget.SheetPlaceTitle"
-                                    android:text="@string/folder_backup_place_webdav" />
-
-                                <TextView
-                                    style="@style/Firedown.Widget.SheetPlaceSub"
-                                    android:text="@string/folder_backup_place_webdav_sub" />
-
-                            </LinearLayout>
-
-                            <ImageView style="@style/Firedown.Widget.SheetPlaceChevron" />
-
-                        </LinearLayout>
-
-                    </com.google.android.material.card.MaterialCardView>
-
-                    <com.google.android.material.card.MaterialCardView
-                        android:id="@+id/place_s3"
-                        style="@style/Firedown.Widget.SheetRowCard"
-                        app:shapeAppearanceOverlay="@style/ShapeAppearanceOverlay.FireDown.SheetGroupMiddle">
-
-                        <LinearLayout style="@style/Firedown.Widget.SheetPlaceRow">
-
-                            <ImageView
-                                style="@style/Firedown.Widget.SheetPlaceIcon"
-                                android:src="@drawable/database_24" />
-
-                            <LinearLayout style="@style/Firedown.Widget.SheetPlaceText">
-
-                                <TextView
-                                    style="@style/Firedown.Widget.SheetPlaceTitle"
-                                    android:text="@string/folder_backup_place_s3" />
-
-                                <TextView
-                                    style="@style/Firedown.Widget.SheetPlaceSub"
-                                    android:text="@string/folder_backup_place_s3_sub" />
-
-                            </LinearLayout>
-
-                            <ImageView style="@style/Firedown.Widget.SheetPlaceChevron" />
-
-                        </LinearLayout>
-
-                    </com.google.android.material.card.MaterialCardView>
-
-                    <com.google.android.material.card.MaterialCardView
                         android:id="@+id/place_volume"
                         style="@style/Firedown.Widget.SheetRowCard"
                         android:visibility="gone"
@@ -174,7 +116,36 @@
                                 <TextView
                                     android:id="@+id/place_volume_sub"
                                     style="@style/Firedown.Widget.SheetPlaceSub"
-                                    tools:text="@string/folder_backup_place_removable_sub" />
+                                    tools:text="@string/folder_backup_place_volume_sub" />
+
+                            </LinearLayout>
+
+                            <ImageView style="@style/Firedown.Widget.SheetPlaceChevron" />
+
+                        </LinearLayout>
+
+                    </com.google.android.material.card.MaterialCardView>
+
+                    <com.google.android.material.card.MaterialCardView
+                        android:id="@+id/place_server"
+                        style="@style/Firedown.Widget.SheetRowCard"
+                        app:shapeAppearanceOverlay="@style/ShapeAppearanceOverlay.FireDown.SheetGroupMiddle">
+
+                        <LinearLayout style="@style/Firedown.Widget.SheetPlaceRow">
+
+                            <ImageView
+                                style="@style/Firedown.Widget.SheetPlaceIcon"
+                                android:src="@drawable/dns_24" />
+
+                            <LinearLayout style="@style/Firedown.Widget.SheetPlaceText">
+
+                                <TextView
+                                    style="@style/Firedown.Widget.SheetPlaceTitle"
+                                    android:text="@string/backup_server_title" />
+
+                                <TextView
+                                    style="@style/Firedown.Widget.SheetPlaceSub"
+                                    android:text="@string/backup_server_sub" />
 
                             </LinearLayout>
 
@@ -200,10 +171,6 @@
                                 <TextView
                                     style="@style/Firedown.Widget.SheetPlaceTitle"
                                     android:text="@string/folder_backup_place_other" />
-
-                                <TextView
-                                    style="@style/Firedown.Widget.SheetPlaceSub"
-                                    android:text="@string/folder_backup_place_other_sub" />
 
                             </LinearLayout>
 

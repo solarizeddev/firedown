@@ -264,7 +264,6 @@
     <string name="settings_sync_export_failed">ఫైల్‌ను సేవ్ చేయలేకపోయాం</string>
     <string name="settings_sync_export_file_body">Firedown: బుక్‌మార్క్ సింక్ రికవరీ కోడ్\n\n%1$s\n\nఈ కోడ్ మీ సింక్ చేయబడిన బుక్‌మార్క్‌లకు ఏకైక కీ. దీన్ని కలిగి ఉన్న ఎవరైనా వాటిని చదవగలరు, పోతే దీన్ని తిరిగి పొందలేరు.\n\nఈ ఫైల్ గుప్తీకరించబడలేదు. కోడ్‌ను మీ పాస్‌వర్డ్ మేనేజర్‌లోకి దిగుమతి చేసి, ఆపై ఈ ఫైల్‌ను తొలగించండి.</string>
     <string name="settings_sync_export_title">రికవరీ కోడ్‌ను ఫైల్‌కు సేవ్ చేయి</string>
-    <string name="settings_sync_help_title">సింక్ గుప్తీకరణ ఎలా పనిచేస్తుంది</string>
     <string name="settings_sync_last_synced">ఆన్. చివరిగా సింక్ చేయబడింది %1$s</string>
     <string name="settings_sync_never_synced">ఆన్. ఇంకా సింక్ చేయలేదు</string>
     <string name="settings_sync_restore_action">పునరుద్ధరించు</string>

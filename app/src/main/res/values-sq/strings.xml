@@ -290,7 +290,6 @@
     <string name="settings_sync_export_failed">Skedari nuk u ruajt dot</string>
     <string name="settings_sync_export_file_body">Firedown: kodi i rikuperimit të sinkronizimit të faqeshënuesve\n\n%1$s\n\nKy kod është çelësi i vetëm i faqeshënuesve të tu të sinkronizuar. Kushdo që e ka mund t\'i lexojë, dhe nuk mund të rikuperohet nëse humbet.\n\nKy skedar NUK është i enkriptuar. Importo kodin në menaxherin tënd të fjalëkalimeve, pastaj fshi këtë skedar.</string>
     <string name="settings_sync_export_title">Ruaj kodin e rikuperimit në skedar</string>
-    <string name="settings_sync_help_title">Si funksionon enkriptimi i sinkronizimit</string>
     <string name="settings_sync_last_synced">Aktiv. Sinkronizuar së fundi %1$s</string>
     <string name="settings_sync_never_synced">Aktiv. Ende i pasinkronizuar</string>
     <string name="settings_sync_restore_action">Rikupero</string>

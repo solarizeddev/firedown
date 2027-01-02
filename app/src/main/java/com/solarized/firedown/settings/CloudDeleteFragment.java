@@ -138,7 +138,7 @@ public class CloudDeleteFragment extends BasePreferenceFragment
                         applyVisibility();
                         snackbar(getString(ok
                                 ? R.string.settings_cloud_backup_delete_done
-                                : R.string.settings_cloud_backup_delete_failed));
+                                : R.string.settings_sync_delete_failed));
                     });
                 })
                 .setNegativeButton(R.string.cancel, null)

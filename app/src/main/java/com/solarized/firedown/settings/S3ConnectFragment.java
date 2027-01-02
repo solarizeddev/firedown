@@ -3,7 +3,6 @@ package com.solarized.firedown.settings;
 import android.content.Context;
 import android.os.Bundle;
 import android.text.Editable;
-import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -21,11 +20,9 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
-import androidx.navigation.fragment.NavHostFragment;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
-import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.textfield.MaterialAutoCompleteTextView;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
@@ -315,7 +312,7 @@ public class S3ConnectFragment extends Fragment {
         }
         if (state.connected) {
             mViewModel.consumeConnected();
-            leaveConnected();
+            ((ServerConnectFragment) requireParentFragment()).onConnected();
         }
     }
 
@@ -433,18 +430,6 @@ public class S3ConnectFragment extends Fragment {
                 .create();
         mTrustDialog.setOnDismissListener(dialog -> mTrustDialog = null);
         mTrustDialog.show();
-    }
-
-    /** Saved: back to the Backup screen, which re-reads the place on resume,
-     *  with the same snackbar a picked folder gets. */
-    private void leaveConnected() {
-        View anchor = requireActivity().findViewById(android.R.id.content);
-        String label = mCloudBackup.providerLabel();
-        NavHostFragment.findNavController(this).popBackStack();
-        if (anchor != null && !TextUtils.isEmpty(label)) {
-            Snackbar.make(anchor, getString(R.string.folder_backup_folder_set, label),
-                    Snackbar.LENGTH_LONG).show();
-        }
     }
 
     /** The endpoint's host as typed, for the messages that name it. */

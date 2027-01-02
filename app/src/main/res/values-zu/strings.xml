@@ -223,7 +223,6 @@
     <string name="settings_sync_export_failed">Ayikwazanga ukulondoloza ifayela</string>
     <string name="settings_sync_export_file_body">Firedown: ikhodi yokubuyisela ukuvumelanisa amabhukumaka\n\n%1$s\n\nLe khodi iwukuphela kokhiye wamabhukumaka akho avumelanisiwe. Noma ngubani onayo angawafunda, futhi ngeke ibuyiselwe uma ilahleka.\n\nLeli fayela ALIBETHELWANGA. Ngenisa ikhodi kumphathi wakho wamaphasiwedi, bese ususa leli fayela.</string>
     <string name="settings_sync_export_title">Londoloza ikhodi yokubuyisela kufayela</string>
-    <string name="settings_sync_help_title">Ukuthi ukubethela kokuvumelanisa kusebenza kanjani</string>
     <string name="settings_sync_last_synced">Kuvuliwe. Kuvumelaniswe okokugcina %1$s</string>
     <string name="settings_sync_never_synced">Kuvuliwe. Akukavumelaniswa okwamanje</string>
     <string name="settings_sync_restore_action">Buyisela</string>

@@ -284,7 +284,6 @@
     <string name="settings_sync_export_failed">ບໍ່ສາມາດບັນທຶກໄຟລ໌ໄດ້</string>
     <string name="settings_sync_export_file_body">Firedown: ລະຫັດກູ້ຄືນການຊິງຄ໌ບຸກມາກ\n\n%1$s\n\nລະຫັດນີ້ແມ່ນກະແຈດຽວສຳລັບບຸກມາກທີ່ຊິງຄ໌ຂອງທ່ານ ໃຜກໍຕາມທີ່ມີລະຫັດນີ້ສາມາດອ່ານໄດ້ ແລະບໍ່ສາມາດກູ້ຄືນໄດ້ຫາກສູນເສຍ\n\nໄຟລ໌ນີ້ບໍ່ໄດ້ເຂົ້າລະຫັດ ນຳເຂົ້າລະຫັດໄປຍັງຕົວຈັດການລະຫັດຜ່ານ ແລ້ວລຶບໄຟລ໌ນີ້</string>
     <string name="settings_sync_export_title">ບັນທຶກລະຫັດກູ້ຄືນລົງໄຟລ໌</string>
-    <string name="settings_sync_help_title">ການເຂົ້າລະຫັດການຊິງຄ໌ເຮັດວຽກແນວໃດ</string>
     <string name="settings_sync_last_synced">ເປີດ ຊິງຄ໌ຄັ້ງລ່າສຸດ %1$s</string>
     <string name="settings_sync_never_synced">ເປີດ ຍັງບໍ່ໄດ້ຊິງຄ໌</string>
     <string name="settings_sync_restore_action">ກູ້ຄືນ</string>

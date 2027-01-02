@@ -225,7 +225,6 @@
     <string name="settings_sync_export_failed">Haikuweza kuhifadhi faili</string>
     <string name="settings_sync_export_file_body">Firedown: msimbo wa kurejesha usawazishaji wa alamisho\n\n%1$s\n\nMsimbo huu ndio ufunguo pekee wa alamisho zako zilizosawazishwa. Yeyote aliye nao anaweza kuzisoma, na hauwezi kurejeshwa ukipotea.\n\nFaili hili HALIJASIMBWA. Leta msimbo kwenye kidhibiti chako cha nenosiri, kisha ufute faili hili.</string>
     <string name="settings_sync_export_title">Hifadhi msimbo wa kurejesha kwenye faili</string>
-    <string name="settings_sync_help_title">Jinsi usimbaji wa usawazishaji unavyofanya kazi</string>
     <string name="settings_sync_last_synced">Imewashwa. Ilisawazishwa mwisho %1$s</string>
     <string name="settings_sync_never_synced">Imewashwa. Haijasawazishwa bado</string>
     <string name="settings_sync_restore_action">Rejesha</string>

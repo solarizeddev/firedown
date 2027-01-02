@@ -290,7 +290,6 @@
     <string name="settings_sync_export_failed">ფაილის შენახვა ვერ მოხერხდა</string>
     <string name="settings_sync_export_file_body">Firedown: სანიშნეების სინქრონიზაციის აღდგენის კოდი\n\n%1$s\n\nეს კოდი თქვენი სინქრონიზებული სანიშნეების ერთადერთი გასაღებია. Ვისაც აქვს იგი, შეუძლია მათი წაკითხვა, და დაკარგვის შემთხვევაში მისი აღდგენა შეუძლებელია.\n\nეს ფაილი დაშიფრული არ არის. დააიმპორტეთ კოდი თქვენს პაროლების მმართველში, შემდეგ კი წაშალეთ ეს ფაილი.</string>
     <string name="settings_sync_export_title">აღდგენის კოდის ფაილში შენახვა</string>
-    <string name="settings_sync_help_title">როგორ მუშაობს სინქრონიზაციის დაშიფვრა</string>
     <string name="settings_sync_last_synced">ჩართულია. Ბოლო სინქრონიზაცია %1$s</string>
     <string name="settings_sync_never_synced">ჩართულია. Ჯერ არ სინქრონიზებულა</string>
     <string name="settings_sync_restore_action">აღდგენა</string>

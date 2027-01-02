@@ -255,7 +255,6 @@
     <string name="settings_sync_export_failed">ફાઇલ સાચવી શકાઈ નહીં</string>
     <string name="settings_sync_export_file_body">Firedown: બુકમાર્ક સિંક પુનઃપ્રાપ્તિ કોડ\n\n%1$s\n\nઆ કોડ જ તમારા સિંક કરેલા બુકમાર્કની એકમાત્ર ચાવી છે. જેની પાસે તે છે તે તેમને વાંચી શકે છે, અને ખોવાઈ જાય તો તે પાછી મેળવી શકાતી નથી.\n\nઆ ફાઇલ એન્ક્રિપ્ટ કરેલી નથી. કોડને તમારા પાસવર્ડ મેનેજરમાં આયાત કરો, પછી આ ફાઇલ કાઢી નાખો.</string>
     <string name="settings_sync_export_title">પુનઃપ્રાપ્તિ કોડ ફાઇલમાં સાચવો</string>
-    <string name="settings_sync_help_title">સિંક એન્ક્રિપ્શન કેવી રીતે કામ કરે છે</string>
     <string name="settings_sync_last_synced">ચાલુ. છેલ્લે સિંક %1$s</string>
     <string name="settings_sync_never_synced">ચાલુ. હજી સિંક થયું નથી</string>
     <string name="settings_sync_restore_action">પુનઃસ્થાપિત કરો</string>

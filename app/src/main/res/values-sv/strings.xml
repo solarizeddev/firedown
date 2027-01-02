@@ -304,7 +304,6 @@
     <string name="settings_sync_export_failed">Det gick inte att spara filen</string>
     <string name="settings_sync_export_file_body">Firedown: återställningskod för bokmärkessynkronisering\n\n%1$s\n\nDen här koden är den enda nyckeln till dina synkroniserade bokmärken. Alla som har den kan läsa dem, och den kan inte återställas om den förloras.\n\nDen här filen är INTE krypterad. Importera koden i din lösenordshanterare och radera sedan den här filen.</string>
     <string name="settings_sync_export_title">Spara återställningskod till fil</string>
-    <string name="settings_sync_help_title">Så fungerar synkroniseringskryptering</string>
     <string name="settings_sync_last_synced">På. Senast synkroniserad %1$s</string>
     <string name="settings_sync_never_synced">På. Inte synkroniserad än</string>
     <string name="settings_sync_restore_action">Återställ</string>

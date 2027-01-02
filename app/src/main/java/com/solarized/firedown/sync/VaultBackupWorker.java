@@ -21,12 +21,14 @@ import androidx.annotation.StringRes;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.hilt.work.HiltWorker;
+import androidx.work.Constraints;
 import androidx.work.Data;
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.ForegroundInfo;
+import androidx.work.NetworkType;
 import androidx.work.OneTimeWorkRequest;
+import androidx.work.WorkInfo;
 import androidx.work.WorkManager;
-import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
 import com.google.common.util.concurrent.ListenableFuture;
@@ -43,6 +45,7 @@ import com.solarized.firedown.sync.crypto.SyncIdentity;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.util.concurrent.Executor;
 
 import dagger.assisted.Assisted;
 import dagger.assisted.AssistedInject;
@@ -67,7 +70,7 @@ import dagger.assisted.AssistedInject;
  * logged.
  */
 @HiltWorker
-public class VaultBackupWorker extends Worker {
+public class VaultBackupWorker extends TransferWorker {
 
     private static final String TAG = VaultBackupWorker.class.getSimpleName();
 
@@ -94,6 +97,9 @@ public class VaultBackupWorker extends Worker {
     public static final String TAG_NAME = "bname:";
     public static final String TAG_MIME = "bmime:";
     public static final String TAG_SIZE = "bsize:";
+    /** On every backup the app started by itself; the switch cancels by it. */
+    public static final String TAG_AUTO = "backup_auto";
+    private static final String AUTO_PREFIX = "auto:";
     /** The exact thumbnail frame position (µs) the Downloads list uses for this
      *  download (GlideHelper.thumbnailFrameUs), so the stored preview matches. */
     public static final String KEY_FRAME_US = "frame_us";
@@ -180,9 +186,44 @@ public class VaultBackupWorker extends Worker {
      * ONE worker. REPLACE so a re-tap means RETRY NOW: under KEEP a wedged
      * worker made "Back up" a silent no-op. A replaced partial write is freed by
      * the engine's own cleanup, and a re-tap after SUCCESS re-runs into the
-     * engine's dedup, which returns the existing entry.
+     * engine's dedup, which returns the existing entry. Callers leave out a
+     * file whose upload is running ({@code BaseDownloadFragment}): this would
+     * start it over.
      */
     public static OneTimeWorkRequest enqueue(Context context, DownloadEntity entity) {
+        // An automatic one that still waits for Wi-Fi has a name of its own,
+        // and finds the file stored when its turn comes.
+        OneTimeWorkRequest request = request(context, entity,
+                BackupStores.transferConstraints(context), false);
+        WorkManager.getInstance(context.getApplicationContext())
+                .enqueueUniqueWork(uniqueName(entity), ExistingWorkPolicy.REPLACE, request);
+        return request;
+    }
+
+    /**
+     * A download the user did not pick ("Back up new downloads"): on Wi-Fi,
+     * except into a folder on the phone or a card. A cloud app's folder waits
+     * too, since the app starts its upload as soon as the file is in it.
+     */
+    public static void enqueueAutomatic(Context context, DownloadEntity entity,
+                                        boolean waitForWifi) {
+        Constraints constraints = waitForWifi
+                ? new Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.UNMETERED).build()
+                : BackupStores.transferConstraints(context);
+        WorkManager.getInstance(context.getApplicationContext())
+                .enqueueUniqueWork(AUTO_PREFIX + uniqueName(entity), ExistingWorkPolicy.KEEP,
+                        request(context, entity, constraints, true));
+    }
+
+    /** Whether this work has not started and may be waiting for Wi-Fi: not a
+     *  transfer under way, whatever the other states say. */
+    public static boolean isWaiting(WorkInfo info) {
+        return info.getState() == WorkInfo.State.ENQUEUED && info.getTags().contains(TAG_AUTO);
+    }
+
+    private static OneTimeWorkRequest request(Context context, DownloadEntity entity,
+                                              Constraints constraints, boolean automatic) {
         String origin = entity.getOriginUrl();
         if (origin == null || origin.isEmpty()) {
             origin = entity.getFileUrl();
@@ -196,17 +237,17 @@ public class VaultBackupWorker extends Worker {
                 .putLong(KEY_FRAME_US, GlideHelper.thumbnailFrameUs(entity))
                 .putBoolean(KEY_NO_PREVIEW, entity.isFileThumbnailUnavailable())
                 .build();
-        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(VaultBackupWorker.class)
+        OneTimeWorkRequest.Builder builder = new OneTimeWorkRequest.Builder(VaultBackupWorker.class)
                 .setInputData(input)
-                .setConstraints(BackupStores.transferConstraints(context))
+                .setConstraints(constraints)
                 .addTag(CloudBackupManager.WORK_TAG)
                 .addTag(TAG_NAME + truncateTag(entity.getFileName()))
                 .addTag(TAG_MIME + truncateTag(entity.getFileMimeType()))
-                .addTag(TAG_SIZE + entity.getFileSize())
-                .build();
-        WorkManager.getInstance(context.getApplicationContext())
-                .enqueueUniqueWork(uniqueName(entity), ExistingWorkPolicy.REPLACE, request);
-        return request;
+                .addTag(TAG_SIZE + entity.getFileSize());
+        if (automatic) {
+            builder.addTag(TAG_AUTO);
+        }
+        return builder.build();
     }
 
     /** The unique-work name of this download's backup (content-keyed, see
@@ -225,6 +266,8 @@ public class VaultBackupWorker extends Worker {
     public static void cancel(Context context, DownloadEntity entity) {
         WorkManager.getInstance(context.getApplicationContext())
                 .cancelUniqueWork(uniqueName(entity));
+        WorkManager.getInstance(context.getApplicationContext())
+                .cancelUniqueWork(AUTO_PREFIX + uniqueName(entity));
     }
 
     /**
@@ -259,9 +302,23 @@ public class VaultBackupWorker extends Worker {
         this.mPrefs = prefs;
     }
 
+    private static final Executor LANE = newLane("backup");
+
     @NonNull
     @Override
-    public Result doWork() {
+    Executor lane() {
+        return LANE;
+    }
+
+    @NonNull
+    @Override
+    ForegroundInfo waitingInfo() {
+        return foregroundInfo(getInputData().getString(KEY_NAME));
+    }
+
+    @NonNull
+    @Override
+    Result doWork() {
         String path = getInputData().getString(KEY_PATH);
         String mime = getInputData().getString(KEY_MIME);
         String name = getInputData().getString(KEY_NAME);
@@ -595,7 +652,7 @@ public class VaultBackupWorker extends Worker {
         String text;
         if (server) {
             text = mContext.getString(R.string.webdav_lost_notif_text,
-                    named ? place : mContext.getString(R.string.folder_backup_place_webdav));
+                    named ? place : mContext.getString(R.string.settings_cloud_backup_title));
         } else if (named) {
             text = mContext.getString(R.string.folder_backup_lost_notif_text, place);
         } else {

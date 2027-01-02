@@ -265,7 +265,6 @@
     <string name="settings_sync_export_failed">Nepavyko išsaugoti failo</string>
     <string name="settings_sync_export_file_body">Firedown: žymių sinchronizavimo atkūrimo kodas\n\n%1$s\n\nŠis kodas yra vienintelis raktas į jūsų sinchronizuotas žymes. Kiekvienas, kuris jį turi, gali jas perskaityti, o praradus jo atkurti neįmanoma.\n\nŠis failas NĖRA užšifruotas. Importuokite kodą į slaptažodžių tvarkyklę, tada ištrinkite šį failą.</string>
     <string name="settings_sync_export_title">Išsaugoti atkūrimo kodą į failą</string>
-    <string name="settings_sync_help_title">Kaip veikia sinchronizavimo šifravimas</string>
     <string name="settings_sync_last_synced">Įjungta. Paskutinį kartą sinchronizuota %1$s</string>
     <string name="settings_sync_never_synced">Įjungta. Dar nesinchronizuota</string>
     <string name="settings_sync_restore_action">Atkurti</string>

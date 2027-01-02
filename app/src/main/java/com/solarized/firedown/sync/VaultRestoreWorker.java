@@ -12,7 +12,6 @@ import androidx.core.app.NotificationCompat;
 import androidx.hilt.work.HiltWorker;
 import androidx.work.Data;
 import androidx.work.ForegroundInfo;
-import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
 import com.solarized.firedown.App;
@@ -29,6 +28,7 @@ import com.solarized.firedown.utils.GalleryPublisher;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.util.concurrent.Executor;
 
 import dagger.assisted.Assisted;
 import dagger.assisted.AssistedInject;
@@ -47,7 +47,7 @@ import dagger.assisted.AssistedInject;
  * nothing here needs to know.
  */
 @HiltWorker
-public class VaultRestoreWorker extends Worker {
+public class VaultRestoreWorker extends TransferWorker {
 
     /**
      * Tag prefix carrying the objectId of the file being restored, so the
@@ -109,9 +109,23 @@ public class VaultRestoreWorker extends Worker {
         this.mRepo = repo;
     }
 
+    private static final Executor LANE = newLane("restore");
+
     @NonNull
     @Override
-    public Result doWork() {
+    Executor lane() {
+        return LANE;
+    }
+
+    @NonNull
+    @Override
+    ForegroundInfo waitingInfo() {
+        return foregroundInfo(getInputData().getString(KEY_NAME));
+    }
+
+    @NonNull
+    @Override
+    Result doWork() {
         String objectId = getInputData().getString(KEY_OBJECT_ID);
         String wrappedDek = getInputData().getString(KEY_WRAPPED_DEK);
         String name = getInputData().getString(KEY_NAME);
@@ -146,18 +160,34 @@ public class VaultRestoreWorker extends Worker {
         // one — the retry-idempotency backbone.
         int rowId = ("cloud-restore:" + objectId).hashCode();
 
-        // Retry-idempotent destination: reuse a prior attempt's row + path (and
-        // drop its partial) so a retry rewrites the SAME file/row rather than
-        // drifting to "name (1)" and leaving an orphan file + a dangling row.
         DownloadEntity prior = mRepo.findByIdSync(rowId);
-        File dest;
-        if (prior != null && prior.getFilePath() != null) {
-            dest = new File(prior.getFilePath());
-            deleteQuietly(dest);
-        } else {
-            dest = uniqueDestination(StoragePaths.getDownloadPath(mContext)
-                    + File.separator + name);
+        if (prior != null && prior.getFileStatus() == Download.FINISHED
+                && prior.getFilePath() != null && new File(prior.getFilePath()).exists()) {
+            // This backup, restored before and renamed or moved since: that
+            // file is the user's now, and never written over.
+            if (!prior.isFileSafe() && new File(prior.getFilePath()).length() == size) {
+                return Result.success(new Data.Builder()
+                        .putString(KEY_STATUS, STATUS_OK)
+                        .putBoolean(KEY_ALREADY_PRESENT, true)
+                        .build());
+            }
+            rowId = ("cloud-restore:" + objectId + ":" + getId()).hashCode();
+            prior = mRepo.findByIdSync(rowId);
         }
+        if (prior != null && prior.isFileSafe()) {
+            rowId = ("cloud-restore:" + objectId + ":" + getId()).hashCode();
+            prior = mRepo.findByIdSync(rowId);
+        }
+        // A retry writes the same row and file instead of drifting to
+        // "name (1)" beside a dangling row.
+        File dest = prior != null && prior.getFilePath() != null
+                ? new File(prior.getFilePath())
+                : uniqueDestination(StoragePaths.getDownloadPath(mContext)
+                        + File.separator + name);
+        // The bytes go to a hidden file that takes the name when all are in
+        // and checked, so a restore that fails costs nothing that was there.
+        File part = new File(dest.getParentFile(),
+                ".restore-" + Integer.toHexString(rowId) + ".part");
 
         // Insert the row NOW as a LIVE download (PROGRESS, 0%) so the restore is
         // visible in the Downloads list as it streams. One reused entity drives
@@ -177,7 +207,7 @@ public class VaultRestoreWorker extends Worker {
         download.setFileDate(downloadedAt > 0 ? downloadedAt : System.currentTimeMillis());
         download.setFileUrl(rowOrigin);
         download.setFileOriginUrl("");
-        mRepo.add(download);
+        mRepo.putNow(download);
 
         try {
             setForegroundAsync(foregroundInfo(name)).get();
@@ -187,7 +217,7 @@ public class VaultRestoreWorker extends Worker {
 
         byte[] code = new SyncSecrets(mContext).load();
         if (code == null) {
-            return restoreFailed(download, dest);
+            return restoreFailed(download, part);
         }
         SyncIdentity identity;
         try {
@@ -209,12 +239,16 @@ public class VaultRestoreWorker extends Worker {
         // worker's publishProgress) so a many-chunk restore doesn't hammer the DB.
         final int[] lastPct = { -1 };
         try {
-            engine.restoreFile(entry, dest, (done, total) -> {
+            engine.restoreFile(entry, part, (done, total) -> {
                 int pct = total > 0 ? (int) (done * 100 / total) : 0;
                 if (pct != lastPct[0]) {
                     lastPct[0] = pct;
                     download.setFileProgress(pct);
-                    mRepo.add(download);
+                    // Deleted in Downloads meanwhile: the whole row written
+                    // here would bring it back, with no file.
+                    if (!mRepo.updateRestoreProgressSync(download.getId(), pct, size)) {
+                        engine.cancel();
+                    }
                 }
             });
         } catch (BackupStore.UnreachableException | FileNotFoundException e) {
@@ -223,34 +257,45 @@ public class VaultRestoreWorker extends Worker {
             // that. Mark the row ERROR (a visible failed download the user can
             // dismiss/retry), not a silent delete. Both ARE IOExceptions, so
             // this branch precedes the bare one.
-            return restoreFailed(download, dest);
+            return restoreFailed(download, part);
         } catch (IOException e) {
             // A read that failed on a reachable folder (a provider fetching
             // from the network mid-stream, a cancel) — retryable. Drop the
             // partial so the retry rewrites clean.
-            deleteQuietly(dest);
-            if (isStopped() || getRunAttemptCount() >= MAX_RUN_ATTEMPTS) {
+            deleteQuietly(part);
+            if (isStopped() || getRunAttemptCount() >= MAX_RUN_ATTEMPTS
+                    || rowGone(download)) {
                 // CANCELLED (the Backups list cancels a restore whose entry is
                 // being removed) or persistently failing: a cancelled worker
                 // never runs its retry, so Result.retry() would strand the
                 // Downloads row at PROGRESS forever. Resolve it to a visible
                 // ERROR the user can dismiss.
-                download.setFileStatus(Download.ERROR);
-                download.setFileProgress(0);
-                mRepo.add(download);
-                return failure();
+                return restoreFailed(download, part);
             }
             // Leave the row in place (WorkManager reschedules; the retry reuses it
             // via rowId and re-inserts PROGRESS 0% on its first tick).
             return Result.retry();
         } catch (Exception e) {
-            return restoreFailed(download, dest);
+            return restoreFailed(download, part);
         }
 
+        if (rowGone(download)) {
+            deleteQuietly(part);
+            return failure();
+        }
+        if (dest.exists()) {
+            // Somebody took the name while this ran.
+            dest = uniqueDestination(dest.getPath());
+            download.setFilePath(dest.getAbsolutePath());
+            download.setFileName(dest.getName());
+        }
+        if (!part.renameTo(dest)) {
+            return restoreFailed(download, part);
+        }
         download.setFileStatus(Download.FINISHED);
         download.setFileProgress(100);
         download.setFileSize(dest.length());
-        mRepo.add(download);
+        mRepo.putNow(download);
         GalleryPublisher.publishIfEnabled(mContext, download.getFilePath(), download.getFileMimeType());
 
         return Result.success(new Data.Builder()
@@ -261,12 +306,20 @@ public class VaultRestoreWorker extends Worker {
     /** Terminal failure: mark the live row as a visible ERROR download (like a
      *  failed normal download) and drop the partial file. Returns the worker
      *  failure result. */
-    private Result restoreFailed(DownloadEntity download, File dest) {
-        deleteQuietly(dest);
+    private Result restoreFailed(DownloadEntity download, File part) {
+        deleteQuietly(part);
+        if (rowGone(download)) {
+            return failure();
+        }
         download.setFileStatus(Download.ERROR);
         download.setFileProgress(0);
-        mRepo.add(download);
+        mRepo.putNow(download);
         return failure();
+    }
+
+    /** The user deleted the row while the restore ran. */
+    private boolean rowGone(DownloadEntity download) {
+        return mRepo.findByIdSync(download.getId()) == null;
     }
 
     /** Picks a non-colliding path in Download/Firedown (mirrors TaskRunnable). */

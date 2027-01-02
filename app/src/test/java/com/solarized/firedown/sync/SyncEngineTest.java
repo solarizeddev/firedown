@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
@@ -73,6 +74,11 @@ public class SyncEngineTest {
         @Override
         public void deleteBookmarks(String account) {
             files.clear();
+        }
+
+        @Override
+        public Set<String> accounts() {
+            return Collections.emptySet();
         }
 
         @Override

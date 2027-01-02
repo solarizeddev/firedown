@@ -16,6 +16,7 @@ import com.solarized.firedown.Preferences;
 import com.solarized.firedown.data.RestoredFileAccess;
 import com.solarized.firedown.data.di.NetworkModule;
 import com.solarized.firedown.data.di.Qualifiers;
+import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.repository.DownloadDataRepository;
 import com.solarized.firedown.glide.VaultObjectModel;
@@ -29,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -809,6 +811,124 @@ public class CloudBackupManager {
         heavyExecutor.execute(() -> {
             final Object out = resolveLocalThumbBlocking(entry);
             main.post(() -> onModel.accept(out));
+        });
+    }
+
+
+    /** What looking for an existing backup in the chosen place found. */
+    public static final class Found {
+        /** False: the place could not be read to the end, so there may be one. */
+        public final boolean looked;
+        /** The accounts there; names only the recovery code can match. */
+        public final Set<String> accounts;
+
+        Found(boolean looked, Set<String> accounts) {
+            this.looked = looked;
+            this.accounts = accounts;
+        }
+    }
+
+    /** Looks for a backup in the chosen place, for a phone with no recovery
+     *  code yet: a new one must not be started beside the user's own. */
+    public void findBackups(@NonNull Consumer<Found> onResult) {
+        folderExecutor.execute(() -> {
+            Found found;
+            try {
+                found = new Found(true, store().accounts());
+            } catch (IOException | RuntimeException e) {
+                if (BuildConfig.DEBUG) {
+                    Log.w(TAG_LOG, "findBackups: the place could not be listed", e);
+                }
+                found = new Found(false, Collections.emptySet());
+            }
+            Found answer = found;
+            main.post(() -> onResult.accept(answer));
+        });
+    }
+
+    /** Whether {@code code} is the recovery code of one of {@code accounts}. */
+    public static boolean opens(@NonNull String code, @NonNull Set<String> accounts) {
+        try {
+            byte[] raw = SyncIdentity.decodeRecoveryCode(code);
+            try {
+                return accounts.contains(SyncIdentity.fromCode(raw).accountBase32());
+            } finally {
+                SyncSecrets.wipe(raw);
+            }
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** The downloads "Back up" was tapped on before there was a backup: they
+     *  are backed up as soon as there is one. In memory only. */
+    private final Set<Integer> mWaitingForSetUp = new LinkedHashSet<>();
+
+    public void backUpOnceSetUp(@NonNull List<DownloadEntity> entities) {
+        mWaitingForSetUp.clear();
+        for (DownloadEntity entity : entities) {
+            mWaitingForSetUp.add(entity.getId());
+        }
+    }
+
+    /** The set-up is complete: the code is there and the place answers.
+     *  {@code onStarted} gets how many backups that started. Main thread. */
+    public void onSetUp(@NonNull Consumer<Integer> onStarted) {
+        if (!isSetUp()) {
+            return;
+        }
+        List<Integer> ids = new ArrayList<>(mWaitingForSetUp);
+        mWaitingForSetUp.clear();
+        heavyExecutor.execute(() -> {
+            int started = 0;
+            for (int id : ids) {
+                DownloadEntity entity = downloads.findByIdSync(id);
+                if (entity != null && entity.getFileStatus() == Download.FINISHED
+                        && !entity.isFileSafe()) {
+                    VaultBackupWorker.enqueue(context, entity);
+                    started++;
+                }
+            }
+            int count = started;
+            main.post(() -> onStarted.accept(count));
+        });
+    }
+
+    // ---- "Back up new downloads" ----
+
+    public boolean isAutomatic() {
+        return prefs.getBoolean(Preferences.CLOUD_BACKUP_AUTO, false);
+    }
+
+    public void setAutomatic(boolean on) {
+        prefs.edit().putBoolean(Preferences.CLOUD_BACKUP_AUTO, on).apply();
+        if (!on) {
+            WorkManager.getInstance(context).cancelAllWorkByTag(VaultBackupWorker.TAG_AUTO);
+        }
+    }
+
+    /** Automatic backups wait for Wi-Fi, except into a folder on the phone or
+     *  a card. */
+    public boolean waitsForWifi() {
+        return place() != BackupStores.Place.FOLDER || !folders.isLocal();
+    }
+
+    /** The folder belongs to a cloud app. */
+    public boolean isCloudApp() {
+        return place() == BackupStores.Place.FOLDER && !folders.isLocal();
+    }
+
+    /** A download ended; one that finished is backed up when the user wants
+     *  that. Any thread. */
+    public void onDownloadEnded(int id) {
+        if (!isAutomatic() || !isSetUp()) {
+            return;
+        }
+        downloads.withRow(id, entity -> {
+            if (entity != null && entity.getFileStatus() == Download.FINISHED
+                    && !entity.isFileSafe()) {
+                VaultBackupWorker.enqueueAutomatic(context, entity, waitsForWifi());
+            }
         });
     }
 

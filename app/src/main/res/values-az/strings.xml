@@ -248,7 +248,6 @@
     <string name="settings_sync_export_failed">Fayl saxlanıla bilmədi</string>
     <string name="settings_sync_export_file_body">Firedown: əlfəcin sinxronizasiyası bərpa kodu\n\n%1$s\n\nBu kod sinxronlaşdırılmış əlfəcinlərinizə yeganə açardır. Ona sahib olan hər kəs onları oxuya bilər və itirilərsə, bərpa edilə bilməz.\n\nBu fayl şifrələnməyib. Kodu parol menecerinizə idxal edin, sonra bu faylı silin.</string>
     <string name="settings_sync_export_title">Bərpa kodunu fayla saxla</string>
-    <string name="settings_sync_help_title">Sinxronizasiya şifrələməsi necə işləyir</string>
     <string name="settings_sync_last_synced">Açıq. Son sinxronizasiya %1$s</string>
     <string name="settings_sync_never_synced">Açıq. Hələ sinxronlaşdırılmayıb</string>
     <string name="settings_sync_restore_action">Bərpa et</string>

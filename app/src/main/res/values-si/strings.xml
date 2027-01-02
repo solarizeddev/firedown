@@ -283,7 +283,6 @@
     <string name="settings_sync_export_failed">ගොනුව සුරැකිය නොහැකි විය</string>
     <string name="settings_sync_export_file_body">Firedown: පිටුසන් සමමුහුර්ත ප්‍රතිසාධන කේතය\n\n%1$s\n\nමෙම කේතය ඔබේ සමමුහුර්ත කළ පිටුසන් සඳහා ඇති එකම යතුරයි. එය ඇති ඕනෑම අයෙකුට ඒවා කියවිය හැක, නැති වුවහොත් එය ප්‍රතිසාධනය කළ නොහැක.\n\nමෙම ගොනුව සංකේතනය කර නැත. කේතය ඔබේ මුරපද කළමනාකරුවට ආයාත කර, පසුව මෙම ගොනුව මකන්න.</string>
     <string name="settings_sync_export_title">ප්‍රතිසාධන කේතය ගොනුවකට සුරකින්න</string>
-    <string name="settings_sync_help_title">සමමුහුර්ත සංකේතනය ක්‍රියා කරන ආකාරය</string>
     <string name="settings_sync_last_synced">ක්‍රියාත්මකයි. අවසන් වරට සමමුහුර්ත කළේ %1$s</string>
     <string name="settings_sync_never_synced">ක්‍රියාත්මකයි. තවම සමමුහුර්ත කර නැත</string>
     <string name="settings_sync_restore_action">ප්‍රතිසාධනය කරන්න</string>

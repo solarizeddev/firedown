@@ -9,8 +9,10 @@ import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.text.TextUtils;
 import android.util.Log;
@@ -28,6 +30,7 @@ import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -35,9 +38,12 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The backup FOLDER: a Storage Access Framework tree the user picked once
@@ -128,6 +134,19 @@ public final class FolderStore implements BackupStore {
             this.size = size;
             this.modified = modified;
         }
+    }
+
+    /** How long a provider may keep saying "still loading" before a listing
+     *  counts as failed. */
+    private static final long LOADING_WAIT_MS = 20_000;
+    private static final long LOADING_POLL_MS = 500;
+
+    /** A directory as the provider listed it. */
+    private static final class Children {
+        final List<Doc> docs = new ArrayList<>();
+        /** The provider said it could not list all of it (offline, an error):
+         *  what is here is true, what is missing proves nothing. */
+        boolean partial;
     }
 
     private final Context context;
@@ -301,10 +320,10 @@ public final class FolderStore implements BackupStore {
         if (!exists(root)) {
             throw new UnreachableException("picked folder is gone");
         }
-        Uri backupRoot = childDir(tree, root, ROOT_DIR, false);
+        Uri backupRoot = backupRoot(tree, root, false);
         boolean createdRoot = false;
         if (backupRoot == null) {
-            backupRoot = childDir(tree, root, ROOT_DIR, true);
+            backupRoot = backupRoot(tree, root, true);
             createdRoot = true;
         }
         Uri probe = null;
@@ -457,6 +476,13 @@ public final class FolderStore implements BackupStore {
         return providerLabelOf(tree);
     }
 
+    /** The folder is on the phone or on a card, not in a cloud app. */
+    public boolean isLocal() {
+        Uri tree = treeUri();
+        String authority = tree == null ? null : tree.getAuthority();
+        return AUTHORITY_EXTERNAL.equals(authority) || AUTHORITY_DOWNLOADS.equals(authority);
+    }
+
     /** {@link #providerLabel()} for any tree, adopted or not (the write
      *  check names a picked folder before it is adopted). */
     @NonNull
@@ -539,8 +565,74 @@ public final class FolderStore implements BackupStore {
         if (!exists(root)) {
             throw new UnreachableException("backup folder is gone");
         }
-        Uri backupRoot = childDir(tree, root, ROOT_DIR, create);
+        Uri backupRoot = backupRoot(tree, root, create);
         return backupRoot == null ? null : childDir(tree, backupRoot, account, create);
+    }
+
+    /** {@code Firedown Backup} in the picked folder, or the picked folder
+     *  itself when that is the one the user picked. */
+    @Nullable
+    private Uri backupRoot(Uri tree, Uri root, boolean create) throws IOException {
+        Uri child = childDir(tree, root, ROOT_DIR, false);
+        if (child != null) {
+            return child;
+        }
+        if (ROOT_DIR.equals(displayName(root))) {
+            return root;
+        }
+        return create ? childDir(tree, root, ROOT_DIR, true) : null;
+    }
+
+    @Nullable
+    private String displayName(Uri doc) {
+        String[] projection = {DocumentsContract.Document.COLUMN_DISPLAY_NAME};
+        try (Cursor c = resolver.query(doc, projection, null, null, null)) {
+            return c != null && c.moveToFirst() ? c.getString(0) : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    @Override
+    public Set<String> accounts() throws IOException {
+        Set<String> out = new HashSet<>();
+        Uri tree = requireTree();
+        Uri root = rootDocument(tree);
+        if (!exists(root)) {
+            throw new UnreachableException("backup folder is gone");
+        }
+        childDirs(tree, root); // whole, or "none" below would be a guess
+        Uri backupRoot = backupRoot(tree, root, false);
+        if (backupRoot == null) {
+            return out;
+        }
+        for (Doc account : childDirs(tree, backupRoot)) {
+            if (!BackupLayout.isAccountName(account.name)) {
+                continue;
+            }
+            for (Doc dir : childDirs(tree, account.uri)) {
+                Children files = listing(tree, dir.uri, false);
+                for (Doc d : files.docs) {
+                    if (BackupLayout.isBackupFile(dir.name, d.name)) {
+                        out.add(account.name);
+                        break;
+                    }
+                }
+                if (files.partial && !out.contains(account.name)) {
+                    throw new IOException("the folder could not be listed whole");
+                }
+            }
+        }
+        return out;
+    }
+
+    /** The directories in {@code parent}, all of them or an error. */
+    private List<Doc> childDirs(Uri tree, Uri parent) throws IOException {
+        Children children = listing(tree, parent, true);
+        if (children.partial) {
+            throw new IOException("the folder could not be listed whole");
+        }
+        return children.docs;
     }
 
     @Nullable
@@ -551,13 +643,19 @@ public final class FolderStore implements BackupStore {
     /** The named child directory of {@code parent}, created on demand. */
     @Nullable
     private Uri childDir(Uri tree, Uri parent, String name, boolean create) throws IOException {
-        for (Doc d : listChildren(tree, parent, true)) {
+        Children children = listing(tree, parent, true);
+        for (Doc d : children.docs) {
             if (name.equals(d.name)) {
                 return d.uri;
             }
         }
         if (!create) {
             return null;
+        }
+        if (children.partial) {
+            // It may be there and not listed: some providers then make a
+            // second directory of the same name.
+            throw new IOException("cannot tell whether " + name + " exists");
         }
         Uri created;
         try {
@@ -577,20 +675,54 @@ public final class FolderStore implements BackupStore {
     /** Lists a directory. {@code dirsOnly} keeps the projection walk cheap
      *  for the layout lookups; the objects listing wants every file. */
     private List<Doc> listChildren(Uri tree, Uri parent, boolean dirsOnly) throws IOException {
-        List<Doc> out = new ArrayList<>();
+        return listing(tree, parent, dirsOnly).docs;
+    }
+
+    /**
+     * A cloud provider may answer from an empty cache first and say so
+     * ({@code EXTRA_LOADING}); that is not a listing yet, so it is asked again
+     * until it is, and a provider that never gets there is an error. One that
+     * says it failed ({@code EXTRA_ERROR}) gives what it has, marked partial.
+     */
+    private Children listing(Uri tree, Uri parent, boolean dirsOnly) throws IOException {
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree,
                 DocumentsContract.getDocumentId(parent));
-        Cursor cursor;
-        try {
-            cursor = resolver.query(children, CHILD_PROJECTION, null, null, null);
-        } catch (SecurityException e) {
-            throw new UnreachableException("folder listing refused", e);
-        } catch (RuntimeException e) {
-            throw new IOException("folder listing failed", e);
+        long deadline = SystemClock.elapsedRealtime() + LOADING_WAIT_MS;
+        while (true) {
+            Cursor cursor;
+            try {
+                cursor = resolver.query(children, CHILD_PROJECTION, null, null, null);
+            } catch (SecurityException e) {
+                throw new UnreachableException("folder listing refused", e);
+            } catch (RuntimeException e) {
+                throw new IOException("folder listing failed", e);
+            }
+            if (cursor == null) {
+                throw new UnreachableException("folder listing returned nothing");
+            }
+            Bundle extras = cursor.getExtras();
+            if (extras == null || !extras.getBoolean(DocumentsContract.EXTRA_LOADING)) {
+                Children out = new Children();
+                out.partial = extras != null
+                        && !TextUtils.isEmpty(extras.getString(DocumentsContract.EXTRA_ERROR));
+                read(tree, cursor, dirsOnly, out.docs);
+                return out;
+            }
+            cursor.close();
+            if (SystemClock.elapsedRealtime() >= deadline) {
+                throw new IOException("the provider is still loading the folder");
+            }
+            try {
+                Thread.sleep(LOADING_POLL_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new InterruptedIOException("interrupted while the folder was loading");
+            }
         }
-        if (cursor == null) {
-            throw new UnreachableException("folder listing returned nothing");
-        }
+    }
+
+    private static void read(Uri tree, Cursor cursor, boolean dirsOnly, List<Doc> out)
+            throws IOException {
         try {
             while (cursor.moveToNext()) {
                 String docId = cursor.getString(0);
@@ -605,10 +737,11 @@ public final class FolderStore implements BackupStore {
                 out.add(new Doc(DocumentsContract.buildDocumentUriUsingTree(tree, docId),
                         name, size, modified));
             }
+        } catch (RuntimeException e) {
+            throw new IOException("folder listing failed", e);
         } finally {
             cursor.close();
         }
-        return out;
     }
 
     private boolean exists(Uri doc) {
@@ -652,8 +785,32 @@ public final class FolderStore implements BackupStore {
                 }
             }
             return out;
-        }, object -> deleteQuietly(object.handle), System.currentTimeMillis());
+        }, object -> {
+            // Only what this phone made and never finished. In a folder another
+            // app syncs, an object can arrive before its sidecar with its old
+            // date, and deleting it there deletes the backup everywhere.
+            String id = BackupLayout.objectIdOf(object.name, OBJECT_EXT);
+            if (id != null && unfinished().contains(id) && deleteQuietly(object.handle)) {
+                markUnfinished(id, false);
+            }
+        }, System.currentTimeMillis());
     }
+
+    private Set<String> unfinished() {
+        return prefs.getStringSet(Preferences.FOLDER_BACKUP_UNFINISHED, Collections.emptySet());
+    }
+
+    /** Remembers the objects whose sidecar is still to be written. */
+    private void markUnfinished(String objectId, boolean unfinished) {
+        synchronized (UNFINISHED_LOCK) {
+            Set<String> next = new HashSet<>(unfinished());
+            if (unfinished ? next.add(objectId) : next.remove(objectId)) {
+                prefs.edit().putStringSet(Preferences.FOLDER_BACKUP_UNFINISHED, next).apply();
+            }
+        }
+    }
+
+    private static final Object UNFINISHED_LOCK = new Object();
 
     @Nullable
     private VaultEntry readEntry(BackupLayout.Item<Uri> item, byte[] storageKey) {
@@ -678,6 +835,7 @@ public final class FolderStore implements BackupStore {
         if (dir == null) {
             throw new IOException("objects directory unavailable");
         }
+        markUnfinished(objectId, true);
         Uri created;
         try {
             created = DocumentsContract.createDocument(resolver, dir, OBJECT_MIME,
@@ -734,6 +892,7 @@ public final class FolderStore implements BackupStore {
         byte[] blob = BackupLayout.encodeEntry(entry, storageKey);
         writeFile(dir, entry.objectId + ENTRY_EXT,
                 findDoc(account, entry.objectId, ENTRY_EXT), blob);
+        markUnfinished(entry.objectId, false);
     }
 
     /** One small file, over {@code existing} when there is one. */
@@ -925,8 +1084,13 @@ public final class FolderStore implements BackupStore {
         }
         BackupLayout.Item<Uri> object = listing.objects.get(objectId);
         if (object != null) {
-            deleteQuietly(object.handle);
+            // Left behind by a failed delete, it is ours to sweep.
+            markUnfinished(objectId, true);
+            if (!deleteQuietly(object.handle)) {
+                return;
+            }
         }
+        markUnfinished(objectId, false);
     }
 
     private void delete(Uri doc) throws IOException {
@@ -943,11 +1107,12 @@ public final class FolderStore implements BackupStore {
         }
     }
 
-    private void deleteQuietly(Uri doc) {
+    private boolean deleteQuietly(Uri doc) {
         try {
             delete(doc);
+            return true;
         } catch (IOException ignored) {
-            // best-effort
+            return false;
         }
     }
 
@@ -981,10 +1146,15 @@ public final class FolderStore implements BackupStore {
         }
         delete(dir);
         Uri accountDir = accountDir(account, false);
-        if (accountDir != null && listChildren(tree, accountDir, true).isEmpty()
-                && listChildren(tree, accountDir, false).isEmpty()) {
+        if (accountDir != null && isEmptyDir(tree, accountDir)) {
             deleteQuietly(accountDir);
         }
+    }
+
+    private boolean isEmptyDir(Uri tree, Uri dir) throws IOException {
+        Children dirs = listing(tree, dir, true);
+        Children files = listing(tree, dir, false);
+        return dirs.docs.isEmpty() && files.docs.isEmpty() && !dirs.partial && !files.partial;
     }
 
     // ---- bookmarks ----

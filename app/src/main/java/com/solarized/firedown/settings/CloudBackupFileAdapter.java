@@ -1,7 +1,6 @@
 package com.solarized.firedown.settings;
 
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
@@ -25,12 +24,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.RequestBuilder;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
-import com.bumptech.glide.load.DataSource;
-import com.bumptech.glide.load.engine.GlideException;
-import com.bumptech.glide.request.RequestListener;
 import com.bumptech.glide.request.RequestOptions;
-import com.bumptech.glide.request.target.Target;
-import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
@@ -40,7 +34,6 @@ import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.glide.MimeTypeThumbnail;
 import com.solarized.firedown.glide.VaultThumbModel;
 import com.solarized.firedown.sync.model.VaultEntry;
-import com.solarized.firedown.ui.FallbackInks;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.SelectionStyling;
 
@@ -69,13 +62,6 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
 
     private static final int TYPE_TRANSFER = 0;
     private static final int TYPE_FILE = 1;
-    private static final int TYPE_FILE_GRID = 2;
-    private static final int TYPE_TRANSFER_GRID = 3;
-
-    /** Grid caption text-shadow, applied over a real preview only — kept in
-     *  lockstep with item_cloud_backup_file_grid.xml and with
-     *  DownloadItemAdapter.GRID_TEXT_SHADOW. See FileGridVH#applyGridDim. */
-    private static final int GRID_TEXT_SHADOW = 0x80000000;
 
     public interface OnItemClickListener {
         void onItemClick(VaultEntry entry);
@@ -109,13 +95,12 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
          *  here, e.g. "Not enough credi…". Keep new values to a few words; if a
          *  cause needs explaining, explain it in the snackbar. */
         public final String errorText;
-
-        public Transfer(String workId, String name, String mime, long done, long total) {
-            this(workId, name, mime, done, total, false, null);
-        }
+        /** Why it has not started, or null: an automatic backup can wait for
+         *  Wi-Fi for hours, and a bar at 0% would say it is stuck. */
+        public final String waiting;
 
         public Transfer(String workId, String name, String mime, long done, long total,
-                        boolean failed, String errorText) {
+                        boolean failed, String errorText, String waiting) {
             this.workId = workId;
             this.name = name;
             this.mime = mime;
@@ -123,6 +108,7 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
             this.total = total;
             this.failed = failed;
             this.errorText = errorText;
+            this.waiting = waiting;
         }
     }
 
@@ -158,10 +144,6 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
      */
     private Set<String> mSelected = Collections.emptySet();
     private boolean mActionMode;
-    /** Grid vs list for the committed FILE rows. In-progress TYPE_TRANSFER rows
-     *  are unaffected — they render as full-width rows in both modes (the
-     *  fragment's SpanSizeLookup spans them across the grid). */
-    private boolean mEnableGrid;
     private final OnItemClickListener mListener;
 
     public CloudBackupFileAdapter(OnItemClickListener listener) {
@@ -197,20 +179,6 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
         return mActionMode;
     }
 
-    public boolean isGrid() {
-        return mEnableGrid;
-    }
-
-    /** Switches the committed FILE rows between list and grid. Changes their view
-     *  type, so a full rebind is required (the RecycledViewPool keys holders by
-     *  view type). Transfer rows are untouched. */
-    public void enableGrid(boolean on) {
-        if (mEnableGrid == on) {
-            return;
-        }
-        mEnableGrid = on;
-        notifyDataSetChanged();
-    }
     /**
      * Replaces the committed-file rows with a minimal DIFF — never a blanket
      * {@code notifyDataSetChanged}. The Backups screen re-pulls the manifest on
@@ -396,21 +364,12 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
         return mItems.size();
     }
 
-    /** Whether the row at this adapter position is an in-progress TRANSFER row —
-     *  those span the full grid width (the fragment's SpanSizeLookup), so an
-     *  uploading file still reads as a row even in grid mode. */
-    public boolean isTransferPosition(int position) {
-        return position < mTransfers.size();
-    }
-
     @Override
     public int getItemViewType(int position) {
         if (position < mTransfers.size()) {
-            // In grid mode an in-progress upload renders as a TILE (like the
-            // Downloads grid), not a full-width row.
-            return mEnableGrid ? TYPE_TRANSFER_GRID : TYPE_TRANSFER;
+            return TYPE_TRANSFER;
         }
-        return mEnableGrid ? TYPE_FILE_GRID : TYPE_FILE;
+        return TYPE_FILE;
     }
 
     @NonNull
@@ -419,19 +378,7 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
         LayoutInflater inflater = LayoutInflater.from(parent.getContext());
         if (viewType == TYPE_TRANSFER) {
             View v = inflater.inflate(R.layout.item_cloud_backup_transfer, parent, false);
-            return new TransferVH(v, false, mListener);
-        }
-        if (viewType == TYPE_TRANSFER_GRID) {
-            // Same TransferVH — the grid tile reuses every field id. The `grid`
-            // flag is NOT cosmetic: the two layouts put the state line on
-            // opposite grounds, so the holder must not impose one theme ink on
-            // both (see stateNormalColor/stateErrorColor).
-            View v = inflater.inflate(R.layout.item_cloud_backup_transfer_grid, parent, false);
-            return new TransferVH(v, true, mListener);
-        }
-        if (viewType == TYPE_FILE_GRID) {
-            View v = inflater.inflate(R.layout.item_cloud_backup_file_grid, parent, false);
-            return new FileGridVH(v, mListener);
+            return new TransferVH(v, mListener);
         }
         View v = inflater.inflate(R.layout.item_cloud_backup_file, parent, false);
         return new FileVH(v, mListener);
@@ -442,19 +389,15 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
         Context ctx = holder.itemView.getContext();
         if (holder instanceof TransferVH) {
             Transfer t = mTransfers.get(position);
-            ((TransferVH) holder).bind(t, mimeLabelListForm(ctx, t.mime));
+            ((TransferVH) holder).bind(t, mThumbModels.get(t.workId),
+                    mimeLabelListForm(ctx, t.mime));
         } else {
             VaultEntry entry = mItems.get(position - mTransfers.size());
             Object thumb = thumbModelFor(entry);
             VaultThumbModel stored = VaultThumbModel.of(entry);
             boolean selected = mSelected.contains(entry.objectId);
-            if (holder instanceof FileGridVH) {
-                ((FileGridVH) holder).bind(entry, thumb, stored, mActionMode, selected,
-                        mimeLabel(ctx, entry.mime));
-            } else {
-                ((FileVH) holder).bind(entry, thumb, stored, mActionMode, selected,
-                        mimeLabelListForm(ctx, entry.mime));
-            }
+            ((FileVH) holder).bind(entry, thumb, stored, mActionMode, selected,
+                    mimeLabelListForm(ctx, entry.mime));
         }
     }
 
@@ -502,9 +445,7 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
      *  fill — binds only ever hand a finished string to the TextView. */
     private final HashMap<String, String> mMimeLabelListCache = new HashMap<>(8);
 
-    /** Bare label ("VÍDEO") for the grid tile, which keeps the label bare
-     *  and prepends the separator to the size instead. Null when the mime
-     *  is null/unresolvable. */
+    /** Bare label ("VÍDEO"), null when the mime is null/unresolvable. */
     private String mimeLabel(Context ctx, String mimeType) {
         if (mimeType == null) return null;
         String label = mMimeLabelCache.get(mimeType);
@@ -564,7 +505,7 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
      * local-file model then loads it as the request's {@code thumbnail()}: the
      * local frame takes a real decode (MediaMetadataRetriever, hundreds
      * of ms per file), and dropping to the mime glyph for that window was the
-     * visible flicker on opening Backups in grid mode. Glide paints the stored
+     * visible flicker on opening Backups. Glide paints the stored
      * preview (a base64 decode of bytes already in memory, or a memory-cache
      * hit) and swaps in the local frame when it lands; if the local decode
      * fails the preview stays, since a resource is already set. The first fix
@@ -576,19 +517,6 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
      */
     private static void bindThumb(ImageView thumb, Context ctx, Object model, String mimeType,
                                   @Nullable VaultThumbModel stored) {
-        bindThumb(thumb, ctx, model, mimeType, stored, null);
-    }
-
-    /**
-     * As above; {@code onFallback} runs if a load that was expected to paint a
-     * picture ends on the mime glyph instead, so a grid tile can drop to the
-     * placeholder inks ({@link FileGridVH#applyGridDim}). The local-file path
-     * through {@code GlideHelper.load} carries its own fallback listener and
-     * cannot report here — its glyph keeps the photo ink, the pre-existing
-     * residual for a local file whose every decoder fails.
-     */
-    private static void bindThumb(ImageView thumb, Context ctx, Object model, String mimeType,
-                                  @Nullable VaultThumbModel stored, @Nullable Runnable onFallback) {
         String mt = mimeType != null ? mimeType : "application/octet-stream";
         Drawable glyph = MimeTypeThumbnail.generateDrawable(ctx, mt, true);
         if (model == null) {
@@ -610,7 +538,6 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
                             .placeholder(glyph)
                             .error(glyph)
                             .dontAnimate()
-                            .listener(fallbackReporter(onFallback))
                             .into(thumb);
                     return;
                 }
@@ -628,33 +555,7 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
                 .placeholder(glyph)
                 .error(glyph)
                 .dontAnimate()
-                .listener(fallbackReporter(onFallback))
                 .into(thumb);
-    }
-
-    /** A listener that runs {@code onFallback} when the request fails (Glide
-     *  then paints the {@code error} glyph); passes the outcome through
-     *  untouched otherwise. Null-safe: no callback, no listener. */
-    @Nullable
-    private static RequestListener<Drawable> fallbackReporter(@Nullable Runnable onFallback) {
-        if (onFallback == null) {
-            return null;
-        }
-        return new RequestListener<>() {
-            @Override
-            public boolean onLoadFailed(@Nullable GlideException e, Object model,
-                                        @NonNull Target<Drawable> target, boolean isFirstResource) {
-                onFallback.run();
-                return false;
-            }
-
-            @Override
-            public boolean onResourceReady(@NonNull Drawable resource, @NonNull Object model,
-                                           Target<Drawable> target, @NonNull DataSource dataSource,
-                                           boolean isFirstResource) {
-                return false;
-            }
-        };
     }
 
     /** The stored manifest preview as a request — memory-only, no cross-fade. */
@@ -756,143 +657,6 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
         }
     }
 
-    /** Grid tile for a committed file. Same facts as the list row (thumbnail +
-     *  title + mime · size) on a 16:10 card; selection is a corner check + a
-     *  primary card stroke (the tile convention), not the list row's wash. */
-    static class FileGridVH extends RecyclerView.ViewHolder {
-        private final MaterialCardView card;
-        private final ImageView thumb;
-        private final ImageView check;
-        private final View action;
-        private final TextView name;
-        private final TextView mime;
-        private final TextView size;
-        private final View bottomBlock;
-        /** The layout's own photo-tile inks (captured before anything overwrites
-         *  them) and the placeholder inks — see applyGridDim. */
-        private final int photoName;
-        private final int photoMime;
-        private final int photoSize;
-        private final FallbackInks inks;
-        private VaultEntry current;
-
-        FileGridVH(@NonNull View itemView, OnItemClickListener listener) {
-            super(itemView);
-            card = itemView.findViewById(R.id.cb_item);
-            thumb = itemView.findViewById(R.id.cb_thumb);
-            check = itemView.findViewById(R.id.cb_selected);
-            action = itemView.findViewById(R.id.cb_action);
-            name = itemView.findViewById(R.id.cb_name);
-            mime = itemView.findViewById(R.id.cb_mime);
-            size = itemView.findViewById(R.id.cb_size);
-            bottomBlock = itemView.findViewById(R.id.cb_bottom_block);
-            photoName = name.getCurrentTextColor();
-            photoMime = mime.getCurrentTextColor();
-            photoSize = size.getCurrentTextColor();
-            inks = FallbackInks.resolve(itemView.getContext());
-            thumb.setClipToOutline(true);
-            // Clicks live on the CARD (it fills the whole tile column), so the
-            // hit area + ripple cover the tile; the ⋮ has its own handler.
-            View.OnClickListener open = v -> {
-                if (listener != null && current != null) {
-                    listener.onItemClick(current);
-                }
-            };
-            card.setOnClickListener(open);
-            action.setOnClickListener(open); // the ⋮ opens the same sheet
-            card.setOnLongClickListener(v -> {
-                if (listener != null && current != null) {
-                    listener.onItemLongClick(current);
-                    return true;
-                }
-                return false;
-            });
-        }
-
-        void bind(VaultEntry entry, Object thumbModel, @Nullable VaultThumbModel stored,
-                  boolean actionMode, boolean selected, String mimeLabel) {
-            current = entry;
-            Context ctx = card.getContext();
-            name.setText(entry.name);
-            // MimePrimary label (Downloads/Captured grid parity): weighted TEXT,
-            // no pill — see the MimePrimary style header. The label (resolved
-            // through the adapter's cache) stays BARE and the " · " is prepended
-            // to the SIZE instead, so a mime we couldn't resolve leaves no
-            // dangling separator; the row reads 'VÍDEO · 56 MB'.
-            boolean mimeShown = !TextUtils.isEmpty(mimeLabel);
-            if (!mimeShown) {
-                mime.setVisibility(View.GONE);
-            } else {
-                mime.setVisibility(View.VISIBLE);
-                mime.setText(mimeLabel);
-            }
-            String sizeText = Formatter.formatShortFileSize(ctx, entry.size);
-            size.setText(mimeShown ? " · " + sizeText : sizeText);
-            // A model that fails to load ends on the glyph — the reporter
-            // drops the caption to the placeholder inks when that happens
-            // (guarded on the holder still binding this entry).
-            bindThumb(thumb, ctx, thumbModel, entry.mime, stored, () -> {
-                if (current == entry) {
-                    applyGridDim(false);
-                }
-            });
-            applyGridDim(thumbModel != null);
-
-            // Grid selection: the check replaces the ⋮ in the top-end corner and
-            // the card takes a primary stroke (vs the transparent resting stroke);
-            // the list-row wash would fight the thumbnail.
-            if (actionMode) {
-                action.setVisibility(View.GONE);
-                check.setVisibility(View.VISIBLE);
-                check.setImageResource(selected
-                        ? R.drawable.ic_baseline_check_circle_24
-                        : R.drawable.radio_button_unchecked_24);
-                // The shared selection chrome's ink (the check's app:tint in
-                // the layout is ?attr/brandInk; the stroke resolves the same).
-                card.setStrokeColor(selected
-                        ? SelectionStyling.selectionInk(card.getContext())
-                        : Color.TRANSPARENT);
-            } else {
-                action.setVisibility(View.VISIBLE);
-                check.setVisibility(View.GONE);
-                card.setStrokeColor(Color.TRANSPARENT);
-            }
-        }
-
-        /**
-         * Dim + caption ink, mirroring {@code DownloadItemAdapter.applyGridTileGround}
-         * (its javadoc has the full reasoning). The {@code bottom_scrim} exists
-         * to float white text over an unknown, arbitrary-brightness photo; a
-         * tile with no preview paints {@code MimeTypeThumbnail}'s per-theme
-         * placeholder ground, where the gradient buys nothing and costs
-         * something (over a solid colour it is visible AS a gradient), and
-         * where the caption takes {@link FallbackInks} — the same white in dark
-         * theme, dark ink on the light theme's cream. Must be applied on EVERY
-         * bind, in both directions, because the holder is recycled between
-         * preview and no-preview entries.
-         */
-        private void applyGridDim(boolean hasPreview) {
-            if (bottomBlock == null) return;
-            if (hasPreview) {
-                bottomBlock.setBackgroundResource(R.drawable.bottom_scrim);
-            } else {
-                bottomBlock.setBackground(null);
-            }
-            float radius = hasPreview ? 2f : 0f;
-            int shadow = hasPreview ? GRID_TEXT_SHADOW : Color.TRANSPARENT;
-            name.setShadowLayer(radius, 0f, 1f, shadow);
-            mime.setShadowLayer(radius, 0f, 1f, shadow);
-            size.setShadowLayer(radius, 0f, 1f, shadow);
-            name.setTextColor(hasPreview ? photoName : inks.title);
-            mime.setTextColor(hasPreview ? photoMime : inks.label);
-            size.setTextColor(hasPreview ? photoSize : inks.meta);
-            if (action instanceof MaterialButton btn) {
-                btn.setIconTint(hasPreview
-                        ? ColorStateList.valueOf(Color.WHITE) : inks.action);
-            }
-        }
-    }
-
     static class TransferVH extends RecyclerView.ViewHolder {
         private final ImageView thumb;
         private final TextView name;
@@ -900,23 +664,11 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
         private final TextView state;
         private final TextView percent;
         private final LinearProgressIndicator bar;
-        /**
-         * The state line's inks, resolved ONCE per holder — never a bare theme
-         * attr at bind time. This holder serves BOTH layouts, and they sit on
-         * different grounds: the list row's text is on the theme surface, while
-         * the grid tile's is over the mime fallback ground (a transfer row
-         * always shows the glyph — the file is still uploading). A theme-
-         * surface ink is wrong on that ground in one theme or the other (the
-         * grid XML's white set measured ~1.3:1 / ~1.9:1 on the old dark ground
-         * in LIGHT theme — "Backing up…" legible in dark, invisible in light).
-         * So the LIST keeps whatever its layout declared and the GRID takes
-         * {@link FallbackInks} for every caption line, incl. the error ink.
-         */
         private final int stateNormalColor;
         private final int stateErrorColor;
         private String currentWorkId;
 
-        TransferVH(@NonNull View itemView, boolean grid, OnItemClickListener listener) {
+        TransferVH(@NonNull View itemView, OnItemClickListener listener) {
             super(itemView);
             thumb = itemView.findViewById(R.id.cb_thumb);
             name = itemView.findViewById(R.id.cb_name);
@@ -924,38 +676,9 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
             state = itemView.findViewById(R.id.cb_transfer_state);
             percent = itemView.findViewById(R.id.cb_progress_text);
             bar = itemView.findViewById(R.id.cb_progress_bar);
-            if (grid) {
-                // The grid transfer tile ALWAYS sits on the placeholder ground,
-                // so it takes the placeholder inks outright — no scrim (a
-                // gradient over a flat colour is a smudge), no shadow, and the
-                // caption lines in FallbackInks: dark on the light theme's
-                // cream, the layout's white in dark. Same split as the file
-                // tile's applyGridDim, decided once here because it never flips.
-                FallbackInks inks = FallbackInks.resolve(itemView.getContext());
-                View block = itemView.findViewById(R.id.cb_bottom_block);
-                if (block != null) {
-                    block.setBackground(null);
-                }
-                for (TextView tv : new TextView[] {name, mime, state, percent}) {
-                    tv.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT);
-                }
-                name.setTextColor(inks.title);
-                mime.setTextColor(inks.label);
-                percent.setTextColor(inks.title);
-                stateNormalColor = inks.meta;
-                stateErrorColor = inks.status;
-                View cancel = itemView.findViewById(R.id.cb_transfer_cancel);
-                if (cancel instanceof MaterialButton btn) {
-                    btn.setIconTint(inks.action);
-                }
-            } else {
-                // Capture the layout's own ink before anything can overwrite it
-                // — the list layout declares the right one for the surface, and
-                // the real colorError is what that token is for on a surface.
-                stateNormalColor = state.getCurrentTextColor();
-                stateErrorColor = MaterialColors.getColor(itemView,
-                        androidx.appcompat.R.attr.colorError, Color.RED);
-            }
+            stateNormalColor = state.getCurrentTextColor();
+            stateErrorColor = MaterialColors.getColor(itemView,
+                    androidx.appcompat.R.attr.colorError, Color.RED);
             thumb.setClipToOutline(true);
             // Same indicator/track colours as the Downloads in-flight row:
             // primary indicator over a primary@20% track.
@@ -974,11 +697,12 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
             });
         }
 
-        void bind(Transfer t, String mimeText) {
+        void bind(Transfer t, @Nullable Object localFile, String mimeText) {
             currentWorkId = t.workId;
             Context ctx = itemView.getContext();
             name.setText(t.name);
             bindMimeChip(mime, mimeText);
+            bindThumb(thumb, ctx, localFile, t.mime, null);
             if (t.failed) {
                 // Terminal failure — say so instead of a forever-0% bar (a
                 // background failure used to be completely silent here). The ✕
@@ -990,11 +714,16 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
                 state.setTextColor(stateErrorColor);
                 bar.setVisibility(View.GONE);
                 percent.setVisibility(View.GONE);
-                bindThumb(thumb, ctx, null, t.mime, null);
                 return;
             }
-            state.setText(R.string.cloud_backup_transfer_uploading);
+            state.setText(t.waiting != null ? t.waiting
+                    : ctx.getString(R.string.cloud_backup_transfer_uploading));
             state.setTextColor(stateNormalColor);
+            if (t.waiting != null) {
+                bar.setVisibility(View.GONE);
+                percent.setVisibility(View.GONE);
+                return;
+            }
             bar.setVisibility(View.VISIBLE);
             // ALWAYS determinate with a percent shown (0% before the first byte
             // report) — exactly like the Downloads list row. Hiding the percent
@@ -1011,7 +740,6 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
                 bar.setIndeterminate(true);
                 percent.setVisibility(View.GONE);
             }
-            bindThumb(thumb, ctx, null, t.mime, null);
         }
     }
 }

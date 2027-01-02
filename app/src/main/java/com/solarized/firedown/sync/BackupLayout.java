@@ -52,6 +52,9 @@ final class BackupLayout {
     /** One phone's bookmarks, compressed: a few hundred KB for thousands. */
     static final long MAX_BOOKMARKS_BYTES = 8L * 1024 * 1024;
 
+    /** 16 bytes as Crockford base32. */
+    private static final int ACCOUNT_LENGTH = 26;
+
     private BackupLayout() {
     }
 
@@ -101,6 +104,26 @@ final class BackupLayout {
     /** {@code <32 hex>.ext} exactly: the file the app wrote, not a copy. */
     static boolean isExactName(String name, String ext) {
         return name != null && name.length() == 32 + ext.length() && objectIdOf(name, ext) != null;
+    }
+
+    /** An account's directory name ({@code SyncIdentity.accountBase32}). */
+    static boolean isAccountName(String name) {
+        if (name == null || name.length() != ACCOUNT_LENGTH) {
+            return false;
+        }
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z'))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** A file that makes its account a backup worth opening. */
+    static boolean isBackupFile(String dir, String name) {
+        return OBJECTS_DIR.equals(dir) ? objectIdOf(name, ENTRY_EXT) != null
+                : BOOKMARKS_DIR.equals(dir) && objectIdOf(name, BOOKMARKS_EXT) != null;
     }
 
     /** One file in an objects directory, with the store's own handle to it. */
@@ -176,7 +199,8 @@ final class BackupLayout {
         Map<String, VaultEntry> load(List<Item<H>> sidecars) throws IOException;
     }
 
-    /** Deletes an orphaned object, best-effort. */
+    /** Deletes an orphaned object, best-effort. A store whose listing can be
+     *  behind (a folder another app syncs) deletes only what it made itself. */
     interface Sweeper<H> {
         void delete(Item<H> object);
     }

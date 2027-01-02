@@ -242,7 +242,6 @@
     <string name="settings_sync_export_failed">फाइल सुरक्षित गर्न सकिएन</string>
     <string name="settings_sync_export_file_body">Firedown: बुकमार्क सिङ्क रिकभरी कोड\n\n%1$s\n\nयो कोड नै तपाईंका सिङ्क गरिएका बुकमार्कको एक मात्र साँचो हो। यो भएको जो कोहीले तिनलाई पढ्न सक्छ, र हराएमा यो फिर्ता पाउन सकिँदैन।\n\nयो फाइल इन्क्रिप्ट गरिएको छैन। कोडलाई आफ्नो पासवर्ड म्यानेजरमा आयात गर्नुहोस्, त्यसपछि यो फाइल मेटाउनुहोस्।</string>
     <string name="settings_sync_export_title">रिकभरी कोड फाइलमा सुरक्षित गर्नुहोस्</string>
-    <string name="settings_sync_help_title">सिङ्क इन्क्रिप्शन कसरी काम गर्छ</string>
     <string name="settings_sync_last_synced">सक्रिय। पछिल्लो सिङ्क %1$s</string>
     <string name="settings_sync_never_synced">सक्रिय। अहिलेसम्म सिङ्क भएको छैन</string>
     <string name="settings_sync_restore_action">पुनर्स्थापना गर्नुहोस्</string>

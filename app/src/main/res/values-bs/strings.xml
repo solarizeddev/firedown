@@ -290,7 +290,6 @@
     <string name="settings_sync_export_failed">Datoteku nije moguće sačuvati</string>
     <string name="settings_sync_export_file_body">Firedown: kôd za oporavak sinhronizacije zabilješki\n\n%1$s\n\nOvaj kôd je jedini ključ za vaše sinhronizirane zabilješke. Svako ko ga ima može ih pročitati, a ako ga izgubite, ne može se oporaviti.\n\nOva datoteka NIJE šifrirana. Uvezite kôd u upravitelj lozinki, zatim izbrišite ovu datoteku.</string>
     <string name="settings_sync_export_title">Sačuvaj kôd za oporavak u datoteku</string>
-    <string name="settings_sync_help_title">Kako funkcionira šifriranje sinhronizacije</string>
     <string name="settings_sync_last_synced">Uključeno. Zadnja sinhronizacija %1$s</string>
     <string name="settings_sync_never_synced">Uključeno. Još nije sinhronizirano</string>
     <string name="settings_sync_restore_action">Vrati</string>

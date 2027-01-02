@@ -304,7 +304,6 @@
     <string name="settings_sync_export_failed">Kunne ikke gemme filen</string>
     <string name="settings_sync_export_file_body">Firedown: gendannelseskode til bogmærkesynkronisering\n\n%1$s\n\nDenne kode er den eneste nøgle til dine synkroniserede bogmærker. Enhver, der har den, kan læse dem, og den kan ikke gendannes, hvis den mistes.\n\nDenne fil er IKKE krypteret. Importér koden i din adgangskodeadministrator, og slet derefter denne fil.</string>
     <string name="settings_sync_export_title">Gem gendannelseskode til fil</string>
-    <string name="settings_sync_help_title">Sådan fungerer synkroniseringskryptering</string>
     <string name="settings_sync_last_synced">Til. Sidst synkroniseret %1$s</string>
     <string name="settings_sync_never_synced">Til. Ikke synkroniseret endnu</string>
     <string name="settings_sync_restore_action">Gendan</string>

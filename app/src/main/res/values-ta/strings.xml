@@ -258,7 +258,6 @@
     <string name="settings_sync_export_failed">கோப்பைச் சேமிக்க முடியவில்லை</string>
     <string name="settings_sync_export_file_body">Firedown: புக்மார்க் ஒத்திசைவு மீட்பு குறியீடு\n\n%1$s\n\nஇந்தக் குறியீடு உங்கள் ஒத்திசைக்கப்பட்ட புக்மார்க்குகளுக்கான ஒரே சாவி. இதை வைத்திருக்கும் எவரும் அவற்றைப் படிக்க முடியும், தொலைந்தால் மீட்க முடியாது.\n\nஇந்தக் கோப்பு குறியாக்கம் செய்யப்படவில்லை. குறியீட்டை உங்கள் கடவுச்சொல் மேலாளரில் இறக்குமதி செய்து, பிறகு இந்தக் கோப்பை நீக்குங்கள்.</string>
     <string name="settings_sync_export_title">மீட்பு குறியீட்டைக் கோப்பில் சேமி</string>
-    <string name="settings_sync_help_title">ஒத்திசைவு குறியாக்கம் எப்படி வேலை செய்கிறது</string>
     <string name="settings_sync_last_synced">இயக்கத்தில். கடைசியாக ஒத்திசைக்கப்பட்டது %1$s</string>
     <string name="settings_sync_never_synced">இயக்கத்தில். இன்னும் ஒத்திசைக்கப்படவில்லை</string>
     <string name="settings_sync_restore_action">மீட்டெடு</string>

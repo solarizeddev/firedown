@@ -65,7 +65,7 @@ MUTANTS = {
         "an S3 answer with a DOCTYPE (entities) is parsed"),
     "sidecar-unbounded": (
         "BackupLayout.java",
-        "            if (total > max) {\n                throw new IOException(\"more than \" + max + \" bytes\");\n            }\n",
+        "            if (total > max) {\n                return null;\n            }\n",
         "",
         "a response body is read whole past its cap (sidecars, listings)"),
 }

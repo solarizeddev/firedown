@@ -153,6 +153,9 @@ public class RunnableManager extends Service implements DownloadEngine.Host {
 	@Override
 	public void onDownloadFinished(DownloadTask task) {
 		startNotificationFinish(task);
+		if (task.getFileStatus() == Download.FINISHED && !task.isFileSafe()) {
+			mCloudBackupManager.onDownloadEnded(task.getFileId());
+		}
 	}
 
 	@Override
@@ -289,7 +292,7 @@ public class RunnableManager extends Service implements DownloadEngine.Host {
 		// isFileSafe() early-return above. The receiver re-checks everything
 		// against current state — these gates are advisory, the notification
 		// can outlive them.
-		if (mCloudBackupManager.isSetUp()) {
+		if (mCloudBackupManager.isSetUp() && !mCloudBackupManager.isAutomatic()) {
 			Intent backupIntent = new Intent(this, CloudBackupNotificationReceiver.class);
 			backupIntent.setAction(CloudBackupNotificationReceiver.ACTION_BACKUP);
 			backupIntent.putExtra(CloudBackupNotificationReceiver.EXTRA_DOWNLOAD_ID,

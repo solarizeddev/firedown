@@ -301,7 +301,6 @@
     <string name="settings_sync_export_failed">No s\'ha pogut desar el fitxer</string>
     <string name="settings_sync_export_file_body">Firedown: codi de recuperació de la sincronització d\'adreces d\'interès\n\n%1$s\n\nAquest codi és l\'única clau de les teves adreces d\'interès sincronitzades. Qualsevol que el tingui les pot llegir, i no es pot recuperar si el perds.\n\nAquest fitxer NO està xifrat. Importa el codi al teu gestor de contrasenyes i després suprimeix aquest fitxer.</string>
     <string name="settings_sync_export_title">Desa el codi de recuperació en un fitxer</string>
-    <string name="settings_sync_help_title">Com funciona el xifratge de la sincronització</string>
     <string name="settings_sync_last_synced">Activat. Última sincronització %1$s</string>
     <string name="settings_sync_never_synced">Activat. Encara sense sincronitzar</string>
     <string name="settings_sync_restore_action">Restaura</string>

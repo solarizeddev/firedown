@@ -6,7 +6,9 @@ import android.text.TextUtils;
 import android.text.format.Formatter;
 import android.util.AttributeSet;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -21,29 +23,22 @@ import com.solarized.firedown.R;
 import com.solarized.firedown.settings.ui.FlatPreference;
 import com.solarized.firedown.sync.BackupStores;
 
+import java.util.function.Supplier;
+
 /**
- * The Backup status card (custom-layout {@link Preference}, styled by
- * {@code preference_cloud_status.xml}), in the Signal "Secure Backups" shape:
- * the words on the start side, a glyph on a disc on the end side, at most one
- * button, inside the card.
+ * The Backup status card: the words on the start side, a glyph on a disc on
+ * the end side, the buttons under both.
  *
  * <ul>
- *   <li><b>Not set up</b> — "Back up your downloads", one line, and the
- *       button the fragment hands in ({@link #setAction}: "Set up backup",
- *       which creates the recovery code and goes straight on to choosing
- *       where to back up).</li>
- *   <li><b>Set up, folder reachable</b> — "On &lt;place&gt;" over the
- *       backed-up size, then the file count (or "Nothing backed up yet" and
- *       the ⋮-menu hint). No button: a backup that needs nothing shows none,
- *       and the "Backup folder" row below carries the change.</li>
- *   <li><b>Set up, folder LOST</b> — the cloud-off glyph and the title in the
- *       error ink, what to do, and the fragment's button ("Choose the folder
- *       again" / "Reconnect").</li>
+ *   <li><b>Not set up</b>: what a backup is, "Set up backup", and that a new
+ *       phone finds its backup by choosing the same place.</li>
+ *   <li><b>Set up</b>: the place over the size, then the file count. No
+ *       button: a backup that needs nothing shows none.</li>
+ *   <li><b>The place does not answer</b>: the struck cloud, what to do, and
+ *       two buttons, try again (or reconnect) and another place.</li>
  * </ul>
  *
- * A running transfer replaces the line under the title with "Transfer in
- * progress…". It replaced a numbered roadmap (① code → ② folder → ③ first
- * backup) with a separate button row under it.
+ * A running transfer replaces the line under the title.
  */
 public class CloudStatusPreference extends Preference implements FlatPreference {
 
@@ -54,18 +49,24 @@ public class CloudStatusPreference extends Preference implements FlatPreference 
     private boolean mActive;
     private int mFileCount = -1;
     private long mTotalBytes = -1;
-    /** WHERE the backup is — the location label ("Google Drive › Backups"),
-     *  or empty when unknown, then the line above the title is hidden. */
+    /** Empty when unknown. */
     private String mProvider = "";
+    private String mLocation = "";
     /** The kind of place: for a WebDAV server or an S3 bucket the lost
      *  state names it. */
     @NonNull
     private BackupStores.Place mPlace = BackupStores.Place.FOLDER;
-    /** The card's button label, 0 = no button. */
+    /** In a cloud app, whose lost state has its own remedy. */
+    private boolean mCloudApp;
+    /** The card's button labels, 0 = no button. */
     @StringRes
     private int mActionLabel;
     @Nullable
     private Runnable mAction;
+    @StringRes
+    private int mSecondLabel;
+    @Nullable
+    private Runnable mSecond;
 
     public CloudStatusPreference(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -107,29 +108,35 @@ public class CloudStatusPreference extends Preference implements FlatPreference 
     }
 
     /** The kind of place, which words the lost state. */
-    public void setPlace(@NonNull BackupStores.Place place) {
-        if (mPlace != place) {
+    public void setPlace(@NonNull BackupStores.Place place, boolean cloudApp) {
+        if (mPlace != place || mCloudApp != cloudApp) {
             mPlace = place;
+            mCloudApp = cloudApp;
             notifyChanged();
         }
     }
 
-    /** The location the line above the title names ("On Google Drive ›
+    /** Who holds the place ("Google Drive") and where in it ("Google Drive ›
      *  Backups"). */
-    public void setProvider(@Nullable String provider) {
-        String next = provider == null ? "" : provider;
-        if (!next.equals(mProvider)) {
-            mProvider = next;
+    public void setProvider(@Nullable String provider, @Nullable String location) {
+        String who = provider == null ? "" : provider;
+        String where = location == null ? "" : location;
+        if (!who.equals(mProvider) || !where.equals(mLocation)) {
+            mProvider = who;
+            mLocation = where;
             notifyChanged();
         }
     }
 
-    /** The card's one button: {@code label} 0 hides it. The runnable is
-     *  kept even when the label is unchanged (the fragment rebuilds it). */
-    public void setAction(@StringRes int label, @Nullable Runnable action) {
+    /** The card's buttons: a label of 0 hides one. The runnables are kept even
+     *  when the labels are unchanged (the fragment rebuilds them). */
+    public void setActions(@StringRes int label, @Nullable Runnable action,
+                           @StringRes int secondLabel, @Nullable Runnable second) {
         mAction = action;
-        if (mActionLabel != label) {
+        mSecond = second;
+        if (mActionLabel != label || mSecondLabel != secondLabel) {
             mActionLabel = label;
+            mSecondLabel = secondLabel;
             notifyChanged();
         }
     }
@@ -143,8 +150,10 @@ public class CloudStatusPreference extends Preference implements FlatPreference 
         TextView title = (TextView) holder.findViewById(R.id.cb_title);
         TextView body = (TextView) holder.findViewById(R.id.cb_body);
         MaterialButton action = (MaterialButton) holder.findViewById(R.id.cb_action);
+        MaterialButton second = (MaterialButton) holder.findViewById(R.id.cb_action_second);
+        TextView hint = (TextView) holder.findViewById(R.id.cb_hint);
         if (glyph == null || eyebrow == null || title == null || body == null
-                || action == null) {
+                || action == null || second == null || hint == null) {
             return;
         }
 
@@ -156,33 +165,44 @@ public class CloudStatusPreference extends Preference implements FlatPreference 
         int brand = MaterialColors.getColor(glyph, R.attr.brandInk);
         boolean lost = mSetUp && !mReachable;
 
-        if (!mSetUp || TextUtils.isEmpty(mProvider)) {
-            eyebrow.setVisibility(View.GONE);
-        } else {
-            eyebrow.setText(ctx.getString(R.string.folder_backup_hero_on, mProvider));
-            eyebrow.setVisibility(View.VISIBLE);
-        }
+        boolean named = mSetUp && !lost && !TextUtils.isEmpty(mLocation);
+        eyebrow.setText(named ? mLocation : "");
+        eyebrow.setVisibility(named ? View.VISIBLE : View.GONE);
 
         glyph.setImageResource(lost ? R.drawable.cloud_off_24 : R.drawable.cloud_upload_24);
         glyph.setImageTintList(ColorStateList.valueOf(lost ? error : brand));
-        title.setTextColor(lost ? error : onSurface);
+        title.setTextColor(onSurface);
         title.setText(titleText(ctx));
         String line = bodyText(ctx);
         body.setText(line);
         body.setVisibility(TextUtils.isEmpty(line) ? View.GONE : View.VISIBLE);
 
-        if (mActionLabel == 0) {
-            action.setVisibility(View.GONE);
-            action.setOnClickListener(null);
-        } else {
-            action.setText(mActionLabel);
-            action.setVisibility(View.VISIBLE);
-            action.setOnClickListener(v -> {
-                if (mAction != null) {
-                    mAction.run();
-                }
-            });
+        bindButton(action, mActionLabel, () -> mAction);
+        bindButton(second, mSecondLabel, () -> mSecond);
+        // Alone it takes the row; beside another each takes its label.
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) action.getLayoutParams();
+        boolean alone = mSecondLabel == 0;
+        lp.width = alone ? 0 : ViewGroup.LayoutParams.WRAP_CONTENT;
+        lp.weight = alone ? 1f : 0f;
+        action.setLayoutParams(lp);
+        hint.setVisibility(mSetUp ? View.GONE : View.VISIBLE);
+    }
+
+    private static void bindButton(MaterialButton button, @StringRes int label,
+                                   Supplier<Runnable> action) {
+        if (label == 0) {
+            button.setVisibility(View.GONE);
+            button.setOnClickListener(null);
+            return;
         }
+        button.setText(label);
+        button.setVisibility(View.VISIBLE);
+        button.setOnClickListener(v -> {
+            Runnable run = action.get();
+            if (run != null) {
+                run.run();
+            }
+        });
     }
 
     private String titleText(Context ctx) {
@@ -190,7 +210,7 @@ public class CloudStatusPreference extends Preference implements FlatPreference 
             return ctx.getString(R.string.backup_hero_setup_title);
         }
         if (!mReachable) {
-            return ctx.getString(lostTitle(mPlace));
+            return lostTitle(ctx, mProvider);
         }
         if (mFileCount == 0) {
             return ctx.getString(R.string.cloud_status_empty_title);
@@ -215,7 +235,8 @@ public class CloudStatusPreference extends Preference implements FlatPreference 
             return ctx.getString(switch (mPlace) {
                 case WEBDAV -> R.string.webdav_lost_body;
                 case S3 -> R.string.s3_lost_body;
-                default -> R.string.folder_backup_lost_body;
+                default -> mCloudApp ? R.string.backup_lost_cloud_body
+                        : R.string.folder_backup_lost_body;
             });
         }
         if (mActive) {
@@ -232,13 +253,10 @@ public class CloudStatusPreference extends Preference implements FlatPreference 
         return files + " · " + ctx.getString(R.string.cloud_backup_header_encrypted);
     }
 
-    /** The lost state's title for a kind of place, shared with the Backups
-     *  list's header so the two say the same thing. */
-    static int lostTitle(@NonNull BackupStores.Place place) {
-        return switch (place) {
-            case WEBDAV -> R.string.webdav_lost_title;
-            case S3 -> R.string.s3_lost_title;
-            default -> R.string.folder_backup_lost_title;
-        };
+    /** The lost state's title, shared with the Backups list's header so the
+     *  two say the same thing. */
+    static String lostTitle(@NonNull Context ctx, @Nullable String provider) {
+        return ctx.getString(R.string.backup_lost_title, TextUtils.isEmpty(provider)
+                ? ctx.getString(R.string.settings_cloud_backup_title) : provider);
     }
 }

@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Harness stand-in for the SAF folder store: configured when the prefs hold
@@ -45,6 +46,11 @@ public class FolderStore implements BackupStore {
 
     private static IOException no() {
         return new UnreachableException("harness folder stand-in");
+    }
+
+    @Override
+    public Set<String> accounts() throws IOException {
+        throw no();
     }
 
     @Override

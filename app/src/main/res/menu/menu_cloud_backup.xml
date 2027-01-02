@@ -1,9 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   The Backed-up files toolbar (shown while NOT multi-selecting; selection swaps
-  in menu_action). Search + the grid/list toggle as icons, mirroring the
-  Downloads list; the toggle's icon is set per state by the fragment's
-  MenuProvider (grid icon while in list mode, list icon while in grid mode).
+  in menu_action). Search is the one icon.
   "Restore all" and "Backup" (the settings screen) are the OVERFLOW items —
   they are what create the ⋮ on this screen at all.
 -->
@@ -19,12 +17,6 @@
         app:iconTint="?attr/colorOnSurface"
         app:showAsAction="ifRoom"
         android:title="@string/search"/>
-    <item
-        android:id="@+id/action_view"
-        android:icon="@drawable/ic_grid_view_24"
-        app:iconTint="?attr/colorOnSurface"
-        app:showAsAction="ifRoom"
-        android:title="@string/popup_toggle"/>
     <!-- "Restore all to this phone": every cloud-only entry back into Downloads
          (Signal's "Download your backup data"; the counterpart of the Storage
          screen's "Free up space"). Visibility is set per invalidate by the

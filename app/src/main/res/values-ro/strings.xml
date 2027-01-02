@@ -281,7 +281,6 @@
     <string name="settings_sync_export_failed">Nu s-a putut salva fișierul</string>
     <string name="settings_sync_export_file_body">Firedown: cod de recuperare pentru sincronizarea marcajelor\n\n%1$s\n\nAcest cod este singura cheie pentru marcajele tale sincronizate. Oricine îl are le poate citi, iar el nu poate fi recuperat dacă este pierdut.\n\nAcest fișier NU este criptat. Importă codul în managerul tău de parole, apoi șterge acest fișier.</string>
     <string name="settings_sync_export_title">Salvează codul de recuperare într-un fișier</string>
-    <string name="settings_sync_help_title">Cum funcționează criptarea sincronizării</string>
     <string name="settings_sync_last_synced">Activat. Ultima sincronizare %1$s</string>
     <string name="settings_sync_never_synced">Activat. Încă nesincronizat</string>
     <string name="settings_sync_restore_action">Restaurează</string>

@@ -50,6 +50,22 @@ public class DownloadDataRepository {
         });
     }
 
+    /** Inserts or replaces a row on the caller's thread (a worker's). */
+    public void putNow(DownloadEntity download) {
+        mDatabase.downloadDao().insertSync(new DownloadEntity(download));
+        invalidateActivePagingSources();
+    }
+
+    /** A restore's progress, on the caller's thread: false when its row is no
+     *  longer there (the user deleted it). */
+    public boolean updateRestoreProgressSync(int uid, int progress, long size) {
+        boolean there = mDatabase.downloadDao().checkpointProgressSync(uid, progress, size) > 0;
+        if (there) {
+            invalidateActivePagingSources();
+        }
+        return there;
+    }
+
     /** A running download is a live stream: the flag, as a column update of a
      *  row still downloading (DownloadDao.markLiveSync). */
     public void markLive(int uid, int progress, long size) {
@@ -297,6 +313,12 @@ public class DownloadDataRepository {
      */
     public DownloadEntity findByIdSync(int id) {
         return mDatabase.downloadDao().findByIdSync(id);
+    }
+
+    /** Reads a row behind every write queued before this call, on the disk
+     *  lane; null when it is gone. */
+    public void withRow(int id, Consumer<DownloadEntity> then) {
+        mDiskExecutor.execute(() -> then.accept(mDatabase.downloadDao().findByIdSync(id)));
     }
 
     /** DownloadDao.finishRecordingSync. Off the main thread (the

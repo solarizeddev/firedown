@@ -103,11 +103,6 @@ public class Preferences {
     public static final String SETTINGS_SYNC = "com.solarized.firedown.preferences.settings.sync";
     /** Sync screen actions (clickable preferences). */
     public static final String SETTINGS_SYNC_SHOW_CODE = "com.solarized.firedown.preferences.sync.show.code";
-    /** Opens the offline "How sync encryption works" FAQ dialog. */
-    public static final String SETTINGS_SYNC_HELP = "com.solarized.firedown.preferences.sync.help";
-    /** "I have a recovery code" — adopt another phone's code on this device (the
-     *  new-phone door: the same code + the same folder = the same backups). */
-    public static final String SETTINGS_SYNC_LINK_CODE = "com.solarized.firedown.preferences.sync.link.code";
     // (No category-header keys: the Backup screen is header-FREE — the last
     // header, Bookmarks, umbrella'd every row after it as its children, and
     // every category on the merged screen had collapsed to a single child.)
@@ -161,6 +156,14 @@ public class Preferences {
      *  by FolderStore.isReachable so the "Google Drive › Backups" location can
      *  be painted without a provider round trip. Cleared with the tree. */
     public static final String FOLDER_BACKUP_TREE_NAME = "com.solarized.firedown.preferences.cloud.backup.folder.name";
+    /** Object ids this phone put in the folder and has not committed yet: the
+     *  only ones its orphan sweep may delete (FolderStore). */
+    public static final String FOLDER_BACKUP_UNFINISHED = "com.solarized.firedown.preferences.cloud.backup.folder.unfinished";
+    /** "Back up new downloads": every finished download outside the Safe
+     *  Folder is backed up by itself. Off by default. */
+    /** An existing backup was opened here and its files not restored yet. */
+    public static final String CLOUD_BACKUP_OFFER_RESTORE = "com.solarized.firedown.preferences.cloud.backup.offer.restore";
+    public static final String CLOUD_BACKUP_AUTO = "com.solarized.firedown.preferences.cloud.backup.auto";
     /** Settings entry that opens the Backup screen (historical key; unreferenced). */
     public static final String SETTINGS_CLOUD_BACKUP = "com.solarized.firedown.preferences.settings.cloud.backup";
     /** Backup screen actions (clickable preferences). */
@@ -172,11 +175,10 @@ public class Preferences {
     public static final String SETTINGS_CLOUD_BACKUP_SHOW_CODE = "com.solarized.firedown.preferences.cloud.backup.show.code";
     /** The ONE erasure door on the Backup screen — opens the scoped sub-screen. */
     public static final String SETTINGS_CLOUD_DELETE = "com.solarized.firedown.preferences.cloud.delete";
-    /** The Backup screen's two title-less card groups SyncSettingsFragment
-     *  swaps by life stage: the recovery-code pair, and the daily-use rows
-     *  (Backups / Sync bookmarks). Group containers, never persisted. */
-    public static final String SETTINGS_CLOUD_GROUP_KEY = "com.solarized.firedown.preferences.cloud.group.key";
+    /** The Backup screen's card groups, hidden while nothing in them shows. */
     public static final String SETTINGS_CLOUD_GROUP_USE = "com.solarized.firedown.preferences.cloud.group.use";
+    public static final String SETTINGS_CLOUD_GROUP_AUTO = "com.solarized.firedown.preferences.cloud.group.auto";
+    public static final String SETTINGS_CLOUD_GROUP_DELETE = "com.solarized.firedown.preferences.cloud.group.delete";
     /** The two rows of the "Delete backup data" sub-screen (CloudDeleteFragment). */
     public static final String SETTINGS_CLOUD_DELETE_BOOKMARKS = "com.solarized.firedown.preferences.cloud.delete.bookmarks";
     public static final String SETTINGS_CLOUD_DELETE_BACKUPS = "com.solarized.firedown.preferences.cloud.delete.backups";

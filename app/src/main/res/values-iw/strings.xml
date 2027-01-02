@@ -304,7 +304,6 @@
     <string name="settings_sync_export_failed">לא ניתן לשמור את הקובץ</string>
     <string name="settings_sync_export_file_body">Firedown: קוד שחזור לסנכרון סימניות\n\n%1$s\n\nקוד זה הוא המפתח היחיד לסימניות המסונכרנות שלך. כל מי שמחזיק בו יכול לקרוא אותן, ולא ניתן לשחזר אותו אם יאבד.\n\nקובץ זה אינו מוצפן. ייבא את הקוד למנהל הסיסמאות שלך, ואז מחק קובץ זה.</string>
     <string name="settings_sync_export_title">שמירת קוד השחזור לקובץ</string>
-    <string name="settings_sync_help_title">כיצד פועלת הצפנת הסנכרון</string>
     <string name="settings_sync_last_synced">פעיל. סונכרן לאחרונה %1$s</string>
     <string name="settings_sync_never_synced">פעיל. עדיין לא סונכרן</string>
     <string name="settings_sync_restore_action">שחזר</string>

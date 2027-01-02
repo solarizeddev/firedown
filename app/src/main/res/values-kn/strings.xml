@@ -255,7 +255,6 @@
     <string name="settings_sync_export_failed">ಫೈಲ್ ಅನ್ನು ಉಳಿಸಲಾಗಲಿಲ್ಲ</string>
     <string name="settings_sync_export_file_body">Firedown: ಬುಕ್‌ಮಾರ್ಕ್ ಸಿಂಕ್ ಮರುಪಡೆಯುವ ಕೋಡ್\n\n%1$s\n\nಈ ಕೋಡ್ ನಿಮ್ಮ ಸಿಂಕ್ ಮಾಡಿದ ಬುಕ್‌ಮಾರ್ಕ್‌ಗಳಿಗೆ ಏಕೈಕ ಕೀ. ಇದನ್ನು ಹೊಂದಿರುವ ಯಾರಾದರೂ ಅವುಗಳನ್ನು ಓದಬಹುದು, ಮತ್ತು ಕಳೆದುಹೋದರೆ ಅದನ್ನು ಮರುಪಡೆಯಲಾಗುವುದಿಲ್ಲ.\n\nಈ ಫೈಲ್ ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡಲಾಗಿಲ್ಲ. ಕೋಡ್ ಅನ್ನು ನಿಮ್ಮ ಪಾಸ್‌ವರ್ಡ್ ಮ್ಯಾನೇಜರ್‌ಗೆ ಆಮದು ಮಾಡಿ, ನಂತರ ಈ ಫೈಲ್ ಅನ್ನು ಅಳಿಸಿ.</string>
     <string name="settings_sync_export_title">ಮರುಪಡೆಯುವ ಕೋಡ್ ಅನ್ನು ಫೈಲ್‌ಗೆ ಉಳಿಸಿ</string>
-    <string name="settings_sync_help_title">ಸಿಂಕ್ ಎನ್‌ಕ್ರಿಪ್ಶನ್ ಹೇಗೆ ಕೆಲಸ ಮಾಡುತ್ತದೆ</string>
     <string name="settings_sync_last_synced">ಆನ್. ಕೊನೆಯದಾಗಿ ಸಿಂಕ್ ಮಾಡಲಾಗಿದೆ %1$s</string>
     <string name="settings_sync_never_synced">ಆನ್. ಇನ್ನೂ ಸಿಂಕ್ ಮಾಡಿಲ್ಲ</string>
     <string name="settings_sync_restore_action">ಮರುಸ್ಥಾಪಿಸಿ</string>

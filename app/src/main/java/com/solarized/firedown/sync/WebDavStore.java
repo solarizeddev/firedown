@@ -11,8 +11,10 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -171,6 +173,26 @@ public final class WebDavStore implements BackupStore {
         }
     }
 
+    @Override
+    public Set<String> accounts() throws IOException {
+        Set<String> out = new HashSet<>();
+        for (WebDavClient.Resource account : childrenOf(rootDir(), true, "look for a backup")) {
+            if (!BackupLayout.isAccountName(account.name)) {
+                continue;
+            }
+            for (String dir : new String[] {BackupLayout.OBJECTS_DIR, BackupLayout.BOOKMARKS_DIR}) {
+                for (WebDavClient.Resource r : filesIn(path(account.name, dir, ""),
+                        "look for a backup")) {
+                    if (BackupLayout.isBackupFile(dir, r.name)) {
+                        out.add(account.name);
+                        break;
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
     private BackupLayout.Listing<WebDavClient.Resource> list(String account) throws IOException {
         BackupLayout.Listing<WebDavClient.Resource> listing = new BackupLayout.Listing<>();
         for (WebDavClient.Resource r : filesIn(objectsDir(account), "list backups")) {
@@ -181,6 +203,11 @@ public final class WebDavStore implements BackupStore {
 
     /** The files of a collection; none when it is not there yet. */
     private List<WebDavClient.Resource> filesIn(HttpUrl dir, String what) throws IOException {
+        return childrenOf(dir, false, what);
+    }
+
+    private List<WebDavClient.Resource> childrenOf(HttpUrl dir, boolean collections, String what)
+            throws IOException {
         List<WebDavClient.Resource> files = new ArrayList<>();
         WebDavClient.Propfind p = dav.propfind(dir, 1);
         if (p.code == 404) {
@@ -191,7 +218,7 @@ public final class WebDavStore implements BackupStore {
             throw WebDavClient.statusError(p.code, what);
         }
         for (WebDavClient.Resource r : p.children) {
-            if (!r.collection) {
+            if (r.collection == collections) {
                 files.add(r);
             }
         }
@@ -283,7 +310,18 @@ public final class WebDavStore implements BackupStore {
         if (!WebDavClient.isSuccess(code) && code != 404) {
             throw WebDavClient.statusError(code, "delete a sidecar");
         }
-        deleteQuietly(file(account, objectId + BackupLayout.OBJECT_EXT));
+        if (deleteQuietly(file(account, objectId + BackupLayout.OBJECT_EXT))) {
+            return;
+        }
+        // The object stayed: a sync client's conflict copy of the sidecar
+        // would list the backup again.
+        List<BackupLayout.Item<WebDavClient.Resource>> copies =
+                list(account).entryCopies.get(objectId);
+        if (copies != null) {
+            for (BackupLayout.Item<WebDavClient.Resource> copy : copies) {
+                deleteQuietly(copy.handle.url);
+            }
+        }
     }
 
     /**
@@ -369,11 +407,13 @@ public final class WebDavStore implements BackupStore {
         deleteDir(account, BackupLayout.BOOKMARKS_DIR, "delete the bookmarks");
     }
 
-    private void deleteQuietly(HttpUrl url) {
+    /** Best-effort: the orphan sweep is the backstop. */
+    private boolean deleteQuietly(HttpUrl url) {
         try {
-            dav.delete(url);
+            int code = dav.delete(url);
+            return WebDavClient.isSuccess(code) || code == 404;
         } catch (IOException | RuntimeException ignored) {
-            // best-effort: the orphan sweep is the backstop
+            return false;
         }
     }
 

@@ -284,7 +284,6 @@
     <string name="settings_sync_export_failed">Не ўдалося захаваць файл</string>
     <string name="settings_sync_export_file_body">Firedown: код аднаўлення сінхранізацыі закладак\n\n%1$s\n\nГэты код. Адзіны ключ да вашых сінхранізаваных закладак: кожны, хто яго мае, можа іх прачытаць, і яго немагчыма аднавіць у выпадку страты.\n\nГэты файл НЕ зашыфраваны. Імпартуйце код у свой менеджар пароляў, затым выдаліце гэты файл.</string>
     <string name="settings_sync_export_title">Захаваць код аднаўлення ў файл</string>
-    <string name="settings_sync_help_title">Як працуе шыфраванне сінхранізацыі</string>
     <string name="settings_sync_last_synced">Уключана. Апошняя сінхранізацыя %1$s</string>
     <string name="settings_sync_never_synced">Уключана. Яшчэ не сінхранізавана</string>
     <string name="settings_sync_restore_action">Аднавіць</string>

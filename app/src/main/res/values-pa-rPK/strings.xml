@@ -67,7 +67,6 @@
     <string name="settings_sync_export_failed">فائل سانبھی نہ جا سکی</string>
     <string name="settings_sync_export_file_body">Firedown: بُک مارک سِنک ریکوری کوڈ\n\n%1$s\n\nایہہ کوڈ ای تہاڈے سِنک کیتے بُک مارکاں دی اکو اک کنجی اے۔ جیہدے کول ایہہ اے اوہ ایہناں نوں پڑھ سکدا اے، تے گواچ جان تے ایہہ واپس نئیں مل سکدا۔\n\nایہہ فائل اینکرپٹ نئیں اے۔ کوڈ نوں اپنے پاس ورڈ مینیجر چ درآمد کرو، فیر ایہہ فائل مٹا دیو۔</string>
     <string name="settings_sync_export_title">ریکوری کوڈ فائل چ سانبھو</string>
-    <string name="settings_sync_help_title">سِنک اینکرپشن کِنج کم کردی اے</string>
     <string name="settings_sync_last_synced">چالو۔ آخری سِنک %1$s</string>
     <string name="settings_sync_never_synced">چالو۔ ہلے سِنک نئیں ہویا</string>
     <string name="settings_sync_restore_action">بحال کرو</string>

@@ -296,7 +296,6 @@
     <string name="settings_sync_export_failed">تعذّر حفظ الملف</string>
     <string name="settings_sync_export_file_body">Firedown: رمز استرداد مزامنة الإشارات المرجعية\n\n%1$s\n\nهذا الرمز هو المفتاح الوحيد لإشاراتك المرجعية المتزامنة. أي شخص يملكه يستطيع قراءتها، ولا يمكن استعادته إذا فُقد.\n\nهذا الملف غير مشفّر. استورد الرمز إلى مدير كلمات المرور، ثم احذف هذا الملف.</string>
     <string name="settings_sync_export_title">حفظ رمز الاسترداد إلى ملف</string>
-    <string name="settings_sync_help_title">كيف يعمل تشفير المزامنة</string>
     <string name="settings_sync_last_synced">مفعّلة. آخر مزامنة %1$s</string>
     <string name="settings_sync_never_synced">مفعّلة. لم تتم المزامنة بعد</string>
     <string name="settings_sync_restore_action">استعادة</string>

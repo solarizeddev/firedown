@@ -1,46 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Recovery-code display (SyncSettingsFragment, both the just-generated and the
-    show-again paths). The grouped code is shown big and selectable in a tonal
-    card; there is NO server-side recovery, so the warning copy is the point.
+    The recovery code (SyncSettingsFragment): shown once when it is made, with
+    the "I've saved it" box that Done waits for, and again behind the phone's
+    lock, without the box. The buttons are in the content, not the dialog's
+    own: three of those stack and push one off a small screen, and they act
+    without closing anything.
 
-    The "I've saved my recovery code" checkbox is shown ONLY on first creation
-    (the fragment toggles its visibility) and gates the dialog's Done button —
-    so the user must acknowledge they saved the only key before dismissing.
-    Hidden when merely viewing the code later (account already set up).
-
-    TWO PANELS THAT SWAP, NOT STACK. The same code is also offered as a
-    scannable QR (for pointing a SECOND device's "I have a recovery code"
-    scanner at this one), and "Show QR code" swaps sync_code_panel out for
-    sync_code_qr_panel inside THIS dialog. Both earlier shapes were wrong:
-
-      * ADDING the QR below the code (first attempt) made the dialog taller than
-        the window. Its button panel is STACKED VERTICALLY — Material stacks when
-        the labels don't fit one row, and there are three (Copy / Save to file /
-        Done) — so the overflow clipped "Save to file" off the bottom and made it
-        unreachable (reported on-device).
-      * A SEPARATE QR DIALOG (second attempt) fixed the height but read as a
-        dialog stacked on a dialog. Dismissing the reveal to avoid that is NOT an
-        option: in create mode this dialog is deliberately non-cancelable with
-        Done gated on the checkbox, so dismissing it would let the user back out
-        of a freshly minted key without ever acknowledging they saved it — the
-        exact hole that gate exists to close — and it would take Copy and
-        Save-to-file away while the QR is up.
-
-    Swapping keeps the height at max(code panel, QR panel) instead of their sum,
-    which is what the clipping was, and never dismisses anything. The ScrollView
-    absorbs a large font scale on top of that.
-
-    The QR sits on a WHITE ground in BOTH themes, with white padding for the
-    quiet zone (QrCodes encodes black-on-white and is never theme-tinted): a
-    dark-theme inversion, or a QR flush to a dark surface with no quiet zone, is
-    what makes some readers fail to lock on.
-
-    EXPOSURE, unchanged by the swap: this payload IS the account, so it stays off
-    screen until asked for. The dialog is already behind the device-auth gate;
-    the toggle keeps that one extra step deliberate — a QR is the one form a
-    bystander or a screen recorder captures in a single frame, where the grouped
-    text takes a careful read.
+    The code and its QR swap in place, so the dialog never grows. The QR is
+    black on white in both themes with a white margin, which every reader
+    needs, and is shown only when asked for: a bystander's camera takes it in
+    one frame.
 -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
@@ -53,10 +22,8 @@
         android:orientation="vertical"
         android:paddingHorizontal="24dp"
         android:paddingTop="8dp"
-        android:paddingBottom="8dp">
+        android:paddingBottom="24dp">
 
-        <!-- CODE panel — the default. Swapped out (GONE) while the QR shows, so
-             the two never contribute height at the same time. -->
         <LinearLayout
             android:id="@+id/sync_code_panel"
             android:layout_width="match_parent"
@@ -79,15 +46,13 @@
                 android:fontFamily="monospace"
                 android:gravity="center"
                 android:padding="16dp"
-                android:textIsSelectable="true"
                 android:textAppearance="?attr/textAppearanceTitleMedium"
                 android:textColor="?attr/colorOnSecondaryContainer"
+                android:textIsSelectable="true"
                 tools:text="ABCD-EFGH-JKMN-PQRS-TVWX-YZ23" />
 
         </LinearLayout>
 
-        <!-- QR panel — GONE until the toggle is tapped, and it replaces the
-             panel above rather than joining it. -->
         <LinearLayout
             android:id="@+id/sync_code_qr_panel"
             android:layout_width="match_parent"
@@ -106,41 +71,68 @@
                 android:padding="12dp"
                 android:scaleType="fitCenter" />
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:text="@string/settings_sync_code_qr_hint"
-                android:textAlignment="center"
-                android:textAppearance="?attr/textAppearanceBodySmall"
-                android:textColor="?attr/colorOnSurfaceVariant" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:baselineAligned="false"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/sync_code_copy"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1.1"
+                android:minWidth="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="@string/settings_sync_code_copy" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/sync_code_save_file"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1.4"
+                android:minWidth="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="@string/settings_sync_code_save_file" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/sync_code_qr_toggle"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="8dp"
+                android:layout_weight="0.8"
+                android:checkable="true"
+                android:contentDescription="@string/settings_sync_code_show_qr"
+                android:minWidth="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="@string/backup_code_qr" />
 
         </LinearLayout>
 
-        <!-- Swaps the two panels above and its own label. Stays visible in both
-             states so the QR view has a way back. -->
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/sync_code_qr_toggle"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="start"
-            android:layout_marginTop="8dp"
-            android:text="@string/settings_sync_code_show_qr" />
-
-        <!-- Shown + gates Done only on first creation (see fragment). Kept
-             visible in the QR state too: it is the create flow's only exit
-             condition, so hiding it there would make Done look permanently
-             stuck. -->
+        <!-- Visible with the QR too: Done waits for it. -->
         <com.google.android.material.checkbox.MaterialCheckBox
             android:id="@+id/sync_code_saved_check"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="8dp"
             android:text="@string/settings_sync_code_saved_check"
             android:textColor="?attr/colorOnSurface"
             android:visibility="gone"
             tools:visibility="visible" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/sync_code_done"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/settings_sync_code_done" />
 
     </LinearLayout>
 

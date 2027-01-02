@@ -289,7 +289,6 @@
     <string name="settings_sync_export_failed">ذخیرهٔ پرونده ممکن نشد</string>
     <string name="settings_sync_export_file_body">Firedown: کد بازیابی همگام‌سازی نشانک\n\n%1$s\n\nاین کد تنها کلید نشانک‌های همگام‌شدهٔ شماست. هر کسی آن را داشته باشد می‌تواند آن‌ها را بخواند، و در صورت گم شدن قابل بازیابی نیست.\n\nاین پرونده رمزگذاری نشده است. کد را به مدیر گذرواژه درون‌ریزی کنید، سپس این پرونده را حذف کنید.</string>
     <string name="settings_sync_export_title">ذخیرهٔ کد بازیابی در پرونده</string>
-    <string name="settings_sync_help_title">رمزگذاری همگام‌سازی چگونه کار می‌کند</string>
     <string name="settings_sync_last_synced">روشن. آخرین همگام‌سازی %1$s</string>
     <string name="settings_sync_never_synced">روشن. هنوز همگام نشده</string>
     <string name="settings_sync_restore_action">بازیابی</string>

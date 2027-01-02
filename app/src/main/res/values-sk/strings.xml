@@ -292,7 +292,6 @@
     <string name="settings_sync_export_failed">Súbor sa nepodarilo uložiť</string>
     <string name="settings_sync_export_file_body">Firedown: kód na obnovenie synchronizácie záložiek\n\n%1$s\n\nTento kód je jediným kľúčom k vašim synchronizovaným záložkám. Ktokoľvek, kto ho má, si ich môže prečítať, a pri strate sa nedá obnoviť.\n\nTento súbor NIE JE šifrovaný. Importujte kód do správcu hesiel a potom tento súbor odstráňte.</string>
     <string name="settings_sync_export_title">Uložiť kód na obnovenie do súboru</string>
-    <string name="settings_sync_help_title">Ako funguje šifrovanie synchronizácie</string>
     <string name="settings_sync_last_synced">Zapnuté. Naposledy synchronizované %1$s</string>
     <string name="settings_sync_never_synced">Zapnuté. Zatiaľ nesynchronizované</string>
     <string name="settings_sync_restore_action">Obnoviť</string>

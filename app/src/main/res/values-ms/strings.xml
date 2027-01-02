@@ -225,7 +225,6 @@
     <string name="settings_sync_export_failed">Tidak dapat menyimpan fail</string>
     <string name="settings_sync_export_file_body">Firedown: kod pemulihan penyegerakan penanda halaman\n\n%1$s\n\nKod ini ialah satu-satunya kunci kepada penanda halaman tersegerak anda. Sesiapa yang memilikinya boleh membacanya, dan ia tidak boleh dipulihkan jika hilang.\n\nFail ini TIDAK disulitkan. Import kod ke dalam pengurus kata laluan anda, kemudian padamkan fail ini.</string>
     <string name="settings_sync_export_title">Simpan kod pemulihan ke fail</string>
-    <string name="settings_sync_help_title">Bagaimana penyulitan penyegerakan berfungsi</string>
     <string name="settings_sync_last_synced">Hidup. Disegerakkan terakhir %1$s</string>
     <string name="settings_sync_never_synced">Hidup. Belum disegerakkan</string>
     <string name="settings_sync_restore_action">Pulihkan</string>

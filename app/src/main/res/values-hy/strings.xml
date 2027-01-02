@@ -289,7 +289,6 @@
     <string name="settings_sync_export_failed">Չհաջողվեց պահպանել ֆայլը</string>
     <string name="settings_sync_export_file_body">Firedown: էջանիշերի համաժամացման վերականգնման կոդ\n\n%1$s\n\nԱյս կոդը ձեր համաժամացված էջանիշերի միակ բանալին է՝ ով ունի այն, կարող է կարդալ դրանք, և կորստի դեպքում այն հնարավոր չէ վերականգնել։\n\nԱյս ֆայլը գաղտնագրված ՉԷ։ Ներմուծեք կոդը ձեր գաղտնաբառերի կառավարիչ, ապա ջնջեք այս ֆայլը։</string>
     <string name="settings_sync_export_title">Պահպանել վերականգնման կոդը ֆայլում</string>
-    <string name="settings_sync_help_title">Ինչպես է աշխատում համաժամացման գաղտնագրումը</string>
     <string name="settings_sync_last_synced">Միացված է՝ վերջին համաժամացումը %1$s</string>
     <string name="settings_sync_never_synced">Միացված է՝ դեռ չի համաժամացվել</string>
     <string name="settings_sync_restore_action">Վերականգնել</string>

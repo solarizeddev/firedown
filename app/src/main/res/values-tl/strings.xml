@@ -285,7 +285,6 @@
     <string name="settings_sync_export_failed">Hindi ma-save ang file</string>
     <string name="settings_sync_export_file_body">Firedown: recovery code sa bookmark sync\n\n%1$s\n\nAng code na ito ang tanging susi sa iyong mga naka-sync na bookmark. Kahit sino na may hawak nito ay makakabasa ng mga ito, at hindi ito maibabalik kung mawala.\n\nHINDI naka-encrypt ang file na ito. I-import ang code sa iyong password manager, pagkatapos ay tanggalin ang file na ito.</string>
     <string name="settings_sync_export_title">I-save ang recovery code sa file</string>
-    <string name="settings_sync_help_title">Paano gumagana ang encryption ng sync</string>
     <string name="settings_sync_last_synced">Naka-on. Huling na-sync %1$s</string>
     <string name="settings_sync_never_synced">Naka-on. Hindi pa na-sync</string>
     <string name="settings_sync_restore_action">I-restore</string>

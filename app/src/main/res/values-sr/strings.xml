@@ -287,7 +287,6 @@
     <string name="settings_sync_export_failed">Чување датотеке није успело</string>
     <string name="settings_sync_export_file_body">Firedown: код за опоравак синхронизације обележивача\n\n%1$s\n\nОвај код је једини кључ за ваше синхронизоване обележиваче. Свако ко га има може да их прочита, и не може се повратити ако се изгуби.\n\nОва датотека НИЈЕ шифрована. Увезите код у свој менаџер лозинки, а затим избришите ову датотеку.</string>
     <string name="settings_sync_export_title">Сачувај код за опоравак у датотеку</string>
-    <string name="settings_sync_help_title">Како функционише шифровање синхронизације</string>
     <string name="settings_sync_last_synced">Укључено. Последња синхронизација %1$s</string>
     <string name="settings_sync_never_synced">Укључено. Још није синхронизовано</string>
     <string name="settings_sync_restore_action">Поврати</string>

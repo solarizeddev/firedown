@@ -93,7 +93,6 @@
     <string name="settings_sync_export_failed">No se pudo guardar el archivo</string>
     <string name="settings_sync_export_file_body">Firedown: código de recuperación de la sincronización de marcadores\n\n%1$s\n\nEste código es la única clave de tus marcadores sincronizados. Cualquiera que lo tenga puede leerlos, y no se puede recuperar si lo pierdes.\n\nEste archivo NO está cifrado. Importa el código a tu gestor de contraseñas y luego elimina este archivo.</string>
     <string name="settings_sync_export_title">Guardar código de recuperación en un archivo</string>
-    <string name="settings_sync_help_title">Cómo funciona el cifrado de la sincronización</string>
     <string name="settings_sync_last_synced">Activado. Última sincronización %1$s</string>
     <string name="settings_sync_never_synced">Activado. Aún sin sincronizar</string>
     <string name="settings_sync_restore_action">Restaurar</string>

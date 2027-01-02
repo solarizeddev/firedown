@@ -1,9 +1,6 @@
 package com.solarized.firedown.phone.fragments;
 
 
-import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
@@ -16,13 +13,9 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.animation.Animation;
 import android.view.animation.AnimationUtils;
-import android.widget.Button;
-import android.widget.CheckBox;
-import android.widget.TextView;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AlertDialog;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleEventObserver;
 import androidx.lifecycle.LiveData;
@@ -64,7 +57,6 @@ import com.solarized.firedown.sync.CloudBackupManager;
 import com.solarized.firedown.sync.VaultBackupWorker;
 import com.solarized.firedown.ui.EqualSpacingItemDecoration;
 import com.solarized.firedown.ui.RecyclerPadding;
-import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.ui.adapters.DownloadItemAdapter;
 import com.solarized.firedown.utils.AppNotifications;
 import com.solarized.firedown.utils.NavigationUtils;
@@ -273,7 +265,7 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
                             if (mSeenBackupSuccesses.add(info.getId()) && !seeding) {
                                 newSuccess = true;
                             }
-                        } else if (!state.isFinished()) {
+                        } else if (!state.isFinished() && !VaultBackupWorker.isWaiting(info)) {
                             inFlight.put(backupProgressKey(info), backupPercent(info));
                         }
                     }
@@ -517,12 +509,7 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
         }
     }
 
-    /**
-     * Backs a finished download up to the backup folder. Reuses the shared
-     * recovery code when one exists (bookmark sync or a prior backup);
-     * otherwise runs a one-time setup that mints and shows the code first
-     * ("it's the only key"), then sends the user to choose the folder.
-     */
+    /** Backs a finished download up; see {@link #startCloudBackup(List)}. */
     private void startCloudBackup(DownloadEntity entity) {
         if (entity == null || entity.getFilePath() == null) {
             return;
@@ -531,125 +518,28 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
     }
 
     /**
-     * Backs up one OR MORE finished downloads (the multi-select path passes the
-     * selected set). The shared recovery code is minted on first use with ONE
-     * setup dialog for the whole batch — not one per file.
+     * Backs up finished downloads. With no backup yet, the Backup screen opens
+     * on its one button and starts these once it is set up. A file whose upload
+     * is running is left alone: enqueuing it again would start it over.
      */
     private void startCloudBackup(List<DownloadEntity> entities) {
         List<DownloadEntity> targets = new ArrayList<>();
         for (DownloadEntity e : entities) {
-            if (e != null && e.getFilePath() != null) {
+            if (e != null && e.getFilePath() != null && !mAdapter.isBackupInFlight(e)) {
                 targets.add(e);
             }
         }
         if (targets.isEmpty()) {
             return;
         }
-        if (!mCloudBackup.hasAccount()) {
-            showCloudBackupSetupDialog(targets);
-        } else if (!mCloudBackup.hasFolder()) {
-            openBackupScreenForFolder();
-        } else {
+        if (mCloudBackup.isSetUp()) {
             enqueueCloudBackup(targets);
-        }
-    }
-
-    /**
-     * The code exists but no folder has been chosen yet: a backup cannot be
-     * enqueued (the worker would fail at once with SLUG_NOT_SET_UP), so hand
-     * the user to the Backup screen, whose CTA is "Choose backup folder" in
-     * exactly this state. The SAF picker is not launched from here on
-     * purpose — the screen explains WHERE the folder goes (any provider:
-     * Drive, Dropbox, Nextcloud, an SD card) before the system picker opens
-     * cold, and it is the one place the folder is managed afterwards. The
-     * selection is not carried across: once the folder is set, the same
-     * tap on the download sheet backs the file up.
-     */
-    private void openBackupScreenForFolder() {
-        if (mActivity == null) {
             return;
         }
-        Snackbar bar = makeSnackbar(mActivity.getSnackAnchorView(),
-                R.string.folder_backup_choose_first, mCurrentDestinationId == R.id.vault);
-        bar.setAction(R.string.folder_backup_choose_cta, v -> {
-            if (mActivity == null) {
-                return;
-            }
-            Intent intent = new Intent(mActivity, SettingsActivity.class);
-            intent.putExtra(SettingsActivity.EXTRA_OPEN_CLOUD_BACKUP, true);
-            startActivity(intent);
-        });
-        bar.show();
-    }
-
-    /** First-time setup confirm before minting the recovery code. */
-    private void showCloudBackupSetupDialog(List<DownloadEntity> targets) {
-        new SecureDialogBuilder(requireContext())
-                .setTitle(R.string.cloud_backup_setup_title)
-                .setMessage(R.string.cloud_backup_setup_message)
-                .setPositiveButton(R.string.cloud_backup_setup_create, (dialog, which) -> {
-                    String grouped = mCloudBackup.createNewCode();
-                    showCloudBackupCodeDialog(grouped, targets);
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
-    }
-
-    /**
-     * Shows the freshly-minted recovery code with a "save this, no recovery" gate
-     * (reuses the bookmark-sync show-code layout), then continues the backup —
-     * to the folder step when none is chosen yet, else straight to the
-     * enqueue. The code is the only key to the backup, so the user must
-     * acknowledge they saved it before anything is written.
-     */
-    private void showCloudBackupCodeDialog(String grouped, List<DownloadEntity> targets) {
-        if (grouped == null) {
-            showErrorSnackbar(R.string.settings_cloud_backup_code_unavailable);
-            return;
-        }
-        View view = getLayoutInflater().inflate(R.layout.dialog_sync_show_code, null);
-        TextView codeText = view.findViewById(R.id.sync_code_text);
-        codeText.setText(grouped);
-        CheckBox savedCheck = view.findViewById(R.id.sync_code_saved_check);
-        savedCheck.setVisibility(View.VISIBLE);
-
-        AlertDialog dialog = new SecureDialogBuilder(requireContext())
-                .setTitle(R.string.settings_sync_code_created_title)
-                .setView(view)
-                .setNeutralButton(R.string.settings_sync_code_copy, null)
-                .setPositiveButton(R.string.settings_sync_code_done, null)
-                .setCancelable(false)
-                .create();
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v ->
-                copyRecoveryCode(grouped));
-        Button done = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-        done.setEnabled(false);
-        savedCheck.setOnCheckedChangeListener((b, checked) -> done.setEnabled(checked));
-        done.setOnClickListener(v -> {
-            dialog.dismiss();
-            if (mCloudBackup.hasFolder()) {
-                enqueueCloudBackup(targets);
-            } else {
-                openBackupScreenForFolder();
-            }
-        });
-    }
-
-    private void copyRecoveryCode(String grouped) {
-        // A clipboard write is a binder call into system_server; never let a
-        // dying clipboard service crash the app (see AutoCompleteView hardening).
-        try {
-            ClipboardManager cm = (ClipboardManager)
-                    requireContext().getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText(
-                        getString(R.string.settings_cloud_backup_title), grouped));
-                showErrorSnackbar(R.string.settings_sync_code_copied);
-            }
-        } catch (RuntimeException ignored) {
-            // Clipboard unavailable — the code is still shown for manual copy.
-        }
+        mCloudBackup.backUpOnceSetUp(targets);
+        Intent intent = new Intent(requireContext(), SettingsActivity.class);
+        intent.putExtra(SettingsActivity.EXTRA_OPEN_CLOUD_BACKUP, true);
+        startActivity(intent);
     }
 
     /** Enqueues a backup worker for each target and shows ONE "Backing up…"
@@ -822,12 +712,7 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
             NavigationUtils.navigateSafe(mNavController, R.id.p2p_receive);
         } else if (id == R.id.action_cloud_backup) {
             Intent intent = new Intent(mActivity, SettingsActivity.class);
-            // Routing, two ways:
-            //  - set up (code + folder) → the backed-up-files list (useful);
-            //  - everything else       → the Backup screen, which handles the
-            //    remaining states itself: a keyed user with no folder gets the
-            //    "Choose backup folder" CTA, a keyless user gets the Create /
-            //    "I have a recovery code" gateway (key-first gate).
+            // The files once there is a backup, the set-up before.
             String extra = mCloudBackup.isSetUp()
                     ? SettingsActivity.EXTRA_OPEN_CLOUD_BACKUP_FILES
                     : SettingsActivity.EXTRA_OPEN_CLOUD_BACKUP;

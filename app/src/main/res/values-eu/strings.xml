@@ -291,7 +291,6 @@
     <string name="settings_sync_export_failed">Ezin izan da fitxategia gorde</string>
     <string name="settings_sync_export_file_body">Firedown: laster-marken sinkronizazioaren berreskuratze-kodea\n\n%1$s\n\nKode hau zure sinkronizatutako laster-marken gako bakarra da. Daukan edonork irakur ditzake, eta ezin da berreskuratu galtzen bada.\n\nFitxategi hau EZ dago zifratuta. Inportatu kodea zure pasahitz-kudeatzailera, eta ezabatu fitxategi hau gero.</string>
     <string name="settings_sync_export_title">Gorde berreskuratze-kodea fitxategi batean</string>
-    <string name="settings_sync_help_title">Nola funtzionatzen duen sinkronizazioaren zifratzeak</string>
     <string name="settings_sync_last_synced">Aktibatuta. Azken sinkronizazioa %1$s</string>
     <string name="settings_sync_never_synced">Aktibatuta. Oraindik ez da sinkronizatu</string>
     <string name="settings_sync_restore_action">Berreskuratu</string>

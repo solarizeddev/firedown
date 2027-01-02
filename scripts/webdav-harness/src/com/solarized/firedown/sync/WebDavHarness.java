@@ -494,7 +494,9 @@ public final class WebDavHarness {
         new java.util.Random(4).nextBytes(longer);
         check(label + " bookmarks: none yet is an empty list",
                 store.readBookmarkFiles(account).isEmpty());
+        check(label + " accounts: no backup of this code yet", !store.accounts().contains(account));
         store.writeBookmarkFile(account, one, longer);
+        check(label + " accounts: bookmarks alone are a backup", store.accounts().contains(account));
         store.writeBookmarkFile(account, one, first);
         store.writeBookmarkFile(account, two, longer);
         java.util.Map<String, byte[]> read = new java.util.HashMap<>();
@@ -523,6 +525,9 @@ public final class WebDavHarness {
         store.deleteBookmarks(account);
         check(label + " bookmarks: deleting them leaves the backups",
                 store.readBookmarkFiles(account).isEmpty() && engine.loadManifest().size() == 1);
+        check(label + " accounts: files alone are a backup", store.accounts().contains(account));
+        store.deleteObject(account, engine.loadManifest().get(0).objectId);
+        check(label + " accounts: an emptied account is none", !store.accounts().contains(account));
         engine.deleteAll();
     }
 

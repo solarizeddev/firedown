@@ -8,6 +8,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.security.GeneralSecurityException;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Where backups live: the operations {@link VaultEngine} and
@@ -94,6 +95,16 @@ public interface BackupStore {
     /** Where exactly ("Google Drive › Backups"); the provider alone when
      *  nothing more is known. Cheap. */
     String locationLabel();
+
+    /**
+     * The accounts that have something in the place: the directory names under
+     * {@code Firedown Backup} with at least one sidecar or bookmarks file, an
+     * erased account left out. A name says nothing but "somebody's backup is
+     * here": it comes from the recovery code. Never short: a place that
+     * cannot be read to the end fails the call, since "no backup here" makes
+     * the app start a new one.
+     */
+    Set<String> accounts() throws IOException;
 
     /** Every committed entry of {@code account}; sweeps orphans
      *  ({@link BackupLayout#collectEntries}). Empty when nothing was

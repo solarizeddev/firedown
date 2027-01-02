@@ -225,7 +225,6 @@
     <string name="settings_sync_export_failed">Neizdevās saglabāt failu</string>
     <string name="settings_sync_export_file_body">Firedown: grāmatzīmju sinhronizācijas atkopšanas kods\n\n%1$s\n\nŠis kods ir vienīgā atslēga jūsu sinhronizētajām grāmatzīmēm. Ikviens, kuram tas ir, var tās izlasīt, un, ja to pazaudēsiet, to nevar atjaunot.\n\nŠis fails NAV šifrēts. Importējiet kodu paroļu pārvaldniekā, pēc tam izdzēsiet šo failu.</string>
     <string name="settings_sync_export_title">Saglabāt atkopšanas kodu failā</string>
-    <string name="settings_sync_help_title">Kā darbojas sinhronizācijas šifrēšana</string>
     <string name="settings_sync_last_synced">Ieslēgts. Pēdējoreiz sinhronizēts %1$s</string>
     <string name="settings_sync_never_synced">Ieslēgts. Vēl nav sinhronizēts</string>
     <string name="settings_sync_restore_action">Atjaunot</string>

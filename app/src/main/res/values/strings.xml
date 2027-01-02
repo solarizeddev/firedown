@@ -245,42 +245,36 @@
     <!-- Downloads list announce banner for the folder backup (same adapter/layout as
          the bookmarks one above, different copy). One-time, dismissible. -->
     <string name="cloud_banner_title">Back up your downloads</string>
-    <string name="cloud_banner_subtitle">Encrypted, to any folder: Google Drive, Dropbox, an SD card.</string>
+    <string name="cloud_banner_subtitle">Encrypted, to any folder: Google Drive, an SD card.</string>
     <string name="settings_sync_title">Sync bookmarks</string>
     <!-- Backup settings entry — one recovery code covering bookmark sync and the
          encrypted download backup in a folder the user chooses. -->
     <string name="settings_account_title">Backup</string>
     <string name="settings_account_summary">Encrypted download backup in a folder you choose, and bookmark sync. One recovery code</string>
     <!-- The recovery code unlocks BOTH bookmarks and backups. -->
-    <string name="settings_sync_show_code_shared_summary">The one key for your bookmarks and backups</string>
+    <string name="settings_sync_show_code_shared_summary">Show it, or use one from another phone</string>
     <string name="settings_sync_switch_summary">Off. Bookmarks stay on this device</string>
     <string name="settings_sync_never_synced">On. Not synced yet</string>
     <string name="settings_sync_last_synced">On. Last synced %1$s</string>
     <string name="settings_sync_restore_action">Restore</string>
     <!-- The bookmarks switch until there is a code and a backup place. -->
-    <string name="settings_sync_needs_backup">Set up backup first</string>
     <string name="settings_sync_link_title">I have a recovery code</string>
-    <string name="settings_sync_link_summary">Use another device\'s code, then choose its backup folder</string>
     <string name="settings_sync_link_dialog_title">Enter your recovery code</string>
     <string name="settings_sync_link_dialog_message">Paste the code from your other device. Its backups are readable here once this device also uses the same backup folder.</string>
-    <string name="settings_sync_link_action">Restore</string>
     <string name="settings_sync_link_ok">Code restored</string>
-    <string name="settings_sync_link_ok_choose_folder">Code restored. Now choose the same backup folder</string>
     <string name="settings_sync_link_bad">That recovery code doesn\'t look right</string>
-    <string name="settings_sync_link_replace_summary">Switch to another device\'s code and its backup folder</string>
     <string name="settings_sync_link_replace_title">Replace this device\'s recovery code?</string>
     <string name="settings_sync_link_replace_message">This device will use the other device\'s key. The two share a backup only when they also use the same backup folder.\n\nNothing is deleted, but anything already backed up under this device\'s current code needs that code to be read. Save it first.</string>
     <string name="settings_sync_link_replace_action">Continue</string>
     <string name="settings_sync_code_show_qr">Show QR code</string>
     <string name="settings_sync_code_hide_qr">Hide QR code</string>
     <string name="settings_sync_code_qr_desc">Recovery code as a QR code</string>
-    <string name="settings_sync_code_qr_hint">Scan this from your other device, then choose the same backup folder there.</string>
     <string name="settings_sync_link_scan">Scan</string>
     <string name="settings_sync_scan_title">Scan recovery code</string>
     <string name="settings_sync_scan_bad">That QR code isn\'t a recovery code</string>
     <string name="settings_sync_code_hint">Recovery code</string>
-    <string name="settings_sync_code_warning">The only key to your bookmarks and your downloads backup. Save it in your password manager. It can\'t be recovered if lost.</string>
-    <string name="settings_sync_code_saved_check">I\'ve saved my recovery code</string>
+    <string name="settings_sync_code_warning">It is the only way to open your backup. If you lose it, nobody can get your files back.</string>
+    <string name="settings_sync_code_saved_check">I\'ve saved it</string>
     <string name="settings_sync_code_created_title">Save your recovery code</string>
     <string name="settings_sync_show_code_title">Show recovery code</string>
     <string name="settings_sync_code_copy">Copy</string>
@@ -312,14 +306,11 @@
          readable offline live at their points of action (the reveal dialog's
          "only key" warning; the Safe Folder snackbar), the rest is website
          copy — one page kept current instead of 17 translated string sets. -->
-    <string name="settings_sync_help_title">How sync &amp; encryption work</string>
-    <string name="settings_sync_help_url" translatable="false">https://firedown.app/privacy</string>
-    <string name="settings_sync_help_url_display" translatable="false">firedown.app/privacy</string>
     <string name="settings_sync_delete_backup_title">Delete backed-up bookmarks</string>
     <string name="settings_sync_delete_backup_message">Deletes your bookmarks from your backup and turns off sync. The bookmarks on this device are kept. Other devices that still sync add theirs again.</string>
     <string name="settings_sync_delete_action">Delete</string>
     <string name="settings_sync_delete_backup_done">Bookmarks deleted from your backup</string>
-    <string name="settings_sync_delete_failed">Couldn\'t delete. Check your connection and try again</string>
+    <string name="settings_sync_delete_failed">Couldn\'t delete. Try again later</string>
 
     <!-- Backup (downloads encrypted into a folder the user picks — Google Drive,
          Dropbox, an SD card…). A SEPARATE feature from the local "Safe Folder";
@@ -331,7 +322,7 @@
         <item quantity="other">%d files</item>
     </plurals>
     <string name="settings_cloud_backup_active">Transfer in progress…</string>
-    <string name="cloud_backup_header_encrypted">encrypted end-to-end</string>
+    <string name="cloud_backup_header_encrypted">encrypted</string>
     <!-- Content description for the small cloud badge on a Downloads row that's backed up. -->
     <string name="cloud_backed_up_desc">Backed up</string>
     <string name="cloud_status_empty_title">Nothing backed up yet</string>
@@ -339,22 +330,47 @@
          shape: a title, one line, one button). The button creates the
          recovery code and goes straight on to choosing where to back up. -->
     <string name="backup_hero_setup_title">Back up your downloads</string>
-    <string name="backup_hero_setup_body">Encrypted on this phone, then saved where you choose.</string>
+    <string name="backup_hero_setup_body">Bookmarks too. Encrypted on this phone, then saved where you choose.</string>
     <string name="backup_hero_setup_cta">Set up backup</string>
     <!-- The status card's title once files are backed up: %1$s is a size, "854 MB". -->
     <string name="backup_hero_size">%1$s backed up</string>
+    <string name="backup_auto_title">Back up new downloads</string>
+    <string name="backup_auto_wifi">By itself, on Wi‑Fi</string>
+    <string name="backup_auto_local">By itself, when a download ends</string>
+    <string name="backup_choose_place">Choose place</string>
+    <string name="backup_try_again">Try again</string>
+    <string name="backup_found_title">There is a backup here</string>
+    <string name="backup_found_message">%1$s already has a Firedown backup. Enter its recovery code to open it.</string>
+    <string name="backup_found_open">Open backup</string>
+    <string name="backup_found_scan">Scan the code</string>
+    <string name="backup_found_new">Start a new backup</string>
+    <string name="backup_found_wrong">This code is for another backup</string>
+    <string name="backup_hero_new_phone">New phone? Choose the same place, then enter your recovery code.</string>
+    <string name="backup_last_seen">Last seen: %1$s, %2$s</string>
+    <string name="backup_look_failed">Couldn\'t look in %1$s</string>
+    <string name="backup_looking">Looking for a backup…</string>
+    <string name="backup_lost_cloud_body">Sign in to its app again, or choose another place. The files on this phone are safe.</string>
+    <string name="backup_lost_title">Can\'t reach %1$s</string>
+    <string name="backup_restore_all">Restore all</string>
+    <string name="backup_restore_space">%1$s. This phone has %2$s free.</string>
+    <string name="backup_server_title">Your own server</string>
+    <string name="backup_server_sub">Nextcloud, a NAS or S3 storage</string>
+    <string name="backup_server_webdav">Nextcloud or WebDAV</string>
+    <string name="backup_waiting_wifi">Waiting for Wi‑Fi</string>
+    <string name="backup_code_qr" translatable="false">QR</string>
+    <plurals name="backup_only_in_backup">
+        <item quantity="one">%d file is only in your backup</item>
+        <item quantity="other">%d files are only in your backup</item>
+    </plurals>
     <string name="cloud_status_empty_body">Back up a finished download from its ⋮ menu.</string>
-    <string name="settings_cloud_backup_files_summary">View and restore what you\'ve backed up</string>
+    <string name="settings_cloud_backup_files_summary">See, play and restore your files</string>
 
-    <string name="settings_cloud_backup_code_unavailable">Recovery code unavailable</string>
     <string name="settings_cloud_backup_delete_title">Delete backed-up files</string>
     <string name="settings_cloud_delete_title">Delete backup data</string>
-    <string name="settings_cloud_delete_summary">Bookmarks or backed-up files, permanently</string>
     <string name="settings_cloud_backup_delete_message">Permanently erases every backed-up file from your backup folder. The downloads on this device are kept.</string>
     <string name="settings_cloud_backup_delete_action">Delete</string>
     <string name="settings_cloud_backup_delete_started">Deleting your backup from the folder…</string>
     <string name="settings_cloud_backup_delete_done">Your backup was deleted</string>
-    <string name="settings_cloud_backup_delete_failed">Couldn\'t delete. Check that the folder is reachable and try again</string>
     <!-- The "Back up" download action + its first-run setup and result. -->
     <string name="cloud_backup_action">Back up</string>
     <string name="folder_backup_provider_phone">this phone</string>
@@ -364,26 +380,20 @@
     <string name="folder_backup_lost_notif_text">Firedown can\'t reach %1$s. Open Backup to choose the folder again.</string>
     <string name="folder_backup_lost_notif_text_noname">Firedown can\'t reach your backup folder. Open Backup to choose it again.</string>
     <string name="folder_backup_hero_title">Firedown Backup</string>
-    <string name="folder_backup_hero_on">On %1$s</string>
-    <string name="folder_backup_lost_title">Can\'t reach your backup folder</string>
     <string name="folder_backup_lost_body">The folder may have been moved, deleted or signed out. Choose it again to keep backing up. Nothing on this phone is affected.</string>
-    <string name="folder_backup_choose_cta">Choose backup folder</string>
-    <string name="folder_backup_pick_title">Where to back up</string>
+    <string name="folder_backup_pick_title">Where to keep your backup</string>
     <string name="folder_backup_pick_unavailable">No folder picker is available on this phone</string>
-    <string name="folder_backup_row_title">Backup folder</string>
+    <string name="folder_backup_row_title">Backup place</string>
     <!-- Provider › the picked folder's own name ("Google Drive › Backups"); the
          separator is typographic, not a word, so the base copy serves every
          locale (FolderStore.locationLabel). -->
     <string name="folder_backup_location" translatable="false">%1$s › %2$s</string>
-    <string name="folder_backup_change_title">Change the backup folder?</string>
-    <string name="folder_backup_change_message">New backups go to the folder you pick next. What\'s already in %1$s stays there and won\'t show in Backups until you choose that folder again. To bring it along, restore it to this phone first.</string>
-    <string name="folder_backup_change_confirm">Choose folder</string>
+    <string name="folder_backup_change_title">Change the backup place?</string>
+    <string name="folder_backup_change_message">New backups go to the place you pick next. What\'s already in %1$s stays there and won\'t show in Backups until you choose it again. To bring it along, restore it to this phone first.</string>
     <string name="folder_backup_place_volume_sub">In the picker, tap ☰ and choose %1$s</string>
-    <string name="folder_backup_place_removable_sub">The picker opens right on it</string>
-    <string name="folder_backup_place_cloud">Cloud storage</string>
+    <string name="folder_backup_place_cloud">A cloud app</string>
     <string name="folder_backup_place_cloud_sub">Google Drive, Nextcloud and more</string>
-    <string name="folder_backup_place_other">Somewhere else</string>
-    <string name="folder_backup_place_other_sub">Any other folder</string>
+    <string name="folder_backup_place_other">Another folder</string>
     <string name="folder_backup_place_signin">Not there? Sign in to the app first.</string>
     <string name="folder_backup_guide_title">Find your cloud app</string>
     <string name="folder_backup_guide_body">Tap ☰, pick your app, then a folder.</string>
@@ -392,9 +402,6 @@
     <string name="folder_backup_guide_app_nextcloud" translatable="false">Nextcloud</string>
     <!-- WebDAV: a server the user signs in to, the third kind of place
          (WebDavConnectFragment, canvas boards 5-8). -->
-    <string name="folder_backup_place_webdav">WebDAV server</string>
-    <string name="folder_backup_place_webdav_sub">Nextcloud, ownCloud or a NAS</string>
-    <string name="webdav_intro">Sign in to the server that will keep your backups. Firedown makes a “Firedown Backup” folder there.</string>
     <string name="webdav_address">Server address</string>
     <string name="webdav_address_help">The WebDAV address, or just the server name for Nextcloud and ownCloud.</string>
     <string name="webdav_user">User name</string>
@@ -423,7 +430,6 @@
          protocol name, which no locale translates. -->
     <string name="webdav_folder_row" translatable="false">%1$s · WebDAV</string>
     <string name="webdav_reconnect_cta">Reconnect</string>
-    <string name="webdav_lost_title">Can\'t reach your backup server</string>
     <string name="webdav_lost_body">It may be offline, or its password or certificate changed. Reconnect to keep backing up. Nothing on this phone is affected.</string>
     <string name="webdav_lost_notif_title">Backup server unreachable</string>
     <string name="webdav_lost_notif_text">Firedown can\'t reach %1$s. Open Backup to reconnect.</string>
@@ -435,8 +441,6 @@
          (S3ConnectFragment). The folder row names the bucket, then the
          protocol and the provider, which no locale translates. -->
     <string name="folder_backup_place_s3">S3 storage</string>
-    <string name="folder_backup_place_s3_sub">Backblaze B2, Cloudflare R2 or MinIO</string>
-    <string name="s3_intro">Back up to a bucket on any storage that speaks S3. Firedown makes a “Firedown Backup” folder in it.</string>
     <string name="s3_endpoint">Endpoint</string>
     <string name="s3_endpoint_help">The S3 endpoint your provider shows, like s3.us-west-004.backblazeb2.com.</string>
     <string name="s3_bucket">Bucket</string>
@@ -463,7 +467,6 @@
     <string name="s3_error_denied">This key can\'t back up to %1$s. It needs to list, read, write and delete there.</string>
     <string name="s3_error_region">This bucket is in another region. Enter the region your provider shows.</string>
     <string name="s3_error_full">This storage is out of space. Free some up, then try again.</string>
-    <string name="s3_lost_title">Can\'t reach your bucket</string>
     <string name="s3_lost_body">It may be offline, or its keys or permissions changed. Reconnect to keep backing up. Nothing on this phone is affected.</string>
     <string name="s3_folder_row" translatable="false">%1$s · S3 · %2$s</string>
     <string name="folder_backup_checking">Checking the folder…</string>
@@ -473,8 +476,7 @@
     <string name="folder_backup_guard_message">Firedown already keeps your downloads in %1$s. A backup there is lost with the phone. Choose a folder on a cloud app or an SD card instead.</string>
     <string name="folder_backup_guard_choose_other">Choose another</string>
     <string name="folder_backup_guard_use_anyway">Use it anyway</string>
-    <string name="folder_backup_rechoose_cta">Choose the folder again</string>
-    <string name="folder_backup_folder_set">Backup folder: %1$s</string>
+    <string name="folder_backup_folder_set">Backup place: %1$s</string>
     <string name="folder_backup_header_on">Firedown Backup on %1$s</string>
     <string name="cloud_backup_action_to">Back up to %1$s</string>
     <string name="folder_backup_setup_action">Set up backup</string>
@@ -488,10 +490,6 @@
     <string name="folder_backup_transfer_write">Couldn\'t write to the backup folder. Check its free space and try again</string>
     <string name="folder_backup_failed_notif_title">Couldn\'t back up %1$s</string>
     <string name="folder_backup_failed_notif_title_noname">Couldn\'t back up a file</string>
-    <string name="folder_backup_choose_first">Choose a backup folder first</string>
-    <string name="cloud_backup_setup_title">Set up backup</string>
-    <string name="cloud_backup_setup_message">Downloads are encrypted before they are copied to a folder you choose on Google Drive, Dropbox, an SD card or another place that outlives this phone. You get a recovery code, the only key, shared with bookmark sync. It can\'t be recovered if lost.</string>
-    <string name="cloud_backup_setup_create">Create key</string>
     <string name="cloud_backup_started">Backing up…</string>
     <string name="cloud_backup_none_eligible">Select finished files to back up</string>
     <string name="cloud_backup_safe_excluded">Safe Folder files stay on this device and can\'t be backed up</string>
@@ -1284,7 +1282,7 @@
     <string name="storage_offload_done">Removed from this phone · %1$s freed</string>
     <string name="storage_offload_unverified">Couldn\'t confirm these are still backed up, so nothing was removed. Check that the backup folder is reachable and try again.</string>
     <string name="storage_upsell_title">Save space with Backup</string>
-    <string name="storage_upsell_body">Back up downloads encrypted to Google Drive, Dropbox or an SD card, then free their space on this phone. They stay in your backup, ready to restore.</string>
+    <string name="storage_upsell_body">Back up downloads encrypted to Google Drive or an SD card, then free their space on this phone. They stay in your backup, ready to restore.</string>
     <string name="storage_upsell_button">Set up</string>
     <plurals name="storage_offload_summary">
         <item quantity="one">%1$d download (%2$s) is already in your backup folder. Remove it from this phone and keep it in Backups.</item>

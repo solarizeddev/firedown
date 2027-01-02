@@ -297,10 +297,8 @@ public class SettingsActivity extends BaseActivity {
                 mToolbar.setTitle(R.string.share_app_title);
             else if(id == R.id.settings_feedback)
                 mToolbar.setTitle(R.string.feedback_title);
-            else if(id == R.id.settings_webdav)
-                mToolbar.setTitle(R.string.folder_backup_place_webdav);
-            else if(id == R.id.settings_s3)
-                mToolbar.setTitle(R.string.folder_backup_place_s3);
+            else if(id == R.id.settings_server)
+                mToolbar.setTitle(R.string.backup_server_title);
             else if(id == R.id.settings_addons)
                 mToolbar.setTitle(R.string.addons_title);
             else if(id == R.id.settings_addon_sites)

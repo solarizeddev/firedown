@@ -264,7 +264,6 @@
     <string name="settings_sync_export_failed">فائل محفوظ نہیں ہو سکی</string>
     <string name="settings_sync_export_file_body">Firedown: بک مارک مطابقت پذیری ریکوری کوڈ\n\n%1$s\n\nیہ کوڈ آپ کے مطابقت پذیر بک مارکس کی واحد کنجی ہے۔ جس کے پاس بھی یہ ہو وہ انہیں پڑھ سکتا ہے، اور کھو جانے پر اسے بحال نہیں کیا جا سکتا۔\n\nیہ فائل خفیہ نہیں ہے۔ کوڈ کو اپنے پاس ورڈ مینیجر میں درآمد کریں، پھر یہ فائل حذف کر دیں۔</string>
     <string name="settings_sync_export_title">ریکوری کوڈ فائل میں محفوظ کریں</string>
-    <string name="settings_sync_help_title">مطابقت پذیری کی خفیہ کاری کیسے کام کرتی ہے</string>
     <string name="settings_sync_last_synced">آن۔ آخری مطابقت پذیری %1$s</string>
     <string name="settings_sync_never_synced">آن۔ ابھی تک مطابقت پذیر نہیں</string>
     <string name="settings_sync_restore_action">بحال کریں</string>

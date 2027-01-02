@@ -2,7 +2,6 @@ package com.solarized.firedown.settings;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.content.res.Configuration;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.text.Editable;
@@ -37,7 +36,8 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.navigation.NavBackStackEntry;
 import androidx.navigation.NavController;
 import androidx.navigation.fragment.NavHostFragment;
-import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.ConcatAdapter;
+import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import androidx.work.Data;
@@ -51,6 +51,7 @@ import com.solarized.firedown.StoragePaths;
 import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.phone.CloudBackupStreamActivity;
 import com.solarized.firedown.phone.SettingsActivity;
+import com.solarized.firedown.Preferences;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.sync.BackupStores;
@@ -100,12 +101,7 @@ public class CloudBackupListFragment extends Fragment
     @Inject
     SharedPreferences mPrefs;
 
-    /** Persisted grid/list choice for the Backups list (own key — independent of
-     *  the Downloads list's grid pref). */
-    private static final String PREF_GRID = "cloud_backup_grid";
-    private GridLayoutManager mLayoutManager;
-    /** Grid vs list for the committed file rows (transfer rows stay full-width). */
-    private boolean mEnableGrid;
+    private RestoreAllCardAdapter mRestoreCard;
 
     /** The app's ONE registered ComponentCallbacks2 — the memory-trim signal is
      *  fanned out through it (see {@code TrimMemoryListener} there) instead of
@@ -167,6 +163,7 @@ public class CloudBackupListFragment extends Fragment
      *  keeps it to one reload per worker across the observer's repeat ticks;
      *  grows with the finished-transfer count, bounded by the fragment's life. */
     private final Set<String> mReloadedTransferIds = new HashSet<>();
+    private final Set<String> mAskedTransferThumbs = new HashSet<>();
     /** Work IDs whose failure snackbar has already been shown. Its OWN set:
      *  {@link #mReloadedTransferIds} is claimed by the SUCCESS reload and the
      *  folder-lost status re-read, and reusing it would let whichever of
@@ -255,28 +252,9 @@ public class CloudBackupListFragment extends Fragment
         mSwipeRefresh.setOnChildScrollUpCallback((parent, child) ->
                 mRecycler != null && mRecycler.canScrollVertically(-1));
         mAdapter = new CloudBackupFileAdapter(this);
-        mRecycler.setAdapter(mAdapter);
-        // List ↔ grid, persisted. One GridLayoutManager drives both: span 1 for
-        // list, image_grid_number for grid. In-progress TRANSFER rows always
-        // span the full width (SpanSizeLookup) so an uploading file still reads
-        // as a row even in grid mode. The spacing below gives every item the
-        // same offsets whatever its column, so it fits both.
-        mEnableGrid = mPrefs.getBoolean(PREF_GRID, false);
-        mLayoutManager = new GridLayoutManager(requireContext(), gridSpanCount(mEnableGrid));
-        mLayoutManager.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup() {
-            @Override
-            public int getSpanSize(int position) {
-                // In LIST mode a transfer row spans the (single) column; in GRID
-                // mode it's a tile (span 1) among the committed tiles, like the
-                // Downloads grid. Committed files are always one cell.
-                if (mAdapter.isTransferPosition(position) && !mAdapter.isGrid()) {
-                    return mLayoutManager.getSpanCount();
-                }
-                return 1;
-            }
-        });
-        mRecycler.setLayoutManager(mLayoutManager);
-        mAdapter.enableGrid(mEnableGrid);
+        mRestoreCard = new RestoreAllCardAdapter(this::confirmRestoreAll);
+        mRecycler.setAdapter(new ConcatAdapter(mRestoreCard, mAdapter));
+        mRecycler.setLayoutManager(new LinearLayoutManager(requireContext()));
         // Same gutter as the Downloads list, and the same position-independent
         // spacing: an upload finishing above inserts a row and moves every
         // tile after it into another column without rebinding it, and
@@ -344,9 +322,9 @@ public class CloudBackupListFragment extends Fragment
         // hidden until the search action is tapped.
         setupSearchBar();
 
-        // Toolbar menu: the grid/list toggle while browsing, the delete action
-        // while multi-selecting (the two states swap on invalidateOptionsMenu,
-        // fired by enter/exitSelection and the toggle).
+        // Toolbar menu: search while browsing, the delete action while
+        // multi-selecting (the two swap on invalidateOptionsMenu, fired by
+        // enter/exitSelection).
         requireActivity().addMenuProvider(new MenuProvider() {
             @Override
             public void onCreateMenu(@NonNull Menu menu, @NonNull MenuInflater inflater) {
@@ -366,11 +344,6 @@ public class CloudBackupListFragment extends Fragment
                         menu.getItem(i).setVisible(false);
                     }
                     return;
-                }
-                MenuItem toggle = menu.findItem(R.id.action_view);
-                if (toggle != null) {
-                    toggle.setIcon(mEnableGrid
-                            ? R.drawable.ic_view_list_24 : R.drawable.ic_grid_view_24);
                 }
                 // Only offered when there is something it would do: an entry
                 // whose file is NOT on this device and is not already being
@@ -399,10 +372,6 @@ public class CloudBackupListFragment extends Fragment
                 }
                 if (!mSelectionMode && item.getItemId() == R.id.action_search) {
                     openSearchBar();
-                    return true;
-                }
-                if (!mSelectionMode && item.getItemId() == R.id.action_view) {
-                    toggleGrid();
                     return true;
                 }
                 if (!mSelectionMode && item.getItemId() == R.id.action_restore_all) {
@@ -472,26 +441,14 @@ public class CloudBackupListFragment extends Fragment
             if (ids != null) {
                 mCloudOnly.addAll(ids);
             }
-            // The restore-all overflow item is gated on this set.
+            // The restore-all card and overflow item are gated on this set.
             requireActivity().invalidateOptionsMenu();
+            updateHeader();
         });
         mViewModel.getSelection().observe(getViewLifecycleOwner(), selection -> {
             mAdapter.setSelection(selection);
             refreshSelection();
         });
-    }
-
-    @Override
-    public void onConfigurationChanged(@NonNull Configuration newConfig) {
-        super.onConfigurationChanged(newConfig);
-        // SettingsActivity declares configChanges="…orientation…", so a rotation
-        // does NOT recreate the fragment — recompute the grid span from the new
-        // orientation's resources (portrait 2 → landscape 4), the same as the
-        // Downloads grid does. List mode stays a single column. gridSpanCount()
-        // reads getResources() fresh, so it already reflects newConfig here.
-        if (mLayoutManager != null) {
-            mLayoutManager.setSpanCount(gridSpanCount(mEnableGrid));
-        }
     }
 
     @Override
@@ -591,7 +548,8 @@ public class CloudBackupListFragment extends Fragment
                             if (!running && !failed) {
                                 continue;
                             }
-                            if (running) {
+                            boolean waiting = VaultBackupWorker.isWaiting(wi);
+                            if (running && !waiting) {
                                 active = true;
                             }
                             if (s == WorkInfo.State.RUNNING) {
@@ -661,13 +619,16 @@ public class CloudBackupListFragment extends Fragment
                             String reason = failed ? failureShort(slug) : null;
                             transfers.add(new CloudBackupFileAdapter.Transfer(
                                     wi.getId().toString(), name, mime, done, total, failed,
-                                    reason));
+                                    reason, waiting ? getString(mCloudBackup.waitsForWifi()
+                                            ? R.string.backup_waiting_wifi
+                                            : R.string.home_cloud_waiting) : null));
                         }
                     }
                     boolean justFinished = mTransferActive && !active;
                     mTransferActive = active;
                     mTransferRunning = anyRunning;
                     mAdapter.setTransfers(transfers);
+                    resolveTransferThumbs(transfers);
                     render();
                     // Reload on EACH completion (newlyFinished), not only when the
                     // whole batch goes idle (justFinished) — the latter alone is what
@@ -793,6 +754,26 @@ public class CloudBackupListFragment extends Fragment
         });
     }
 
+    /** The file being uploaded is on this phone, so its row can show it. */
+    private void resolveTransferThumbs(List<CloudBackupFileAdapter.Transfer> transfers) {
+        List<VaultEntry> unresolved = new ArrayList<>();
+        for (CloudBackupFileAdapter.Transfer t : transfers) {
+            if (t.total > 0 && mAskedTransferThumbs.add(t.workId)) {
+                unresolved.add(new VaultEntry(t.workId, null, t.name, t.total,
+                        t.mime, 0, 0, null, null));
+            }
+        }
+        if (unresolved.isEmpty()) {
+            return;
+        }
+        mCloudBackup.resolveLocalThumbs(unresolved, models -> {
+            if (isAdded()) {
+                models.values().removeIf(model -> !(model instanceof DownloadEntity));
+                mAdapter.setThumbModels(models);
+            }
+        });
+    }
+
     /** Drives the LCEE state: content (any adapter row — committed entries AND
      *  transfer rows both count in getItemCount), the loading spinner (initial
      *  fetch only), or the empty illustration. Deliberately NOT gated on
@@ -851,7 +832,10 @@ public class CloudBackupListFragment extends Fragment
         if (mHeader == null || !isAdded()) {
             return;
         }
-        if (mEntries.isEmpty()) {
+        boolean restoreOffered = offersRestore();
+        mRestoreCard.bind(restoreOffered ? restorableEntries() : null,
+                restoreOffered ? freeDownloadBytes() : -1);
+        if (mEntries.isEmpty() || restoreOffered) {
             mHeader.setVisibility(View.GONE);
             return;
         }
@@ -895,7 +879,7 @@ public class CloudBackupListFragment extends Fragment
             return null;
         }
         if (!status.reachable) {
-            return getString(CloudStatusPreference.lostTitle(mCloudBackup.place()));
+            return CloudStatusPreference.lostTitle(requireContext(), status.providerLabel);
         }
         if (TextUtils.isEmpty(status.providerLabel)) {
             return getString(R.string.folder_backup_hero_title);
@@ -903,27 +887,6 @@ public class CloudBackupListFragment extends Fragment
         return getString(R.string.folder_backup_header_on, status.providerLabel);
     }
 
-
-    /** Grid span for the given mode: 1 = list (single column), else the same
-     *  orientation-aware grid span the Downloads grid uses
-     *  ({@code image_grid_number} — portrait 2, landscape 4, more on tablets).
-     *  Read fresh from resources so {@link #onConfigurationChanged} picks up the
-     *  new orientation's value on rotation. */
-    private int gridSpanCount(boolean grid) {
-        return grid ? getResources().getInteger(R.integer.image_grid_number) : 1;
-    }
-
-    /** Flips list ↔ grid: persists the choice, re-spans the layout, rebinds the
-     *  file rows, and swaps the toolbar icon. */
-    private void toggleGrid() {
-        mEnableGrid = !mEnableGrid;
-        mPrefs.edit().putBoolean(PREF_GRID, mEnableGrid).apply();
-        if (mLayoutManager != null) {
-            mLayoutManager.setSpanCount(gridSpanCount(mEnableGrid));
-        }
-        mAdapter.enableGrid(mEnableGrid);
-        requireActivity().invalidateOptionsMenu(); // swap the grid/list icon
-    }
 
     /** Inflates the full-width in-toolbar search field (the same bar Downloads
      *  uses) and adds it to the BORROWED activity toolbar, hidden until the search
@@ -978,6 +941,7 @@ public class CloudBackupListFragment extends Fragment
         mToolbar.setTitle("");
         mSearchBar.setVisibility(View.VISIBLE);
         requireActivity().invalidateOptionsMenu(); // hide the browse icons
+        updateHeader();
         // Up closes the search field. Route Up restoration through the activity
         // in closeSearchBar (never a fragment-bound lambda) — same reason as
         // exitSelection's restoreToolbarUp.
@@ -996,6 +960,7 @@ public class CloudBackupListFragment extends Fragment
         mSearchEdit.setText("");
         hideKeyboard(mSearchEdit);
         mSearchBar.setVisibility(View.GONE);
+        updateHeader();
         if (mToolbar != null) {
             mToolbar.setTitle(mTitleBeforeSearch != null
                     ? mTitleBeforeSearch : getString(R.string.cloud_backup_files_title));
@@ -1558,6 +1523,16 @@ public class CloudBackupListFragment extends Fragment
         }
     }
 
+    /** An existing backup was opened on this phone and nothing of it is here
+     *  yet: what the user most likely came for. */
+    private boolean offersRestore() {
+        if (!mPrefs.getBoolean(Preferences.CLOUD_BACKUP_OFFER_RESTORE, false)
+                || isSearchActive() || mEntries.isEmpty()) {
+            return false;
+        }
+        return restorableEntries().size() == mEntries.size();
+    }
+
     /**
      * "Restore all to this phone" — every folder-only entry back into Downloads
      * in one go: the counterpart of the Storage screen's "Free up space" (which
@@ -1620,6 +1595,8 @@ public class CloudBackupListFragment extends Fragment
         for (VaultEntry entry : targets) {
             enqueueRestore(entry);
         }
+        mPrefs.edit().putBoolean(Preferences.CLOUD_BACKUP_OFFER_RESTORE, false).apply();
+        updateHeader();
         requireActivity().invalidateOptionsMenu(); // the item retires once all are in flight
         snackbar(getResources().getQuantityString(
                 R.plurals.cloud_restore_started_many, targets.size(), targets.size()));

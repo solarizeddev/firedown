@@ -201,6 +201,20 @@ public final class S3Store implements BackupStore {
         return out;
     }
 
+    @Override
+    public Set<String> accounts() throws IOException {
+        Set<String> out = new HashSet<>();
+        String root = rootPrefix();
+        for (S3Client.ObjectInfo o : listAll(root, "look for a backup")) {
+            String[] parts = o.key.substring(root.length()).split("/", -1);
+            if (parts.length == 3 && BackupLayout.isAccountName(parts[0])
+                    && BackupLayout.isBackupFile(parts[1], parts[2])) {
+                out.add(parts[0]);
+            }
+        }
+        return out;
+    }
+
     private BackupLayout.Listing<S3Client.ObjectInfo> list(String account) throws IOException {
         String prefix = objectsPrefix(account);
         BackupLayout.Listing<S3Client.ObjectInfo> listing = new BackupLayout.Listing<>();
@@ -339,7 +353,18 @@ public final class S3Store implements BackupStore {
     public void deleteObject(String account, String objectId) throws IOException {
         cache.remove(account, objectId);
         s3.deleteObject(key(account, objectId + BackupLayout.ENTRY_EXT), "delete a sidecar");
-        deleteQuietly(key(account, objectId + BackupLayout.OBJECT_EXT));
+        if (deleteQuietly(key(account, objectId + BackupLayout.OBJECT_EXT))) {
+            return;
+        }
+        // The object stayed: another app's conflict copy of the sidecar would
+        // list the backup again.
+        List<BackupLayout.Item<S3Client.ObjectInfo>> copies =
+                list(account).entryCopies.get(objectId);
+        if (copies != null) {
+            for (BackupLayout.Item<S3Client.ObjectInfo> copy : copies) {
+                deleteQuietly(copy.handle.key);
+            }
+        }
     }
 
     /**
@@ -422,11 +447,13 @@ public final class S3Store implements BackupStore {
         s3.deleteObjects(keys, "delete the bookmarks");
     }
 
-    private void deleteQuietly(String key) {
+    /** Best-effort: the orphan sweep is the backstop. */
+    private boolean deleteQuietly(String key) {
         try {
             s3.deleteObject(key, "delete an orphan");
+            return true;
         } catch (IOException | RuntimeException ignored) {
-            // best-effort: the orphan sweep is the backstop
+            return false;
         }
     }
 

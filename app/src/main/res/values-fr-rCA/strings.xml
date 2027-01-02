@@ -223,7 +223,6 @@
     <string name="settings_sync_export_failed">Impossible d\'enregistrer le fichier</string>
     <string name="settings_sync_export_file_body">Firedown : code de récupération de la synchronisation des favoris\n\n%1$s\n\nCe code est la seule clé de vos favoris synchronisés. Quiconque le possède peut les lire, et il ne peut pas être récupéré s\'il est perdu.\n\nCe fichier n\'est PAS chiffré. Importez le code dans votre gestionnaire de mots de passe, puis supprimez ce fichier.</string>
     <string name="settings_sync_export_title">Enregistrer le code de récupération dans un fichier</string>
-    <string name="settings_sync_help_title">Comment fonctionne le chiffrement de la synchronisation</string>
     <string name="settings_sync_last_synced">Activé. Dernière synchronisation %1$s</string>
     <string name="settings_sync_never_synced">Activé. Pas encore synchronisé</string>
     <string name="settings_sync_restore_action">Restaurer</string>

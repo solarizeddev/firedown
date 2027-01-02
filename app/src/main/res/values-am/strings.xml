@@ -287,7 +287,6 @@
     <string name="settings_sync_export_failed">ፋይሉን ማስቀመጥ አልተቻለም</string>
     <string name="settings_sync_export_file_body">Firedown: የዕልባት ማመሳሰል መልሶ ማግኛ ኮድ\n\n%1$s\n\nይህ ኮድ ወደ የተመሳሰሉ ዕልባቶችዎ ብቸኛው ቁልፍ ነው። ያለው ማንኛውም ሰው ሊያነባቸው ይችላል፣ ከጠፋም መልሶ ማግኘት አይቻልም።\n\nይህ ፋይል አልተመሰጠረም። ኮዱን ወደ ይለፍ ቃል አስተዳዳሪዎ አስገብተው ከዚያ ይህን ፋይል ይሰርዙ።</string>
     <string name="settings_sync_export_title">የመልሶ ማግኛ ኮድ ወደ ፋይል አስቀምጥ</string>
-    <string name="settings_sync_help_title">የማመሳሰል ምስጠራ እንዴት እንደሚሰራ</string>
     <string name="settings_sync_last_synced">በርቷል። መጨረሻ የተመሳሰለው %1$s</string>
     <string name="settings_sync_never_synced">በርቷል። እስካሁን አልተመሳሰለም</string>
     <string name="settings_sync_restore_action">መልስ</string>

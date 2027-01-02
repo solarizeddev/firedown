@@ -324,7 +324,6 @@
     <string name="settings_sync_export_failed">Impossibile salvare il file</string>
     <string name="settings_sync_export_file_body">Firedown: codice di recupero della sincronizzazione dei segnalibri\n\n%1$s\n\nQuesto codice è l\'unica chiave dei tuoi segnalibri sincronizzati. Chiunque lo possieda può leggerli, e non può essere recuperato se viene perso.\n\nQuesto file NON è crittografato. Importa il codice nel tuo gestore di password, poi elimina questo file.</string>
     <string name="settings_sync_export_title">Salva il codice di recupero in un file</string>
-    <string name="settings_sync_help_title">Come funziona la crittografia della sincronizzazione</string>
     <string name="settings_sync_last_synced">Attivo. Ultima sincronizzazione %1$s</string>
     <string name="settings_sync_never_synced">Attivo. Non ancora sincronizzato</string>
     <string name="settings_sync_restore_action">Ripristina</string>

@@ -270,7 +270,6 @@
     <string name="settings_sync_export_failed">ഫയൽ സംരക്ഷിക്കാനായില്ല</string>
     <string name="settings_sync_export_file_body">Firedown: ബുക്ക്‌മാർക്ക് സിങ്ക് വീണ്ടെടുക്കൽ കോഡ്\n\n%1$s\n\nഈ കോഡ് നിങ്ങളുടെ സിങ്ക് ചെയ്ത ബുക്ക്‌മാർക്കുകൾക്കുള്ള ഏക കീ ആണ്. ഇത് കൈവശമുള്ള ആർക്കും അവ വായിക്കാം, നഷ്ടപ്പെട്ടാൽ ഇത് വീണ്ടെടുക്കാനാവില്ല.\n\nഈ ഫയൽ എൻക്രിപ്റ്റ് ചെയ്തിട്ടില്ല. കോഡ് നിങ്ങളുടെ പാസ്‌വേഡ് മാനേജറിലേക്ക് ഇമ്പോർട്ട് ചെയ്ത ശേഷം ഈ ഫയൽ ഇല്ലാതാക്കുക.</string>
     <string name="settings_sync_export_title">വീണ്ടെടുക്കൽ കോഡ് ഫയലിലേക്ക് സംരക്ഷിക്കുക</string>
-    <string name="settings_sync_help_title">സിങ്ക് എൻക്രിപ്ഷൻ എങ്ങനെ പ്രവർത്തിക്കുന്നു</string>
     <string name="settings_sync_last_synced">ഓൺ. അവസാനം സിങ്ക് ചെയ്തത് %1$s</string>
     <string name="settings_sync_never_synced">ഓൺ. ഇതുവരെ സിങ്ക് ചെയ്തിട്ടില്ല</string>
     <string name="settings_sync_restore_action">പുനഃസ്ഥാപിക്കുക</string>

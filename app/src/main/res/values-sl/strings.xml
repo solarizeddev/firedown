@@ -291,7 +291,6 @@
     <string name="settings_sync_export_failed">Datoteke ni bilo mogoče shraniti</string>
     <string name="settings_sync_export_file_body">Firedown: obnovitvena koda za sinhronizacijo zaznamkov\n\n%1$s\n\nTa koda je edini ključ do vaših sinhroniziranih zaznamkov. Kdorkoli jo ima, jih lahko prebere, in če jo izgubite, je ni mogoče obnoviti.\n\nTa datoteka NI šifrirana. Uvozite kodo v upravitelja gesel, nato pa to datoteko izbrišite.</string>
     <string name="settings_sync_export_title">Shrani obnovitveno kodo v datoteko</string>
-    <string name="settings_sync_help_title">Kako deluje šifriranje sinhronizacije</string>
     <string name="settings_sync_last_synced">Vklopljeno. Nazadnje sinhronizirano %1$s</string>
     <string name="settings_sync_never_synced">Vklopljeno. Še ni sinhronizirano</string>
     <string name="settings_sync_restore_action">Obnovi</string>

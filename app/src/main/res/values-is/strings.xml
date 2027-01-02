@@ -288,7 +288,6 @@
     <string name="settings_sync_export_failed">Tókst ekki að vista skrána</string>
     <string name="settings_sync_export_file_body">Firedown: endurheimtarkóði fyrir bókamerkjasamstillingu\n\n%1$s\n\nÞessi kóði er eini lykillinn að samstilltu bókamerkjunum þínum. Hver sem hefur hann getur lesið þau, og ekki er hægt að endurheimta hann ef hann týnist.\n\nÞessi skrá er EKKI dulkóðuð. Flyttu kóðann inn í lykilorðastjórann þinn og eyddu síðan þessari skrá.</string>
     <string name="settings_sync_export_title">Vista endurheimtarkóða í skrá</string>
-    <string name="settings_sync_help_title">Hvernig dulkóðun samstillingar virkar</string>
     <string name="settings_sync_last_synced">Kveikt. Síðast samstillt %1$s</string>
     <string name="settings_sync_never_synced">Kveikt. Ekki samstillt enn</string>
     <string name="settings_sync_restore_action">Endurheimta</string>

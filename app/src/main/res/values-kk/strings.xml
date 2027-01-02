@@ -290,7 +290,6 @@
     <string name="settings_sync_export_failed">Файлды сақтау мүмкін болмады</string>
     <string name="settings_sync_export_file_body">Firedown: бетбелгі синхрондауының қалпына келтіру коды\n\n%1$s\n\nБұл код синхрондалған бетбелгілеріңіздің жалғыз кілті болып табылады. Оны иеленген кез келген адам оларды оқи алады, ал жоғалса оны қалпына келтіру мүмкін емес.\n\nБұл файл шифрланБАҒАН. Кодты құпиясөз менеджеріңізге импорттап, содан кейін осы файлды жойыңыз.</string>
     <string name="settings_sync_export_title">Қалпына келтіру кодын файлға сақтау</string>
-    <string name="settings_sync_help_title">Синхрондау шифрлауы қалай жұмыс істейді</string>
     <string name="settings_sync_last_synced">Қосулы. Соңғы синхрондалғаны %1$s</string>
     <string name="settings_sync_never_synced">Қосулы. Әлі синхрондалмаған</string>
     <string name="settings_sync_restore_action">Қалпына келтіру</string>

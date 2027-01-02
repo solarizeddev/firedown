@@ -290,7 +290,6 @@
     <string name="settings_sync_export_failed">ਫ਼ਾਈਲ ਸੰਭਾਲੀ ਨਹੀਂ ਜਾ ਸਕੀ</string>
     <string name="settings_sync_export_file_body">Firedown: ਬੁੱਕਮਾਰਕ ਸਿੰਕ ਰਿਕਵਰੀ ਕੋਡ\n\n%1$s\n\nਇਹ ਕੋਡ ਹੀ ਤੁਹਾਡੇ ਸਿੰਕ ਕੀਤੇ ਬੁੱਕਮਾਰਕਾਂ ਦੀ ਇੱਕੋ-ਇੱਕ ਕੁੰਜੀ ਹੈ। ਜਿਸ ਕੋਲ ਇਹ ਹੈ ਉਹ ਉਨ੍ਹਾਂ ਨੂੰ ਪੜ੍ਹ ਸਕਦਾ ਹੈ, ਅਤੇ ਗੁਆਚ ਜਾਣ \'ਤੇ ਇਹ ਵਾਪਸ ਨਹੀਂ ਮਿਲ ਸਕਦਾ।\n\nਇਹ ਫ਼ਾਈਲ ਐਨਕ੍ਰਿਪਟ ਨਹੀਂ ਹੈ। ਕੋਡ ਨੂੰ ਆਪਣੇ ਪਾਸਵਰਡ ਮੈਨੇਜਰ ਵਿੱਚ ਆਯਾਤ ਕਰੋ, ਫਿਰ ਇਹ ਫ਼ਾਈਲ ਮਿਟਾ ਦਿਓ।</string>
     <string name="settings_sync_export_title">ਰਿਕਵਰੀ ਕੋਡ ਫ਼ਾਈਲ ਵਿੱਚ ਸੰਭਾਲੋ</string>
-    <string name="settings_sync_help_title">ਸਿੰਕ ਐਨਕ੍ਰਿਪਸ਼ਨ ਕਿਵੇਂ ਕੰਮ ਕਰਦੀ ਹੈ</string>
     <string name="settings_sync_last_synced">ਚਾਲੂ। ਆਖਰੀ ਸਿੰਕ %1$s</string>
     <string name="settings_sync_never_synced">ਚਾਲੂ। ਅਜੇ ਸਿੰਕ ਨਹੀਂ ਹੋਇਆ</string>
     <string name="settings_sync_restore_action">ਬਹਾਲ ਕਰੋ</string>

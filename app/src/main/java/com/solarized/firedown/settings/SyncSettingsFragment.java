@@ -13,6 +13,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.format.DateUtils;
+import android.text.format.Formatter;
 import android.text.TextUtils;
 import android.view.View;
 import android.widget.Button;
@@ -43,13 +44,13 @@ import androidx.work.WorkManager;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
 import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.AppLock;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.Preferences;
 import com.solarized.firedown.R;
 import com.solarized.firedown.StoragePaths;
-import com.solarized.firedown.phone.SettingsActivity;
 import com.solarized.firedown.phone.fragments.P2pScanFragment;
 import com.solarized.firedown.sync.BackupPlaces;
 import com.solarized.firedown.sync.BackupStores;
@@ -66,37 +67,26 @@ import com.solarized.firedown.utils.QrCodes;
 import java.io.File;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Set;
 
 import javax.inject.Inject;
 
 import dagger.hilt.android.AndroidEntryPoint;
 
 /**
- * The MERGED Backup screen (toolbar title "Backup") — the encrypted downloads
- * backup into a folder of the user's choosing front and center, bookmarks +
- * key plumbing secondary. The folder is any storage the system's file picker
- * can offer (Google Drive, Dropbox, Nextcloud, an SD card, the phone itself):
- * the app encrypts into it and reads back from it, and no Firedown server is
- * involved (the hosted service this replaced is gone — see CLAUDE.md).
+ * Settings → Backup. Encrypted copies of downloads, and bookmarks, in a place
+ * of the user's choosing ({@link CloudBackupManager}, {@link SyncManager}).
  *
- * <p>Top to bottom: the {@link CloudStatusPreference} status card (Signal's
- * shape, with its one button inside: "Set up backup" until a code and a
- * folder exist, "Choose the folder again" / "Reconnect" when the folder
- * stopped answering, none on a healthy backup), the adopt-a-code door, the "Backup
- * folder" row (where it is: "Google Drive › Backups"; tap = change it), the
- * Backups row, one secondary inline Bookmarks switch, the shared recovery
- * code behind a device-auth gate, the website's how-it-works page, and LAST
- * the erasure door. All crypto/IO work lives in {@link SyncManager} /
- * {@link CloudBackupManager}.
+ * <p><b>Setting up</b> is one button: choose the place, then the app looks for
+ * a backup already there. One found is opened with its recovery code; none
+ * means a new code, shown once with an "I've saved it" gate. So nobody is
+ * asked for a code before there is something it opens, and a new phone needs
+ * nothing but the same place. A process that dies between the steps leaves a
+ * place with no code, and the same button goes on from there.
  *
- * <p>The hero binds {@link CloudBackupManager#lastStatus()} synchronously on
- * entry (the singleton's last good snapshot) and the async
- * {@link CloudBackupManager#loadStatus} result then updates it in place — so
- * re-entering the screen never flashes the empty state while the folder
- * round-trip is in flight. The one fact the cached snapshot cannot carry is a
- * LOST folder (the cache keeps only successful reads), so the fragment keeps
- * the latest loaded status itself ({@link #mLastLoaded}) and the card's
- * button follows it.
+ * <p>The card binds {@link CloudBackupManager#lastStatus()} at once and the
+ * fresh read updates it in place. The manager keeps only successful reads, so
+ * a place that stopped answering is remembered here ({@link #mLastLoaded}).
  */
 @AndroidEntryPoint
 public class SyncSettingsFragment extends BasePreferenceFragment
@@ -113,30 +103,15 @@ public class SyncSettingsFragment extends BasePreferenceFragment
 
     private CloudStatusPreference mStatus;
     private Preference mFiles;
-    /** "Backup folder" — WHERE as the summary, tap = change (changeFolder). */
+    /** Where the backup is; a tap changes it. */
     private Preference mFolderRow;
-    /** The ONE erasure door (see settings_sync.xml) → CloudDeleteFragment, the
-     *  two-row sub-screen; hidden while neither scoped deletion applies. */
     private Preference mDeleteDoor;
-    /** What the door can offer right now — set by the two visibility paths
-     *  (bookmarks sync on; backup set up) and read by applyDeleteDoor(). */
-    private boolean mBookmarksDeletable;
-    private boolean mBackupsDeletable;
+    private SwitchPreferenceCompat mAutoSwitch;
     private SwitchPreferenceCompat mBookmarksSwitch;
-    private Preference mHelp;
-    // The ONE recovery-code row — SHARED (bookmarks + downloads), shown once
-    // the account exists; its reveal dialog carries Copy AND Save-to-file
-    // behind the single device-auth (was two rows / two auth prompts).
     private Preference mShowCode;
-    private Preference mLinkCode;
-    // The two title-less card groups updateState() swaps by life stage: the
-    // KEY group (Recovery code + the adopt door) and the USE group (Backups,
-    // Sync bookmarks). XML-inflate orders captured on first use so the
-    // not-set-up state restores the onboarding order exactly.
-    private PreferenceCategory mKeyGroup;
     private PreferenceCategory mUseGroup;
-    private int mKeyGroupBaseOrder = Integer.MIN_VALUE;
-    private int mUseGroupBaseOrder = Integer.MIN_VALUE;
+    private PreferenceCategory mAutoGroup;
+    private PreferenceCategory mDeleteGroup;
 
     /** True while a transfer is running, so a usage refresh doesn't clobber the
      *  live "Transfer in progress…" status. */
@@ -152,10 +127,11 @@ public class SyncSettingsFragment extends BasePreferenceFragment
     @Nullable
     private CloudBackupManager.Status mLastLoaded;
 
-    /** "Checking the folder…" while a picked folder's write check runs;
-     *  dismissed by the check's answer. */
+    /** Shown while the picked place is checked or looked into. */
     @Nullable
     private Snackbar mCheckingSnackbar;
+    /** One look at a time: a second answer would open a second dialog. */
+    private boolean mLooking;
 
     /** Last bookmark-sync state seen, so the failure snackbar fires only on a
      *  fresh SYNCING -> ERROR transition (not on every entry with a stale
@@ -201,6 +177,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
         // The "Where to back up" sheet's pick, the same mechanism and for the
         // same reason (a pick made just before a rotation still lands).
         observePlaceResult();
+        observeServerResult();
         // Live status: while a backup/restore runs, the hero caption reads
         // "Transfer in progress…" instead of the static usage.
         WorkManager.getInstance(requireContext().getApplicationContext())
@@ -217,7 +194,8 @@ public class SyncSettingsFragment extends BasePreferenceFragment
                             // "Transfer in progress…" on this screen for hours
                             // with no actual transfer (on-device ghost).
                             if (s == WorkInfo.State.RUNNING
-                                    || (s == WorkInfo.State.ENQUEUED && hasBackupTag(wi))) {
+                                    || (s == WorkInfo.State.ENQUEUED && hasBackupTag(wi)
+                                            && !VaultBackupWorker.isWaiting(wi))) {
                                 active = true;
                                 break;
                             }
@@ -259,12 +237,12 @@ public class SyncSettingsFragment extends BasePreferenceFragment
         mFiles = findPreference(Preferences.SETTINGS_CLOUD_BACKUP_FILES);
         mFolderRow = findPreference(Preferences.SETTINGS_CLOUD_BACKUP_FOLDER);
         mDeleteDoor = findPreference(Preferences.SETTINGS_CLOUD_DELETE);
+        mAutoSwitch = findPreference(Preferences.CLOUD_BACKUP_AUTO);
         mBookmarksSwitch = findPreference(Preferences.SYNC_ENABLED);
-        mHelp = findPreference(Preferences.SETTINGS_SYNC_HELP);
         mShowCode = findPreference(Preferences.SETTINGS_SYNC_SHOW_CODE);
-        mLinkCode = findPreference(Preferences.SETTINGS_SYNC_LINK_CODE);
-        mKeyGroup = findPreference(Preferences.SETTINGS_CLOUD_GROUP_KEY);
         mUseGroup = findPreference(Preferences.SETTINGS_CLOUD_GROUP_USE);
+        mAutoGroup = findPreference(Preferences.SETTINGS_CLOUD_GROUP_AUTO);
+        mDeleteGroup = findPreference(Preferences.SETTINGS_CLOUD_GROUP_DELETE);
 
         if (mFiles != null) {
             mFiles.setOnPreferenceClickListener(this);
@@ -274,6 +252,13 @@ public class SyncSettingsFragment extends BasePreferenceFragment
         }
         if (mDeleteDoor != null) {
             mDeleteDoor.setOnPreferenceClickListener(this);
+        }
+        if (mAutoSwitch != null) {
+            mAutoSwitch.setOnPreferenceChangeListener((pref, newValue) -> {
+                mCloudBackup.setAutomatic(Boolean.TRUE.equals(newValue));
+                updateState();
+                return false;
+            });
         }
         if (mBookmarksSwitch != null) {
             // Never let the switch self-persist — SyncManager owns SYNC_ENABLED
@@ -292,16 +277,9 @@ public class SyncSettingsFragment extends BasePreferenceFragment
                 return false;
             });
         }
-        if (mHelp != null) {
-            mHelp.setOnPreferenceClickListener(this);
-        }
         if (mShowCode != null) {
             mShowCode.setOnPreferenceClickListener(this);
         }
-        if (mLinkCode != null) {
-            mLinkCode.setOnPreferenceClickListener(this);
-        }
-
         tintIcons();
         updateState();
         addDebugAccountIdRow();
@@ -330,109 +308,51 @@ public class SyncSettingsFragment extends BasePreferenceFragment
                     NavigationUtils.navigateSafe(mNavController, R.id.action_sync_to_files);
             case Preferences.SETTINGS_CLOUD_DELETE ->
                     NavigationUtils.navigateSafe(mNavController, R.id.action_sync_to_delete);
-            case Preferences.SETTINGS_SYNC_HELP -> openHelpPage();
-            case Preferences.SETTINGS_SYNC_SHOW_CODE -> authThenShowCode();
-            case Preferences.SETTINGS_SYNC_LINK_CODE -> showLinkDialog();
+            case Preferences.SETTINGS_SYNC_SHOW_CODE -> showCodeChoices();
         }
         return true;
     }
 
-    /**
-     * Reflects persisted state into every section. The KEY is the account
-     * gateway: a recovery code must exist before EITHER feature can be used, so
-     * "Set up backup" creates one before the place chooser, the Backups row is
-     * hidden and the Bookmarks switch is disabled — the folder can only be
-     * chosen once there is a key to encrypt into it with.
-     */
+    /** Shows what there is: the card alone until the backup is set up. */
     private void updateState() {
-        boolean hasKey = mCloudBackup.hasAccount();
-        boolean hasFolder = mCloudBackup.hasFolder();
         boolean setUp = mCloudBackup.isSetUp();
         boolean on = mSyncManager.isEnabled();
-
-        // The adopt-an-existing-account door, shown in BOTH states — the second
-        // device in a two-device pair usually has a code of its OWN (it created
-        // one, or backed a file up, before being pointed at the first device's
-        // folder), and gating this row on !hasKey left that user no way in at
-        // all: the only route to one shared account was clearing app data.
-        // Post-key it is a REPLACE, so showLinkDialog warns first (the current
-        // code is the only key to whatever sits under it in the folder). The
-        // key-first gate is unaffected — adopting a code produces a key rather
-        // than bypassing one.
-        if (mLinkCode != null) {
-            mLinkCode.setVisible(true);
-            mLinkCode.setSummary(hasKey
-                    ? R.string.settings_sync_link_replace_summary
-                    : R.string.settings_sync_link_summary);
+        if (mAutoSwitch != null) {
+            mAutoSwitch.setChecked(mCloudBackup.isAutomatic());
+            mAutoSwitch.setSummary(mCloudBackup.waitsForWifi()
+                    ? R.string.backup_auto_wifi : R.string.backup_auto_local);
         }
-        // Group order follows the account's LIFE STAGE. The XML order (the
-        // KEY group — Recovery code + the adopt door — above the USE group)
-        // is the ONBOARDING shape: the adopt door is the second way in, so it
-        // belongs right under the setup card while there is nothing else to
-        // reach. Once the backup is SET UP the priorities invert: Backups is
-        // the daily-use row of the whole screen and the key rows once-ever
-        // actions, so the USE group (Backups + Sync bookmarks) swaps above the
-        // KEY group. The GROUPS swap, not rows, so each card group stays whole
-        // in both stages. Base orders are captured once (orderingAsAdded
-        // assigns them at inflate); the not-set-up branch restores them, so the
-        // erase path flips the screen back.
-        if (mKeyGroup != null && mUseGroup != null) {
-            if (mKeyGroupBaseOrder == Integer.MIN_VALUE) {
-                mKeyGroupBaseOrder = mKeyGroup.getOrder();
-                mUseGroupBaseOrder = mUseGroup.getOrder();
-            }
-            mUseGroup.setOrder(setUp ? mKeyGroupBaseOrder : mUseGroupBaseOrder);
-            mKeyGroup.setOrder(setUp ? mUseGroupBaseOrder : mKeyGroupBaseOrder);
-        }
-        applyManageVisibility(setUp);
-        // Bookmarks switch: bookmarks go where the downloads go, so it waits
-        // for the same set-up; checked state mirrors SyncManager (the switch
-        // never self-persists).
         if (mBookmarksSwitch != null) {
-            mBookmarksSwitch.setEnabled(setUp);
             mBookmarksSwitch.setChecked(on);
-            mBookmarksSwitch.setSummary(!setUp
-                    ? getString(R.string.settings_sync_needs_backup)
-                    : on ? lastSyncedSummary()
-                         : getString(R.string.settings_sync_switch_summary));
+            mBookmarksSwitch.setSummary(on ? lastSyncedSummary()
+                    : getString(R.string.settings_sync_switch_summary));
         }
-        mBookmarksDeletable = mSyncManager.hasBackedUpBookmarks();
-        applyDeleteDoor();
-        // The recovery-code row is SHARED → shown once a key exists.
         if (mShowCode != null) {
-            mShowCode.setVisible(hasKey);
+            // A code made before this phone had a place is still the user's.
+            mShowCode.setVisible(mCloudBackup.hasAccount());
         }
-
-        updateStatusHero(hasKey, hasFolder, setUp);
+        if (mFiles != null) {
+            mFiles.setVisible(setUp);
+        }
+        setGroupVisible(mUseGroup, mCloudBackup.hasAccount());
+        setGroupVisible(mAutoGroup, setUp);
+        setGroupVisible(mDeleteGroup, setUp);
+        updateStatus(setUp);
     }
 
-    /**
-     * Binds the status hero: the last cached snapshot FIRST (synchronous — no
-     * flash of the empty state on re-entry), then the fresh {@link
-     * CloudBackupManager#loadStatus} result updates it in place. The card's
-     * button follows the same two-phase bind, because it depends on whether
-     * the folder answered ({@link #applyCardAction}).
-     */
-    private void updateStatusHero(boolean hasKey, boolean hasFolder, boolean setUp) {
+    private static void setGroupVisible(@Nullable PreferenceCategory group, boolean visible) {
+        if (group != null) {
+            group.setVisible(visible);
+        }
+    }
+
+    /** What is known at once, then the fresh read. */
+    private void updateStatus(boolean setUp) {
         if (mStatus == null) {
             return;
         }
         mStatus.setActive(mTransferActive);
-        mStatus.setPlace(mCloudBackup.place());
-        mStatus.setProvider(mCloudBackup.locationLabel());
-        applyFolderRow(hasKey && hasFolder);
-        CloudBackupManager.Status known = knownStatus();
-        if (known != null) {
-            mStatus.setSetUp(known.setUp);
-            mStatus.setReachable(known.reachable);
-            mStatus.setUsage(known.fileCount, known.totalBytes);
-        } else {
-            mStatus.setSetUp(setUp);
-            mStatus.setReachable(true);
-            mStatus.setUsage(mCloudBackup.lastKnownFileCount(),
-                    mCloudBackup.lastKnownTotalBytes());
-        }
-        applyCardAction(hasKey, hasFolder, setUp, known);
+        showStatus(setUp, knownStatus());
         if (!setUp) {
             return;
         }
@@ -441,41 +361,77 @@ public class SyncSettingsFragment extends BasePreferenceFragment
                 return;
             }
             mLastLoaded = status;
-            applyManageVisibility(status.setUp);
-            mStatus.setSetUp(status.setUp);
-            mStatus.setReachable(status.reachable);
-            mStatus.setUsage(status.fileCount, status.totalBytes);
-            // The read that just landed also named the folder (FolderStore
-            // remembers it from the reachability query), so the hero and
-            // the row can say "Google Drive › Backups" from here on.
-            mStatus.setProvider(status.location);
-            applyFolderRow(mCloudBackup.hasAccount() && mCloudBackup.hasFolder());
-            applyCardAction(mCloudBackup.hasAccount(), mCloudBackup.hasFolder(),
-                    status.setUp, status);
+            showStatus(status.setUp, status);
         });
     }
 
-    /**
-     * The "Backup folder" row: WHERE the backup is, as the summary
-     * ("Google Drive › Backups" — the provider, then the picked folder's own
-     * name, {@link CloudBackupManager#locationLabel()}), and the ONE door to
-     * change it. Shown once a KEY and a folder exist, in every folder state:
-     * a lost folder still has a name worth stating, and the row's tap confirms
-     * before the chooser whenever the folder holds files. Gated on the key
-     * like the card's button (a restored install can carry a folder URI with no code;
-     * the key-first gate must hold on this door too).
-     */
+    private void showStatus(boolean setUp, @Nullable CloudBackupManager.Status status) {
+        boolean lost = setUp && status != null && status.setUp && !status.reachable;
+        mStatus.setPlace(mCloudBackup.place(), mCloudBackup.isCloudApp());
+        mStatus.setProvider(mCloudBackup.providerLabel(), mCloudBackup.locationLabel());
+        mStatus.setSetUp(setUp);
+        mStatus.setReachable(!lost);
+        mStatus.setUsage(status != null ? status.fileCount : mCloudBackup.lastKnownFileCount(),
+                status != null ? status.totalBytes : mCloudBackup.lastKnownTotalBytes());
+        // Lost, the card's own button changes the place.
+        applyFolderRow(setUp && !lost);
+        if (mFiles != null) {
+            mFiles.setSummary(lost ? lastSeenSummary()
+                    : getString(R.string.settings_cloud_backup_files_summary));
+        }
+        if (!setUp) {
+            mStatus.setActions(R.string.backup_hero_setup_cta, this::setUpBackup, 0, null);
+        } else if (!lost) {
+            mStatus.setActions(0, null, 0, null);
+        } else if (mCloudBackup.usesServer()) {
+            mStatus.setActions(R.string.webdav_reconnect_cta, this::openServer,
+                    R.string.backup_choose_place, this::showPlaceChooser);
+        } else {
+            mStatus.setActions(R.string.backup_try_again, this::tryAgain,
+                    R.string.backup_choose_place, this::showPlaceChooser);
+        }
+    }
+
+    /** Asks the place again; the card says so until it answers. */
+    private void tryAgain() {
+        View view = getView();
+        if (view != null) {
+            showChecking(view, R.string.folder_backup_checking);
+        }
+        mCloudBackup.loadStatus(status -> {
+            hideChecking();
+            if (isAdded() && mStatus != null) {
+                mLastLoaded = status;
+                showStatus(status.setUp, status);
+            }
+        });
+    }
+
+    /** "Last seen: 14 files, 854 MB", or nothing when it never answered. */
+    @Nullable
+    private String lastSeenSummary() {
+        int files = mCloudBackup.lastKnownFileCount();
+        long bytes = mCloudBackup.lastKnownTotalBytes();
+        if (files < 0 || bytes < 0) {
+            return null;
+        }
+        return getString(R.string.backup_last_seen,
+                getResources().getQuantityString(
+                        R.plurals.settings_cloud_backup_file_count, files, files),
+                Formatter.formatShortFileSize(requireContext(), bytes));
+    }
+
     /** Which kind of place the folder row's glyph shows now (null = the
      *  XML's), so the icon is swapped only when the kind changes. */
     @Nullable
     private BackupStores.Place mFolderRowPlace;
 
-    private void applyFolderRow(boolean hasFolder) {
+    private void applyFolderRow(boolean show) {
         if (mFolderRow == null) {
             return;
         }
-        mFolderRow.setVisible(hasFolder);
-        if (!hasFolder) {
+        mFolderRow.setVisible(show);
+        if (!show) {
             return;
         }
         BackupStores.Place place = mCloudBackup.place();
@@ -518,56 +474,127 @@ public class SyncSettingsFragment extends BasePreferenceFragment
         return mCloudBackup.lastStatus();
     }
 
-    /**
-     * The status card's one button, shown only while a step is owed: "Set up
-     * backup" until a key AND a folder exist (it creates the code, then goes
-     * straight on to "Where to back up" — the user sees one step, not the
-     * numbered roadmap this replaced), and "Choose the folder again" /
-     * "Reconnect" when the folder stopped answering. A healthy backup shows
-     * no button; the "Backup folder" row carries the change.
-     */
-    private void applyCardAction(boolean hasKey, boolean hasFolder, boolean setUp,
-                                 @Nullable CloudBackupManager.Status status) {
-        if (mStatus == null) {
-            return;
-        }
-        boolean lost = setUp && status != null && status.setUp && !status.reachable;
-        if (!hasKey || !hasFolder) {
-            mStatus.setAction(R.string.backup_hero_setup_cta, this::setUpBackup);
-        } else if (lost) {
-            boolean server = mCloudBackup.usesServer();
-            mStatus.setAction(server
-                            ? R.string.webdav_reconnect_cta : R.string.folder_backup_rechoose_cta,
-                    server ? this::openServer : this::showPlaceChooser);
-        } else {
-            mStatus.setAction(0, null);
-        }
-    }
-
-    /** "Set up backup": the recovery code first (with its "I've saved it"
-     *  gate), then the place chooser; with a code already there, the chooser
-     *  alone. */
+    /** The place first; with a place and no code (left half-way), on from
+     *  there. */
     private void setUpBackup() {
-        if (!mCloudBackup.hasAccount()) {
-            createCode();
+        if (mCloudBackup.hasFolder() && !mCloudBackup.hasAccount()) {
+            lookForBackup(null);
         } else {
             showPlaceChooser();
         }
     }
 
-    /** The Backups row (+ the backed-up-files erasure) waits for set-up. */
-    private void applyManageVisibility(boolean show) {
-        if (mFiles != null) {
-            mFiles.setVisible(show);
+    /**
+     * The place is chosen and answers. With a code the backup is set up;
+     * without one, whether there is a backup in it decides what comes next.
+     */
+    private void onPlaceSet() {
+        mLastLoaded = null;
+        updateState();
+        if (mCloudBackup.hasAccount()) {
+            onSetUpComplete();
+        } else {
+            lookForBackup(null);
         }
-        mBackupsDeletable = show;
-        applyDeleteDoor();
     }
 
-    /** The erasure door shows while at least one scoped deletion applies. */
-    private void applyDeleteDoor() {
-        if (mDeleteDoor != null) {
-            mDeleteDoor.setVisible(mBookmarksDeletable || mBackupsDeletable);
+    /** {@code code} is one just scanned, put in the field. */
+    private void lookForBackup(@Nullable String code) {
+        View view = getView();
+        if (mLooking || view == null) {
+            return;
+        }
+        mLooking = true;
+        showChecking(view, R.string.backup_looking);
+        mCloudBackup.findBackups(found -> {
+            mLooking = false;
+            hideChecking();
+            if (!isAdded() || getView() == null || mCloudBackup.hasAccount()) {
+                return;
+            }
+            if (!found.looked) {
+                // Not "none": a new backup started now would hide the old one.
+                Snackbar.make(getView(), getString(R.string.backup_look_failed,
+                                mCloudBackup.providerLabel()), Snackbar.LENGTH_INDEFINITE)
+                        .setAction(R.string.backup_try_again, v -> lookForBackup(code))
+                        .show();
+            } else if (found.accounts.isEmpty()) {
+                createCode();
+            } else {
+                showFound(found.accounts, code);
+            }
+        });
+    }
+
+    private void showFound(@NonNull Set<String> accounts, @Nullable String code) {
+        View view = getLayoutInflater().inflate(R.layout.dialog_backup_found, null);
+        TextView message = view.findViewById(R.id.found_message);
+        message.setText(getString(R.string.backup_found_message, mCloudBackup.locationLabel()));
+        TextInputLayout layout = view.findViewById(R.id.found_code_layout);
+        TextInputEditText field = view.findViewById(R.id.found_code);
+        if (code != null) {
+            field.setText(code);
+        }
+        AlertDialog dialog = new SecureDialogBuilder(requireContext())
+                .setTitle(R.string.backup_found_title)
+                .setView(view)
+                .create();
+        view.findViewById(R.id.found_open).setOnClickListener(v -> {
+            String typed = field.getText() == null ? "" : field.getText().toString().trim();
+            if (!mSyncManager.looksLikeRecoveryCode(typed)) {
+                layout.setError(getString(R.string.settings_sync_link_bad));
+                return;
+            }
+            if (!CloudBackupManager.opens(typed, accounts)) {
+                layout.setError(getString(R.string.backup_found_wrong));
+                return;
+            }
+            dialog.dismiss();
+            mCloudBackup.forgetCachedStatus();
+            mLastLoaded = null;
+            mSyncManager.linkWithCode(typed, ok -> {
+                if (!isAdded()) {
+                    return;
+                }
+                if (!ok) {
+                    snackbar(getString(R.string.settings_sync_link_bad));
+                    return;
+                }
+                mSharedPreferences.edit().putBoolean(Preferences.CLOUD_BACKUP_OFFER_RESTORE, true).apply();
+                onSetUpComplete();
+                NavigationUtils.navigateSafe(mNavController, R.id.action_sync_to_files);
+            });
+        });
+        view.findViewById(R.id.found_scan).setOnClickListener(v -> {
+            dialog.dismiss();
+            openRecoveryCodeScanner();
+        });
+        view.findViewById(R.id.found_new).setOnClickListener(v -> {
+            dialog.dismiss();
+            createCode();
+        });
+        dialog.show();
+    }
+
+    private void onSetUpComplete() {
+        updateState();
+        mCloudBackup.onSetUp(started -> {
+            if (started > 0 && isAdded()) {
+                snackbar(getString(R.string.cloud_backup_started));
+            }
+        });
+    }
+
+    private void showChecking(@NonNull View view, int text) {
+        hideChecking();
+        mCheckingSnackbar = Snackbar.make(view, text, Snackbar.LENGTH_INDEFINITE);
+        mCheckingSnackbar.show();
+    }
+
+    private void hideChecking() {
+        if (mCheckingSnackbar != null) {
+            mCheckingSnackbar.dismiss();
+            mCheckingSnackbar = null;
         }
     }
 
@@ -592,25 +619,15 @@ public class SyncSettingsFragment extends BasePreferenceFragment
                 .setTitle(R.string.folder_backup_change_title)
                 .setMessage(getString(R.string.folder_backup_change_message,
                         mCloudBackup.locationLabel()))
-                .setPositiveButton(R.string.folder_backup_change_confirm,
+                .setPositiveButton(R.string.backup_choose_place,
                         (dialog, which) -> showPlaceChooser())
                 .setNegativeButton(R.string.cancel, null)
                 .show();
     }
 
-    /**
-     * "Where to back up": a sheet with one card per KIND of place, always
-     * shown ({@link BackupPlacesSheetDialogFragment}): cloud storage, a WebDAV
-     * server, an S3 bucket, the SD card / USB drive while one is in (its own
-     * picker intent opens right on it), "Somewhere else". Cloud storage first
-     * opens the sheet's "Find your cloud app" page, which shows the ☰ the
-     * picker hides cloud apps behind before the user is on a screen that is
-     * not ours. The pick comes back through {@link #observePlaceResult} and
-     * opens from here, where the pickers are registered. The cloud card
-     * names only apps verified to take a folder pick and needs no detection,
-     * which is what the per-app rows it replaced could not do (see
-     * {@link BackupPlaces}).
-     */
+    /** One card per kind of place ({@link BackupPlacesSheetDialogFragment}).
+     *  The pick comes back through {@link #observePlaceResult}: the system
+     *  pickers are registered here. */
     private void showPlaceChooser() {
         NavigationUtils.navigateSafe(mNavController, R.id.action_sync_to_places);
     }
@@ -649,8 +666,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
             return;
         }
         switch (place) {
-            case BackupPlacesSheetDialogFragment.PLACE_WEBDAV -> openWebDav();
-            case BackupPlacesSheetDialogFragment.PLACE_S3 -> openS3();
+            case BackupPlacesSheetDialogFragment.PLACE_SERVER -> openServer();
             case BackupPlacesSheetDialogFragment.PLACE_VOLUME -> {
                 // Asked again here: a card pulled since the sheet opened
                 // falls back to the plain picker.
@@ -670,23 +686,29 @@ public class SyncSettingsFragment extends BasePreferenceFragment
         }
     }
 
-    /** The WebDAV sign-in page; prefilled from the saved server, if any. */
-    private void openWebDav() {
-        NavigationUtils.navigateSafe(mNavController, R.id.action_sync_to_webdav);
-    }
-
-    /** The S3 sign-in page; prefilled from the saved bucket, if any. */
-    private void openS3() {
-        NavigationUtils.navigateSafe(mNavController, R.id.action_sync_to_s3);
-    }
-
-    /** "Reconnect": the sign-in page of the server or bucket in use. */
+    /** The server page, on the kind in use and filled in from what is saved. */
     private void openServer() {
-        if (mCloudBackup.usesS3()) {
-            openS3();
-        } else {
-            openWebDav();
+        NavigationUtils.navigateSafe(mNavController, R.id.action_sync_to_server);
+    }
+
+    /** A server accepted the sign-in and is the place now. */
+    private void observeServerResult() {
+        NavBackStackEntry entry = NavHostFragment.findNavController(this).getCurrentBackStackEntry();
+        if (entry == null) {
+            return;
         }
+        entry.getSavedStateHandle()
+                .getLiveData(ServerConnectFragment.RESULT, (Boolean) null)
+                .observe(getViewLifecycleOwner(), connected -> {
+                    if (connected == null) {
+                        return;
+                    }
+                    entry.getSavedStateHandle().set(ServerConnectFragment.RESULT, (Boolean) null);
+                    View view = getView();
+                    if (view != null) {
+                        view.post(this::onPlaceSet);
+                    }
+                });
     }
 
     /**
@@ -769,15 +791,10 @@ public class SyncSettingsFragment extends BasePreferenceFragment
     private void adoptPickedFolder(@NonNull Uri treeUri) {
         View view = getView();
         if (view != null) {
-            mCheckingSnackbar = Snackbar.make(view, R.string.folder_backup_checking,
-                    Snackbar.LENGTH_INDEFINITE);
-            mCheckingSnackbar.show();
+            showChecking(view, R.string.folder_backup_checking);
         }
         mCloudBackup.checkAndAdoptFolder(treeUri, adopted -> {
-            if (mCheckingSnackbar != null) {
-                mCheckingSnackbar.dismiss();
-                mCheckingSnackbar = null;
-            }
+            hideChecking();
             if (!isAdded()) {
                 return;
             }
@@ -785,10 +802,10 @@ public class SyncSettingsFragment extends BasePreferenceFragment
                 showUnwritable(treeUri);
                 return;
             }
-            mLastLoaded = null;
-            updateState();
+            boolean hadCode = mCloudBackup.hasAccount();
+            onPlaceSet();
             String provider = mCloudBackup.providerLabel();
-            if (!TextUtils.isEmpty(provider)) {
+            if (hadCode && !TextUtils.isEmpty(provider)) {
                 snackbar(getString(R.string.folder_backup_folder_set, provider));
             }
         });
@@ -807,14 +824,22 @@ public class SyncSettingsFragment extends BasePreferenceFragment
                 .show();
     }
 
-    /**
-     * "How sync & encryption work" → the website page, in a Firedown tab, the
-     * same way the root screen's Donate / Help rows open theirs
-     * ({@link SettingsActivity#openInBrowser}). Replaced the offline FAQ
-     * sub-screen — see settings_sync.xml.
-     */
-    private void openHelpPage() {
-        SettingsActivity.openInBrowser(mActivity, getString(R.string.settings_sync_help_url));
+    /** The code's two doors, in one row: show it, or use another phone's. */
+    private void showCodeChoices() {
+        String[] choices = {
+                getString(R.string.settings_sync_show_code_title),
+                getString(R.string.settings_sync_link_title),
+        };
+        new SecureDialogBuilder(requireContext())
+                .setTitle(R.string.settings_sync_cat_code)
+                .setItems(choices, (dialog, which) -> {
+                    if (which == 0) {
+                        authThenShowCode();
+                    } else {
+                        showLinkDialog();
+                    }
+                })
+                .show();
     }
 
     /**
@@ -829,30 +854,18 @@ public class SyncSettingsFragment extends BasePreferenceFragment
     }
 
     /**
-     * "Create recovery code" — the fresh-install account gateway (the mirror of
-     * "I have a recovery code"). Mints the shared key WITHOUT enabling any feature
-     * ({@link SyncManager#createRecoveryCode}), then shows it behind the MANDATORY
-     * saved-gate: the dialog's Done stays disabled until the user checks "I've
-     * saved it", so a key can't be created and forgotten. Done goes straight
-     * on to "Where to back up" when no folder is chosen yet, so "Set up
-     * backup" reads as one flow; the rows re-evaluate ({@link #updateState})
-     * and bookmarks enable now that a key exists. Guarded on
-     * {@link SyncManager#hasCode()} so a stray tap can never overwrite an
-     * existing key.
+     * A new recovery code, shown with Done waiting for "I've saved it": the
+     * code is the only key, so it is never made and left unseen. Never over an
+     * existing one.
      */
     private void createCode() {
         if (mSyncManager.hasCode()) {
-            updateState();
+            onSetUpComplete();
             return;
         }
         mSyncManager.createRecoveryCode(grouped -> {
             if (isAdded()) {
-                showCodeDialog(grouped, true, () -> {
-                    updateState();
-                    if (!mCloudBackup.hasFolder()) {
-                        showPlaceChooser();
-                    }
-                });
+                showCodeDialog(grouped, true, this::onSetUpComplete);
                 updateState();
             }
         });
@@ -1035,7 +1048,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
                 // the field and the clipboard.
                 .setNeutralButton(R.string.settings_sync_link_scan,
                         (dialog, which) -> openRecoveryCodeScanner())
-                .setPositiveButton(R.string.settings_sync_link_action, (dialog, which) -> {
+                .setPositiveButton(R.string.settings_sync_link_replace_action, (dialog, which) -> {
                     String code = input.getText() == null ? "" : input.getText().toString().trim();
                     if (TextUtils.isEmpty(code)) {
                         return;
@@ -1051,21 +1064,8 @@ public class SyncSettingsFragment extends BasePreferenceFragment
                             return;
                         }
                         updateState();
-                        // The code is the KEY and the directory NAME in the
-                        // folder, not the backup: the other device's files are
-                        // readable here only once this device also uses the
-                        // folder they sit in. With no folder chosen yet the
-                        // next step is choosing it, so the snackbar says so
-                        // rather than claiming the backups are readable now.
-                        int message;
-                        if (!ok) {
-                            message = R.string.settings_sync_link_bad;
-                        } else if (mCloudBackup.hasFolder()) {
-                            message = R.string.settings_sync_link_ok;
-                        } else {
-                            message = R.string.settings_sync_link_ok_choose_folder;
-                        }
-                        snackbar(getString(message));
+                        snackbar(getString(ok ? R.string.settings_sync_link_ok
+                                : R.string.settings_sync_link_bad));
                     });
                 })
                 .setNegativeButton(R.string.cancel, null)
@@ -1113,44 +1113,24 @@ public class SyncSettingsFragment extends BasePreferenceFragment
         AlertDialog dialog = new SecureDialogBuilder(requireContext())
                 .setCancelable(!requireSaved)
                 .setTitle(requireSaved
-                        ? R.string.settings_sync_code_created_title   // "Save your recovery code"
+                        ? R.string.settings_sync_code_created_title
                         : R.string.settings_sync_show_code_title)
                 .setView(view)
-                // Copy and Save-to-file are the NEUTRAL/NEGATIVE actions so they
-                // act WITHOUT closing the dialog (their click listeners are
-                // overridden below to suppress the default dismiss). Save-to-file
-                // lives HERE — inside the one auth-gated reveal — instead of as
-                // its own row + second auth prompt on the Backup screen (the old
-                // two-rows-for-one-object shape); it matters most in CREATE mode,
-                // where saving the only key is exactly the step being gated.
-                .setNeutralButton(R.string.settings_sync_code_copy, null)
-                .setNegativeButton(R.string.settings_sync_code_save_file, null)
-                .setPositiveButton(R.string.settings_sync_code_done, null)
                 .create();
-        dialog.show();
-
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+        view.findViewById(R.id.sync_code_copy)
                 .setOnClickListener(v -> copyToClipboard(grouped));
-        // Non-dismissing on purpose: the SAF picker opens over the dialog and
-        // the user returns to it (in create mode the "I've saved it" gate must
-        // survive the round-trip — a dismissing button would be a silent escape
-        // from the non-cancelable create dialog).
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
+        view.findViewById(R.id.sync_code_save_file)
                 .setOnClickListener(v -> showExportCaveatDialog());
-
-        // Create mode: Done stays disabled until the user acknowledges they saved
-        // the only key (the "check step").
-        if (requireSaved) {
-            Button done = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            done.setEnabled(false);
-            savedCheck.setOnCheckedChangeListener((b, checked) -> done.setEnabled(checked));
-            done.setOnClickListener(v -> {
-                dialog.dismiss();
-                if (onDone != null && isAdded()) {
-                    onDone.run();
-                }
-            });
-        }
+        Button done = view.findViewById(R.id.sync_code_done);
+        done.setEnabled(!requireSaved);
+        savedCheck.setOnCheckedChangeListener((b, checked) -> done.setEnabled(checked));
+        done.setOnClickListener(v -> {
+            dialog.dismiss();
+            if (onDone != null && isAdded()) {
+                onDone.run();
+            }
+        });
+        dialog.show();
     }
 
     /**
@@ -1203,74 +1183,34 @@ public class SyncSettingsFragment extends BasePreferenceFragment
                         snackbar(getString(R.string.settings_sync_scan_bad));
                         return;
                     }
-                    showLinkCodeInput(trimmed);
+                    if (mCloudBackup.hasAccount()) {
+                        showLinkCodeInput(trimmed);
+                    } else {
+                        // For the backup just found; looked for again, since
+                        // the scanner may have outlived this view.
+                        lookForBackup(trimmed);
+                    }
                 });
     }
 
-    /**
-     * Wires the reveal dialog's collapsed QR — the same recovery code in
-     * scannable form, so pairing a second device is "point camera at phone"
-     * instead of typing 26 base32 characters (or trusting a clipboard round-trip
-     * between two devices, which there is no path for).
-     *
-     * <p>The QR panel SWAPS with the code panel inside this one dialog — it is
-     * neither added below it nor opened as a second dialog. Both of those
-     * shipped and were wrong:
-     * <ul>
-     *   <li><b>Adding it below</b> made the dialog taller than the window. Its
-     *       button panel is stacked VERTICALLY (Material stacks when the labels
-     *       don't fit a row, and there are three — Copy / Save to file / Done),
-     *       so the overflow clipped "Save to file" off the bottom and made it
-     *       unreachable. Shrinking the image only defers that to a large font
-     *       scale.</li>
-     *   <li><b>A second dialog</b> fixed the height but read as a dialog stacked
-     *       on a dialog — and dismissing this one to avoid that is NOT available:
-     *       in create mode it is non-cancelable with Done gated on the checkbox,
-     *       so dismissing would let the user leave a freshly minted key without
-     *       ever acknowledging they saved it (the hole that gate closes), and it
-     *       would take Copy and Save-to-file away while the QR is up.</li>
-     * </ul>
-     * Swapping keeps the height at max(code, QR) rather than their sum, which is
-     * what the clipping was, and dismisses nothing.
-     *
-     * <p>Encoded from the GROUPED display form, which is what the scanner side
-     * feeds back to {@code decodeRecoveryCode} — that decode strips the group
-     * hyphens (and is case-insensitive), so the two halves agree without a
-     * second, differently-normalised representation to keep in sync.
-     *
-     * <p>A null bitmap (zxing declined the payload) HIDES the toggle rather than
-     * offering a swap to an empty frame that reads as a broken scan target — the
-     * code text is unaffected and remains the fallback. Encoded ONCE here, so
-     * that check happens before the affordance is offered.
-     *
-     * <p>EXPOSURE is unchanged by the swap: the QR starts hidden, so this
-     * payload is only on screen once asked for, one deliberate step past the
-     * device-auth gate that opened the dialog.
-     */
+    /** The same code as a QR, swapped in for the text. A payload the encoder
+     *  refuses hides the button. */
     private void bindCodeQr(@NonNull View view, @NonNull String grouped) {
         MaterialButton toggle = view.findViewById(R.id.sync_code_qr_toggle);
         View codePanel = view.findViewById(R.id.sync_code_panel);
         View qrPanel = view.findViewById(R.id.sync_code_qr_panel);
         ImageView image = view.findViewById(R.id.sync_code_qr);
-        if (toggle == null || codePanel == null || qrPanel == null || image == null) {
-            return;
-        }
         Bitmap qr = QrCodes.encode(grouped);
         if (qr == null) {
             toggle.setVisibility(View.GONE);
-            qrPanel.setVisibility(View.GONE);
             return;
         }
         image.setImageBitmap(qr);
-        toggle.setOnClickListener(v -> {
-            boolean showingQr = qrPanel.getVisibility() == View.VISIBLE;
-            // Exactly one panel visible, both set on every tap — the
-            // one-sided-set trap.
-            qrPanel.setVisibility(showingQr ? View.GONE : View.VISIBLE);
-            codePanel.setVisibility(showingQr ? View.VISIBLE : View.GONE);
-            toggle.setText(showingQr
-                    ? R.string.settings_sync_code_show_qr
-                    : R.string.settings_sync_code_hide_qr);
+        toggle.addOnCheckedChangeListener((button, checked) -> {
+            qrPanel.setVisibility(checked ? View.VISIBLE : View.GONE);
+            codePanel.setVisibility(checked ? View.GONE : View.VISIBLE);
+            button.setContentDescription(getString(checked
+                    ? R.string.settings_sync_code_hide_qr : R.string.settings_sync_code_show_qr));
         });
     }
 

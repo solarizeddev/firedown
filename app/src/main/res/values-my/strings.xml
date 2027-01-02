@@ -263,7 +263,6 @@
     <string name="settings_sync_export_failed">ဖိုင်ကို သိမ်းဆည်း၍မရပါ</string>
     <string name="settings_sync_export_file_body">Firedown: ဘွတ်မှတ်ထပ်တူပြုခြင်း ပြန်လည်ရယူရေးကုဒ်\n\n%1$s\n\nဤကုဒ်သည် သင်ထပ်တူပြုထားသော ဘွတ်မှတ်များအတွက် တစ်ခုတည်းသော သော့ဖြစ်သည်။ ၎င်းကိုရှိသူတိုင်း ၎င်းတို့ကို ဖတ်နိုင်ပြီး ပျောက်ဆုံးပါက ပြန်လည်ရယူ၍မရပါ။\n\nဤဖိုင်ကို ကုဒ်ဝှက်မထားပါ။ ကုဒ်ကို စကားဝှက်စီမံခန့်ခွဲမှု သို့ ထည့်သွင်းပြီး ဤဖိုင်ကို ဖျက်ပါ။</string>
     <string name="settings_sync_export_title">ပြန်လည်ရယူရေးကုဒ်ကို ဖိုင်သို့ သိမ်းရန်</string>
-    <string name="settings_sync_help_title">ထပ်တူပြုခြင်း ကုဒ်ဝှက်ခြင်း မည်သို့အလုပ်လုပ်သနည်း</string>
     <string name="settings_sync_last_synced">ဖွင့်ထား။ နောက်ဆုံးထပ်တူပြုသည် %1$s</string>
     <string name="settings_sync_never_synced">ဖွင့်ထား။ မထပ်တူပြုရသေးပါ</string>
     <string name="settings_sync_restore_action">ပြန်လည်ရယူရန်</string>

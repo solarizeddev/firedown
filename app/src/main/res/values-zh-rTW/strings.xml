@@ -304,7 +304,6 @@
     <string name="settings_sync_export_failed">無法儲存檔案</string>
     <string name="settings_sync_export_file_body">Firedown：書籤同步復原碼\n\n%1$s\n\n此復原碼是您同步書籤的唯一金鑰。任何擁有它的人都能讀取，而且一旦遺失將無法復原。\n\n此檔案並未加密。請將復原碼匯入密碼管理器，然後刪除此檔案。</string>
     <string name="settings_sync_export_title">將復原碼儲存至檔案</string>
-    <string name="settings_sync_help_title">同步加密的運作方式</string>
     <string name="settings_sync_last_synced">開啟。上次同步 %1$s</string>
     <string name="settings_sync_never_synced">開啟。尚未同步</string>
     <string name="settings_sync_restore_action">復原</string>
