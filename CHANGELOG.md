@@ -1,10 +1,15 @@
-## [1.2.17] - 2026-12-23
+## [1.2.17] - 2027-01-02
 
-- Stays on the latest GeckoView browser engine, 162.0.2
 - Updated uBlock Origin to 1.78.2 and cleaned a huge filter list out of it: Android no longer closes Firedown at its start
-- Choose once how videos download: "Tap downloads: best quality" in Captured content sets a maximum quality for every tap, and captions in your language on pages with one video
-- Each captured video says what a tap saves, and its ⋮ is now an arrow to its own options
+- Captured content: choose once the maximum quality a tap downloads, and captions in your language
+- Each captured video says what a tap saves, and an arrow opens its own options
 - Picked the wrong quality? Change it while the video downloads, and the new download replaces the first
+- Subtitles of a streaming video are options of that video, one per language
+- Streaming videos with subtitles keep their sound
+- Some streaming downloads no longer start with a second of broken picture
+- A piece of a file is no longer saved as the whole file
+- Videos are named by their title, not their channel
+- Animated images no longer appear twice in Captured content
 - A page's only video shows more of its title
 - Fixed a crash when Android closed the app during picture-in-picture and started it again
 
