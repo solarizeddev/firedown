@@ -690,6 +690,160 @@ check("data before begin fails the transfer",
   delete context.RTCPeerConnection;
 }
 
+// ── parts: placed by their offset, in order on disk, twice is once ──────────
+{
+  const run = (code) => vm.runInContext(code, context);
+  context.__posts = [];
+  context.fetch = async (url, init) => {
+    context.__posts.push({ off: Number(/off=(\d+)/.exec(url)[1]), text: await init.body.text() });
+    return { ok: true, status: 200 };
+  };
+  run(`
+    var __sent = [];
+    var __part = (off, text) => {
+      const body = new TextEncoder().encode(text);
+      const all = new Uint8Array(8 + body.length);
+      new DataView(all.buffer).setFloat64(0, off);
+      all.set(body, 8);
+      return all.buffer;
+    };
+    var __open = (size, resumeOff) => {
+      __sent.length = 0;
+      session = { role: "receive", offer: { size: size, st: 1 }, parts: true, resumeOff: resumeOff || 0,
+          writeUrl: "http://x/write?t=1", progress: makeProgress(size), stopped: false };
+      bindReceiveChannel(session, { send: (m) => __sent.push(JSON.parse(m)), close() {}, bufferedAmount: 0 });
+      return session;
+    };
+  `);
+  postedEvents.length = 0;
+  run(`__open(9); session.dc.onmessage({ data: __part(6, "ghi") }); onPart(session, 2, __part(3, "def"));
+      session.dc.onmessage({ data: __part(3, "XXX") })`);
+  check("parts before the first one wait", context.__posts.length === 0 && run("session.next") === 0);
+  await sleep(40);
+  check("the report says how far the file is whole and what each lane brought",
+      run("__sent.some((m) => m.t === 'pos' && m.off === 0 && m.got[2] === 3 && m.got[0] === 6)"),
+      run("JSON.stringify(__sent)"));
+  run(`session.dc.onmessage({ data: '{"t":"eof","bytes":9}' })`);
+  check("the end waits for the missing part", context.__posts.length === 0 && !postedEvents.some((e) => e.type === "done"));
+  run(`session.dc.onmessage({ data: __part(0, "abc") })`);
+  await sleep(60);
+  check("the file is written in order, a part sent twice once",
+      context.__posts.map((p) => p.text).join("") === "abcdefghi" && context.__posts[0].off === 0,
+      JSON.stringify(context.__posts));
+  check("whole: confirmed to the sender and done",
+      run("__sent.some((m) => m.t === 'rcvd')") && postedEvents.some((e) => e.type === "done"));
+  const refused = async (label, code, detail) => {
+    postedEvents.length = 0;
+    run(code);
+    await sleep(5);
+    const error = postedEvents.find((e) => e.type === "error");
+    check(label, !!error && error.detail.includes(detail), JSON.stringify(postedEvents));
+  };
+  await refused("a part past the accepted size ends it",
+      `__open(9); session.dc.onmessage({ data: __part(9 + OVERRUN_SLACK, "z") })`, "size exceeded");
+  await refused("a part without a place ends it",
+      `__open(9); session.dc.onmessage({ data: new ArrayBuffer(5) })`, "without a place");
+  await refused("a part with a broken place ends it",
+      `__open(9); session.dc.onmessage({ data: __part(1.5, "z") })`, "without a place");
+  await refused("a resumed file takes no part before its beginning is said",
+      `__open(9, 3); session.dc.onmessage({ data: __part(3, "def") })`, "before begin");
+
+  // ── the sender: who gets extra connections, and how much is on the way ────
+  const near = (l, r) => run(`isLocalPath({ local: ${JSON.stringify(l)}, remote: ${JSON.stringify(r)} })`);
+  check("one Wi-Fi is a local path",
+      near({ candidateType: "host" }, { candidateType: "host", address: "192.168.1.4" })
+          && near({ candidateType: "prflx" }, { candidateType: "host", address: "ab.local" })
+          && near({ candidateType: "host", address: "2a02:1:2:3::5" }, { candidateType: "host", address: "2a02:1:2:3::9" }));
+  check("the internet and the relay are not",
+      !near({ candidateType: "srflx" }, { candidateType: "srflx", address: "203.0.113.4" })
+          && !near({ candidateType: "host" }, { candidateType: "relay", address: "10.0.0.4" })
+          && !near({ candidateType: "host", address: "2a02:1:2:3::5" }, { candidateType: "host", address: "2a02:9:9:9::9" }));
+  const room = run(`
+    (() => {
+      const now = Date.now();
+      const s = { line: newLine(now), lanes: [newLane(0, null, { readyState: "open" }), newLane(1, null, { readyState: "open" })] };
+      const before = lineWindow(s);
+      s.line.grown = true;
+      s.line.rates = [{ at: now, rate: 1000 }];
+      s.line.ways = [{ at: now, ms: 5000 }];
+      s.line.shortest = 50;
+      s.line.drainAt = now - 1000;
+      const held = lineWindow(s);
+      s.line.way = 60;
+      s.lanes[0].given = held + 1; s.lanes[0].movedAt = now;
+      const full = freeLane(s, null);
+      s.lanes[0].movedAt = now - 1000;
+      const other = freeLane(s, null);
+      return { before, held, full: full, other: other && other.i };
+    })()
+  `);
+  check("before anything is measured little is sent", room.before === 128 * 1024);
+  check("a way that only got longer does not open the window", room.held < 250000, String(room.held));
+  check("a full line takes no more", room.full === null);
+  check("a connection that repairs a loss does not hold up the other", room.other === 1);
+  // What a tick does, with the session in its place and the sends counted.
+  const tick = (setup) => run(`
+    (() => {
+      const now = Date.now();
+      const keep = session;
+      const s = { stopped: false, lanes: [0, 1].map((i) => newLane(i, null, { readyState: "open", close() {} })),
+        line: newLine(now), sent: [], confirmed: 0, size: 1000, top: 0, topAt: now, manyLanes: true,
+        progress: makeProgress(1000), readUrl: "", resending: Promise.resolve() };
+      session = s;
+      const part = (off, lane, at) => { const p = { off, len: 10, lane: s.lanes[lane], at }; s.sent.push(p); return p; };
+      ${setup}
+      const out = { lanes: s.lanes.length, again: s.sent.filter((p) => p.again).length, confirmed: s.confirmed,
+        strikes: s.lanes.length > 1 ? s.lanes[1].strikes : -1 };
+      s.stopped = true;
+      session = keep;
+      return out;
+    })()
+  `);
+  const disk = tick(`
+    for (const i of [0, 1, 2, 3]) { part(10 * i, 1, now - 5000); }
+    onPos(s, { off: 0, top: 40, got: [] });
+    s.topAt = now - 5000;
+    laneTick(s);`);
+  check("what waits for the disk over there is not sent again", disk.again === 0 && disk.strikes === 0, JSON.stringify(disk));
+  const late = tick(`
+    for (const i of [0, 1, 2, 3]) { part(10 * i, 1, now - 5000); }
+    onPos(s, { off: 0, top: 20, got: [] });
+    s.topAt = now - 5000;
+    laneTick(s);`);
+  check("what is missing over there is", late.again === 2, JSON.stringify(late));
+  const quiet = tick(`
+    for (const lane of s.lanes) { lane.given = 100; lane.movedAt = now - 20000; }
+    laneTick(s);`);
+  check("no reports at all closes no connection", quiet.lanes === 2);
+  const stuck = tick(`
+    for (const lane of s.lanes) { lane.given = 100; lane.movedAt = now; }
+    s.lanes[1].movedAt = now - 20000;
+    laneTick(s);`);
+  check("one that stands still beside the others is closed", stuck.lanes === 1);
+  check("a place past the end confirms nothing",
+      tick(`onPos(s, { off: 5000, top: 5000, got: [] });`).confirmed === 0);
+  const path = run(`
+    (() => {
+      const line = newLine(Date.now());
+      const s = { line, lanes: [newLane(0, null, { readyState: "open" })] };
+      line.shortest = 20;
+      line.ways = [{ at: Date.now() - 9000, ms: 200 }, { at: Date.now() - 3000, ms: 210 }];
+      s.lanes[0].given = 10;
+      s.lanes[0].marks.push({ upTo: 10, at: Date.now() - 205 });
+      measureLine(s, [10]);
+      return line.shortest;
+    })()
+  `);
+  check("another path, longer, is the path after a while", path >= 200, String(path));
+  await refused("a file the disk can't follow ends it",
+      `__open(9); session.pendingBytes = RECV_BACKLOG_MAX; session.dc.onmessage({ data: __part(0, "abc") })`, "backlog");
+  await refused("countless early parts end it",
+      `__open(9); for (let i = 0; i < PART_EARLY_MAX; i++) { session.early.set(-1 - i, 0); } session.dc.onmessage({ data: __part(3, "def") })`,
+      "out of order");
+  delete context.fetch;
+  run("closeSession(session)");
+}
+
 // ── stop is safe with no session ────────────────────────────────────────────
 postedEvents.length = 0;
 sendCommand({ type: "stop" });

@@ -7211,6 +7211,23 @@ user had to understand.
 - Watchdog from open to close: 60 s with no byte moved = `stalled`, 60 s
   disconnected = `lost`; `failed` after bytes moved is `lost`, before is
   `no-path`. At most 256 MB wait for the receiver's disk.
+- **How fast it goes is ours to decide, not the transport's** (`st: 1` in both
+  codes; 2027-01, design and review with Fable; measured with two Firefox 162
+  over an imitated line). Left alone, SCTP speeds up until it floods the line,
+  loses hundreds of packets at once and repairs them at a crawl: 0.19 MB/s on a
+  line of 5. So every message carries its place in the file, the receiver
+  reports every 15 ms what has come (`pos`), and the sender keeps on the way
+  only what the line was seen to hold (`lineWindow`: rate times the shortest
+  way). Each lost packet also halves a connection's speed, so off the local
+  network four connections share the file (two through the relay, coturn allows
+  12 allocations a user), their codes sent through the first one AT ONCE: later
+  they wait behind data. Old to new: 0.19 to 4.2 MB/s on that line, 2.3 to 9.3
+  on one of 20 with 0.02 % lost, the same as before on one Wi-Fi. A part that is
+  late goes out again on another connection, read from the file; the receiver
+  writes in order, so `.part` and resuming are unchanged. With an older version
+  on either side the transfer is the old one. Don't go back to
+  `bufferedAmount` as the only brake, and don't add connections instead of
+  measuring: alone they flood the line too.
 - **A dropped transfer resumes**: the receiver keeps a hidden `.<name>.part`
   (7 days) and answers with its length and the hash of its last 64 KB
   (`RESUME_TAIL` = `RESUME_TAIL_BYTES`); a match goes on from there, else from 0.

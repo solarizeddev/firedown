@@ -112,7 +112,8 @@ public class P2pLoopbackServer {
         // refused with NS_ERROR_CONNECTION_REFUSED (0x804B000D). Bind and connect
         // must be the same family.
         mServerSocket = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
-        mHandlerPool = Executors.newFixedThreadPool(2);
+        // A send keeps one for the whole file and reads late parts beside it.
+        mHandlerPool = Executors.newFixedThreadPool(4);
         mRunning = true;
         mAcceptThread = new Thread(this::acceptLoop, "P2pLoopback");
         mAcceptThread.start();

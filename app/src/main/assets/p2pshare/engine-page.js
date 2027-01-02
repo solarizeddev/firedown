@@ -139,6 +139,56 @@ const RECV_BACKLOG_MAX = 256 * 1024 * 1024;
 // enough that both sides hash it in one cheap read.
 const RESUME_TAIL = 64 * 1024;
 
+/* ── parts: how a file is sent (`st: 1` in both codes) ────────────────────
+ * The transport speeds up until it floods the line, loses a lot at once and
+ * then sends next to nothing for ten seconds and more while it repairs that
+ * (measured: 0.2 MB/s on a line of 5). And at every single lost packet it
+ * halves its speed, which over the internet keeps it far below the line. So:
+ *
+ *  - The sender measures the line from what the receiver says has arrived
+ *    (how much a second, and how long the way is) and never has more on the
+ *    way than that line holds (lineWindow). Nothing floods, little is lost.
+ *  - Outside one's own network more connections are opened beside the first,
+ *    their codes sent through it: a lost packet slows one of them. LANES
+ *    counts the first; through our relay there are fewer.
+ *
+ * Every binary message starts with its place in the file (8 bytes). The
+ * receiver writes in order, as ever, and reports ("pos") how far the file is
+ * whole and how much each connection has brought. A part it waits for too long
+ * is read from the file and sent again. Without `st` in one of the two codes
+ * the transfer is the old one. */
+const PART_HEAD = 8;
+const PART_BYTES = 16 * 1024;
+const PART_BYTES_LOCAL = 64 * 1024;
+// How far the sender runs ahead of the first missing part: what the receiver
+// may have to hold.
+const PART_AHEAD = 16 * 1024 * 1024;
+const PART_EARLY_MAX = 16384;
+const LANES = TUNING.lanes || 4;
+const LANES_RELAYED = TUNING.lanesRelayed || 2;
+const LANES_MAX = 8;
+const LANES_MIN_BYTES = TUNING.lanesMinBytes || 10 * 1024 * 1024;
+const LANE_OPEN_TIMEOUT_MS = 20000;
+const LANE_TICK_MS = 250;
+const LANE_RESEND_AFTER_MS = TUNING.resendAfterMs || 750;
+const LANE_RESEND_COUNT = 32;
+const LANE_DEAD_AFTER_MS = TUNING.laneDeadAfterMs || 5000;
+const POS_INTERVAL_MS = 15;
+// The place reported runs at most this far ahead of the disk: a slow disk
+// slows the sender down instead of filling memory.
+const POS_AHEAD_OF_DISK = 32 * 1024 * 1024;
+// Line measurement: the window is well over what the line was seen to hold
+// while that still grows, then a little over it.
+const LINE_START_BYTES = 128 * 1024;
+const LINE_GAIN_START = 1.6;
+const LINE_GAIN = 1.25;
+const LINE_SLACK_BYTES = 32 * 1024;
+// What is reported waits up to POS_INTERVAL_MS, and for its turn on both
+// sides: bytes that have left the line and are not known to have.
+const LINE_REPORT_MS = 30;
+const LINE_RATE_SPAN_MS = 5000;
+const LINE_WAY_SPAN_MS = 10000;
+
 const OFFER_PREFIX = "FDS1.";
 const ANSWER_PREFIX = "FDR1.";
 
@@ -406,51 +456,69 @@ function watchConnection(s) {
 // leaves the optimistic default. Re-runs on every "connected" (incl. a
 // reconnect that may switch direct↔relay).
 function reportTransport(s, pc) {
-  if (!pc.getStats) { return; }
-  pc.getStats().then((stats) => {
+  selectedPair(pc).then((pair) => {
     if (s !== session) { return; }
-    let selectedPairId = null;
-    stats.forEach((r) => {
-      if (r.type === "transport" && r.selectedCandidatePairId) {
-        selectedPairId = r.selectedCandidatePairId;
-      }
-    });
-    let found = false;
-    let relayed = false;
-    stats.forEach((r) => {
-      if (r.type !== "candidate-pair") { return; }
-      // Prefer the transport's explicit pointer; fall back to Firefox's
-      // `selected` flag or the nominated+succeeded pair.
-      const isSelected = selectedPairId
-        ? r.id === selectedPairId
-        : (r.selected || (r.nominated && r.state === "succeeded"));
-      if (!isSelected) { return; }
-      found = true;
-      const local = stats.get(r.localCandidateId);
-      const remote = stats.get(r.remoteCandidateId);
-      // Diagnostic (DEBUG only): which pair actually won, e.g.
-      // "host <-> host" (same LAN), "srflx <-> srflx" (NAT hairpin — STUN
-      // discovered the address but the bytes still go peer-to-peer), or
-      // anything with "relay" (through the TURN server). The `relayed`
-      // boolean below can't distinguish the first two, and that is the
-      // question every "did this touch a server?" report starts with.
-      log("selected pair:",
-          (local && local.candidateType) || "?",
-          "<->",
-          (remote && remote.candidateType) || "?");
-      if ((local && local.candidateType === "relay") ||
-          (remote && remote.candidateType === "relay")) {
-        relayed = true;
-      }
-    });
-    if (found) {
-      post({ type: "transport", relayed: relayed });
-    } else {
+    if (!pair) {
       // No pair identified — the footer stays on the path-neutral copy
       // rather than claiming a direct transfer we haven't verified.
       log("selected pair: unknown (no candidate-pair matched)");
+      return;
     }
+    // Diagnostic (DEBUG only): which pair actually won, e.g.
+    // "host <-> host" (same LAN), "srflx <-> srflx" (NAT hairpin — STUN
+    // discovered the address but the bytes still go peer-to-peer), or
+    // anything with "relay" (through the TURN server).
+    log("selected pair:", pair.local.candidateType || "?", "<->",
+        pair.remote.candidateType || "?");
+    s.relayed = isRelayed(pair);
+    s.localPath = isLocalPath(pair);
+    post({ type: "transport", relayed: s.relayed });
+    openLanes(s);
   }).catch((e) => { log("transport probe failed:", e); });
+}
+
+// The candidates of the pair in use, null when the stats name none.
+async function selectedPair(pc) {
+  if (!pc.getStats) { return null; }
+  const stats = await pc.getStats();
+  let selectedPairId = null;
+  stats.forEach((r) => {
+    if (r.type === "transport" && r.selectedCandidatePairId) {
+      selectedPairId = r.selectedCandidatePairId;
+    }
+  });
+  let pair = null;
+  stats.forEach((r) => {
+    if (r.type !== "candidate-pair") { return; }
+    // Prefer the transport's explicit pointer; fall back to Firefox's
+    // `selected` flag or the nominated+succeeded pair.
+    const isSelected = selectedPairId
+      ? r.id === selectedPairId
+      : (r.selected || (r.nominated && r.state === "succeeded"));
+    if (!isSelected) { return; }
+    pair = { local: stats.get(r.localCandidateId) || {}, remote: stats.get(r.remoteCandidateId) || {} };
+  });
+  return pair;
+}
+
+function isRelayed(pair) {
+  return pair.local.candidateType === "relay" || pair.remote.candidateType === "relay";
+}
+
+// Both phones on one network: nothing gets lost there, and the processor is
+// the limit, not the line.
+function isLocalPath(pair) {
+  const near = (c) => c.candidateType === "host" || c.candidateType === "prflx";
+  if (!near(pair.local) || !near(pair.remote)) { return false; }
+  const there = String(pair.remote.address || "").toLowerCase();
+  if (there === "" || there.endsWith(".local")) { return true; }
+  if (/^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(there)
+      || /^(fe[89ab]|f[cd])/.test(there)) {
+    return true;
+  }
+  const here = String(pair.local.address || "").toLowerCase();
+  return there.indexOf(":") !== -1
+      && there.split(":").slice(0, 4).join(":") === here.split(":").slice(0, 4).join(":");
 }
 
 // Resolve once the channel's outgoing buffer has drained (the peer's SCTP
@@ -483,7 +551,7 @@ function waitBufferedDrain(dc) {
 // sides, which is fine — only CHANGE is judged.
 function flowMark(s) {
   const done = s.progress ? s.progress.done : 0;
-  if (s.role === "send") {
+  if (s.role === "send" && !s.parts) {
     const buffered = s.dc ? s.dc.bufferedAmount : 0;
     return Math.max(0, done - buffered);
   }
@@ -545,7 +613,7 @@ function armAckAfterDrain(s) {
   const poll = () => {
     s.drainTimer = null;
     if (s !== session || s.stopped || s.acked) { return; }
-    if (s.dc && s.dc.bufferedAmount > 0) {
+    if (s.parts ? s.confirmed < s.size : s.dc && s.dc.bufferedAmount > 0) {
       s.drainTimer = setTimeout(poll, DRAIN_POLL_MS);
       return;
     }
@@ -595,6 +663,10 @@ function closeSession(s) {
     s.wakePump = null;
     wake();
   }
+  clearInterval(s.laneTimer);
+  clearTimeout(s.posTimer);
+  for (const lane of s.extras || []) { closeLane(lane); }
+  s.extras = [];
   if (s.reader) {
     try { s.reader.cancel(); } catch (e) { /* already done */ }
     s.reader = null;
@@ -635,6 +707,7 @@ async function startSend(msg) {
     size: msg.size,
     progress: makeProgress(msg.size),
     stopped: false,
+    extras: [],
     acked: false,
     // This offer's id; a receiver of this build echoes it in its answer, so an
     // answer meant for ANOTHER offer (a reply left in the clipboard from an
@@ -645,6 +718,7 @@ async function startSend(msg) {
   session = s;
   try {
     const iceServers = iceOf(msg);
+    s.ice = iceServers;
     s.pc = await newPeerConnection(iceServers);
     s.wantRelay = wantsRelay(iceServers);
     // Reliable + ordered (defaults): the file must arrive byte-exact.
@@ -653,15 +727,16 @@ async function startSend(msg) {
     s.dc.bufferedAmountLowThreshold = BUFFER_LOW;
     s.dc.onopen = () => {
       startWatchdog(s);
-      pumpFile(s);
+      if (s.parts) { pumpParts(s); } else { pumpFile(s); }
     };
     s.dc.onmessage = (ev) => {
-      // The receiver's flush-complete ack — the only control message the
-      // sender expects. "done" only after the ack: bufferedAmount hitting 0
+      // The receiver's flush-complete ack: "done" only after the ack: bufferedAmount hitting 0
       // proves the bytes left OUR buffer, not that they reached disk.
       if (typeof ev.data === "string") {
         let ack = null;
         try { ack = JSON.parse(ev.data); } catch (e) { /* ignore junk */ }
+        if (ack && ack.t === "pos") { onPos(s, ack); }
+        if (ack && ack.t === "lane") { onLaneAnswer(s, ack); }
         if (ack && ack.t === "rcvd" && s === session) {
           s.acked = true;
           clearTimeout(s.ackTimer);
@@ -690,6 +765,7 @@ async function startSend(msg) {
     const payload = {
       v: 1,
       res: 1,
+      st: 1,
       oid: s.oid,
       sdp: s.pc.localDescription.sdp,
       name: msg.name,
@@ -788,6 +864,7 @@ async function acceptAnswer(msg) {
   // Resume request: decide the begin offset BEFORE setRemoteDescription — the
   // datachannel can open (and pumpFile run) any time after SRD, and the
   // decision must already be made by then.
+  s.parts = payload.st === 1;
   const requested = requestedResumeOf(payload, s.size);
   s.sendBegin = requested > 0;
   s.beginAt = 0;
@@ -961,6 +1038,7 @@ async function acceptReceive(msg) {
   // the bytes on disk and hashed the tail while arming the write target).
   const resume = resumeAnswerFields(s.offer, msg.resumeOff, msg.resumeTail);
   s.resumeOff = resume ? resume.off : 0;
+  s.parts = s.offer.st === 1;
   try {
     s.pc = await newPeerConnection(s.ice);
     s.wantRelay = wantsRelay(s.ice);
@@ -977,6 +1055,9 @@ async function acceptReceive(msg) {
     }
     if (typeof s.offer.oid === "string" && s.offer.oid.length > 0) {
       payload.oid = s.offer.oid;
+    }
+    if (s.parts) {
+      payload.st = 1;
     }
     if (resume) {
       payload.off = resume.off;
@@ -999,6 +1080,11 @@ function bindReceiveChannel(s, dc) {
   s.flushing = Promise.resolve();
   s.pendingBytes = 0;
   s.eofBytes = -1;
+  s.next = 0;
+  s.early = new Map();
+  s.earlyBytes = 0;
+  s.got = new Array(LANES_MAX).fill(0);
+  s.posAt = 0;
   startWatchdog(s);
   // Resume: when we requested one (off/tail in the answer), NOTHING may land
   // before the sender's "begin" says where the stream starts — the verified
@@ -1018,6 +1104,7 @@ function bindReceiveChannel(s, dc) {
       if (ctrl && ctrl.t === "begin") {
         const off = (Number.isFinite(ctrl.off) && ctrl.off > 0) ? ctrl.off : 0;
         s.written = off;
+        s.next = off;
         s.begun = true;
         s.progress.done = off;
         s.progress.lastBytes = off;
@@ -1025,8 +1112,14 @@ function bindReceiveChannel(s, dc) {
         log("stream begins at", off);
       } else if (ctrl && ctrl.t === "eof") {
         s.eofBytes = ctrl.bytes;
-        scheduleFlush(s, true);
+        if (s.parts) { finishWhenWhole(s); } else { scheduleFlush(s, true); }
+      } else if (ctrl && ctrl.t === "lane" && s.parts) {
+        answerLane(s, ctrl);
       }
+      return;
+    }
+    if (s.parts) {
+      onPart(s, 0, ev.data);
       return;
     }
     if (!s.begun) {
@@ -1073,6 +1166,7 @@ function scheduleFlush(s, isFinal) {
       }
       s.written += batchBytes;
       s.pendingBytes -= batchBytes;
+      if (s.parts) { sendPos(s); }
     }
     if (isFinal) {
       if (s.eofBytes !== s.written) {
@@ -1082,6 +1176,10 @@ function scheduleFlush(s, isFinal) {
       // ack to actually leave before tearing the transport down — pc.close()
       // aborts SCTP immediately and would otherwise drop a still-buffered ack,
       // hanging the sender.
+      if (s.parts) {
+        s.posAt = 0;
+        sendPos(s);
+      }
       try {
         s.dc.send(JSON.stringify({ t: "rcvd" }));
         await waitBufferedDrain(s.dc);
@@ -1093,6 +1191,464 @@ function scheduleFlush(s, isFinal) {
   }).catch((e) => {
     fail(s, "transfer", e);
   });
+}
+
+/* ── parts: the sender's side (see LANES) ───────────────────────────────── */
+
+// Opens the connections beside the first, once: when its path is known and
+// there is enough left to send. At once: their codes must not wait behind data.
+function openLanes(s) {
+  if (s.role !== "send" || !s.parts || s.lanesAsked || !s.lanes || s.localPath === undefined) {
+    return;
+  }
+  s.lanesAsked = true;
+  if (s.localPath || s.size - s.confirmed < LANES_MIN_BYTES) { return; }
+  const count = s.relayed ? LANES_RELAYED : LANES;
+  for (let i = 1; i < count; i++) { offerLane(s, i); }
+}
+
+// given: bytes handed to it; got: bytes the receiver has from it.
+function newLane(i, pc, dc) {
+  return { i: i, pc: pc, dc: dc, given: 0, got: 0, marks: [], movedAt: 0, strikes: 0 };
+}
+
+async function offerLane(s, i) {
+  const lane = newLane(i, null, null);
+  s.extras.push(lane);
+  try {
+    lane.pc = await newPeerConnection(s.ice);
+    if (s !== session || s.stopped) { closeLane(lane); return; }
+    lane.dc = lane.pc.createDataChannel("part");
+    lane.dc.binaryType = "arraybuffer";
+    lane.dc.onopen = () => { joinLane(s, lane); };
+    lane.dc.onclose = () => { dropLane(s, lane, "closed"); };
+    lane.pc.addEventListener("connectionstatechange", () => {
+      if (lane.pc.connectionState === "failed") { dropLane(s, lane, "failed"); }
+    });
+    lane.openTimer = setTimeout(() => {
+      if (!lane.open) { dropLane(s, lane, "did not open"); }
+    }, LANE_OPEN_TIMEOUT_MS);
+    await lane.pc.setLocalDescription(await lane.pc.createOffer());
+    await waitIceComplete(lane.pc, s.wantRelay);
+    if (s !== session || s.stopped || lane.closed) { closeLane(lane); return; }
+    s.dc.send(JSON.stringify({ t: "lane", i: i, sdp: lane.pc.localDescription.sdp }));
+  } catch (e) {
+    dropLane(s, lane, e);
+  }
+}
+
+function onLaneAnswer(s, ctrl) {
+  const lane = (s.extras || []).find((l) => l.i === ctrl.i);
+  if (!lane || lane.closed || !lane.pc || lane.pc.signalingState !== "have-local-offer") { return; }
+  lane.pc.setRemoteDescription({ type: "answer", sdp: String(ctrl.sdp) })
+    .catch((e) => dropLane(s, lane, e));
+}
+
+// An extra that goes through the relay while the first is direct would only
+// load the relay.
+async function joinLane(s, lane) {
+  clearTimeout(lane.openTimer);
+  lane.open = true;
+  let pair = null;
+  try { pair = await selectedPair(lane.pc); } catch (e) { /* as unknown */ }
+  if (s !== session || s.stopped || lane.closed) { return; }
+  if (pair && isRelayed(pair) && !s.relayed) {
+    dropLane(s, lane, "relayed beside a direct one");
+    return;
+  }
+  lane.movedAt = Date.now();
+  s.lanes.push(lane);
+  s.manyLanes = true;
+  log("lane", lane.i, "joined,", s.lanes.length, "in use");
+  wakeSender(s);
+}
+
+function closeLane(lane) {
+  lane.closed = true;
+  clearTimeout(lane.openTimer);
+  if (lane.dc) { try { lane.dc.close(); } catch (e) { /* already closed */ } }
+  if (lane.pc) { try { lane.pc.close(); } catch (e) { /* already closed */ } }
+}
+
+// Takes an extra out; what it still had goes out again on the others.
+function dropLane(s, lane, why) {
+  if (lane.closed) { return; }
+  closeLane(lane);
+  if (s !== session || s.stopped) { return; }
+  log("lane", lane.i, "dropped:", String(why));
+  if (!s.lanes || s.lanes.indexOf(lane) === -1) { return; }
+  s.lanes = s.lanes.filter((l) => l !== lane);
+  resend(s, s.sent.filter((part) => part.lane === lane));
+  wakeSender(s);
+}
+
+function wakeSender(s) {
+  const wake = s.wakePump;
+  s.wakePump = null;
+  if (wake) { wake(); }
+}
+
+// The open lane with the least on its way, null when the line is full. A lane
+// that repairs a loss keeps what it has and the others fill the line, so one
+// may have up to twice its share and a slow one does not count.
+function freeLane(s, except) {
+  const room = lineWindow(s);
+  const share = Math.max(2 * room / s.lanes.length, 2 * PART_BYTES);
+  const slow = Date.now() - 2 * s.line.way;
+  let there = 0;
+  let best = null;
+  for (const lane of s.lanes) {
+    const open = lane.given - lane.got;
+    if (lane.movedAt >= slow) { there += open; }
+    if (lane === except && s.lanes.length > 1) { continue; }
+    if (!lane.dc || lane.dc.readyState !== "open" || open >= share) { continue; }
+    if (!best || open < best.given - best.got) { best = lane; }
+  }
+  return there < room || there === 0 ? best : null;
+}
+
+/* ── parts: measuring the line ──────────────────────────────────────────── */
+
+function newLine(now) {
+  return {
+    got: 0,            // bytes arrived, over all lanes
+    samples: [{ at: now, got: 0 }],
+    rates: [],         // { at, rate } of the last LINE_RATE_SPAN_MS, bytes/ms
+    ways: [],          // { at, ms } the shortest ways seen, a second each
+    way: 0,            // smoothed time from sent to reported
+    grown: false,      // the line is full: its speed stopped growing
+    shortest: Infinity, // the shortest way, of the last LINE_WAY_SPAN_MS once known
+    best: 0,
+    bestAt: now,
+    drainAt: now,
+  };
+}
+
+// How many bytes may be on the way.
+function lineWindow(s) {
+  const line = s.line;
+  if (line.rates.length === 0 || line.ways.length === 0) { return LINE_START_BYTES; }
+  let rate = 0;
+  for (const r of line.rates) { rate = Math.max(rate, r.rate); }
+  let way = Infinity;
+  for (const w of line.ways) { way = Math.min(way, w.ms); }
+  // A way that only got longer is mostly waiting, not distance.
+  way = Math.min(way, 2 * line.shortest);
+  // Now and then less, for a moment: the way is only seen at its true length
+  // with nothing waiting in front of us.
+  const now = Date.now();
+  const since = now - line.drainAt;
+  if (since > LINE_WAY_SPAN_MS / 2) { line.drainAt = now; }
+  const gain = !line.grown ? LINE_GAIN_START : since < 2 * way ? 0.6 : LINE_GAIN;
+  return Math.max(gain * rate * (way + LINE_REPORT_MS) + LINE_SLACK_BYTES, 2 * PART_BYTES);
+}
+
+// What the receiver has from each lane, newly reported.
+function measureLine(s, got) {
+  const line = s.line;
+  const now = Date.now();
+  let way = Infinity;
+  for (const lane of s.lanes) {
+    const has = Number(got[lane.i]);
+    if (!(has > lane.got) || has > lane.given) { continue; }
+    line.got += has - lane.got;
+    lane.got = has;
+    lane.movedAt = now;
+    while (lane.marks.length > 0 && lane.marks[0].upTo <= has) {
+      const ms = Math.max(1, now - lane.marks.shift().at);
+      way = Math.min(way, ms);
+      line.way += (ms - line.way) * (line.way === 0 ? 1 : 0.05);
+    }
+  }
+  if (way !== Infinity) {
+    line.shortest = Math.min(line.shortest, way);
+    if (!line.grown && way > 1.3 * line.shortest + 15) {
+      line.grown = true; // it waits somewhere already
+      line.drainAt = now;
+    }
+    const last = line.ways[line.ways.length - 1];
+    if (last && now - last.at < 1000) { last.ms = Math.min(last.ms, way); } else { line.ways.push({ at: now, ms: way }); }
+    while (now - line.ways[0].at > LINE_WAY_SPAN_MS) { line.ways.shift(); }
+    // Another path now (the relay, a mobile network): the old one says nothing.
+    if (now - line.ways[0].at >= 0.8 * LINE_WAY_SPAN_MS) {
+      line.shortest = Math.min(...line.ways.map((w) => w.ms));
+    }
+  }
+  const span = Math.max(line.way, 100);
+  line.samples.push({ at: now, got: line.got });
+  while (line.samples.length > 2 && now - line.samples[1].at >= span) { line.samples.shift(); }
+  const first = line.samples[0];
+  if (now - first.at >= span / 2) {
+    const rate = (line.got - first.got) / (now - first.at);
+    while (line.rates.length > 0 && line.rates[line.rates.length - 1].rate <= rate) { line.rates.pop(); }
+    line.rates.push({ at: now, rate: rate });
+    while (now - line.rates[0].at > Math.max(LINE_RATE_SPAN_MS, 10 * line.way)) { line.rates.shift(); }
+    if (rate > line.best * 1.25) {
+      line.best = rate;
+      line.bestAt = now;
+    } else if (!line.grown && now - line.bestAt > 3 * span) {
+      line.grown = true;
+      line.drainAt = now;
+      log("line:", Math.round(rate), "KB/s,", Math.round(line.way), "ms");
+    }
+  }
+}
+
+function sendPart(s, lane, off, bytes) {
+  const message = new Uint8Array(PART_HEAD + bytes.length);
+  new DataView(message.buffer).setFloat64(0, off);
+  message.set(bytes, PART_HEAD);
+  try {
+    lane.dc.send(message);
+    if (lane.given === lane.got) { lane.movedAt = Date.now(); }
+    lane.given += bytes.length;
+    lane.marks.push({ upTo: lane.given, at: Date.now() });
+  } catch (e) {
+    if (lane === s.lanes[0]) { throw e; }
+    dropLane(s, lane, e);
+  }
+}
+
+async function pumpParts(s) {
+  const startAt = s.beginAt || 0;
+  log("datachannel open, sending parts,", s.size - startAt, "of", s.size, "bytes");
+  s.lanes = [newLane(0, s.pc, s.dc)];
+  s.line = newLine(Date.now());
+  s.sent = [];          // parts not confirmed yet, in file order
+  s.confirmed = startAt;
+  s.top = startAt;       // whole up to here at the receiver, on disk or not
+  s.topAt = Date.now();
+  s.resending = Promise.resolve();
+  openLanes(s);
+  s.laneTimer = setInterval(() => laneTick(s), LANE_TICK_MS);
+  try {
+    if (s.sendBegin) {
+      s.dc.send(JSON.stringify({ t: "begin", off: startAt }));
+    }
+    s.progress.done = startAt;
+    s.progress.lastBytes = startAt;
+    const response = await fetch(startAt > 0 ? s.readUrl + "&from=" + startAt : s.readUrl);
+    if (!response.ok || !response.body) {
+      throw new Error("loopback read " + response.status);
+    }
+    s.reader = response.body.getReader();
+    let off = startAt;
+    for (;;) {
+      if (s !== session || s.stopped) { return; }
+      const { value, done } = await s.reader.read();
+      if (done) { break; }
+      for (let at = 0; at < value.length;) {
+        const size = s.localPath ? PART_BYTES_LOCAL : PART_BYTES;
+        const bytes = value.subarray(at, Math.min(at + size, value.length));
+        let lane = null;
+        for (;;) {
+          if (s !== session || s.stopped) { return; }
+          s.farAhead = off + bytes.length > s.confirmed + PART_AHEAD;
+          lane = s.farAhead ? null : freeLane(s, null);
+          if (lane) { break; }
+          await new Promise((resolve) => { s.wakePump = resolve; });
+        }
+        s.sent.push({ off: off, len: bytes.length, lane: lane, at: Date.now() });
+        sendPart(s, lane, off, bytes);
+        off += bytes.length;
+        at += bytes.length;
+      }
+    }
+    if (s !== session || s.stopped) { return; }
+    s.allSent = true;
+    s.size = off; // what there was to read is what the receiver waits for
+    s.dc.send(JSON.stringify({ t: "eof", bytes: off }));
+    log("eof queued, draining");
+    armAckAfterDrain(s);
+  } catch (e) {
+    fail(s, "transfer", e);
+  }
+}
+
+// The receiver's report: the file is whole up to `off`, and `got` has come on
+// each lane.
+function onPos(s, ctrl) {
+  if (s !== session || s.stopped || !s.sent) { return; }
+  if (Array.isArray(ctrl.got)) { measureLine(s, ctrl.got); }
+  const top = ctrl.top;
+  if (Number.isFinite(top) && top > s.top && top <= s.size) {
+    s.top = top;
+    s.topAt = Date.now();
+  }
+  const off = ctrl.off;
+  if (Number.isFinite(off) && off > s.confirmed && off <= s.size) {
+    s.confirmed = off;
+    let n = 0;
+    while (n < s.sent.length && s.sent[n].off + s.sent[n].len <= off) { s.sent[n++].lane.strikes = 0; }
+    s.sent.splice(0, n);
+    s.progress.done = off;
+    postProgress(s, false);
+  }
+  wakeSender(s);
+}
+
+function laneTick(s) {
+  if (s !== session || s.stopped) { return; }
+  const now = Date.now();
+  // Measured against the others: when the reports stop, all of them stand still.
+  const newest = Math.max(...s.lanes.map((lane) => lane.movedAt));
+  for (const lane of s.lanes.slice(1)) {
+    if (lane.given > lane.got && newest - lane.movedAt >= LANE_DEAD_AFTER_MS) { dropLane(s, lane, "stuck"); }
+  }
+  // A part that is late while the others go by holds up all that came after
+  // it: it goes out again on another lane.
+  const head = s.sent.find((part) => part.off >= s.top);
+  if (s.manyLanes && head && !head.again) {
+    const late = Math.max(LANE_RESEND_AFTER_MS, 3 * s.line.way);
+    if (now - s.topAt >= late && now - head.at >= late) {
+      const slow = head.lane;
+      log("part at", head.off, "late on lane", slow.i);
+      resend(s, s.sent.filter((part) => part.off >= s.top && part.lane === slow && now - part.at >= late).slice(0, LANE_RESEND_COUNT));
+      if (slow !== s.lanes[0] && ++slow.strikes >= 4) { dropLane(s, slow, "late"); }
+    }
+  }
+  wakeSender(s);
+}
+
+// Sends parts again, read from the file: nothing sent is kept in memory. The
+// receiver drops what it has already.
+function resend(s, parts) {
+  const again = parts.filter((part) => !part.again);
+  for (const part of again) { part.again = true; part.at = Date.now(); }
+  if (again.length === 0) { return; }
+  s.resending = s.resending.then(async () => {
+    for (const part of again) {
+      if (s !== session || s.stopped) { return; }
+      if (part.off + part.len > s.top) {
+        const response = await fetch(s.readUrl + "&from=" + part.off + "&len=" + part.len);
+        const bytes = response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
+        if (!bytes || bytes.length !== part.len) {
+          throw new Error("loopback read again " + response.status);
+        }
+        let lane = null;
+        for (;;) {
+          if (s !== session || s.stopped) { return; }
+          lane = freeLane(s, part.lane);
+          if (lane) { break; }
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        part.lane = lane;
+        part.at = Date.now();
+        part.again = false; // before the send: a lane that fails there asks for it again
+        sendPart(s, lane, part.off, bytes);
+      } else {
+        part.again = false;
+      }
+    }
+  }).catch((e) => { fail(s, "transfer", e); });
+}
+
+/* ── parts: the receiver's side ─────────────────────────────────────────── */
+
+async function answerLane(s, ctrl) {
+  const i = ctrl.i;
+  s.extras = s.extras || [];
+  if (!Number.isInteger(i) || i < 1 || i >= LANES_MAX || s.extras.some((l) => l.i === i)) { return; }
+  const lane = { i: i, pc: null, dc: null };
+  s.extras.push(lane);
+  try {
+    lane.pc = await newPeerConnection(s.ice);
+    if (s !== session || s.stopped) { closeLane(lane); return; }
+    lane.pc.ondatachannel = (ev) => {
+      lane.dc = ev.channel;
+      lane.dc.binaryType = "arraybuffer";
+      lane.dc.onmessage = (message) => {
+        if (s === session && !s.stopped && typeof message.data !== "string") { onPart(s, i, message.data); }
+      };
+    };
+    lane.pc.addEventListener("connectionstatechange", () => {
+      if (lane.pc.connectionState === "failed") { closeLane(lane); }
+    });
+    await lane.pc.setRemoteDescription({ type: "offer", sdp: String(ctrl.sdp) });
+    await lane.pc.setLocalDescription(await lane.pc.createAnswer());
+    await waitIceComplete(lane.pc, s.wantRelay);
+    if (s !== session || s.stopped || lane.closed) { closeLane(lane); return; }
+    s.dc.send(JSON.stringify({ t: "lane", i: i, sdp: lane.pc.localDescription.sdp }));
+  } catch (e) {
+    log("lane", i, "not answered:", e);
+    closeLane(lane);
+  }
+}
+
+// One part. They come in any order; the file is written in order.
+function onPart(s, lane, data) {
+  if (!s.begun) {
+    fail(s, "transfer", "data before begin");
+    return;
+  }
+  const off = data.byteLength > PART_HEAD ? new DataView(data).getFloat64(0) : -1;
+  const bytes = data.byteLength > PART_HEAD ? new Uint8Array(data, PART_HEAD) : null;
+  if (!bytes || !Number.isSafeInteger(off) || off < 0) {
+    fail(s, "transfer", "part without a place");
+    return;
+  }
+  if (off + bytes.length > s.cap) {
+    fail(s, "transfer", "declared size exceeded");
+    return;
+  }
+  s.got[lane] += bytes.length;
+  placePart(s, off, bytes);
+  sendPos(s);
+  finishWhenWhole(s);
+}
+
+function placePart(s, off, bytes) {
+  if (off < s.next || s.early.has(off)) { return; } // sent twice
+  if (off > s.next) {
+    s.early.set(off, bytes);
+    s.earlyBytes += bytes.length;
+    if (s.earlyBytes > PART_AHEAD + OVERRUN_SLACK || s.early.size > PART_EARLY_MAX) {
+      fail(s, "transfer", "parts out of order " + s.earlyBytes);
+    }
+    return;
+  }
+  for (let part = bytes; part;) {
+    s.queue.push(part);
+    s.queuedBytes += part.length;
+    s.next += part.length;
+    part = s.early.get(s.next);
+    if (part) {
+      s.early.delete(s.next);
+      s.earlyBytes -= part.length;
+    }
+  }
+  if (s.queuedBytes + s.pendingBytes > RECV_BACKLOG_MAX) {
+    fail(s, "transfer", "receiver backlog");
+    return;
+  }
+  s.progress.done = s.next;
+  postProgress(s, false);
+  if (s.queuedBytes >= FLUSH_BYTES) { scheduleFlush(s, false); }
+}
+
+// Reports at most every POS_INTERVAL_MS, and always what came last. Straight
+// from the arriving part: a timer may be held back in a page nobody sees.
+function sendPos(s) {
+  if (s.stopped || !s.dc) { return; }
+  const wait = s.posAt + POS_INTERVAL_MS - Date.now();
+  if (wait > 0) {
+    if (!s.posTimer) { s.posTimer = setTimeout(() => { s.posTimer = null; sendPos(s); }, wait); }
+    return;
+  }
+  clearTimeout(s.posTimer);
+  s.posTimer = null;
+  s.posAt = Date.now();
+  // `off` lets the sender go on and waits for the disk, `top` says what has come.
+  const pos = Math.min(s.next, s.written + POS_AHEAD_OF_DISK);
+  try { s.dc.send(JSON.stringify({ t: "pos", off: pos, top: s.next, got: s.got })); } catch (e) { /* peer gone */ }
+}
+
+function finishWhenWhole(s) {
+  if (s.eofBytes < 0 || s.finishing) { return; }
+  sendPos(s);
+  if (s.next < s.eofBytes) { return; }
+  s.finishing = true;
+  scheduleFlush(s, true);
 }
 
 /* ── transport: window.postMessage to the bridge content script ──────────── */
