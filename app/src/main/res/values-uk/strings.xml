@@ -1077,6 +1077,9 @@
     <string name="settings_address_bar_host_only_summary">Повна адреса з\'являється при натисканні на рядок.</string>
     <string name="security_block_ads_trackers">Блокувати рекламу та трекери</string>
     <string name="capture_earlier_in_tab">Раніше в цій вкладці</string>
+    <string name="capture_show_all">Показати всі (%1$d)</string>
+    <string name="capture_show_less">Згорнути</string>
+    <string name="capture_show_all_pictures">Показати всі зображення</string>
     <string name="capture_video_on_site">Відео з %1$s</string>
     <string name="capture_audio_on_site">Аудіо з %1$s</string>
     <string name="capture_status_saved">Збережено</string>

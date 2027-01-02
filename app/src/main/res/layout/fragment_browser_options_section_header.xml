@@ -6,9 +6,9 @@
   screens' headers read alike, as their tiles do. The count is the whole
   group's, not the squares loaded so far. Horizontal inset comes from
   CaptureSpacingDecoration so the label lines up with the tiles' edge. Also
-  "Earlier in this tab / 30 files · twitch.tv, …" over the earlier captures
-  when the page shown now lists nothing, the fold that can't close (the
-  adapter sets both titles).
+  "Earlier in this tab / twitch.tv, …" over the earlier pages' captures (the
+  adapter sets both titles), with section_toggle at its end while more of them
+  exist than a short list shows: "Show all 30", "Show less".
 
   section_check is the selection check, shown on an "Images" header only
   while selecting: a tap on the header selects every square under it, or
@@ -23,6 +23,7 @@
     android:layout_height="wrap_content"
     android:background="?attr/selectableItemBackground"
     android:clickable="false"
+    android:clipToPadding="false"
     android:gravity="center_vertical"
     android:orientation="horizontal"
     android:paddingTop="16dp"
@@ -40,7 +41,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
-            android:singleLine="true"
+            android:maxLines="2"
             android:text="@string/sort_by_type_images"
             android:textColor="?attr/colorOnSurface" />
 
@@ -56,6 +57,25 @@
             tools:text="9 files" />
 
     </LinearLayout>
+
+    <!-- 48dp to tap, without making the heading taller than its two lines. -->
+    <androidx.appcompat.widget.AppCompatTextView
+        android:id="@+id/section_toggle"
+        style="@style/TextAppearance.Material3.LabelLarge"
+        android:layout_width="wrap_content"
+        android:layout_height="48dp"
+        android:layout_marginStart="8dp"
+        android:layout_marginTop="-10dp"
+        android:layout_marginBottom="-10dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:drawablePadding="2dp"
+        android:gravity="center_vertical|end"
+        android:maxLines="1"
+        android:minWidth="48dp"
+        android:textColor="?attr/colorOnSurface"
+        android:visibility="gone"
+        app:drawableTint="?attr/colorOnSurface"
+        tools:text="Show all 30" />
 
     <androidx.appcompat.widget.AppCompatImageView
         android:id="@+id/section_check"

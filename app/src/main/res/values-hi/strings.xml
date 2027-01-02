@@ -1021,6 +1021,9 @@
     <string name="settings_address_bar_host_only_title">पता बार में केवल साइट का नाम दिखाएँ</string>
     <string name="settings_address_bar_host_only_summary">बार पर टैप करने पर पूरा पता दिखता है।</string>
     <string name="capture_earlier_in_tab">इस टैब में पहले</string>
+    <string name="capture_show_all">सभी %1$d दिखाएं</string>
+    <string name="capture_show_less">कम दिखाएं</string>
+    <string name="capture_show_all_pictures">सभी तस्वीरें दिखाएं</string>
     <string name="capture_video_on_site">%1$s पर वीडियो</string>
     <string name="capture_audio_on_site">%1$s पर ऑडियो</string>
     <string name="capture_status_saved">सहेजा गया</string>

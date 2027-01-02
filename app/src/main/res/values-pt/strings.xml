@@ -1099,6 +1099,9 @@
     <string name="settings_address_bar_host_only_title">Mostrar apenas o nome do site na barra de endereço</string>
     <string name="settings_address_bar_host_only_summary">O endereço completo aparece ao tocar na barra.</string>
     <string name="capture_earlier_in_tab">Antes nesta aba</string>
+    <string name="capture_show_all">Mostrar tudo (%1$d)</string>
+    <string name="capture_show_less">Mostrar menos</string>
+    <string name="capture_show_all_pictures">Mostrar todas as imagens</string>
     <string name="capture_video_on_site">Vídeo em %1$s</string>
     <string name="capture_audio_on_site">Áudio em %1$s</string>
     <string name="capture_status_saved">Salvo</string>

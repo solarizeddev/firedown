@@ -107,9 +107,11 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
     private int mFirstItemType = RecyclerView.INVALID_TYPE;
     private boolean mIsIncognito;
     private int mScrollLimit;
-    // Set by a tap that OPENS the fold, cleared by the first list that comes
-    // back with it open: that list's commit scrolls the fold to the top.
-    private boolean mRevealFoldOnCommit;
+    // Set by a tap that shows every earlier capture, cleared by the first list
+    // that comes back with them: its commit scrolls to what was asked for.
+    private int mReveal;
+    private static final int REVEAL_EARLIER = 1;
+    private static final int REVEAL_PICTURES = 2;
 
     // "Still scanning" indicator state. mBusyShown is the debounced, displayed
     // state; mListEmpty mirrors the latest list so a busy/empty change re-renders
@@ -181,7 +183,7 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
 
         mRecyclerView = mLCEERecyclerView.getRecyclerView();
         // One grid for the whole mixed list: tiles two to a line, image
-        // squares three (on a phone), the Images header and the fold row the
+        // squares three (on a phone), a heading or an earlier page's row the
         // full line. The span count is the least common multiple of the two,
         // so both divide it. There is no list/grid toggle — the layout follows
         // the capture's type instead (see CaptureItem).
@@ -195,7 +197,7 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
         // sheet inflates under the incognito overlay, and the adapter resolves
         // its inks from the context it is given.
         mAdapter = new BrowserOptionAdapter(view.getContext(), this);
-        mAdapter.setOnFoldClick(this::onFoldClick);
+        mAdapter.setOnEarlierClick(this::onEarlierClick);
         mAdapter.setOnSelectionChanged(this::updateActionModeTitle);
         mLayoutManager.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup() {
             @Override
@@ -247,7 +249,7 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
                         public List<BrowserDownloadEntity> getPreloadItems(int position) {
                             CaptureItem item = mAdapter != null ? mAdapter.getItemAt(position) : null;
                             if (item == null || item.entity == null
-                                    || item.type != CaptureItem.TYPE_TILE) {
+                                    || item.type == CaptureItem.TYPE_SQUARE) {
                                 return Collections.emptyList();
                             }
                             return Collections.singletonList(item.entity);
@@ -349,6 +351,7 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
+        mBrowserDownloadViewModel.setPictureLine(getResources().getInteger(R.integer.capture_columns));
         mBrowserDownloadViewModel.getCaptureItems(mScrollLimit).observe(getViewLifecycleOwner(), items -> {
 
             if (mActionModeEnabled) return;
@@ -447,13 +450,15 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
             mAdapter.submitList(items);
             return;
         }
-        if (mRevealFoldOnCommit) {
-            int fold = foldPosition(items);
-            if (fold < 0) {
-                mRevealFoldOnCommit = false;
-            } else if (items.get(fold).open) {
-                mRevealFoldOnCommit = false;
-                mAdapter.submitList(items, () -> revealFold(fold));
+        if (mReveal != 0) {
+            int earlier = positionOf(items, CaptureItem.TYPE_EARLIER);
+            if (earlier < 0) {
+                mReveal = 0;
+            } else if (items.get(earlier).open) {
+                int pictures = mReveal == REVEAL_PICTURES ? positionOf(items, CaptureItem.TYPE_HEADER) : -1;
+                int target = Math.max(earlier, pictures);
+                mReveal = 0;
+                mAdapter.submitList(items, () -> reveal(target));
                 return;
             }
         }
@@ -489,40 +494,38 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
     }
 
     /**
-     * The fold's own tap (and the screen reader's expand / collapse). Opening
-     * it puts the earlier captures UNDER the fold, and the fold usually ends
-     * the list, at the bottom of the screen: the captures landed out of
-     * sight, the only visible change was the chevron, and the list read as
-     * having grown somewhere the user had to go and find (reported
-     * on-device). So a tap that opens it scrolls the fold to the top once the
-     * opened list is in, and the earlier captures fill the screen under it.
-     * Only the tap: the view model also opens the fold by itself on a page
-     * that has caught nothing yet, and that must not move the list. Closing
-     * scrolls nothing.
+     * "Show all" / "Show less", or the "+27" square. What opens lands UNDER the
+     * heading, which usually sits low on the screen: out of sight, so the tap
+     * read as having done nothing (on-device, when it was a folded row). So a
+     * tap that opens scrolls to what it asked for, the heading or the
+     * pictures, once the full list is in. Only the tap: the view model also
+     * shows them all by itself on a page that has caught nothing yet, and that
+     * must not move the list. Closing scrolls nothing.
      */
-    private void onFoldClick() {
+    private void onEarlierClick(boolean pictures) {
         if (mAdapter == null) return;
         List<CaptureItem> current = mAdapter.getCurrentList();
-        int fold = foldPosition(current);
-        mRevealFoldOnCommit = fold >= 0 && !current.get(fold).open;
+        int earlier = positionOf(current, CaptureItem.TYPE_EARLIER);
+        mReveal = earlier < 0 || current.get(earlier).open ? 0 : pictures ? REVEAL_PICTURES : REVEAL_EARLIER;
         // The view model publishes the rebuilt list synchronously, so the
         // flag has to be set before this call, not after.
         mBrowserDownloadViewModel.toggleEarlier();
     }
 
-    private static int foldPosition(@Nullable List<CaptureItem> items) {
+    /** The earlier group's item of a type, or -1. */
+    private static int positionOf(@Nullable List<CaptureItem> items, int type) {
         if (items == null) return -1;
         for (int i = 0; i < items.size(); i++) {
-            if (items.get(i).type == CaptureItem.TYPE_FOLD) {
+            if (items.get(i).type == type && items.get(i).group == CaptureItem.GROUP_EARLIER) {
                 return i;
             }
         }
         return -1;
     }
 
-    /** Scrolls the fold to the top of the list, or as far as the list goes
-     *  when what it opened is shorter than the screen. */
-    private void revealFold(int position) {
+    /** Scrolls an item to the top of the list, or as far as the list goes
+     *  when what is under it is shorter than the screen. */
+    private void reveal(int position) {
         if (mLayoutManager == null || mRecyclerView == null) return;
         LinearSmoothScroller scroller = new LinearSmoothScroller(mRecyclerView.getContext()) {
             @Override
@@ -561,16 +564,14 @@ public class BrowserOptionFragment extends BaseFocusFragment implements OnItemCl
      * The gap under the cards above the list. The list's first row decides
      * it, because rows bring different space of their own: a tile or a
      * square none, so the card keeps the sheet's 16dp; a section header its
-     * own 16dp of top padding, so the card adds nothing; the fold 12dp
-     * (CaptureSpacingDecoration), so the card adds the rest. Either way the
+     * own 16dp of top padding, so the card adds nothing. Either way the
      * card sits 16dp above what follows. Two cards are one grid gap apart.
      */
     private void applyCardSpacing() {
         if (mDrmCard == null || mBatchCard == null) return;
         float density = getResources().getDisplayMetrics().density;
         int toList;
-        if (mFirstItemType == CaptureItem.TYPE_HEADER) toList = 0;
-        else if (mFirstItemType == CaptureItem.TYPE_FOLD) toList = Math.round(4 * density);
+        if (mFirstItemType == CaptureItem.TYPE_HEADER || mFirstItemType == CaptureItem.TYPE_EARLIER) toList = 0;
         else toList = Math.round(16 * density);
         boolean drmShown = mDrmCard.getVisibility() == View.VISIBLE;
         setBottomMargin(mDrmCard, toList);

@@ -666,13 +666,144 @@ public class CaptureChoiceDeviceTest {
         });
     }
 
-    /** The earlier pages' only tile, a card: in every language, at four widths
-     *  and font sizes, no fact is cut, the arrow and its word are clear of the
-     *  facts, the picture fills the card's height, and up to font size 1.15
-     *  that is a tile's.
-     *  Draws one of each language, at rest and while it downloads. */
+    /** The earlier pages' captures: a few rows and a line of pictures, the rest
+     *  behind "Show all 9" and the covered picture, which opens and never
+     *  downloads; a row downloads and has its options; what can't be seen is
+     *  never selected. */
     @Test
-    public void theLoneEarlierCardInEveryLanguage() {
+    public void earlierFilesAreRows() {
+        choose(720, false);
+        openPage();
+        int line = mApp.getResources().getInteger(R.integer.capture_columns);
+        mEarlier = true;
+        for (int i = 0; i < line + 2; i++) picture("Picture " + i, "pic" + i, 0xFF406080 + i * 0x101008);
+        video("Forest", "forest", 0xFF5B8A6C, 720, 360);
+        video("City", "city", 0xFF16243D, 2160);
+        video("Orbit", "orbit", 0xFF1D1826, 1080, 720);
+        video("Unknown", "unknown", 0xFF8FB39A);
+        mEarlier = false;
+        seedOne();
+        int all = line + 2 + 4;
+        waitFor("the captures", () -> captures() >= all + 2);
+        openSheet();
+        BrowserOptionAdapter adapter = (BrowserOptionAdapter) list().getAdapter();
+        assertEquals("the page's own stays big", mApp().getString(R.string.capture_options), word("Snow"));
+        assertEquals("three rows and a line of pictures", 1 + 1 + 3 + line, count(adapter));
+        String show = mApp().getString(R.string.capture_show_all, all), less = mApp().getString(R.string.capture_show_less);
+        assertEquals(show, toggle(adapter));
+        shot("17-earlier");
+
+        // Selecting: what is under the cover is not taken, and nothing opens.
+        RecyclerView.ViewHolder snow = tile("Snow");
+        onMain(() -> snow.itemView.findViewById(R.id.item).performLongClick());
+        AtomicReference<Integer> taken = new AtomicReference<>();
+        onMain(() -> {
+            adapter.selectAll();
+            taken.set(adapter.getSelectedSize());
+        });
+        assertEquals("what can be seen", 1 + 3 + line - 1, (int) taken.get());
+        SystemClock.sleep(500);
+        shot("18-earlier-selecting");
+        press(cover(adapter));
+        SystemClock.sleep(500);
+        assertEquals("the list holds still", 1 + 1 + 3 + line, count(adapter));
+        onMain(() -> ((BrowserOptionFragment) mSheet).invalidateActionMode());
+        SystemClock.sleep(700);
+
+        // The covered picture: everything is there, nothing was downloaded.
+        press(cover(adapter));
+        waitFor("all of them", () -> count(adapter) == 1 + 1 + 4 + 1 + line + 2);
+        SystemClock.sleep(900);
+        assertEquals(less, toggle(adapter));
+        assertEquals("no cover left", -1, coverAt(adapter));
+        assertEquals("no download", 0, rows("").size());
+        shot("19-earlier-all");
+        onMain(() -> list().scrollToPosition(1));
+        SystemClock.sleep(500);
+        AtomicReference<View> button = new AtomicReference<>();
+        onMain(() -> button.set(list().findViewHolderForAdapterPosition(1).itemView.findViewById(R.id.section_toggle)));
+        press(button.get());
+        waitFor("the few again", () -> count(adapter) == 1 + 1 + 3 + line);
+        SystemClock.sleep(700);
+
+        // A row: its facts are what its tap saves, its arrow opens its options.
+        assertEquals("720p · 0:40", facts("Forest"));
+        openCaret("Forest");
+        onMain(() -> options().requireView().findViewById(R.id.cancel_button).performClick());
+        waitFor("back", () -> options() == null);
+        SystemClock.sleep(700);
+        assertEquals("no download from the arrow", 0, rows("").size());
+        tap("Forest");
+        waitFor("the row's own tap", () -> rows("forest-720p").size() == 1);
+        waitFor("how far it is", () -> facts("Forest").matches("720p · .*\\d+.?%.*"));
+        shot("20-earlier-downloading");
+    }
+
+    private int count(BrowserOptionAdapter adapter) {
+        AtomicReference<Integer> out = new AtomicReference<>();
+        onMain(() -> out.set(adapter.getItemCount()));
+        return out.get();
+    }
+
+    /** What the earlier heading's button says. */
+    private String toggle(BrowserOptionAdapter adapter) {
+        AtomicReference<String> out = new AtomicReference<>();
+        onMain(() -> {
+            for (int i = 0; i < adapter.getItemCount(); i++) {
+                CaptureItem item = adapter.getItemAt(i);
+                if (item.type == CaptureItem.TYPE_EARLIER) {
+                    out.set(mApp().getString(item.open ? R.string.capture_show_less : R.string.capture_show_all, item.count));
+                    RecyclerView.ViewHolder h = list().findViewHolderForAdapterPosition(i);
+                    if (h != null) out.set(((TextView) h.itemView.findViewById(R.id.section_toggle)).getText().toString());
+                }
+            }
+        });
+        return out.get();
+    }
+
+    private int coverAt(BrowserOptionAdapter adapter) {
+        AtomicReference<Integer> out = new AtomicReference<>(-1);
+        onMain(() -> {
+            for (int i = 0; i < adapter.getItemCount(); i++) if (adapter.getItemAt(i).more > 0) out.set(i);
+        });
+        return out.get();
+    }
+
+    private View cover(BrowserOptionAdapter adapter) {
+        int at = coverAt(adapter);
+        assertTrue("a covered picture", at >= 0);
+        onMain(() -> list().scrollToPosition(at));
+        SystemClock.sleep(500);
+        AtomicReference<View> out = new AtomicReference<>();
+        onMain(() -> {
+            TextView cover = list().findViewHolderForAdapterPosition(at).itemView.findViewById(R.id.square_more);
+            assertTrue("seen: " + cover.getText(), cover.isShown() && cover.getText().toString().contains("3"));
+            out.set(cover);
+        });
+        return out.get();
+    }
+
+    /** A finger in the middle of a view. */
+    private void press(View v) {
+        int[] at = new int[2];
+        onMain(() -> v.getLocationOnScreen(at));
+        long down = SystemClock.uptimeMillis();
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            MotionEvent e = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                    at[0] + v.getWidth() / 2f, at[1] + v.getHeight() / 2f, 0);
+            e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            assertTrue(InstrumentationRegistry.getInstrumentation().getUiAutomation().injectInputEvent(e, true));
+            e.recycle();
+            SystemClock.sleep(60);
+        }
+    }
+
+    /** The heading and its rows (at rest, downloading, a sound, one naming its
+     *  site) in every language, at several widths and font sizes: no fact, no
+     *  button and no heading is cut, and a row's words end before its arrow.
+     *  Draws one of each language. */
+    @Test
+    public void earlierRowsInEveryLanguage() {
         choose(1080, true);
         openPage();
         seedOne();
@@ -682,20 +813,25 @@ public class CaptureChoiceDeviceTest {
         onMain(() -> {
             float d = a.getResources().getDisplayMetrics().density;
             CaptureItem big = ((BrowserOptionAdapter) list().getAdapter()).getItemAt(0);
-            big.entity.setFileName("Interview at sunrise above the valley, the whole conversation");
-            CaptureMark running = CaptureMark.fromRow(Download.PROGRESS, 42, false, 0, "1920x1080");
-            CaptureItem[] states = {CaptureItem.loneTile(big.entity, false, false, big.choice, null),
-                    CaptureItem.loneTile(big.entity, false, false, big.choice, running)};
-            int cell = Math.round(384 * d), high = Math.round(135 * d);
-            Bitmap all = Bitmap.createBitmap(cell * 4, high * 10, Bitmap.Config.ARGB_8888);
+            List<CaptureItem> items = new ArrayList<>();
+            items.add(CaptureItem.earlier(34, false, true, true, List.of("example.com", "radio.example")));
+            CaptureMark[] marks = {null, CaptureMark.fromRow(Download.PROGRESS, 42, false, 0, "1920x1080"),
+                    CaptureMark.fromRow(Download.FINISHED, 100, false, 0, "1920x1080")};
+            for (int i = 0; i < marks.length; i++) {
+                BrowserDownloadEntity e = new BrowserDownloadEntity(big.entity);
+                e.setUid(i + 1);
+                e.setFileName(i == 0 ? "Interview at sunrise above the valley, the whole conversation" : "Backstage");
+                items.add(CaptureItem.row(e, i == 2, big.choice, marks[i]));
+            }
+            int cell = Math.round(384 * d), high = Math.round(320 * d);
+            Bitmap all = Bitmap.createBitmap(cell * 4, high * 5, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(all);
             canvas.drawColor(MaterialColors.getColor(a, com.google.android.material.R.attr.colorSurfaceContainerHigh, Color.WHITE));
             StringBuilder wrong = new StringBuilder();
-            for (int i = 0; i < tags.length * 2; i++) {
-                String tag = tags[i / 2];
-                for (float[] c : new float[][]{{384, 1.15f}, {360, 1f}, {360, 1.15f}, {360, 1.3f}, {411, 1.15f}}) {
+            for (int i = 0; i < tags.length; i++) {
+                for (float[] c : new float[][]{{384, 1.15f}, {360, 1f}, {360, 1.3f}, {320, 1.15f}, {411, 1.15f}}) {
                     Configuration config = new Configuration(a.getResources().getConfiguration());
-                    config.setLocale(Locale.forLanguageTag(tag));
+                    config.setLocale(Locale.forLanguageTag(tags[i]));
                     config.fontScale = c[1];
                     Context context = new ContextThemeWrapper(a.createConfigurationContext(config), R.style.Theme_FireDown);
                     RecyclerView rv = new RecyclerView(context);
@@ -703,37 +839,48 @@ public class CaptureChoiceDeviceTest {
                     rv.setLayoutDirection(config.getLayoutDirection());
                     rv.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(context));
                     BrowserOptionAdapter adapter = new BrowserOptionAdapter(context, (OnItemClickListener) mSheet);
+                    com.solarized.firedown.ui.CaptureSpacingDecoration.attach(rv);
                     rv.setAdapter(adapter);
-                    int width = Math.round((c[0] - 32) * d);
+                    int width = Math.round(c[0] * d);
                     for (int pass = 0; pass < 2; pass++) {
                         rv.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                                 View.MeasureSpec.makeMeasureSpec(high, View.MeasureSpec.EXACTLY));
                         rv.layout(0, 0, width, high);
-                        if (pass == 0) adapter.submitList(List.of(states[i % 2]));
+                        if (pass == 0) adapter.submitList(items);
                     }
-                    View card = rv.getChildAt(0), image = card.findViewById(R.id.image);
-                    TextView word = card.findViewById(R.id.tile_options), meta = card.findViewById(R.id.mime_duration);
-                    String at = tag + (i % 2 == 1 ? " downloading " : " ") + c[0] + " x" + c[1] + " ";
-                    android.graphics.Rect w = new android.graphics.Rect(), m = new android.graphics.Rect();
-                    rv.offsetDescendantRectToMyCoords(word, w);
-                    rv.offsetDescendantRectToMyCoords(meta, m);
-                    // The glyph's ink starts 5dp into its 24dp box.
-                    float gap = (w.top + word.getBaseline() + word.getPaint().ascent() - m.top - meta.getHeight()) / d;
-                    if (meta.getLayout().getEllipsisCount(0) > 0) wrong.append(at).append("cut: ").append(meta.getText()).append("; ");
-                    if (gap < 0) wrong.append(at).append("word on the facts ").append(gap).append("; ");
-                    if (image.getHeight() < image.getWidth() * 10f / 16 - 2 || Math.abs(card.getHeight() - image.getHeight()) > 1) wrong.append(at).append("picture ").append(image.getWidth()).append('x').append(image.getHeight()).append("; ");
-                    if (c[1] < 1.2f && image.getHeight() > image.getWidth() * 10f / 16 + 3 * d) wrong.append(at).append("taller by ").append((image.getHeight() - image.getWidth() * 10f / 16) / d).append("; ");
-                    if (c[1] < 1.2f && word.length() == 0) wrong.append(at).append("no word; ");
+                    boolean rtl = rv.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+                    for (int k = 0; k < rv.getChildCount(); k++) {
+                        View v = rv.getChildAt(k);
+                        String at = tags[i] + " " + c[0] + " x" + c[1] + " #" + k + " ";
+                        if (k == 0) {
+                            for (int id : new int[]{R.id.section_title, R.id.section_toggle}) {
+                                TextView t = v.findViewById(id);
+                                if (t.getLayout().getEllipsisCount(t.getLayout().getLineCount() - 1) > 0
+                                        || t.getLayout().getLineWidth(0) > t.getWidth() + 1) wrong.append(at).append("cut: ").append(t.getText()).append("; ");
+                            }
+                            continue;
+                        }
+                        TextView meta = v.findViewById(R.id.mime_duration);
+                        View words = v.findViewById(R.id.bottom_block), arrow = v.findViewById(R.id.tile_options), image = v.findViewById(R.id.image);
+                        if (meta.getLayout().getEllipsisCount(0) > 0 || meta.getRight() > ((View) meta.getParent()).getWidth()) wrong.append(at).append("cut: ").append(meta.getText()).append("; ");
+                        // The arrow's ink is in the 28dp at its end.
+                        float clear = (rtl ? words.getLeft() - arrow.getLeft() : arrow.getRight() - words.getRight()) / d;
+                        if (clear < 32) wrong.append(at).append("words under the arrow; ");
+                        float start = (rtl ? width - v.getRight() : v.getLeft()) / d + 4;
+                        if (Math.abs(start - 16) > 0.6f) wrong.append(at).append("picture at ").append(start).append("; ");
+                        if (image.getHeight() < 60 * d - 1 || v.getHeight() < 68 * d - 1) wrong.append(at).append("low; ");
+                        if (c[1] <= 1.15f && v.getHeight() > 74 * d) wrong.append(at).append("tall ").append(v.getHeight() / d).append("; ");
+                    }
                     if (c[0] == 384) {
                         canvas.save();
-                        canvas.translate((i % 4) * cell + 16 * d, (i / 4) * high + 8 * d);
+                        canvas.translate((i % 4) * cell, (i / 4) * high);
                         rv.draw(canvas);
                         canvas.restore();
                     }
                     rv.setAdapter(null);
                 }
             }
-            save(all, "15-languages-card");
+            save(all, "15-languages-rows");
             assertEquals("", wrong.toString());
         });
     }
@@ -793,6 +940,18 @@ public class CaptureChoiceDeviceTest {
         add(e);
     }
 
+    /** What is added now belongs to another page of the tab. */
+    private boolean mEarlier;
+
+    private void picture(String name, String key, int color) {
+        mServer.pictures.put(key, color);
+        BrowserDownloadEntity e = entity(name, key);
+        e.setMimeType("image/png");
+        e.setType(UrlType.IMAGE.getValue());
+        e.setFileUrl(mServer.url("/pic/" + key));
+        add(e);
+    }
+
     private void track(String name, String key, String lang) {
         BrowserDownloadEntity e = entity(name + " [" + lang + "]", key);
         e.setMimeType("text/vtt");
@@ -808,10 +967,10 @@ public class CaptureChoiceDeviceTest {
         e.setNamedByPage(true);
         e.setHeaders(new java.util.HashMap<>());   // the pipeline always sets them
         e.setFileOrigin(mServer.url("/v/" + key));
-        e.setCreationTime(System.currentTimeMillis() - (mNextUid - 1_820_000_000) * 10L);
+        e.setCreationTime(System.currentTimeMillis() - (mNextUid - 1_820_000_000) * 10_000L); // the first added is the newest
         AtomicReference<GeckoState> tab = new AtomicReference<>();
         onMain(() -> tab.set(mEntry.getGeckoStateDataRepository().peekCurrentGeckoState()));
-        e.setVisitId(tab.get().getVisitId());
+        e.setVisitId(tab.get().getVisitId() + (mEarlier ? 1000 : 0));
         onMain(() -> e.setTabId(mEntry.getGeckoRuntimeHelper().getTabId()));
         return e;
     }
@@ -948,7 +1107,8 @@ public class CaptureChoiceDeviceTest {
             assertTrue(name + " cut: " + meta.getText(), meta.getLayout() != null && meta.getLayout().getEllipsisCount(0) == 0
                     && meta.getRight() <= row.getWidth());
         });
-        assertEquals("no ⋮ on " + name, View.GONE, h.itemView.findViewById(R.id.item_download_action).getVisibility());
+        View more = h.itemView.findViewById(R.id.item_download_action);
+        assertTrue("no ⋮ on " + name, more == null || more.getVisibility() == View.GONE);
         return out.get();
     }
 

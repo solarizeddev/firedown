@@ -96,6 +96,22 @@
             app:trackStopIndicatorSize="0dp"
             app:trackThickness="3dp" />
 
+        <!-- "+27": the last picture of a short earlier list, the way to the rest
+             (BrowserOptionAdapter.bindMore). -->
+        <TextView
+            android:id="@+id/square_more"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#99000000"
+            android:clickable="true"
+            android:focusable="true"
+            android:foreground="?attr/selectableItemBackground"
+            android:gravity="center"
+            android:textColor="@android:color/white"
+            android:textSize="20sp"
+            android:visibility="gone"
+            tools:text="+27" />
+
         <!-- Selection indicator (action mode) -->
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/item_download_more_checked"

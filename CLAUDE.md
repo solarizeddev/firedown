@@ -3903,10 +3903,9 @@ remembered, the tile goes straight to the glyph. Not cached: 5xx, timeouts, no
 status. `CaptureBind` (`BrowserOptionAdapter.logBind` / `logOutcome`, same
 gate, literal tag) logs every tile bind with its uid and the picture-or-glyph
 outcome, and says when the holder was rebound before its load returned. The
-repeated requests come from the FOLD row, not the tile: every capture that
-changes the fold's count (a live page streams emotes and badges as captures)
-is a full rebind of the fold, which reloads its three previews; a good preview
-is a memory-cache hit (not logged), a refused poster a fresh 403 each time.
+repeated requests came from rebinding: whatever rebinds a tile fully reloads its
+picture; a good one is a memory-cache hit (not logged), a refused poster a fresh
+403 each time.
 
 ### Captured images are named by the page, not their URL
 
@@ -4094,7 +4093,7 @@ item_list, X's timeline), opening it moves the visit, and the item keeps
 the feed's stamp — a re-capture cannot re-stamp it, because the parser's
 sent-origin dedup and the repository's first-capture-wins both drop it.
 So the page's own video sat behind "Earlier in this tab", or under a
-closed fold when the item page had captured an avatar. Parsers stamp
+closed list when the item page had captured an avatar. Parsers stamp
 each item with its OWN page (Instagram `/p/<code>`, TikTok
 `/@user/video/<id>`, X `/<user>/status/<id>`, Facebook
 `/watch/?v=<id>`), so a capture also counts as this page when its
@@ -4170,7 +4169,7 @@ history delete. Zero new strings: the row reuses
 `browser_menu_bookmark_this_page_2` and the `browser_bookmark_saved_toast`
 snackbar.
 
-### Captured sheet — the Downloads tile, squares for images, earlier pages folded
+### Captured sheet — the Downloads tile, squares for images, earlier pages as rows
 
 The sheet is ONE mixed list since the 2026-10 redesign (canvas "Captured
 Content sheet": option A, then board F, then board G after two device
@@ -4179,7 +4178,7 @@ grid tile ITSELF: `BrowserOptionAdapter` inflates
 `fragment_download_item_grid.xml`, `capture_tile_columns` to a line (2 on a
 phone). Images (GIF and SVG included) are SQUARES, `capture_columns` to a
 line (3), under an "Images / N files" header. Captures from the tab's
-earlier pages sit behind ONE FOLD row at the end. The grid's span count is
+earlier pages are ROWS under a plain heading, at the end. The grid's span count is
 the least common multiple of the two counts (6 on a phone), so both divide
 it; keep every qualifier's pair of integers in step. There is no grid/list
 toggle and no `Preferences.SORT_LIST`: the layout follows each capture's
@@ -4204,8 +4203,8 @@ type, not a mode.
 - **The tile binds the way Downloads binds its grid tile.** Mime label in
   `mime_text` unfiltered only; facts in `mime_duration` (a video's quality,
   then duration — no size; an audio's size and duration; the captions saved with a
-  video; the primary fact and size for a file; the domain on earlier pages
-  from several sites — see "A capture states what a tap downloads" below);
+  video; the primary fact and size for a file; the domain on an earlier row
+  when they span several sites — see "A capture states what a tap downloads" below);
   `applyTileGround` is
   Downloads' `applyGridTileGround` (scrim + the layout's own white inks on a
   picture, read from the views in the holder ctor; no scrim + FallbackInks
@@ -4341,44 +4340,43 @@ type, not a mode.
     batch, gutters, 20 languages, right to left; screenshots in the app's
     `files/capture-choice`). LOOK at the screenshots: cut facts, a message
     over the buttons and a card with no name all passed first.
-- **Earlier pages are FOLDED, not divided.** F ended the current page with a
-  full-width line and a TitleMedium "Earlier in this tab N" heading, then
-  every earlier capture; on-device it read as a seam in the list, not as a
-  place, and put a whole tab's history in the scroll. Now
-  `fragment_browser_options_fold.xml` is one card: three stacked
-  thumbnails (`CaptureSections.preview` — pictures first, anything else
-  only to fill), "Earlier in this tab", "29 files · youtube.com,
-  firedown.app" and a chevron; a tap (or the screen reader's EXPAND /
-  COLLAPSE action, so no strings of its own) opens the earlier captures in
-  place under it, in the same tiles and squares. **The open state lives in
-  the view model** (`toggleEarlier`, which is the sheet's own, so every
-  opening of the sheet starts over and a rotation keeps it): closed by
-  default; OPEN whenever the page shown now lists nothing — no page, or
-  nothing caught yet
-  (`CaptureSections.earlierOpen`, the one rule, pinned by the harness) —
-  WHATEVER the user chose before, and then it is not a toggle at all: the
-  row is drawn as a section heading in the Images heading's shape
-  (`collapsible` false → the adapter's `VIEW_EARLIER_HEADING`, no card, no
-  chevron, no expand action), because the earlier captures are all the
-  list holds and closing them would leave a lone card on a blank sheet.
-  That shipped, while the sheet still had filter chips: a fold closed under
-  one chip stayed closed under the Video chip on a page with no video, and
-  the sheet showed the fold card and nothing else (on-device). That opening LATCHES (`mEarlierOpen = true`,
-  over a closed choice too), so a capture landing a moment later doesn't
-  snap the list shut under the user. Earlier tiles carry their domain only when the earlier
-  pages span more than one site; with one, the fold names it. When the list
-  limit cuts before any earlier capture, the fold still ends the list.
-  Select-all selects what is shown — with the fold closed, the current page.
-  **A TAP that opens the fold scrolls it to the top** once the opened list
-  is committed (`BrowserOptionFragment.onFoldClick` → `revealFold`, a
-  SNAP_TO_START smooth scroll): the fold usually ends the list at the bottom
-  of the screen, so the earlier captures opened out of sight and the tap
-  read as doing nothing (on-device). Only the tap scrolls: the view model's
-  own auto-open must not move the list, and closing scrolls nothing. The
-  flag is set BEFORE `toggleEarlier()`, which publishes the rebuilt list
-  synchronously.
+- **The page has the big tiles, the past is a quiet list** (2027-01; sketched
+  with Fable for 1, 3 and 30 earlier files, the user's choice). "Earlier in this
+  tab" is a plain heading with the sites under it; each earlier capture but a
+  picture is a ROW in the Downloads list's shape (`capture_row.xml`,
+  `TYPE_ROW`, bound by `TileHolder`, so its facts, marks and arrow are the
+  tile's), pictures stay squares. One file looks like ten, and nothing of the
+  past is taken for the page's own.
+  - It replaced a FOLD (a card with three stacked thumbnails that opened in
+    place), which for one file was a box saying "1 file" above a second box with
+    the file, and the special shapes for a lone tile tried under it: half width
+    (half the row empty), the big tile (two equal videos), full width at a tile's
+    height (the picture cut), a card with the words beside the picture. Also
+    sketched and turned down: a sideways shelf (cuts titles, hides the count),
+    and the fold with a single file in its place (two boxes alike, one downloads,
+    the other opens).
+  - **A long list is short until asked** (`CaptureSections.shown`): the first
+    three rows and one line of pictures (`capture_columns`), always from the
+    whole group, never from what the list limit left. Opened, the limit cuts the
+    pictures only: a feed's rows once pushed out the pictures "+27" promised. The heading has "Show all 30" / "Show less"; the last picture of
+    the line is covered with "+27", itself counted. A tap there only OPENS: it
+    never downloads, a long press too, and it is never selected, since it can't
+    be seen well (`CaptureItem.more`).
+  - **The open state is the view model's** (`toggleEarlier`, the sheet's own:
+    every opening starts short, a rotation keeps it). With nothing of the page
+    listed they are ALL shown, whatever was chosen, with no button
+    (`CaptureSections.earlierOpen`), and that latches, so a capture landing a
+    moment later doesn't snap the list shut.
+  - **A tap that opens scrolls to what it asked for** (`onEarlierClick` →
+    `reveal`): the heading, or for "+27" the "Images" header; it lands below
+    the screen otherwise and the tap reads as doing nothing. Closing scrolls
+    nothing. The flag is set BEFORE `toggleEarlier()`, which publishes
+    synchronously. Out of reach while selecting: the sheet holds the list still.
+  - One line of pictures has no header of its own. A row names its site only
+    when the earlier pages span several, and gives up its title's second line
+    for it.
 - **The VIEW MODEL builds the items** (`CaptureSections.build` →
-  `CaptureItem`): the sections, the header and fold facts, each item's
+  `CaptureItem`): the sections, the headings' facts, each item's
   type-label and domain flags, the choice and the download mark all ride
   inside the items, so they land in ONE submit with the list they belong
   to. This replaced the adapter-side presentation flags and the
@@ -4410,22 +4408,11 @@ type, not a mode.
   list's date sections; here the hero reading is the point, which is why
   it is limited to this one tile. No "Video" heading over it (board I):
   the tiles group mixes types and each tile already says VIDEO.
-- **The earlier pages' only tile, of any kind, is a CARD across the row**
-  (`CaptureItem.lone`, `capture_tile_card.xml`, 2027-01; sketched with the
-  user, reviewed by Fable): the picture at a tile's own size, title, label,
-  facts and the arrow beside it on the card's ground. Counted before the list
-  limit, pictures left out (`Earlier.total - earlierImages == 1`), two-column
-  grid only. Tried or sketched and turned down: half width (half the row
-  empty), the big tile (two equal videos, so nothing says which is the
-  page's), the row at a tile's height (the picture loses its top and bottom).
-  Not for the current page: captures keep landing there. Its inks are the
-  theme's, never the photo's, the media label `brandInk` only where it clears
-  4.5:1; the title drops to one line before the card outgrows its picture.
 - **Order inside each group**: video, audio, subtitle, other, then images
   (`CaptureSections.typeRank`, for both groups), then most recent first.
   Ranks 0–3 are all tiles; the images must be contiguous for the header.
-  The header's and the fold's facts are the whole group's BEFORE the list
-  limit, so they don't climb 15 → 25 as the user scrolls in more; the fold's
+  The headings' facts are the whole group's BEFORE the list
+  limit, so they don't climb 15 → 25 as the user scrolls in more; the earlier
   sites are parsed once per distinct page, not per capture (it runs on every
   emission). Every tile carries its type label (VIDEO, AUDIO…).
 - **The Images header is Downloads' section header** (LabelLarge title in
@@ -4490,13 +4477,14 @@ type, not a mode.
   more captures, "Saved 3 of 20 · 4 downloading · 13 pending (· 2 failed)",
   with the overall progress along its bottom edge; a tap opens Downloads
   (the Safe Folder in a private tab). The batch is held in the VIEW MODEL as
-  entities, because the list limit or a closed fold can hide a member and
+  entities, because the list limit or a short earlier list can hide a member and
   it must still count. A member with no row yet is pending; one whose row was seen
   and is now gone was deleted from Downloads and leaves the batch. It lives
   as long as the sheet.
 - **Spacing** is `CaptureSpacingDecoration.attach`: 16dp gutter (the
   sheet's), ONE 8dp gap between tiles and between squares (`list_spacing`,
-  the Downloads grid's), 12dp above and below the fold, every column the
+  the Downloads grid's), rows 4dp outside the gutter (their picture on it, the
+  selected wash around it), every column the
   same width. **No item offset depends on its column**: every item gets
   half the gap on each side and the rest of the gutter is the
   RecyclerView's own horizontal padding (set by `attach`, with the
@@ -4638,16 +4626,14 @@ type, not a mode.
 - Verify with `sh scripts/capture-harness/run.sh` (the REAL
   `CaptureSections` / `CaptureMark` / `CaptureItem` /
   `CaptureItemDiffCallback` / `CaptureFacts` / `CaptureRenditions` /
-  `BrowserDownloadRepository`; 116 checks; mutants that ignore the fold's open
-  state, show the domain with one site, drop the short-word filename rule,
-  skip pictures-first in the preview, drop the fold when the limit cuts
-  first, count an audio-flagged mp4 as a video, let an earlier "closed"
-  choice win over an empty page, leave `collapsible` or `onlyVideo` out of
-  the diff, widen the first of several videos, count a one-quality video as a caption door, keep every track
-  in the list, let a header's check take squares past the fold, let a
-  square find a header past a tile, or drop the header over the page's
-  images each fail it). On-device
-  unverified at write time.
+  `BrowserDownloadRepository`; 210 checks; mutants that cut the short earlier
+  list by the limit, miscount "+27", give one line of pictures a header, offer
+  the button with no page above, show the domain with one site, drop the
+  short-word filename rule, count an audio-flagged mp4 as a video, widen the
+  first of several videos, count a one-quality video as a caption door, keep
+  every track in the list or let a header's check take squares past the next
+  heading each fail it). On a phone: `CaptureChoiceDeviceTest`
+  (`earlierFilesAreRows`, `earlierRowsInEveryLanguage`).
 - The bare "timedtext" subtitle that sat beside YouTube's titled caption
   tracks was the generic catcher capturing the player's own caption fetch;
   it is parser-block-listed now (see the YouTube section).

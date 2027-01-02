@@ -1172,6 +1172,9 @@
     <string name="settings_address_bar_host_only_title">地址栏仅显示网站名称</string>
     <string name="settings_address_bar_host_only_summary">点按地址栏时会显示完整地址。</string>
     <string name="capture_earlier_in_tab">此标签页中较早的内容</string>
+    <string name="capture_show_all">显示全部 %1$d 项</string>
+    <string name="capture_show_less">收起</string>
+    <string name="capture_show_all_pictures">显示全部图片</string>
     <string name="capture_video_on_site">%1$s 上的视频</string>
     <string name="capture_audio_on_site">%1$s 上的音频</string>
     <string name="capture_status_saved">已保存</string>

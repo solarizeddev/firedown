@@ -73,11 +73,11 @@ public class BrowserDownloadViewModel extends ViewModel {
     private final MutableLiveData<BatchSummary> mBatchSummary = new MutableLiveData<>();
 
     @Nullable private Snapshot mSnapshot;
-    /** Whether the fold is open: the user's last tap, or the sheet's own
-     *  choice. Null until either, which is closed. While the page shown now
-     *  lists nothing (no page, or nothing caught yet) the fold is open
-     *  whatever this says, and can't be closed: the
-     *  earlier captures are all there is (CaptureSections.earlierOpen). That
+    /** Whether every earlier capture is listed: the user's last tap, or the
+     *  sheet's own choice. Null until either, which is the short list. While
+     *  the page shown now lists nothing (no page, or nothing caught yet) they
+     *  all are, whatever this says: they are all there is
+     *  (CaptureSections.earlierOpen). That
      *  opening LATCHES here (rebuild), so a capture landing on the page a
      *  moment later doesn't snap the list shut under the user. The view model
      *  is the sheet's own, so every opening of the sheet starts over, and a
@@ -85,9 +85,12 @@ public class BrowserDownloadViewModel extends ViewModel {
     @Nullable private Boolean mEarlierOpen;
     @NonNull private Map<String, CaptureMark> mMarksByUrl = Collections.emptyMap();
 
+    /** The pictures on one line of this screen (setPictureLine). */
+    private int mPictureLine = 3;
+
     /** The captures of the batch this sheet dispatched, by uid, in dispatch
-     *  order. Held as entities, not uids: the list limit or a closed fold
-     *  can take a batch member out of the shown list, and its mark must
+     *  order. Held as entities, not uids: the list limit or the short earlier
+     *  list can take a batch member out of the shown list, and its mark must
      *  still count. */
     private final LinkedHashMap<Integer, BrowserDownloadEntity> mBatch = new LinkedHashMap<>();
     /** Batch members whose download row has been seen. One that was seen and
@@ -101,8 +104,8 @@ public class BrowserDownloadViewModel extends ViewModel {
     /** The rows behind the marks; null until the current query has answered. */
     @Nullable private List<CaptureDownloadState> mRows;
 
-    /** Sites the fold row lists at most; the line ellipsizes long before. */
-    private static final int MAX_FOLD_DOMAINS = 8;
+    /** Sites the earlier heading lists at most; the line ellipsizes long before. */
+    private static final int MAX_EARLIER_DOMAINS = 8;
 
     @Inject
     public BrowserDownloadViewModel(
@@ -270,11 +273,19 @@ public class BrowserDownloadViewModel extends ViewModel {
         return null;
     }
 
-    /** Open the fold if it's closed, close it if it's open. */
+    /** How many pictures a line of this screen holds: a short earlier list
+     *  shows one line of them. */
+    public void setPictureLine(int pictures) {
+        if (mPictureLine == pictures) return;
+        mPictureLine = pictures;
+        rebuild();
+    }
+
+    /** List every earlier capture, or the first few again. */
     public void toggleEarlier() {
         Snapshot snapshot = mSnapshot;
-        // Nothing of the page above the fold: it is a heading, not a toggle.
-        if (snapshot == null || snapshot.currentTotal == 0) {
+        // Nothing of the page above them: they are all shown, always.
+        if (snapshot == null || snapshot.current.isEmpty()) {
             return;
         }
         mEarlierOpen = !isEarlierOpen(snapshot);
@@ -282,14 +293,15 @@ public class BrowserDownloadViewModel extends ViewModel {
     }
 
     private boolean isEarlierOpen(@NonNull Snapshot snapshot) {
-        return CaptureSections.earlierOpen(mEarlierOpen, snapshot.currentTotal);
+        return CaptureSections.earlierOpen(mEarlierOpen, snapshot.current.size());
     }
 
     private void updateMarksQuery() {
         List<BrowserDownloadEntity> watched = new ArrayList<>();
         boolean safe = false;
         if (mSnapshot != null) {
-            watched.addAll(mSnapshot.shown);
+            watched.addAll(mSnapshot.shown(false, mPictureLine));
+            watched.addAll(mSnapshot.shown(true, mPictureLine));
             safe = mSnapshot.incognito;
         }
         watched.addAll(mBatch.values());
@@ -307,20 +319,19 @@ public class BrowserDownloadViewModel extends ViewModel {
         // Latched, not only computed: once open because the page listed
         // nothing, the page's first capture must not close the earlier ones
         // the user is looking at.
-        if (snapshot.currentTotal == 0 && snapshot.earlierTotal > 0) {
+        if (snapshot.current.isEmpty() && !snapshot.earlier.isEmpty()) {
             mEarlierOpen = true;
         }
-        Map<Integer, CaptureMark> marks = CaptureSections.marksByUid(snapshot.shown, mMarksByUrl);
+        boolean open = isEarlierOpen(snapshot);
+        List<BrowserDownloadEntity> shown = snapshot.shown(open, mPictureLine);
+        Map<Integer, CaptureMark> marks = CaptureSections.marksByUid(shown, mMarksByUrl);
         final PageMatch page = snapshot.page;
-        CaptureSections.Earlier earlier = snapshot.earlierTotal == 0
-                ? CaptureSections.Earlier.NONE
-                : new CaptureSections.Earlier(snapshot.earlierTotal, isEarlierOpen(snapshot),
-                        snapshot.currentTotal > 0, snapshot.earlierDomains,
-                        snapshot.earlierPreview);
-        mItems.setValue(CaptureSections.build(snapshot.shown,
+        CaptureSections.Earlier earlier = new CaptureSections.Earlier(
+                snapshot.earlier.size(), snapshot.earlierImages, open,
+                !snapshot.current.isEmpty(), mPictureLine, snapshot.earlierDomains);
+        mItems.setValue(CaptureSections.build(shown,
                 page.current::contains, page::isOtherItem,
-                snapshot.currentImages, snapshot.earlierImages,
-                earlier, marks, choiceOf(snapshot)));
+                snapshot.currentImages, earlier, marks, choiceOf(snapshot)));
         updateBatchSummary();
     }
 
@@ -407,8 +418,8 @@ public class BrowserDownloadViewModel extends ViewModel {
                 .thenComparing(Comparator.reverseOrder());
         // A subtitle its page's one video already offers is not an item
         // (CaptureChoice.Captions.ridesWithVideo). Dropped before anything is
-        // counted, so the fold's "N files" and the empty-page rule count what
-        // is shown.
+        // counted, so the earlier "Show all 30" and the empty-page rule count
+        // what is shown.
         CaptureChoice.Captions captions = CaptureChoice.Captions.of(tab);
         List<BrowserDownloadEntity> all = tab.stream()
                 .filter(e -> !captions.ridesWithVideo(e))
@@ -417,14 +428,17 @@ public class BrowserDownloadViewModel extends ViewModel {
 
         // Header counts come from the whole group, before the limit cuts it,
         // so "40 files" doesn't read 15, then 25, as the user scrolls more in.
-        // The same for the fold: its count, its sites and its thumbnails.
+        // The same for the earlier pages' heading.
         int currentImages = 0;
         int earlierImages = 0;
+        List<BrowserDownloadEntity> onPageNow = new ArrayList<>();
         List<BrowserDownloadEntity> earlier = new ArrayList<>();
         Set<String> earlierOrigins = new LinkedHashSet<>();
         for (BrowserDownloadEntity e : all) {
             boolean onCurrent = current.contains(e);
-            if (!onCurrent) {
+            if (onCurrent) {
+                onPageNow.add(e);
+            } else {
                 earlier.add(e);
                 String origin = e.getFileOrigin();
                 earlierOrigins.add(origin == null || origin.isEmpty() ? e.getFileUrl() : origin);
@@ -442,22 +456,18 @@ public class BrowserDownloadViewModel extends ViewModel {
         // its origin, and this runs on every emission.
         Set<String> earlierDomains = new LinkedHashSet<>();
         for (String origin : earlierOrigins) {
-            if (earlierDomains.size() >= MAX_FOLD_DOMAINS) break;
+            if (earlierDomains.size() >= MAX_EARLIER_DOMAINS) break;
             String domain = origin != null ? WebUtils.getDomainName(origin) : null;
             if (domain != null && !domain.isEmpty()) {
                 earlierDomains.add(domain);
             }
         }
 
-        List<BrowserDownloadEntity> shown = limit > 0 && all.size() > limit
-                ? new ArrayList<>(all.subList(0, limit))
-                : all;
-        boolean incognito = !shown.isEmpty() && shown.get(0).isIncognito();
-        logVisitTrace(currentTabId, currentVisitId, current, shown);
-        return new Snapshot(shown, page,
-                currentImages, earlierImages, all.size() - earlier.size(), earlier.size(),
-                new ArrayList<>(earlierDomains), CaptureSections.preview(earlier), incognito,
-                captions);
+        boolean incognito = !all.isEmpty() && all.get(0).isIncognito();
+        Snapshot snapshot = new Snapshot(onPageNow, earlier, limit, page,
+                currentImages, earlierImages, new ArrayList<>(earlierDomains), incognito, captions);
+        logVisitTrace(currentTabId, currentVisitId, current, snapshot.shown(true, mPictureLine));
+        return snapshot;
     }
 
     /**
@@ -498,7 +508,7 @@ public class BrowserDownloadViewModel extends ViewModel {
      * moves the visit, and without the second test the page's own video sat
      * behind "Earlier in this tab". {@code visitId == 0} means no anchor
      * (home / unavailable): nothing is "this page" and the list is pure
-     * recency. An identity set, so the sections, the counts and the fold all
+     * recency. An identity set, so the sections, the counts and the earlier list all
      * read the same answer for the same snapshot.
      */
     private static PageMatch matchPage(List<BrowserDownloadEntity> tab, int visitId,
@@ -593,36 +603,39 @@ public class BrowserDownloadViewModel extends ViewModel {
         mObservableBrowserType.postValue(limit);
     }
 
-    /** One sorted, limited capture list plus what the section
-     *  builder needs to know about it, taken together so they can't disagree. */
+    /** The tab's captures, sorted, plus what the section
+     *  builder needs to know about them, taken together so they can't disagree. */
     private static final class Snapshot {
-        final List<BrowserDownloadEntity> shown;
+        /** The page's captures and the earlier pages', all of them. */
+        final List<BrowserDownloadEntity> current;
+        final List<BrowserDownloadEntity> earlier;
+        /** How many of each are listed at most, for now. */
+        final int limit;
         /** The captures that are "this page" (see matchPage). */
         final PageMatch page;
         final int currentImages;
         final int earlierImages;
-        final int currentTotal;
-        final int earlierTotal;
         final List<String> earlierDomains;
-        final List<BrowserDownloadEntity> earlierPreview;
         final boolean incognito;
         final CaptureChoice.Captions captions;
 
-        Snapshot(List<BrowserDownloadEntity> shown, PageMatch page,
-                 int currentImages, int earlierImages,
-                 int currentTotal, int earlierTotal,
-                 List<String> earlierDomains, List<BrowserDownloadEntity> earlierPreview,
+        Snapshot(List<BrowserDownloadEntity> current, List<BrowserDownloadEntity> earlier,
+                 int limit, PageMatch page,
+                 int currentImages, int earlierImages, List<String> earlierDomains,
                  boolean incognito, CaptureChoice.Captions captions) {
-            this.shown = shown;
+            this.current = current;
+            this.earlier = earlier;
+            this.limit = limit;
             this.page = page;
             this.currentImages = currentImages;
             this.earlierImages = earlierImages;
-            this.currentTotal = currentTotal;
-            this.earlierTotal = earlierTotal;
             this.earlierDomains = earlierDomains;
-            this.earlierPreview = earlierPreview;
             this.incognito = incognito;
             this.captions = captions;
+        }
+
+        List<BrowserDownloadEntity> shown(boolean open, int pictureLine) {
+            return CaptureSections.shown(current, earlier, open, pictureLine, limit);
         }
     }
 

@@ -83,14 +83,49 @@ public final class CaptureSections {
         return 3;
     }
 
+    /** The rows a short earlier list shows at most. */
+    public static final int EARLIER_ROWS = 3;
+
     /**
-     * The sheet's items for an already sorted and limited capture list: the
-     * current page's tiles, then an "Images" header and its squares, then the
-     * FOLD row for the earlier pages, followed by their captures in the same
-     * shape only while it is open.
+     * What the sheet lists: the page's captures, then the earlier pages'. A
+     * long earlier list is short until the user opens it: its first
+     * {@link #EARLIER_ROWS} rows and one line of its pictures. Taken from the
+     * whole group and not from what the limit left, so a busy page above
+     * doesn't empty it.
      *
-     * @param shown          captures to show, sorted group-first then by
-     *                       {@link #typeRank}, already cut to the list limit
+     * @param current      the page's captures, sorted
+     * @param earlier      the earlier pages', sorted ({@link #typeRank}: the
+     *                     pictures last)
+     * @param open         every earlier capture is wanted
+     * @param pictureLine  the pictures on one line of this screen
+     * @param limit        at most this many of the page's, and of the earlier
+     *                     pictures (0: all). The earlier rows are never cut:
+     *                     the pictures follow them, and "+27" promises those.
+     */
+    @NonNull
+    public static List<BrowserDownloadEntity> shown(@NonNull List<BrowserDownloadEntity> current,
+                                                    @NonNull List<BrowserDownloadEntity> earlier,
+                                                    boolean open, int pictureLine, int limit) {
+        int all = limit > 0 ? limit : Integer.MAX_VALUE;
+        List<BrowserDownloadEntity> out = new ArrayList<>(current.subList(0, Math.min(all, current.size())));
+        int mostRows = open ? Integer.MAX_VALUE : EARLIER_ROWS;
+        int mostPictures = open ? all : pictureLine;
+        int rows = 0;
+        int pictures = 0;
+        for (BrowserDownloadEntity e : earlier) {
+            if (isSquare(e) ? pictures++ < mostPictures : rows++ < mostRows) out.add(e);
+        }
+        return out;
+    }
+
+    /**
+     * The sheet's items for the captures {@link #shown} picked: the current
+     * page's tiles, then an "Images" header and its squares; then the earlier
+     * pages' heading, their captures as rows, and their pictures as squares.
+     * The past is a quiet list, so nothing of it looks like the page's own.
+     *
+     * @param shown          captures to show, group by group and then by
+     *                       {@link #typeRank}
      * @param isCurrent      whether a capture belongs to the page shown now
      * @param isOtherItem    whether a capture of the current page is another
      *                       item of the site (a swipe feed's next clip, loaded
@@ -99,9 +134,7 @@ public final class CaptureSections {
      * @param currentImages  images in the current group BEFORE the limit, so
      *                       the header's count doesn't grow as the user
      *                       scrolls more in
-     * @param earlierImages  the same for the earlier group
-     * @param earlier        the fold: the earlier group's count, sites and
-     *                       preview, before the limit, and whether it is open
+     * @param earlier        the earlier group's facts, before the limit too
      * @param marks          download marks by capture uid
      * @param choice         what a tap on a capture saves
      */
@@ -110,82 +143,67 @@ public final class CaptureSections {
                                           @NonNull Predicate<BrowserDownloadEntity> isCurrent,
                                           @NonNull Predicate<BrowserDownloadEntity> isOtherItem,
                                           int currentImages,
-                                          int earlierImages,
                                           @NonNull Earlier earlier,
                                           @NonNull Map<Integer, CaptureMark> marks,
                                           @NonNull Function<BrowserDownloadEntity, CaptureChoice> choice) {
         List<CaptureItem> out = new ArrayList<>(shown.size() + 3);
         boolean multiSite = earlier.domains.size() > 1;
-        // The page's videos, counted in what is shown: the current group comes
-        // first and its videos lead it (typeRank), so a list limit cuts them
-        // only past the limit itself, never down to a misleading one.
+        // The page's videos, counted in what is shown: its videos lead it
+        // (typeRank), so a list limit cuts them only past the limit itself,
+        // never down to a misleading one.
         int currentVideos = 0;
-        for (BrowserDownloadEntity e : shown) {
-            if (e != null && isCurrent.test(e) && isVideo(e) && !isOtherItem.test(e)) {
-                currentVideos++;
-            }
-        }
-        Map<Integer, CaptureChoice> choices = new HashMap<>();
+        // The tiles of a page are labelled alike; a row has room for the word.
         boolean markOnly = false;
+        Map<Integer, CaptureChoice> choices = new HashMap<>();
         for (BrowserDownloadEntity e : shown) {
-            if (e == null || isSquare(e) || !earlier.open && !isCurrent.test(e)) continue;
+            if (isSquare(e)) continue;
             CaptureChoice c = choice.apply(e);
             choices.put(e.getUid(), c);
+            if (!isCurrent.test(e)) continue;
+            if (isVideo(e) && !isOtherItem.test(e)) currentVideos++;
             markOnly |= c.options || c.caption != null || c.captionMissing;
         }
-        boolean foldAdded = false;
         int group = -1;
         boolean headerAdded = false;
+        int pictures = 0;
         for (BrowserDownloadEntity e : shown) {
-            if (e == null) continue;
             int g = isCurrent.test(e) ? CaptureItem.GROUP_CURRENT : CaptureItem.GROUP_EARLIER;
-            if (g == CaptureItem.GROUP_EARLIER) {
-                if (!foldAdded) {
-                    out.add(earlier.toItem());
-                    foldAdded = true;
-                }
-                if (!earlier.open) {
-                    continue;
-                }
-            }
             if (g != group) {
                 group = g;
                 headerAdded = false;
+                if (g == CaptureItem.GROUP_EARLIER) out.add(earlier.toItem());
             }
             CaptureMark mark = marks.get(e.getUid());
+            CaptureChoice saves = choices.getOrDefault(e.getUid(), CaptureChoice.NONE);
             if (isSquare(e)) {
+                int more = 0;
+                if (g == CaptureItem.GROUP_EARLIER) {
+                    // One line of pictures needs no header of its own.
+                    headerAdded |= !earlier.open || earlier.images <= earlier.pictureLine;
+                    pictures++;
+                    if (!earlier.open && pictures == earlier.pictureLine && earlier.images > pictures) {
+                        more = earlier.images - pictures + 1;
+                    }
+                }
                 if (!headerAdded) {
-                    int count = g == CaptureItem.GROUP_CURRENT ? currentImages : earlierImages;
-                    out.add(CaptureItem.header(g, count));
+                    out.add(CaptureItem.header(g, g == CaptureItem.GROUP_CURRENT ? currentImages : earlier.images));
                     headerAdded = true;
                 }
-                out.add(CaptureItem.square(e, g, mark));
+                out.add(CaptureItem.square(e, g, more, mark));
+            } else if (g == CaptureItem.GROUP_EARLIER) {
+                out.add(CaptureItem.row(e, multiSite, saves, mark));
             } else {
-                boolean showDomain = g == CaptureItem.GROUP_EARLIER && multiSite;
-                CaptureChoice saves = choices.getOrDefault(e.getUid(), CaptureChoice.NONE);
-                if (g == CaptureItem.GROUP_EARLIER && earlier.total - earlierImages == 1) {
-                    out.add(CaptureItem.loneTile(e, showDomain, markOnly && isVideo(e), saves, mark));
-                    continue;
-                }
-                boolean onlyVideo = g == CaptureItem.GROUP_CURRENT && currentVideos == 1 && isVideo(e)
-                        && !isOtherItem.test(e);
-                out.add(CaptureItem.tile(e, g, showDomain, onlyVideo,
-                        markOnly && !onlyVideo && isVideo(e), saves, mark));
+                boolean onlyVideo = currentVideos == 1 && isVideo(e) && !isOtherItem.test(e);
+                out.add(CaptureItem.tile(e, onlyVideo, markOnly && !onlyVideo && isVideo(e), saves, mark));
             }
-        }
-        // The limit can cut the list before any earlier capture: the fold
-        // still closes the current page, so the earlier ones stay one tap (and
-        // a scroll) away rather than appearing under no heading.
-        if (!foldAdded && earlier.total > 0) {
-            out.add(earlier.toItem());
         }
         return out;
     }
 
     /**
      * The positions of the squares an "Images" header heads: every square
-     * that follows it until the next row that is not one (the fold, or the
-     * end). Empty for anything but a header. The header's select check
+     * that follows it until the next item that is not one (the earlier pages'
+     * heading, or the end). Empty for anything but a header. The header's select check
      * selects exactly these, and a square's own toggle repaints the header it
      * finds through {@link #headerAbove}.
      */
@@ -218,26 +236,6 @@ public final class CaptureSections {
         return -1;
     }
 
-    /**
-     * Up to three earlier captures for the fold's stacked thumbnails, in list
-     * order: pictures first (a video's frame, an image), so a page whose first
-     * capture is a subtitle track still previews as its video; anything else
-     * only to make up the count.
-     */
-    @NonNull
-    public static List<BrowserDownloadEntity> preview(@NonNull List<BrowserDownloadEntity> earlier) {
-        List<BrowserDownloadEntity> out = new ArrayList<>(3);
-        for (BrowserDownloadEntity e : earlier) {
-            if (out.size() == 3) return out;
-            if (e != null && (isVideo(e) || isSquare(e))) out.add(e);
-        }
-        for (BrowserDownloadEntity e : earlier) {
-            if (out.size() == 3) break;
-            if (e != null && !out.contains(e)) out.add(e);
-        }
-        return out;
-    }
-
     /** A media file extension, as the catcher names a capture after its URL. */
     private static final Pattern MEDIA_EXTENSION = Pattern.compile(
             "\\.(?:mp4|m4v|mov|webm|mkv|avi|m3u8|mpd|ts|mp3|m4a|aac|wav|flac|ogg|opus)$",
@@ -268,39 +266,40 @@ public final class CaptureSections {
         return BARE_TOKEN.matcher(s).matches();
     }
 
-    /** The fold row's facts, taken from the earlier group BEFORE the limit. */
+    /** The earlier group's facts, taken BEFORE the limit. */
     public static final class Earlier {
         public final int total;
+        public final int images;
         public final boolean open;
-        public final boolean collapsible;
+        /** Something of the page shown now sits above the earlier captures. */
+        public final boolean belowPage;
+        /** The pictures on one line of this screen. */
+        public final int pictureLine;
         @NonNull public final List<String> domains;
-        @NonNull public final List<BrowserDownloadEntity> preview;
 
-        public Earlier(int total, boolean open, boolean collapsible,
-                       @NonNull List<String> domains,
-                       @NonNull List<BrowserDownloadEntity> preview) {
+        public Earlier(int total, int images, boolean open, boolean belowPage, int pictureLine,
+                       @NonNull List<String> domains) {
             this.total = total;
+            this.images = images;
             this.open = open;
-            this.collapsible = collapsible;
+            this.belowPage = belowPage;
+            this.pictureLine = pictureLine;
             this.domains = domains;
-            this.preview = preview;
         }
 
-        public static final Earlier NONE = new Earlier(0, false, false,
-                Collections.emptyList(), Collections.emptyList());
+        public static final Earlier NONE = new Earlier(0, 0, false, false, 1, Collections.emptyList());
 
         CaptureItem toItem() {
-            return CaptureItem.fold(total, open, collapsible, domains, preview);
+            boolean many = total - images > EARLIER_ROWS || images > pictureLine;
+            return CaptureItem.earlier(total, open, many, many && belowPage, domains);
         }
     }
 
     /**
-     * Whether the fold shows the earlier captures. Open whenever nothing of
-     * the page shown now is listed (no page, or nothing caught yet): the
-     * earlier captures are then all the list holds, and a closed fold over an
-     * empty page read as a lone card on a blank sheet (on-device, when the
-     * sheet still had filter chips). Otherwise the user's choice, closed
-     * until they make one.
+     * Whether every earlier capture is shown. Always when nothing of the page
+     * shown now is listed (no page, or nothing caught yet): they are then all
+     * the list holds. Otherwise the user's choice, the short list until they
+     * make one.
      *
      * @param choice       the user's last tap, or null before any
      * @param currentTotal the page's captures in the list

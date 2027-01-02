@@ -85,6 +85,12 @@
     <!-- Captured sheet: the fold row that holds earlier pages' captures, the
          per-capture download status, and the batch card. -->
     <string name="capture_earlier_in_tab">Earlier in this tab</string>
+    <!-- At the end of "Earlier in this tab", when only the first few files are listed: how many there are in all. -->
+    <string name="capture_show_all">Show all %1$d</string>
+    <string name="capture_show_less">Show less</string>
+    <string name="capture_show_all_pictures">Show all pictures</string>
+    <!-- Over the last of a few pictures: how many more there are. -->
+    <string name="capture_more_pictures" translatable="false">+%1$s</string>
     <!-- A tile's title when the capture's own name is a filename
          ("src", "master.m3u8", a hash): the site it came from. -->
     <string name="capture_video_on_site">Video on %1$s</string>

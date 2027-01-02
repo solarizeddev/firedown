@@ -1022,6 +1022,9 @@
     <string name="settings_address_bar_host_only_summary">Täielik aadress ilmub ribale koputades.</string>
     <string name="security_block_ads_trackers">Blokeeri reklaamid ja jälitajad</string>
     <string name="capture_earlier_in_tab">Varem sellel vahekaardil</string>
+    <string name="capture_show_all">Kuva kõik (%1$d)</string>
+    <string name="capture_show_less">Kuva vähem</string>
+    <string name="capture_show_all_pictures">Kuva kõik pildid</string>
     <string name="capture_video_on_site">Video saidilt %1$s</string>
     <string name="capture_audio_on_site">Heli saidilt %1$s</string>
     <string name="capture_status_saved">Salvestatud</string>
