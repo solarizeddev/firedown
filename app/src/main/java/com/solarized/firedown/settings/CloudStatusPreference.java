@@ -6,9 +6,7 @@ import android.text.TextUtils;
 import android.text.format.Formatter;
 import android.util.AttributeSet;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.ImageView;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -179,12 +177,6 @@ public class CloudStatusPreference extends Preference implements FlatPreference 
 
         bindButton(action, mActionLabel, () -> mAction);
         bindButton(second, mSecondLabel, () -> mSecond);
-        // Alone it takes the row; beside another each takes its label.
-        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) action.getLayoutParams();
-        boolean alone = mSecondLabel == 0;
-        lp.width = alone ? 0 : ViewGroup.LayoutParams.WRAP_CONTENT;
-        lp.weight = alone ? 1f : 0f;
-        action.setLayoutParams(lp);
         hint.setVisibility(mSetUp ? View.GONE : View.VISIBLE);
     }
 
