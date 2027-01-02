@@ -145,11 +145,8 @@ public class P2pShareController {
      * Deep-link wrapper so a scan with ANY scanner (the phone's system camera
      * included) offers "open in Firedown" and jumps straight into the receive
      * flow — a bare {@code FDS1.…} code is just text to a generic scanner. The
-     * scheme+host are registered on DownloadsActivity (AndroidManifest) and
-     * routed by {@code handleP2pDeepLink}: an OFFER to {@code p2p_receive}, an
-     * ANSWER into the sender's LIVE session ({@link #provideExternalAnswer}).
-     * {@link #stripDeepLink} makes the in-app scanner + paste accept the
-     * wrapped, https and bare forms alike.
+     * scheme+host are registered on DownloadsActivity (AndroidManifest), whose
+     * {@code handleP2pDeepLink} opens the Receive screen with the offer.
      */
     public static final String DEEP_LINK_SCHEME = "firedown";
     public static final String DEEP_LINK_HOST = "p2p";

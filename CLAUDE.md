@@ -7130,930 +7130,107 @@ restore afresh while a within-install re-tap is not re-offered; Settings →
 
 ## "Send directly" — P2P share (`p2pshare/`, WebRTC)
 
-The Downloads options sheet's quick-action row has a **Send** button
-(finished, non-safe entries only — **the vault is never sendable**, same
-contract as the backup mirror). It navigates to `P2pSendFragment` — a full
-nav-graph destination in `nav_graph_downloads` extending `BaseFocusFragment`
-The receiver opens **Downloads →
-overflow → "Receive a file"** (`P2pReceiveFragment`). This REPLACED the old
-LAN share (`lanshare/` — `LanShareServer`/`LanShareTls`/`assets/lanshare/`,
-all deleted): the self-signed-TLS interstitial and the VPN/AP-isolation
-failure modes were judged worse than requiring Firedown on both ends. With
-LAN share went its manifest permissions (`ACCESS_WIFI_STATE`,
-`CHANGE_WIFI_STATE`, `ACCESS_FINE_LOCATION`, `NEARBY_WIFI_DEVICES`); the P2P
-scanner added `CAMERA` (runtime-requested ONLY on the scan screen,
-`uses-feature android.hardware.camera.any required=false`, paste fallback
-covers camera-less devices).
+A finished download's sheet has **Send** (`P2pSendFragment`, full screen in
+`nav_graph_downloads`); the other phone taps the link, scans the code, or opens
+Downloads ⋮ → "Receive a file" (`P2pReceiveFragment`). A Safe Folder file is
+never sendable. Redesigned 2027-01 with the user and Fable (canvas "Firedown
+backup and sharing, simpler").
 
-**The 2026-10 redo (direction A of `sketches/p2p-share-redo.html`): the
-SESSION is the controller's and a foreground service carries it; the
-screens are windows onto it; nearby is a LIST of phones, not a QR.** Two
-things the first design got wrong on-device: the sender had to sit on the
-share screen for the whole transfer ("session lifetime = view lifetime"),
-and the in-person path was a QR to aim across a table. Now:
-- **`P2pShareController` owns the session and publishes it as a
-  `ShareState` snapshot** (`getState()`, a LiveData republished on every
-  change: role, stage `PREPARING → READY/OFFERED → CONNECTING → CONNECTED →
-  TRANSFERRING → DONE/ERROR`, the file, the peer's device name, the offer
-  code + link-shared flag, the receiver's fallback reply code, progress,
-  the relayed/direct fact, the error, the received row, a one-shot
-  `notice`). `P2pSendFragment` / `P2pReceiveFragment` keep NO session state:
-  they `render(state)` the whole stage from each snapshot, so a screen
-  opened onto a running session (the notification's tap, a rotation) paints
-  what the one that started it would. The Send screen ATTACHES when a live
-  SEND state names the same file path, else starts; the Receive screen's
-  deep-link args start a receive only when `savedInstanceState == null`.
-  A terminal DONE/ERROR snapshot stays (engine and servers already gone)
-  until a screen dismisses it (`dismissFinished`) or a new start replaces it.
-- **`P2pShareService` (`dataSync` FGS, the `RunnableManager` shape)** is
-  started by the controller the moment a session must outlive its screen —
-  `startSend` (the offer waits for an accept) and `acceptOffer` — observes
-  the same state, repaints a progress notification on every stage/peer/
-  whole-percent change (via `startForeground`, exempt from the
-  POST_NOTIFICATIONS grant), carries a Cancel action (`ACTION_CANCEL` →
-  `controller.stop()`), and stops ITSELF when the state goes null or
-  terminal (the final outcome stays, detached). Its tap reopens the live
-  screen through `DownloadsActivity.EXTRA_OPEN_P2P` (`openLiveShare` — no
-  second copy if the screen is already on top). `onTimeout` (the Android 15
-  6 h cap) fails the share honestly (`failForSystemTimeout`); a refused
-  `startForeground` never crashes — the share keeps running for as long as
-  its screen is open, the pre-service behaviour. Leaving a screen ends
-  NOTHING that is running; what a screen releases on leaving is its own:
-  the receiver's nearby visibility, a pre-accept preview (declined), a
-  shown outcome. Back and the toolbar's up simply leave; only the explicit
-  Cancel (screen — confirmed while bytes move — or notification) stops a
-  session.
-- **A minted offer lives `OFFER_LIFETIME_MS` (15 min, the mailbox's offer
-  TTL and the poll's deadline) and then ends the session with
-  `ERROR_TIMEOUT`** — needed now that nobody has to be on the screen; a
-  forgotten share would otherwise hold the service, the hidden session and
-  the LAN listener until the app died. The poll's own null callback is NOT
-  the signal: it also fires at once on an unexpected mailbox status, which
-  would end a healthy LAN-only share.
-- **NEARBY = NSD.** While the Receive screen is open and idle the controller
-  binds the `/offer` route of `P2pLanServer` (the generalised
-  `P2pAnswerServer`: two token-gated POSTs, `/answer` for the sender,
-  `/offer` for the receiver, 16 KB bodies, 204/409) and advertises it as
-  DNS-SD `_firedown._tcp` through the SYSTEM `NsdManager`
-  (`P2pNearbyAdvertiser`: name = the user's device name from
-  `Settings.Global.DEVICE_NAME`, else `Build.MODEL`; TXT `t` = the
-  per-session token, `d` = the name, `v` = 1; Android may rename on a
-  conflict and the registered name is what `getVisibleAs()` reports —
-  "Visible as <name>" on the screen, null = not visible). No new
-  permission: the system responder does the mDNS, so no MulticastLock, no
-  `CHANGE_WIFI_MULTICAST_STATE`, and NSD is not in the `NEARBY_WIFI_DEVICES`
-  set (Wi-Fi Aware/Direct are) — a device check still owed on Android 13+.
-  The Send screen's `P2pNearbyDiscovery` lists found services (resolves
-  SERIALISED — a second concurrent `resolveService` fails with
-  `FAILURE_ALREADY_ACTIVE`) in first-seen order, and lists a service only
-  when it resolved to an IPv4 (`P2pLanServer.reachableHost`): the receiver
-  binds site-local v4 only, and before API 34 NSD reports ONE host — a
-  scoped link-local IPv6 (`fe80::…%wlan0`) there is not even a valid URL
-  host, and building the request threw on the main thread (the request is
-  now also built inside a try). A tap `sendOfferToNearby` POSTs the whole
-  `FDS1.` code to `http://<host>:<port>/offer?t=<token>` and the state
-  names the device ("Sent · waiting"). The receiver previews it exactly
-  like a scanned code (`arrivedNearby`) and its Accept returns over the
-  offer's own `ans`, i.e. the sender's `/answer` — the same LAN. 409 =
-  that phone is busy with another transfer (`mNearbyBusy`, set for any
-  live session), connect failure = unreachable; both are one-shot
-  `notice`s and the offer stays valid for another phone or a link. A
-  Decline POSTs `declined` to `/answer` (`P2pLanServer.DECLINED_BODY`) so
-  the sender goes back to choosing instead of waiting out the lifetime;
-  leaving the Receive screen with a request pending declines it. Nothing is
-  ever advertised without the screen saying so, and visibility stops
-  (`setNearbyListening(false)`) the moment a session is live IN EITHER
-  ROLE — a phone in a transfer vanishes from senders' lists rather than
-  answering 409 (a live SEND used to keep it visible). Visibility follows
-  the screen being SEEN: `onStart` decides, `onStop` withdraws — Home keeps
-  the view (onStop, not onDestroyView), and a phone used to advertise its
-  name for hours from the background. **Nearby has NO authentication, by
-  design, and the copy must never imply one:** anyone on the same network
-  who sees the name can POST an offer, and what protects the user is that
-  an offer is only a PREVIEW until they tap Accept (name, size and the
-  sender's device name are shown first; nothing connects or downloads
-  before). The `/offer` token in the TXT record is a capability against
-  blind scanning, not proof of who sent it, and the "From <device>" line is
-  whatever the sender's phone claims. The LAN server handles connections on
-  a pool of `MAX_CONCURRENT` (4) workers with ONE deadline per connection
-  (`CONNECTION_DEADLINE_MS`, 10 s, `DeadlineInputStream` — a per-read
-  timeout alone resets on every byte, and a client trickling a byte every
-  few seconds used to hold the server's only thread for hours, so no one
-  else on the network could offer or answer); a connection beyond the pool
-  is closed at once, the token compare is `MessageDigest.isEqual`, and the
-  handler decides atomically (`mNearbyBusy`/`mAnswerTaken` are
-  `AtomicBoolean`s, several workers can ask at once).
-- **Screens (the 2026-11 simplification, canvas "Send directly redesign",
-  direction B with two tweaks).** The previous Send screen showed every
-  mechanism at once — a NEARBY card whose spinner never ended (discovery
-  has no end, and nobody appears on the common cross-network path), an
-  ANYWHERE card with Send link / Private link / Show QR, and after a share
-  a second card with its own spinner, two paragraphs, Paste reply and Send
-  link again — and was reported as confusing. Now: **Send = the file card
-  + ONE "Send to" list** (`P2pSendRows`, pure Java, pinned by
-  `scripts/p2p-harness` with mutants and `P2pSendRowsTest`) of TWO
-  destinations: "Share a link" (anywhere) and **"Someone next to you"**
-  (`p2p_nearby_title`, `ic_people_24`), each a grouped `SheetRowCard`
-  (`item_p2p_device`, corners from `SheetGroups.applyCorners`, so a press
-  stays inside the card). **Nearby phones and the QR are ONE destination**
-  (canvas board H, Claude and Fable agreeing): the user's intent is the
-  same ("the person next to me"), the mechanics differ in a way they can't
-  see — nearby needs the same Wi‑Fi without client isolation (guest, hotel,
-  café Wi‑Fi and hotspots often hide phones) AND their Receive screen open,
-  the QR needs neither — so two rows asked them to pick a transport they
-  can't judge. Folded, the row says what is there: "Their phone on this
-  Wi‑Fi, or a code they scan." with nobody found, "On this Wi‑Fi: Ana's
-  Pixel 8, …" (coral, at most three names) once phones are found — a phone
-  is never hidden behind the fold, and the first one found is announced to
-  TalkBack — and "Sent to <phone> · waiting…" once one was asked. Unfolded
-  (`p2p_nearby_body`, moved into the card's `p2p_device_extra`): the phones
-  found as their own card group on the QR tile's tone (`bindPhones`, bound
-  in place), or with none the line "No phone on this Wi‑Fi has Receive a
-  file open yet. They can scan instead:", then the QR on its pale tile
-  (`bg_p2p_qr_tile`; `p2p_qr_size` 232dp, `p2p_qr_size_fallback` 180dp
-  under "Or they scan" when phones are listed) and the ONE line with the
-  full path (`p2p_qr_scan_line`: "On their phone: Downloads → ⋮ → Receive
-  a file → Scan code. Their camera app works too."). The QR fills the empty
-  state, so there is no placeholder slot, no hint line, no help sheet: the
-  receiving steps are written once on the screen, inside the open row.
-  Signal's and Telegram's QR tile, NOT their full page of numbered steps.
-  Homes for the "how a phone gets listed" text that were rejected on the
-  way here: a placeholder card in the list (every card can be tapped), a
-  glyph line above the group, a footnote under the group (a stray caption,
-  and the path twice), a line under the label (the footnote moved up), an
-  ⓘ or ⋮ help sheet, and an always-present disabled nearby row (38% reads
-  as a feature turned off). What happened
-  after a tap is THAT ROW'S second line, never another card: a tapped
-  phone reads "Sent · waiting for them to accept" (untappable, and it
-  keeps its row even if it drops out of discovery), the link reads
-  "Preparing link…" for the bounded broker wait, then "Shared · open for
-  N more minutes." (the offer's 15-minute lifetime,
-  `ShareState.offerExpiresAt`, rounded UP, never 0, repainted on the
-  minute boundary; an unknown expiry reads just "Shared", no countdown
-  invented). The active row's TEXT is `@color/p2p_status_active`
-  (onSurface in light, coral in dark: coral is ~2.3:1 as light-theme
-  text); the coral disc marks it in both. Cards are BOUND IN PLACE while
-  the rows' kinds and names are unchanged (the countdown and discovery
-  repaint often; a rebuild lost TalkBack's place and cut off a press), and
-  the in-person card announces expand / collapse. Connecting collapses the
-  list to the one peer (the phone, else the link row, else the in-person row
-  after a QR scan) with the ONLY spinner, bounded
-  by the connect timeout. Transferring and done are painted on the file
-  card (bar + numbers under the name; the check and "Sent · size"). No
-  Cancel at rest (nothing is out; Back is enough), Cancel once a phone was
-  asked or a link went out. The reply fallbacks (Paste reply, Scan reply)
-  live in the toolbar overflow, shown only while the offer waits. **There
-  is no per-share private/short choice**: Settings → Direct share →
-  "Private links" (`SETTINGS_P2P_PRIVATE_LINKS`, default off) makes "Share
-  a link" send the full `FDS1.` code (no offer stored on the server); off,
-  it is the short link with the full one as the automatic fallback. The
-  lead sentence ("no server in between", untrue for a short or relayed
-  share) and the meaningless live dot are gone. **Receive** = the "Visible
-  as <name>" card (its hint now also says a tapped link opens here) and
-  one "Scan code" button; Paste code is in the overflow (idle only); a
-  request REPLACES that stage and is laid out as the decision, AirDrop's
-  shape: "<device> wants to send you" first (the name in the title's
-  weight, `p2p_wants_to_send`; "Someone…" when none), the file type's
-  glyph on a 112dp tile (the type is its TalkBack label), the name on ONE
-  line with "…" in the middle so the extension survives (Android ellipsizes
-  the middle only on one line; at two it just cuts the end), the size,
-  full-width Decline / Accept, and "Nothing is received until you
-  accept." The name is bolded where the translation puts `%1$s`
-  (formatted with a marker, then swapped in), never found by searching
-  the sentence. An instruction that walks the menus names each step in
-  the UI's own words and includes the ⋮ ("Receive a file" is in the
-  Downloads overflow). The QR on its tile is square and at most
-  `p2p_qr_size`, so it shrinks on a 320dp phone. (A bottom sheet over the
-  waiting screen, Quick Share's shape, was sketched and not taken: a
-  swipe-away reads as an ambiguous decline); the
-  human-relayed reply only when both push paths failed
-  (`ShareState.answerCode`). Don't bring back a second card for a state,
-  a spinner at rest, or a per-share privacy choice. **Device check:
-  `phone/P2pScreensDeviceTest`** (androidTest, Espresso, one phone): the
-  real Downloads activity and share session; the Send screen lists the two
-  destinations, "Someone next to you" unfolds to the QR on its tile and the
-  receiving path and folds again; then the Send screen's own offer is handed
-  to the Receive screen, which shows it as the request hero (the type tile
-  labelled, never "BIN File") and Decline returns to "Visible as". Written
-  for 1.2.7; not run on a device at write time.
+**Two ways out, nothing else.** "Send a link" and "Show a code" are the SAME
+offer. Removed then, not to come back without the user: the nearby phones list
+(NSD), replies pasted or scanned by hand, the STUN/TURN settings screen, the
+"Private links" switch, "How sync & encryption work". Each was a mechanism the
+user had to understand.
 
-**Transport: Gecko's own WebRTC DataChannel — deliberately NO libwebrtc
-dependency** (~10 MB/ABI to duplicate what GeckoView ships).
+- **The session is the controller's, screens are windows onto it.**
+  `P2pShareController` publishes `ShareState` snapshots (`PREPARING → READY /
+  OFFERED → CONNECTING → CONNECTED → TRANSFERRING → DONE / ERROR`); the
+  screens, and the notification, render them and keep nothing of their own.
+  `P2pSessionPolicy` decides attach, start or refuse when a screen opens.
+- **`handed` (NOT_YET, LINK, CODE) says whether anyone can have the offer.**
+  From `markHanded` on, `P2pShareService` (dataSync) keeps the share without
+  its screen; before it, leaving the screen ends the share. The offer is minted
+  when the screen opens, so a tap is answered at once; an earlier tap is
+  remembered (`mWanted`). A dismissed share sheet still counts as handed: the
+  sheet does not report "Copy" before Android 15, and a copied link must not
+  die with the screen.
+- **One link per share, decided once** (`onOfferReady`): the offer is left in
+  the mailbox and the link is `https://firedown.app/s#FDO1.<id>`; if that takes
+  over 2.5 s, or there is no network, it is the full offer
+  `…/s#FDS1.<code>`. Never swapped later: a camera may be on the code. The QR
+  shows the same link, a full offer as `firedown://p2p/<code>` (opens with no
+  network). An offer lives 15 minutes (`OFFER_LIFETIME_MS` = the server's
+  `offerTTL`), and the screen counts down.
+- **Receive is a request first**: who, what, how big; nothing connects before
+  Accept. Its picture is not shown, it would have to pass our server.
+- **A short link that could not be looked up is not "expired"**
+  (`fetchOffer`: "" = the mailbox has none, null = not asked, after three
+  tries): that one offers Try again (`ShareState.retryCode`). Any other code
+  on `/s`, a reply from an older version included, gets a message.
+- **The answer returns by two ways at once** (`deliverAnswer`): the sender's
+  LAN listener (`P2pLanServer`, one token-gated POST `/answer`) and, 700 ms
+  later, the mailbox (`/v1/p2p/a/<id>`, long-polled by the sender). Both failed
+  = `ERROR_ANSWER`. An offer's addresses are untrusted: only a private IPv4 over
+  http and our own mailbox are used (`lanUrl`, `mailboxUrl`).
+- **Privacy, as the texts say it**: the file goes phone to phone, or through
+  our relay, encrypted all the way (DTLS; the fingerprint is in the code, so a
+  mailbox cannot put itself in between). The offer (file name, size, device
+  name, addresses) is on api.firedown.app in memory for up to 15 minutes.
+- **ICE servers** are one STUN server (`Preferences.P2P_STUN`) and our relay
+  with credentials fetched per share (`/v1/relay/creds`, proof of work, no
+  secret in the app). No credentials = the share goes on without it and says
+  so (`relayAvailable`). `RelayCredsPolicy`: reused only with 30 minutes left,
+  since coturn checks them on refreshes too; the fetch is skipped only with no
+  network or behind a captive portal.
+- Texts for a failure are `P2pShareCopy`, one title and at most one line.
 
-**The WebRTC engine runs in a HIDDEN `GeckoSession`, NOT an extension
-background page — load-bearing, do not move it back.** `RTCPeerConnection.
-createOffer()` **HANGS FOREVER** in a WebExtension background page (it has no
-docShell / browsing context) but works exactly like a normal tab in a real
-content document — **proven on-device** (a datachannel sample works in a tab,
-not in the background page). So the engine (`assets/p2pshare/engine-page.js`)
-is a **page-world `<script>`** of the loopback page `http://127.0.0.1:<port>/engine`
-(`engine.html`, served by `P2pLoopbackServer`), loaded in a hidden
-`GeckoSession` that `P2pShareController` opens per share (mirrors
-`PoTokenGenerator`'s hidden-session pattern — `attachRuntime` hands the
-controller the runtime + `registerSession` registrar; `registerSession` runs
-**before** `session.open()` so the content script + native port bind). A page
-script has no `browser.runtime`, so a thin bridge **content script**
-(`content.js`, matched on `http://127.0.0.1/*`, gated to `/engine`) opens ONE
-native port (`"p2pshare"`) and relays page↔Java over `window.postMessage`
-(events out = `{p2p:"evt"}`, commands in = `{p2p:"cmd"}`). `GeckoRuntimeHelper.
-onConnect` hands that port to **`P2pShareController`** (the PoTokenGenerator
-ownership pattern — the port never lands in `mPorts`). Java owns the
-session (the controller) and all UI (the screens render its snapshots), the
-byte endpoints, the hidden session's lifecycle, and the post-transfer
-bookkeeping; the page owns only WebRTC. Verify engine changes with
-`node scripts/p2pshare-smoke.mjs` (vm-loads `engine-page.js` under a stubbed
-`window`, exercises the `__init`/`ready` handshake, the code codec, soft
-errors). Any change to `assets/p2pshare/` files needs the usual
-`manifest.json` **version bump** (the `ensureBuiltIn` cache trap).
+**The engine** (`assets/p2pshare/`; a change bumps its manifest version):
+- It runs in a HIDDEN `GeckoSession` on `http://127.0.0.1:<port>/engine`, never
+  in an extension's background page: `createOffer()` hangs there for ever.
+  `content.js` relays between the page and the native port `p2pshare`, and only
+  our own hidden session may drive a share (`onPortConnected`).
+- A fresh session per share, opened only after the WebRTC prefs have applied:
+  `RTCPeerConnection` is decided when a page's global is made.
+- **mDNS hiding of local addresses is off only while ICE gathers**
+  (`setObfuscation`): on, two phones on one Wi‑Fi find no pair; off for longer,
+  every page in the browser could read the local IP. Put back in `stopSession`
+  and at boot.
+- Bytes never cross native messaging. `P2pLoopbackServer` (127.0.0.1, token)
+  serves the file to the page and takes the received one; offsets are checked.
+- Done is the receiver's acknowledgement after its last write. The receiver
+  drains its channel before closing; the sender arms the wait for it only when
+  its own buffer is empty.
+- Watchdog from open to close: 60 s with no byte moved = `stalled`, 60 s
+  disconnected = `lost`; `failed` after bytes moved is `lost`, before is
+  `no-path`. At most 256 MB wait for the receiver's disk.
+- **A dropped transfer resumes**: the receiver keeps a hidden `.<name>.part`
+  (7 days) and answers with its length and the hash of its last 64 KB
+  (`RESUME_TAIL` = `RESUME_TAIL_BYTES`); a match goes on from there, else from 0.
+  `res`, `off`, `tail`, `begin`, `oid` and `dev` are optional fields, so old
+  and new versions share with each other.
+- An answer names its offer (`oid`); a wrong or unreadable one leaves the
+  sender waiting, and its answer ways open again.
+- The accepted size is the limit for what is written.
 
-**Signaling is OFFLINE — there is no signaling server.** The offer/answer
-travel as compressed codes (`FDS1.`/`FDR1.` + base64url(deflate-raw(JSON)),
-~1–2 KB) shown as **QR codes** (zxing, same encoder the LAN share used) or
-sent through any messenger via the share sheet; paste is the no-camera path.
-Non-trickle ICE (gathering completes before the code is minted, 5 s cap) so
-ONE code carries everything, including the file metadata (name/size/mime/
-device) — the receiver previews and accepts **before anything connects** —
-and the DTLS fingerprint, which makes the channel **authenticated** E2E (a
-MITM can't survive a fingerprint carried out-of-band).
+Rules from the reviews:
+- Every async callback carries the session generation (`mSessionGen`).
+- A new share never ends a running transfer.
+- A notice is shown once (`noticeSeq`).
+- A link tapped while the Receive screen is on top goes to THAT screen: a second
+  copy's start was declined by the first one's teardown.
+- Wake and Wi‑Fi locks only while bytes can move.
+- The scanner is a `<dialog>` destination, so the caller's view survives.
+  It uses CameraX and zxing, no Play Services. An older version's own scanner
+  refuses the short code; the phone's camera does not.
 
-**The flow is REMOTE-FIRST — most pairs are on different networks, sharing
-through a messenger — with two wrapper forms for each code:**
-- **Messenger form: `https://firedown.app/s#<code>`** (`toHttpsLink`) — what
-  the share sheet sends, for BOTH the offer and the reply. Chat apps auto-link
-  https where a custom scheme is dead text; the code rides in the `#fragment`,
-  which never reaches any server. A VERIFIED App Link (`autoVerify` filter on
-  `DownloadsActivity`, `assetlinks.json` live on firedown.app carrying the
-  RELEASE cert fingerprint) opens the app directly; unverified devices land on
-  the static `/s` bouncer page (firedown-website `s.html`) whose button fires
-  the firedown:// form.
-- **QR / in-person form: `firedown://p2p/<code>`** (`toDeepLink`) — what the
-  QR encodes, so any scanner (system camera included) offers "open in
-  Firedown". The QR unfolds under the "Show a QR code" row of the sender's
-  "Send to" list — the in-person path that needs NO network at all; two phones on one
-  Wi-Fi use the nearby list instead (the redo note above).
-`handleP2pDeepLink` routes both forms by prefix: an **FDS1 offer** →
-`p2p_receive` (`ARG_OFFER_CODE`); an **FDR1 reply** → the LIVE send session
-(`provideExternalAnswer`; no session → an honest "share no longer open"
-snackbar). So the remote round trip is share link → Accept → send reply →
-sender TAPS the reply in the chat — no scanning, no pasting. The sender's
-link row shows its countdown after sharing (`ShareState.linkShared`, kept on
-the state so a sender who leaves and returns still sees it), auto-picks an
-FDR1 reply off the CLIPBOARD on window focus (each clip value tried once, so
-a soft bad-code can't loop; Android's paste toast keeps the read visible),
-and keeps Paste reply in the overflow as the manual fallback. The receiver shows a reply ONLY
-when both push paths (LAN return, mailbox) failed (`ShareState.answerCode`):
-"Send reply" for a sender reached by link plus the QR for one standing
-there; `arrivedRemote` still shapes the no-path error copy. `P2pShareController.stripDeepLink` unwraps both forms and bare codes
-everywhere codes are read. The
-only external party is **one STUN server** (address echo, no bytes),
-user-chosen in Settings → Downloads: `settings_p2p_stun_entries/values` in
-`arrays.xml` (Cloudflare default, Nextcloud:443 for UDP-3478-hostile
-networks, "custom" sentinel → text dialog in `SettingsFragment`, stored in
-`SETTINGS_P2P_STUN_CUSTOM`; resolve via `Preferences.getP2pStunServer`).
-**`iceServers` come from exactly THREE sources — the user's STUN choice, the
-user's optional custom TURN, and the first-party Firedown relay via FETCHED
-ephemeral credentials. Never a hardcoded fallback list, never baked
-credentials.** (A multi-STUN list queries every server on every share = IP
-leak to all of them; static TURN creds in an open-source APK hand the relay
-to the whole internet as an open proxy.) Same-LAN pairs connect on host
-candidates without touching any of them. The entries:
-- **STUN echo** — user-chosen (above).
-- **Custom TURN, opt-in, default OFF**: `SETTINGS_P2P_TURN_URL`/`_USER`/`_CRED`
-  (url+username+credential; typically the user's own coturn), edited via
-  `SettingsFragment.showTurnDialog`, resolved by `Preferences.getP2pTurn`
-  (null when unset).
-- **The Firedown relay (turn.firedown.app) — free, on by default, NO baked
-  secret** (maintainer decision: the relay fallback ships working; send-file
-  is not monetized). Each share session fetches short-lived coturn REST creds
-  from `Preferences.P2P_RELAY_CREDS_URL` (`api.firedown.app/v1/relay/creds` —
-  an anonymous GET, no identifiers; server half + the coturn abuse rails live
-  in firedown-api `handler_relay.go` + `deploy/turn-provision.sh`). The fetch
-  is bounded (`RELAY_CREDS_BUDGET_MS`, 20 s, with one retry of a transient
-  step and a skip when the phone has no VALIDATED internet) and **failure
-  degrades gracefully** — the share proceeds direct+STUN-only, which is
-  exactly the pre-relay behavior — but it SAYS so: `ShareState.relayAvailable`
-  carries whether credentials were in hand, and a `no-path` without them
-  reads `p2p_error_no_path_norelay` instead of "try the same Wi-Fi". **A
-  cached credential is reused only with `RelayCredsPolicy.MIN_REMAINING_MS`
-  (30 min) of life left** (`expiryFor` = TTL minus a 60 s margin; a fresh
-  fetch otherwise, with the still-valid old one as the fallback when that
-  fetch fails). It used to be reused until a minute before expiry, and coturn
-  checks the credential's timestamp on allocation REFRESHES too, so a share
-  started late in a one-hour credential lost its relay mid-transfer — "fails
-  even with the TURN server" — and with a minted offer now waiting up to 15
-  min for an accept the allocation could expire before the receiver accepted.
-  The server's `FIREDOWN_TURN_TTL_SECONDS` (default 3600) is what bounds a
-  relayed transfer's length (a credential cannot be swapped under a live
-  allocation); raise it there for hour-plus relayed transfers. Privacy delta,
-  stated honestly: starting a share now touches api.firedown.app once (an
-  unauthenticated creds GET); the relay itself carries only DTLS ciphertext,
-  and ICE uses it only when no direct path exists.
-All three are threaded into the start command by `putIceServers` and
-assembled by the engine's `newPeerConnection(ice)` (`sanitizeIceServers`
-guards the ctor). A genuinely-unreachable pair with the relay fetch failed —
-CGNAT↔CGNAT, full-tunnel VPN — still fails honestly (`no-path` →
-`p2p_error_no_path`). Don't reintroduce a multi-STUN fallback list, and never
-replace the fetched-ephemeral-creds design with a static credential.
+Verify: `sh scripts/p2p-harness/run.sh` (the plain Java classes, with mutants),
+`node scripts/p2pshare-smoke.mjs` (the engine page), on a phone
+`P2pScreensDeviceTest` and a real pair: the log's `selected pair:` line says
+host (same Wi‑Fi), srflx or relay.
 
-**The footer's "never touches a server" claim is set in exactly ONE place —
-`onTransport(relayed=false)` — and every other surface defaults to the
-path-NEUTRAL `p2p_footer_connecting`.** The engine's `reportTransport` reads
-the selected ICE candidate pair from `getStats` after `connectionState:
-connected` and posts `{type:"transport", relayed}`; both fragments then choose
-`p2p_footer` (direct) or `p2p_footer_relayed` (through firedown.app, still
-E2E). That probe is **best-effort and silent on failure** — it bails when
-`getStats` is missing, when its promise rejects, and when no candidate-pair
-matches the transport pointer or the `selected`/`nominated` fallbacks. The two
-layouts and both stage methods used to default to `p2p_footer`, so each of
-those silent failures left a **relayed** transfer asserting the file never
-touched a server — a false privacy claim, at full confidence, on the one
-surface where the user is deciding whether to trust the transfer. The rule
-that fixes it generalises: **an unverified claim degrades to the WEAKER
-statement, never the stronger one.** `p2p_footer_connecting` ("Encrypted
-end-to-end.") is true on every path, so it costs nothing to show while
-unknown. Note this also applies to the RESTING entry screen, whose layout
-default is the neutral string too: with the relay on by default,
-"never touches a server" isn't reliably true as a general product claim
-either. Adding a new footer state means adding it to BOTH layouts and BOTH
-`onTransport`s.
-
-Diagnosing "did this touch a server?" from a log: `typ srflx` among the
-gathered candidates only proves **STUN** answered (it reveals the public
-address; it carries no bytes), and an answer delivered via
-`api.firedown.app/v1/p2p/a/<id>` is the rendezvous mailbox carrying ~1 KB of
-SDP, not the file. The file path is the **selected pair**, which
-`reportTransport` logs as `selected pair: host <-> host` / `srflx <-> srflx` /
-anything containing `relay` (and `selected pair: unknown` when it couldn't
-tell — the case that keeps the neutral footer). `relayed` alone can't
-distinguish host from srflx, which is why the pair types are logged
-separately.
-
-**A LINK-delivered offer outlives the sender's session, so a `no-path` there
-means "sender gone", not "bad network".** The `FDS1.` code is self-contained
-(name/size/mime + the sender's ICE candidates + DTLS fingerprint, all minted
-while the share screen was open) and the offer mailbox serves it for its whole
-TTL with a NON-destructive read. So a link keeps producing a full, convincing
-preview long after `P2pShareBaseFragment.onDestroyView` → `controller.stop()`
-released those ports and destroyed the key behind that fingerprint: Accept
-succeeds, connectivity checks reach nothing, and `CONNECT_TIMEOUT_MS` (30s)
-later the receiver was told to "try the same Wi-Fi with any VPN off" — advice
-for a live peer it can't reach, when the peer isn't there at all.
-`P2pReceiveFragment.errorText` overrides `no-path` to
-`p2p_error_no_path_link` when `mArrivedRemote`. Keep it scoped to that flag:
-the QR path is the opposite case (the sender is standing there with the screen
-open, so a no-path really is the network), and a VPN on the receiver still
-wins, being more specific and directly actionable. The copy says "may have
-closed" rather than naming the cause — a real CGNAT↔CGNAT pair still lands
-here, and the next step is the same either way (same degrade-to-the-weaker-
-claim rule as the transfer footer).
-
-**The sender LISTENS for the whole window its link advertises —
-`P2pSignalingClient.POLL_DEADLINE_MS` mirrors the server's `offerTTL` (15 min)
-and must stay in step with it.** It was 150 s, justified by a comment blaming
-a "~3 min relay TTL" that does not exist: the server's `waiter()`
-(firedown-api `handler_rendezvous.go` — READ THE SERVER before trusting a
-client comment about it) CREATES, or re-creates when expired, the answer
-mailbox entry on every poll and parks 25 s, so there is no server-side poll
-cutoff, and the client's "404 = session gone" branch described a response the
-server never sends (200/204/400/503 only). The answer store's 5-min TTL bites
-only an answer nobody collects; a live long-poll is woken instantly on
-delivery. Consequence of the old value: a remote share's ONLY automatic
-answer path was dead from minute 2.5 to minute 15 — the link previewed fine
-and Accept no-pathed even with the sender sitting on the share screen. A poll
-that gives up is a silent no-op on the sender (LAN return and the
-human-relayed reply still stand), which is why extending it changed no UI.
-Since the redo the offer's own `OFFER_LIFETIME_MS` (same 15 min) ends a
-session nobody accepted — the one bound a screen-less sender needs.
-
-**Failing FAST on a dead link (rather than merely honestly) was DECIDED
-AGAINST — but for TWO reasons, not the four first written down.** The two
-that hold: it only buys the ~30 s `CONNECT_TIMEOUT_MS` wait on a path that
-fails either way (the valuable half — saying the right thing — is the
-`p2p_error_no_path_link` fix, which cost nothing), and a liveness signal can
-never GATE Accept (a false "gone" blocks a working transfer; a false "maybe
-there" costs 30 s — so it degrades to an advisory, i.e. the same honest copy
-shown earlier). Two reasons originally given were WRONG and are recorded so
-they don't get re-derived: "rollout breaks old senders" and "periodic wakeup
-per share" both assumed the heartbeat must be new client behavior — in fact
-the server can derive liveness from whether anyone is currently long-polling
-`/a/<id>` (the connection already exists; old APKs poll too), and with the
-poll window now spanning the offer TTL that presence signal would be accurate
-for the whole window. Still unbuilt because the two surviving reasons stand.
-Note what the signal actually is, if ever exposed: ANSWER-PATH liveness, not
-sender liveness. Don't fake fast-fail by shortening `CONNECT_TIMEOUT_MS` —
-and doing it for the link case specifically is BACKWARDS: a link-delivered
-offer is more likely cross-network/relayed and needs MORE connect time.
-
-**Known residual, recorded not decided: the sender never RETRACTS a brokered
-offer.** `P2pSignalingClient` has no DELETE — `stopSession()` releases the
-ports and destroys the DTLS key but leaves the offer serving from
-`/v1/p2p/o/<id>` for the rest of its TTL, which is what makes ghost links
-preview convincingly. A best-effort DELETE at teardown (plus draining a stale
-answer from `/a/<id>`) would turn a deliberately-closed share into the clean
-"link expired" flow instantly, pre-Accept, with a perfect failure asymmetry
-(retraction is affirmative — a crash that skips it just degrades to today's
-honest-slow copy). Needs the firedown-api endpoint; if built, prefer it over
-any liveness scheme. A "wanted marker" (receiver's dead-link tap flags the
-id; sender polls its own ids on foreground) was considered and is WEAK: the
-back-channel already exists — a link-delivered share arrived through a
-messenger, and "link's dead" travels back through the same thread faster than
-any app surface.
-
-**The answer returns automatically — the human-relayed reply is the last
-resort.** WebRTC needs an answer back (the receiver's candidates/DTLS
-fingerprint don't exist until Accept), and the answer has three tiers:
-1. **LAN return (`ans`)** — served by **`P2pAnswerServer`**, the ONLY thing
-   Firedown ever listens for on a LAN interface, deliberately tiny: one
-   token-gated `POST /answer` (16-byte token, carried only inside the offer
-   code), 16 KB body cap, first-delivery-wins, lifetime = the sender's offer
-   stage (binding prefers a `wlan*` site-local IPv4 so a VPN's tun address
-   isn't advertised; no LAN address → no `ans`). Same-network, instant, never
-   leaves the LAN.
-2. **Rendezvous (`rvz`)** — the always-on api mailbox
-   (`api.firedown.app/v1/p2p/a/<id>`, `Preferences.P2P_RENDEZVOUS_URL`; server
-   half `firedown-api handler_rendezvous.go`). The sender mints a 128-bit id,
-   embeds `<base>/a/<id>` in the offer and long-polls `…?wait=1`
-   (`P2pSignalingClient.pollAnswer`); the receiver's Accept POSTs the answer
-   there. This is what removes the reply step from a CROSS-NETWORK share —
-   Accept → connect, no tapping. In-memory, 5-min TTL, single-use, nothing
-   logged/persisted; the compressed-SDP answer transits RAM only, and the
-   codes' DTLS fingerprints keep a tampering relay from MITMing.
-3. **Human-relayed reply** — only reached via `deliverReplyFallback` when BOTH
-   above fail: a share-sheet https reply link the sender taps, or a QR on scan
-   arrival (see the remote-first flow above).
-
-**LAN + rendezvous race with HAPPY-EYEBALLS, not a strict sequence
-(`deliverAnswer`).** The receiver fires the LAN return immediately and, if it
-hasn't delivered within `ANSWER_RENDEZVOUS_HEADSTART_MS` (700 ms), ALSO fires
-the mailbox in parallel; first to arrive wins and the sender treats a later
-duplicate answer as a soft no-op (`signalingState`). This preserves
-"same-LAN never leaves the LAN" (a real listener answers in a few ms, so the
-mailbox never fires) while a sender behind a full-tunnel VPN/proxy — unreachable
-on its advertised `ans` endpoint — no longer pays that path's full ~4 s connect
-timeout BEFORE the mailbox starts. **That delay was fatal on-device:** a proxied
-sender is symmetric-NAT (relay is its ONLY usable candidate), and the answer
-landing ~5 s late meant the sender installed its TURN permissions after the
-peer's ICE had already given up — relay candidates on both sides, yet `no-path`.
-Do NOT revert to the old sequential `deliverAnswer → rendezvousOrReply →
-relayOrReply` chain (it serialized the dead LAN timeout in front of the mailbox).
-`postAnswer` reports delivery (`Consumer<Boolean>`) so the race can tell success
-from failure; the reply fallback fires only when BOTH push paths fail. The data
-path itself needs no LAN-vs-TURN logic — ICE nominates the working pair (host↔host
-fails on the VPN, relay↔relay wins) automatically, once the answer is timely.
-
-**The OFFER can be brokered for a SHORT link (`FDO1.<id>`) — the offer mailbox.**
-The self-contained offer (`FDS1.` = whole SDP + candidates + file meta, ~1–2 KB
-base64) makes a ~1166-char link/QR. So the sender ALSO uploads the full offer to
-the rendezvous **offer mailbox** (`/v1/p2p/o/<id>`, same id as its `/a/<id>`
-answer poll; `P2pSignalingClient.uploadOffer`) and "Share a link" (unless
-Settings → Direct share → Private links is on) shares a short reference `https://firedown.app/s#FDO1.<id>` (`OFFER_REF_PREFIX`,
-`getShareContent` flips to it only AFTER the upload lands — a tap before then
-falls back to the full self-contained link, no regression). The receiver's
-`DownloadsActivity.routeCode` recognizes `FDO1.` → `ARG_OFFER_REF` →
-`startReceiveFromOfferRef` fetches the real offer from the mailbox
-(`fetchOffer`), then runs the normal receive. The engine NEVER sees `FDO1.` —
-Java resolves it to `FDS1.` before `recv-start`, so no engine change / no
-manifest bump. **The QR keeps the full `FDS1.` code** (`toDeepLink`) — in-person
-sharing needs no server and works offline. Offer mailbox: non-destructive read
-(the receiver may retry; the id IS the share capability, exactly like the full
-link — the single-use ANSWER still means only one party completes), 15-min TTL,
-no long-poll (the short link is enabled only after the upload, so a tapped link's
-offer is already there; unknown/expired → 204 → "link expired"). Privacy delta,
-stated honestly: with a short link the offer now ALSO transits the api in memory
-for its TTL (the answer already did) — still nothing logged/persisted, and the
-DTLS fingerprints still block a MITM.
-
-So same-LAN AND cross-network are both share/scan → Accept → transfer, with zero
-reply step in the common case. The connect no-path timer arms only when
-`connectionState` reaches "connecting" — NEVER at offer creation (signaling is
-human-paced; the old at-creation timer failed senders who were merely waiting to
-be scanned).
-
-**The mDNS-obfuscation flip is load-bearing for same-LAN ICE.** Firefox
-hides host ICE candidates behind mDNS `.local` names
-(`media.peerconnection.ice.obfuscate_host_addresses`); Android peers
-generally can't resolve those (no MulticastLock), so with obfuscation on a
-same-LAN pair finds NO host pair and ICE fails outright ("add a TURN
-server" — observed on-device). So it is switched OFF, but only for the
-ICE-GATHERING windows (`P2pShareController.setObfuscation`): Gecko reads the
-pref when a peer connection starts gathering, so the sender turns it off
-before its engine page opens (`applyWebRtcPrefs(true, …)`, chained after the
-`setWebRTC(true)` belt, both awaited) and back on the moment its offer is
-minted (`onOfferReady` — the code carries every candidate); the receiver
-leaves the engine alone at open and turns it off only around Accept
-(`recv-accept` waits for the write) and back on when its answer is minted.
-`stopSession` restores it whatever happened. It used to stay off for the
-whole SESSION — up to 15 minutes waiting for an accept plus the transfer,
-usually while the user browsed in other tabs, and any page that created an
-RTCPeerConnection in that time got raw LAN IPs. The pref is a saved USER pref,
-so a process death inside a window would leave browsing without it:
-`GeckoRuntimeHelper.restoreWebRtcObfuscation` puts it back at boot (no share
-runs then). Don't remove the flip, the restore, or the boot restore, and
-don't widen the window back to the session.
-
-**WebRTC is ALWAYS ON — the user toggle was REMOVED** (maintainer decision):
-the off-default broke real sites (Meet/Discord/WhatsApp calls) and forced the
-share flow into a pref-flip dance, while the classic local-IP leak the toggle
-guarded against is already covered by mDNS candidate obfuscation (kept ON for
-browsing, flipped only inside a share session — see above). Boot sets
-`setWebRTC(true)` unconditionally; the `SETTINGS_ENABLE_WEBRTC` key, Settings
-row, and the `p2p_rtc_note` disclosure line are gone. If a disable-style
-switch is ever reintroduced it needs a NEW pref key (the JIT/WASM inversion
-rule). **The pref-gated-global trap still applies structurally**
-(`RTCPeerConnection` is Pref-gated WebIDL evaluated **when a page global is
-created** — a page loaded with the pref off has NO constructor even after it
-flips on), which is why the machinery below stays even though the pref never
-changes anymore:
-1. **Start the engine only AFTER the pref write is applied.**
-   `ensureEngineSession` runs `applyWebRtcPrefs` — `setGeckoPref(webrtc,
-   true)` (idempotent belt-and-braces so a share can't race a cold boot's
-   async pref write) chained with the mDNS-obfuscation flip — and opens
-   `openEngineSession()` only on the chain's `.accept(...)`. Opening
-   synchronously after the writes would race them and load the page before
-   the values are visible.
-2. **A fresh session per share, torn down in `stopSession`.** `startSend`/
-   `startReceive` call `stopSession` first (closing any prior engine session),
-   then `ensureEngineSession` opens a new one loading `getEnginePageUrl()`. The
-   page reports `{type:"ready", rtc:true}` once its script is live (via the
-   `__init` bridge handshake); the queued command runs on that event, an
-   `ENGINE_READY_TIMEOUT_MS` backstops a page that never comes up. Because the
-   session is fresh each time, there is **no sticky-`rtc`-ready / dead-ICE-stack
-   problem** (the old off→on cycle bug that needed a forced reload) — the whole
-   `ensure`/`reload`/`mForceEngineReload`/`mAwaitingReload` dance is **gone**.
-**Never fire the first engine command before the pref `GeckoResult` resolves,
-and never move the engine back into a background page** (createOffer hangs
-there — see the transport note above).
-
-**Bytes never cross the native-messaging bridge** (that would be
-base64-in-JSON per chunk). `P2pLoopbackServer` (127.0.0.1, ephemeral port,
-16-byte token, lifetime = the share SESSION — stopped in `stopSession`
-whether or not a screen is open): the sender-side engine
-`fetch()`es `GET /read` and pumps the stream into the DataChannel (64 KB
-chunks, `bufferedAmountLow` backpressure, 4 MB high-water); the
-receiver-side engine batches ~4 MB and `POST /write?off=` — offsets are
-verified server-side so ordering on disk is guaranteed. The extension
-manifest carries the `http://127.0.0.1/*` host permission for this (Firefox
-match patterns ignore ports). `RestoredFileAccess.openReadOnly` serves the
-read side so a restored (foreign-owned) download is still sendable. The
-runtime enforces Local Network Access blocking (`setLnaEnabled(true)` +
-`setLnaBlocking(true)`), and that does not touch this path: a top-level
-navigation to `http://127.0.0.1` and the page's own same-origin loopback
-fetches are loopback-to-loopback, never a public page reaching a more private
-address. Device-verified 2026-10 (`MediaNotificationTest`: a loopback page
-loaded, fetched its audio and artwork from the same server, and played, with
-both switches on). The `http://127.0.0.1/*` host permission stays as the
-exemption for the extension's own fetches.
-
-**Completion is receiver-ack'd, then the file becomes a normal download.**
-The sender's `done` fires only on the receiver's `{"t":"rcvd"}` ack (sent
-AFTER the last loopback write) — `bufferedAmount` hitting 0 proves nothing
-about the far end. The receiver must **`waitBufferedDrain(dc)` before
-`pc.close()`** — `pc.close()` aborts SCTP immediately and would drop a
-still-buffered ack, hanging the sender; the sender arms `ACK_TIMEOUT_MS`
-(`armAckAfterDrain`) only once the eof has actually LEFT its SCTP buffer —
-it is queued behind up to `BUFFER_HIGH` of data, which on a slow path takes
-longer than the ack window, and arming at the moment eof was queued failed
-slow transfers at 100 % with "no delivery confirmation" — so a genuinely
-lost ack still fails honestly instead of spinning forever. The receiver enforces the **accepted size**
-(`offer.size + OVERRUN_SLACK`): a modified sender that advertised "2 MB" can't
-stream tens of GB to fill the disk. The receiver writes to a HIDDEN
-`.<name>.part` (`P2pFileNames.partFile`) beside the target, then
-`P2pShareController.finalizeReceivedFile` (disk executor) verifies the byte
-count, re-uniquifies (against disk AND the download table via `findByFilePath`
-— a path free on disk can be owned by a queued/errored row) + renames, inserts
-a `FINISHED` `DownloadEntity` (`file_url = "p2p://<device-slug>"` so the row's
-`MIME · domain` meta line names the transport honestly; mime is derived from
-the FILE, not the entity's stored label; Room invalidation refreshes the list,
-no poke) and calls `GalleryPublisher.publish`. An aborted/failed receive
-KEEPS a non-empty `.part` (only an empty one is deleted) — it is the resume
-capital, see below. **The partial is a dot-file on purpose**: it sits in the
-public `Download/Firedown`, and as a visible `<name>.part` file managers
-listed it while it grew, so people opened the video there mid-transfer and
-it stalled where the received bytes ended (reported). File managers hide a
-dot-file and MediaStore records it as non-media; nothing in the app offers
-the file before DONE. A kept partial under the old visible name is renamed to
-the hidden one at the next accept (`adoptLegacyPart`), so a resume still finds
-it, and deleted when it is not adopted (empty, a hidden one already there, a
-failed rename): left in place it is the very file people opened. The
-partial's name is shortened by whole code points to stay within 255 bytes
-(the target may already use them all), the same way every time so a resume
-finds it. Pinned by the p2p harness's `part:` checks (mutants: the dot
-dropped, no byte cap, a cut mid-character). **A bad scanned/pasted answer is SOFT** (`bad-code`): the
-engine keys softness on `signalingState` and treats every decode/apply failure
-before connect as recoverable (the offer QR stays valid) — never `fail()` the
-session on a mangled paste.
-
-**The transfer is WATCHED, and every way it can die has a name — the
-2026-10 fragility pass ("transfers fail or stall even with the TURN
-server").** Four things the engine lacked, each pinned by
-`node scripts/p2pshare-smoke.mjs` with ms-scale timers (`window.__p2pTuning`,
-read once at load; teeth proven by mutation — an ack armed without the drain
-wait fails two checks, a no-op `startWatchdog` three, a `failed` that always
-says no-path one, a dropped backlog cap one):
-- **A stall/lost WATCHDOG from DataChannel open to close** (`startWatchdog`,
-  `WATCH_TICK_MS` 5 s): `flowMark` is the bytes that genuinely moved — the
-  receiver's `done`, the sender's `done` minus `bufferedAmount` — and no
-  change for `STALL_TIMEOUT_MS` (60 s) fails the session as `stalled`;
-  a pc `disconnected` for `LOST_TIMEOUT_MS` (60 s) fails it as `lost`. The
-  ack phase (eof drained, waiting for the receiver's disk ack) is exempt —
-  flow is legitimately zero there and `ACK_TIMEOUT_MS` owns it. Before, a
-  transfer whose path died quietly (ICE consent kept passing, bytes stopped)
-  sat at the same percent forever with the service notification up.
-- **`failed` after bytes moved is `lost`, before any is `no-path`**
-  (`watchConnection`, `s.flowStarted`): the copy differs — re-share the same
-  file to RESUME (the `.part` is kept), not "try the same Wi-Fi". Both codes
-  are `ShareState.ERROR_LOST` / `ERROR_STALLED` → `P2pShareCopy.errorText`.
-- **The receiver's unflushed backlog is bounded** (`RECV_BACKLOG_MAX`,
-  256 MB: queued + in-flight loopback POST bytes) — a loopback write that
-  wedged used to let SCTP deliver the whole file into page-world memory.
-- **The ack timer arms after the DRAIN** (the completion paragraph above).
-On the Java side of the same pass: `GeckoSession.setPriorityHint(PRIORITY_HIGH)`
-on the hidden engine session (with the screen gone its content process was
-the first thing Android trimmed under pressure — "engine disconnected" at
-some percent) and the TRANSFER LOCKS (`acquireTransferLocks`): a PARTIAL
-wake lock (the foreground service keeps the process alive, not the CPU — a
-suspended CPU stops sending and the watchdog then calls it "stalled"), timed
-at the dataSync 6-hour cap so a leak can't outlive it, plus a
-`WifiManager.WifiLock` (`WIFI_MODE_FULL_HIGH_PERF`; Wi-Fi power save with
-the screen off turned background transfers into a crawl — deprecated in API
-34 and possibly inert there, kept for the releases where it works, the wake
-lock carries the rest). Held only while bytes can MOVE — from the sender's
-engine applying an answer / the receiver's Accept to `stopSession` — never
-through the up-to-15-minute wait for an accept or a preview, where holding
-them was pure battery (they used to be held from `startLoopback`). The LAN
-plumbing has its own JDK harness, **`sh scripts/p2p-harness/run.sh`** (the
-REAL `P2pHttp` request-head parser shared by both tiny servers, `P2pLanServer`
-bound on the loopback through its package-private `start(InetAddress)` door
-— token/method/route gates, the 16 KB body cap, first-answer-wins, the
-`declined` body, a busy receiver's 409, exact body bytes, a slow client, the
-connection deadline, the worker pool and the exact-bytes token compare —
-`RelayCredsPolicy`'s boundaries and network gate, `P2pFileNames`,
-`P2pSessionPolicy`, `reachableHost`, the Send list's `P2pSendRows` and the hidden
-partial's name; 158 checks, ~15 s). Known residual:
-non-trickle ICE means a receiver that accepts a 10-minute-old link answers
-candidates minted 10 minutes ago; a NAT binding that expired meanwhile
-shows as `no-path` on an otherwise fine network — the relay candidate is
-what survives it, which is one more reason the credential policy above
-matters. And coturn's `external-ip` is set only when `turn-provision.sh`
-is given `PUBLIC_IP`; on a NATed VPS without it every relay candidate
-carries the private address and the relay is silently unusable.
-
-**Transfers RESUME across a dropped connection — re-share the same file,
-re-accept, and only the remainder streams.** No new UI: the receiver's kept
-`.part` is found automatically at the next Accept (same offer → same
-uniquified target name → same part path) and the progress bar simply starts
-at the resumed position. The handshake is versioned by FIELD PRESENCE, so
-every old↔new APK pairing keeps working:
-- The offer (`FDS1`) carries `res:1` (this sender serves ranged loopback
-  reads and verifies a tail). The answer (`FDR1`) carries `off` (bytes on
-  disk) + `tail` (base64url SHA-256 of the part's last 64 KB) — computed by
-  JAVA at accept time (`tailHash` in the controller; it owns the file), only
-  when the offer had `res` (an old sender can't serve ranges and must never
-  be asked). The sender hashes ITS OWN bytes at the same range (ranged
-  `GET /read?from=&len=` + `crypto.subtle` — the loopback origin is
-  potentially-trustworthy, so subtle exists) and opens the DataChannel with
-  `{"t":"begin","off":X}`: X = the offset when the tails match, 0 when they
-  don't (a DIFFERENT file behind the same name — resuming would splice two
-  files; restart instead). `begin` is sent ONLY when the answer requested a
-  resume, so an old receiver never sees an unknown control message; ordered
-  channel = begin precedes every chunk, and a chunk arriving before it fails
-  the transfer (`data before begin`) rather than guessing offsets.
-- **The tail-window size lives in TWO constants that must stay equal** —
-  engine `RESUME_TAIL` and controller `RESUME_TAIL_BYTES` (both 64 KB). They
-  hash "the last min(window, offset) bytes"; unequal windows hash different
-  ranges, so every resume would LOOK like a mismatch and silently restart
-  from 0 — a working-but-never-resuming state with no error anywhere.
-- **Restart-from-0 needs no extra round trip**: the loopback write target is
-  armed at the kept byte count (`setWriteTarget(part, keepBytes)`), and its
-  offset check has ONE sanctioned exception — `off=0` against a non-empty
-  target truncates and restarts (the engine's POSTs are promise-chained and
-  never retried, so a mid-transfer `off=0` cannot recur). That also
-  self-heals the old-sender case: Java arms a resume it can't know the
-  engine discarded (the `res` gate lives engine-side), and the plain
-  from-zero stream just truncates through it.
-- **Every byte in a kept `.part` is a correct prefix, even after a
-  mid-batch cut**: the channel is reliable+ordered and the loopback writes
-  the body sequentially as it reads, so a torn last POST leaves a SHORTER
-  correct prefix, never wrong bytes — file length IS the resume offset, no
-  journal needed. (OS page-cache loss on power failure is accepted; the
-  tail hash catches any corruption by restarting.)
-- Retention is bounded: `pruneStaleParts` (7 days) sweeps `*.part` in the
-  download dir from TWO triggers — every accept, AND `MediaListenerWorker`
-  on every DownloadsActivity resume. The second trigger is load-bearing:
-  accept-only pruning kept a failed receive's partial FOREVER for a user who
-  never accepts another share, and that user is exactly the likely one after
-  a big transfer died near the end (a ~98 GB `.part` with no DownloadEntity
-  row — invisible to the Downloads UI and the missing-file sweep, reclaimable
-  only via a file manager). Safe from anywhere because ONLY this feature
-  writes `.part` there (verified; the download pipeline doesn't) and the age
-  gate means a live session's minutes-old partial is never touched. So the
-  honest policy answer is: a never-resumed partial lives 7 days past its
-  last write, reclaimed the next time the user opens Downloads. `eof.bytes`
-  and `done.bytes` remain the file TOTAL (progress counts from the resume
-  point), so `finalizeReceivedFile`'s byte-count verify is unchanged.
-- Engine changes ride `assets/p2pshare/` → the usual `manifest.json` version
-  bump (3.0). The wire-protocol delta (`res`/`off`/`tail`/`begin`) must be
-  mirrored in any future browser-recipient receive page — it is part of the
-  shared wire format the "SECOND IMPLEMENTATION" warning below records.
-
-**The 2026-10 review of the redo (`5ca54f3` + `2fe6759`) — invariants, each
-closing a bug that review found in shipped code.** Pinned where they can run
-off-device: the JDK harness above and `node scripts/p2pshare-smoke.mjs`
-(the oid binding, the queued second answer and the early-failure classification), teeth proven by
-mutation (each reintroduced bug fails at least one check). The rest lives in
-the controller and needs a device.
-- **Every async callback is pinned to its SESSION by a generation**
-  (`mSessionGen`, bumped by every `stopSession`; callbacks capture it and
-  act only while `isCurrent(gen)`). The relay-creds fetch, the rendezvous
-  and relay polls, the offer upload, the nearby POST, the answer POSTs and
-  their fallbacks, the disk hops and the pref writes all used to check only
-  "a session of this role exists" — so a cancel followed by a new share
-  within a slow callback's window let the OLD session's answer, short link
-  or error land in the NEW one. A new async path takes a `gen`.
-- **The sender closes its answer paths only once the engine APPLIED an
-  answer** (`onAnswerApplied`, on the engine's `connecting` event, posted
-  right after `setRemoteDescription`). `provideAnswer` used to tear down the
-  LAN listener, the offer lifetime and the polls the moment ANY code was
-  handed in, and move to CONNECTING — so an unreadable or wrong answer (a
-  truncated paste, a link a messenger cut) left the sender on "Connecting"
-  with no paste or scan button, no lifetime timer and the service held
-  until Cancel. A soft refusal now REOPENS what consumed it
-  (`onSenderBadCode`: the LAN listener takes the next answer instead of
-  409ing it, a rendezvous poll that returned it polls again).
-- **An answer names its offer (`oid`, optional, versioned by presence).**
-  Each offer carries 9 random bytes; a receiver of this build echoes them;
-  the sender refuses, SOFTLY, an answer carrying another offer's id ("answer
-  is for another share"). A reply left in the clipboard from an earlier
-  share used to be applied and die in ICE 30 s later as `no-path`. An answer
-  without `oid` (an older receiver) is accepted as before. The sender's
-  clipboard auto-pickup also ignores a clip copied before this share
-  started (`ShareState.startedAt` vs `ClipDescription.getTimestamp`).
-  Part of the shared wire format the browser-recipient note below warns
-  about.
-- **A new share never silently kills a running transfer.**
-  `P2pSessionPolicy` decides what a share screen does with the session
-  already there: the Send screen ATTACHES to its own send session (live, or
-  its outcome — the finished notification opens the screen with no file,
-  and both that and a rotation used to START a brand-new share of the same
-  file, a fresh 15-minute offer, instead of showing "Sent"), STARTS for a
-  new file, and refuses with `p2p_busy_other_transfer` while another session
-  is CONNECTING/CONNECTED/TRANSFERRING (`blocksNewSession`); the Receive
-  screen's paste/scan/link entries check `isBusyWithTransfer()` the same
-  way, and the controller re-checks in `startSend`/`beginReceiveSession`. A
-  share still waiting for an accept, or a finished one, is replaced as
-  before — the newest wins. A screen recreated after process death starts
-  nothing (`restored` → NOTHING).
-- **A notice is shown ONCE.** `noticeSeq` comes from a controller counter
-  that is never reset (a per-state counter restarted at 1 in each session
-  and collided with what a screen had already shown), and a screen that
-  shows one calls `consumeNotice(seq)`, so a screen attaching later
-  (rotation, the notification) doesn't show it again.
-- **A preview nobody answers is declined after `OFFER_LIFETIME_MS`**
-  (`mPreviewTimeout`): a pushed nearby offer to a screen in the background
-  held the session, the service and the busy flag indefinitely.
-- **The relay fetch is skipped only when certain to fail** —
-  `RelayCredsPolicy.networkAllowsFetch`: no active network, or a captive
-  portal. It used to require `NET_CAPABILITY_VALIDATED`, which a network
-  shown as "connected, no internet" never gets even when it does reach the
-  internet (probe servers blocked, some VPNs, firewalls), so those shares
-  lost the relay every time.
-- **A received file's name is bounded and correct without an extension**
-  (`P2pFileNames`): the old loop over `UrlParser.parseFilePath` could only
-  put `(n)` before a dot, so a taken extensionless name (or an empty one,
-  which resolved to the download directory itself) returned the same path
-  forever — on the shared disk executor, stopping every Room write in the
-  app. Now `base(n).ext` with a plausible extension (1–8 alphanumerics, not
-  a dot-file), continuing a trailing `(k)`, 9 999 numbered tries, then a
-  random suffix; an empty name becomes `received-file`.
-- **Only the hidden engine session's page may drive a share**
-  (`onPortConnected` checks `port.sender.session`): the bridge content
-  script matches `http://127.0.0.1/*`, so any other tab that loaded a
-  loopback page would otherwise hand over a port. The loopback server's
-  write target is an `AtomicReference`, so closing it never waits on a
-  write in flight.
-- **A share link tapped while the Receive screen is ON TOP is handed to
-  that screen** (`DownloadsActivity.receiveScreenOnTop` →
-  `P2pReceiveFragment.onArrival`), never navigated to as a second copy. The
-  copy used to stack, and FragmentManager brings the new fragment up before
-  taking the old one down, so the old one's `onDestroyView` saw the session
-  the link had just started (PREPARING/OFFERED) and DECLINED it, and its
-  `onStop` took the phone off the nearby list after the new screen's
-  `onStart`. Found by the Fable re-review of the fix commit; the same
-  no-second-copy rule the notification's `openLiveShare` already followed.
-- **No answer is ever dropped, and no answer path stays consumed by
-  garbage.** The engine queues an answer that arrives while another is
-  still being checked (`queuedAnswer`, tried if the first is refused,
-  discarded if it applies) — it used to be dropped, so a stale clipboard
-  reply racing the real LAN answer lost the real one for good. A body that
-  is not an `FDR1.` code at all reopens the LAN listener and the mailbox
-  poll the same way an engine refusal does (`reopenAnswerPaths`), without a
-  notice (the user handed in nothing).
-- **The share notification refreshes at most once a second** (a monotonic
-  clock, `SystemClock.elapsedRealtime`) and `P2pShareService.start` is
-  guarded like the rest of the app's FGS starts.
-
-**Scanner is a full-screen `DialogFragment` (`<dialog>` destination), NOT a
-`<fragment>`.** History: a `<fragment>` scanner destination destroyed the
-send/receive fragment's view on navigate, and when the session still died
-with the view that killed the live WebRTC session mid-handshake (the
-returning fragment minted a fresh offer the scanned answer could never
-match — the QR-reply path ALWAYS failed, only paste worked). The session is
-the controller's now and would survive, but the dialog stays: the Receive
-screen's nearby visibility and the scan-result handshake are the SCREEN's,
-and a dialog shows on top, leaving the caller's view intact. `P2pScanFragment` uses CameraX (`camera-core/camera2/lifecycle/view`,
-the app's only camera use) + **zxing decode** of the Y plane (rowStride-
-compacted into a REUSED buffer — a fresh ~1-2 MB array per frame at 15-30 fps
-is needless GC churn; NO ML Kit / Play Services — de-Googled devices stay
-first-class). Result returns via the previous back-stack entry's
-`SavedStateHandle` (`P2pScanFragment.RESULT_CODE`, the
-CancelOperationDialogFragment pattern), validated against the expected
-`FDS1.`/`FDR1.` prefix before delivery. **Don't turn it back into a
-`<fragment>`.**
-
-**Session lifetime is the CONTROLLER's, not the view's (the redo note at
-the top of this section); the explicit Cancel confirms mid-transfer**
-(`P2pShareBaseFragment.confirmCancel`, gated on
-`controller.isTransferActive()` — true while the state is TRANSFERRING) so
-an accidental tap doesn't silently discard an in-flight transfer, while back
-and the toolbar's up just leave (the notification carries the transfer and
-brings the user back). Clipboard paste goes through the shared
-`ClipboardHelper.readTrimmedText` (single `getPrimaryClip` + `coerceToText` —
-NOT a multi-call `getText` chain, which fires the Android-13 paste toast per
-call and reads empty for `text/uri-list` clips from Chromium browsers). The
-STUN setting is a **click-row chooser**, not a `ListPreference` (the latter
-fires no change event when you re-pick the already-selected "Custom…", so the
-URL became uneditable); the custom URL is scheme-validated (`stun:`/`turn:`)
-before persisting so a typo can't fail every future share in the
-`RTCPeerConnection` constructor.
-
-Strings are `p2p_*`/`settings_p2p_stun*`, translated into the
-maintained locales.
-
-**BROWSER-RECIPIENT RECEIVE — the sanctioned way to reach someone without
-Firedown installed (NOT a server-side share link).** This is the designed-but-
-unbuilt alternative to a hosted share link for a backed-up file (the hosted
-Cloud Backup refused to build one — see the history note at the top of the
-Backup section — and the folder backup has no server to hang one on). The
-idea: the RECEIVER is a web page. The sender's phone keeps serving bytes over the
-existing WebRTC DataChannel; the recipient opens the same
-`https://firedown.app/s#FDO1.<id>` link in ANY browser and a static page on
-firedown-website does the receive. Nothing is ever stored server-side, signaling
-stays RAM-only on its existing TTLs, and there is nothing publicly fetchable and
-nothing to take down — Firedown stays not-a-host.
-
-- **The SENDER side is untouched — that is the point.** It never learns its peer
-  is a browser: same offer, same non-trickle ICE, same `FDO1.` upload to the
-  offer mailbox, same long-poll on `/v1/p2p/a/<id>`. **No `engine-page.js`
-  change, no `manifest.json` version bump, no Java change.**
-- **Flow:** `s.html` (today only a `firedown://` bouncer) gains a second door,
-  "Receive in this browser" → `GET /v1/p2p/o/<id>` → decode the `FDS1.` code →
-  preview name/size/mime/device from the code (the offline-preview property
-  survives) → Accept → ICE from the existing anonymous `GET /v1/relay/creds` →
-  `setRemoteDescription` → `createAnswer` → wait ICE complete → encode `FDR1.` →
-  `POST /v1/p2p/a/<id>`, which the sender is ALREADY long-polling. No reply step,
-  no QR, no paste. Then the normal 64 KB chunk stream + `{"t":"eof",bytes}`, and
-  `{"t":"rcvd"}` + `waitBufferedDrain` at the end — the sender's `done` still
-  fires only on that ack, contract unchanged.
-- **The codec is free in a browser.** `encodeCode`/`decodeCode` are base64url +
-  `CompressionStream`/`DecompressionStream("deflate-raw")` — native Web APIs with
-  no `browser.*` dependency, which is exactly why the port is cheap.
-- **Writing to disk is the ONE genuinely new piece**, capability-detected in
-  three tiers: **File System Access** (`showSaveFilePicker` →
-  `FileSystemWritableFileStream`, true streaming at any size — Chrome/Edge incl.
-  Android), else a **service worker streaming a `Response`** into the browser's
-  own downloader (the StreamSaver/wormhole technique — Firefox, Safari 15.4+;
-  tab must stay open), else a **Blob in RAM** with a size warning (dies on
-  multi-GB).
-- **It needs the API's FIRST CORS**, and that is a deliberate exception to
-  firedown-api's "no CORS" scope rule, not a quiet addition: exactly
-  `GET /v1/p2p/o/{id}`, `POST /v1/p2p/a/{id}`, `GET /v1/relay/creds`, scoped to
-  `Origin: https://firedown.app`, plus preflight for the POST. No new storage, no
-  auth change, no persistence.
-- **The real cost is a SECOND IMPLEMENTATION OF THE WIRE PROTOCOL** in another
-  repo — code codec, chunk framing, `eof`/`rcvd` control messages, backpressure,
-  the `OVERRUN_SLACK` cap — which must stay in lockstep with `engine-page.js`.
-  That is the duplication this file keeps recording (`compactDuration`, the three
-  private QR encoders), so design against it from the start: the shared halves
-  are pure browser JS, so extract ONE codec file and extend
-  `scripts/p2pshare-smoke.mjs` to drive the receiver too. Don't hand-copy.
-- **Other honest limits:** the sender must stay on the share screen for the whole
-  transfer (session lifetime = view lifetime — fine at 50 MB, painful at 5 GB
-  over a phone uplink); the app-to-app flow resumes a dropped connection (the
-  `res`/`off`/`tail`/`begin` handshake above), but a BROWSER recipient only
-  gets that if the page implements the same handshake AND has somewhere
-  durable to keep the partial — File System Access can, the service-worker
-  and Blob tiers cannot, so those still restart at byte 0; Safari is the
-  worst tier. Privacy delta: the recipient's IP now touches
-  firedown.app and possibly the TURN relay — where today a non-Firedown recipient
-  could not participate at all.
-- **The DTLS fingerprint rides in the code**, so the browser page authenticates
-  the peer exactly as the app does and a tampering mailbox still can't MITM. That
-  property must survive any port — don't drop the fingerprint check "because the
-  mailbox is ours".
-- **What it deliberately does NOT buy: sender-offline delivery, and serving a
-  file no longer on the device.** Those two ARE the hosting property; any design
-  that delivers them puts bytes on a public URL and brings the whole abuse desk
-  with it. Accept the loss explicitly rather than reopening it.
+A browser that receives (no Firedown on the other side) was designed and not
+built: a static page speaking the same protocol, no change to the sender. Its
+cost is a second copy of the protocol in another repository.
 
 ### The bottom bar's Downloads button: Chrome's ring
 
@@ -8890,7 +8067,7 @@ recovery code, the password sealed under the same keystore key through
   password).
 - **The screen** (canvas boards 5–8). "Where to back up" has a **"WebDAV
   server"** row (`dns_24`, after Cloud storage) that opens
-  `WebDavConnectFragment` (`settings_webdav`, a full page for the feedback
+  `WebDavConnectFragment` (one side of "Your own server", for the feedback
   page's reasons: three fields, wrapping helpers, the keyboard up the whole
   time) with `WebDavConnectViewModel` holding the state across rotation.
   Every failure lands on the field it is about: a refused sign-in under the
@@ -8953,7 +8130,8 @@ recovery code, the password sealed under the same keystore key through
 ### `S3Store` — backups in an S3-compatible bucket the user brings keys for
 
 Built on 2026-10-18: "Where to back up" gains an **"S3 storage"** card
-(`database_24`) → `S3ConnectFragment` → the bucket is THE place. Any
+(`database_24`; since 2027-01 the other side of "Your own server") →
+`S3ConnectFragment` → the bucket is THE place. Any
 service that speaks S3: Backblaze B2, Cloudflare R2, Wasabi, MinIO,
 Hetzner, Scaleway, IDrive e2, Storj, AWS. The layout is `BackupLayout`
 unchanged, under `<prefix>Firedown Backup/<account>/objects/` in the
@@ -9336,7 +8514,7 @@ either: everything is plain REST through the app's OkHttp.
   pure renderer (`submit`/`setSelection`/`setActionMode`/`setCloudOnly`).
   **The generation guard stayed** (`mLoadGen`): the manager is CALLBACK-
   based, two concurrent listings complete in provider order and a stale one
-  would overwrite a newer list. Search and grid stay on the fragment.
+  would overwrite a newer list. Search stays on the fragment.
 - **Optimistic remove + `PendingRemovals`** (`sync/PendingRemovals`, pinned
   by `PendingRemovalsTest`): the row leaves at once, the folder delete runs
   on the pool, only FAILURE re-inserts the row and clears its guard; a
@@ -9359,12 +8537,9 @@ either: everything is plain REST through the app's OkHttp.
   name, cancel = `cancelWorkById`. `setTransfers` rebinds only the transfer
   rows on a tick. On SUCCEEDED the list reloads ONCE per finished worker
   (`mReloadedTransferIds`) so a finished upload's committed row appears at
-  once rather than when the whole batch goes idle. **ONE `TransferVH` serves
-  both layouts on DIFFERENT GROUNDS** — the GRID tile takes `FallbackInks`
-  for every caption line (it sits on the placeholder ground in every state),
-  the LIST keeps its layout inks; a `?attr` ink resolved at bind time
-  measured 1.47:1 in light theme and 8.06:1 in dark (the flips-with-theme
-  defect class). The `grid` flag is load-bearing.
+  once rather than when the whole batch goes idle. A row shows the file's
+  own preview while it uploads.
+- **A list only** (2027-01): the grid view and its tiles are gone.
 - **`LCEERecyclerView`**: `showLoading()` on the initial fetch only (the
   first fetch holds the spinner until the listing lands, so the transfer row
   and the files appear TOGETHER — a transfer row alone for a beat was the
@@ -9387,8 +8562,9 @@ either: everything is plain REST through the app's OkHttp.
   free space (`StatFs` on the download path), DISABLING the positive button
   with the shortfall when it does not fit (N restores dying on a full disk
   would be N unexplained ERROR rows). It is the way back before changing
-  or giving up a folder; the hosted service's grace-card deep link into it
-  went with that service.
+  or giving up a folder. **A new phone is offered it once**, as a card over
+  the list (`RestoreAllCardAdapter`, `offersRestore`): only while nothing in
+  the backup has ever been on this phone, and only once that is known.
 - **The folder-only fact lives at the REMOVE decision, NOT on the row**: the
   item sheet's `cb_sheet_only_copy` line (`ARG_CLOUD_ONLY`) and the batch
   confirm's count of last copies (`cloud_backup_delete_last_copies`, only
@@ -9425,7 +8601,7 @@ either: everything is plain REST through the app's OkHttp.
   `MIME · size` / relative date), the empty state mirrors
   `recycler_empty_layout` with `ill_cloud` (the folder's provider IS a
   cloud for most users; the art stayed), `EqualSpacingItemDecoration`
-  (list_spacing), grid caption type on the M3 scale.
+  (list_spacing).
 - **The per-item sheet** (`CloudBackupItemSheetDialogFragment`): rich
   header (preview + name + `MIME · size · date`, `ARG_LOCAL_PATH` for an
   entry with no stored preview), **Open** for a folder-only entry →
@@ -9441,283 +8617,76 @@ either: everything is plain REST through the app's OkHttp.
 
 ### The Backup screen (`SyncSettingsFragment` / `settings_sync.xml`, title "Backup")
 
-ONE screen hosts the downloads backup AND the bookmarks switch (the
-two-level IA and the focused bookmarks screen were retired as tap tax).
-Order = priority: the **status card** (`CloudStatusPreference`, flat,
-with the screen's one button INSIDE it), then three UNLABELLED card groups: KEY (Recovery code
-reveal + "I have a recovery code"), USE (Backups + the Bookmarks switch),
-last (the "How sync & encryption work" link → `firedown.app/privacy` + the
-"Delete backup data" door). The KEY and USE groups SWAP by life stage
-(`SETTINGS_CLOUD_GROUP_KEY`/`_USE`): KEY above USE until set up (the adopt
-door is the second way in, right under the setup card), USE above KEY once
-set up — groups, not rows, so each card stays whole. NO category labels
-(the last header umbrella'd the code/help/delete rows as "Bookmarks"
-children — the card edges do the grouping).
+Redesigned 2027-01 with the user and Fable: **the place first, the recovery
+code last.** Nobody is asked for a code before there is something it opens, and
+a new phone needs only the same place.
 
-- **The status card is Signal's "Secure Backups" card** (2026-11, the
-  maintainer: "instead of the 1·2·3 steps, simplify like Signal"):
-  `preference_cloud_status.xml` is one `MaterialCardView`
-  (`surfaceContainerHigh`, 24dp corners, 24dp padding) with the words on
-  the start side — an optional line above the title, the title
-  (TitleLarge), one line under it, at most one button — and the glyph on a
-  64dp tonal disc (`bg_empty_disc`) on the end side, in `brandInk`
-  (`cloud_upload_24`) or the error ink (`cloud_off_24`, the struck twin;
-  also the folder-lost notification's small icon). THREE states:
-  not set up → "Back up your downloads" / "Encrypted on this phone, then
-  saved where you choose." / **[Set up backup]**; set up + reachable →
-  "On <provider › folder>" over "854 MB backed up" (`backup_hero_size`),
-  "14 files · encrypted end-to-end" (or "Nothing backed up yet" + the
-  ⋮-menu hint, or "Transfer in progress…" while a worker runs), NO
-  button; set up + LOST → the place over the lost title in the error ink,
-  what to do, **[Choose the folder again]** / **[Reconnect]**. It replaced
-  a dashed numbered ROADMAP (① code → ② folder → ③ first backup, with
-  ring/disc/check markers) plus a separate morphing CTA row under it
-  (`CloudBuyButtonPreference`, deleted with its layouts, the step
-  drawables and styles): two surfaces describing one next step. **"Set up
-  backup" is ONE flow**: it creates the recovery code (the "I've saved
-  it" gate unchanged) and Done goes straight on to "Where to back up"
-  (`showCodeDialog`'s `onDone`); with a code already present it opens
-  the chooser directly. So the user never sees step numbers, and a user
-  who backed out of the chooser gets the same button next time. Don't
-  bring a roadmap or a second button row back. The card states no last
-  seen totals any more (the lost state is the title, the remedy and its
-  button). There is no quota, meter or chip: the folder is the user's own
-  storage. `mReachable` defaults TRUE so a cold bind never flashes the
-  lost state; the card binds `lastStatus()` first, then the fresh read.
-- **The card's button shows ONLY while a step is owed, and the FOLDER is
-  a ROW** (`applyCardAction` / `applyFolderRow`, 2026-10-13, the
-  maintainer's "open folder or change folder is still confusing for
-  cloud"): no key or no folder → "Set up backup", folder lost → "Choose
-  the folder again" / "Reconnect", healthy → no button. A button stayed as
-  an outlined "Change folder" for one release and that was the screen's
-  one visible action on a healthy backup: a verb with no object, which
-  asked "change it to what, from what?". The answer is the **"Backup
-  folder" row** at the top of the USE group (`folder_24`, key
-  `cloud.backup.folder`), whose summary STATES the folder —
-  `FolderStore.locationLabel()`, "Google Drive › Backups": the provider,
-  then the picked folder's own display name, remembered from the same
-  root-document query `isReachable()` already makes (pref
-  `FOLDER_BACKUP_TREE_NAME`, cleared with the tree; `Status.location`
-  carries it so the hero and the row repaint from the read that named it).
-  That is what Signal, Aegis and Syncthing do with a SAF folder: a row
-  with the path, tap to change — none has a standalone change button, and
-  none offers "open folder" (opening the tree shows `objects/` full of
-  random-named `.fdvc` files; the Backups list IS the folder's readable
-  view, deliberately the only one). Tapping the row runs `changeFolder`:
-  while the folder HOLDS files it confirms first (`folder_backup_change_*`:
-  new backups go to the next folder, what is already in <location> stays
-  there and leaves the Backups list until that folder is chosen again,
-  restore first to bring it along — the consequence that used to live only
-  in this file), else straight to the chooser. **ONE `OpenDocumentTree`
-  launcher serves first choice, change and re-choose** (plus
-  `mVolumePicker`, a `StartActivityForResult` for a removable volume's own
-  picker intent — same ACTION_OPEN_DOCUMENT_TREE, same tree grant, same
-  `onFolderPicked`): `onFolderPicked` → the write check (below) →
-  `adoptFolder` (takes the persistable grant; a previous folder's grant is released, its files
-  untouched), drops the screen's own last answer, re-reads — a folder that
-  already holds this account's backups (a reinstall pointed back at its
-  Drive folder) lists them straight away — and snackbars "Backup folder:
-  <provider>". **Changing the folder moves nothing**: the old folder keeps
-  its files under the same code; "Restore all" first is the way to bring
-  them along.
-- **The picker is INSTRUCTED before and GUARDED after — the phone already
-  has a folder named `backup`.** `Download/Firedown/backup/` is the
-  download-LIST mirror (`DownloadBackupMirror`'s `.fdbk` + the bookmark
-  export): automatic, device-keyed, the same-phone reinstall recovery, and
-  it cannot move (every old install's `.fdbk` is there and the restore scan
-  is keyed to the name). So a user browsing the phone in the system picker
-  sees an app-made folder literally called backup and picks it, and the
-  "backup" lands beside the originals on the same storage. Two answers, in
-  `SyncSettingsFragment`: (1) `showPlaceChooser` — **"Where to back up"
-  is a BOTTOM SHEET with one card per KIND of place, always shown, and a
-  second page for the cloud step** (`BackupPlacesSheetDialogFragment`,
-  `fragment_dialog_backup_places`, a `<dialog>` destination of
-  `nav_graph_settings`; the card row is `Firedown.Widget.SheetPlaceRow`/
-  `Icon`/`Text`/`Title`/`Sub`/`Chevron`: a title, ONE short line, a
-  chevron). Page 1, the places: "Cloud storage" (`cloud_outline_24` in
-  `brandInk`, "Google Drive, Nextcloud and more"), "WebDAV server"
-  ("Nextcloud, ownCloud or a NAS", → the sign-in page), the SD card / USB
-  drive only while one is mounted (`sync/BackupPlaces.removable`:
-  `StorageVolume.createOpenDocumentTreeIntent()` on API 29+ opens the
-  picker right on it), "Somewhere else" ("Any other folder"). Page 2,
-  opened by the cloud card, "Find your cloud app": a back arrow, a
-  PICTURE of the system picker (`layout_backup_picker_guide`: the ☰ ringed
-  in brandInk inside a brand-wash halo, the drawer open on Google Drive
-  above Nextcloud, a skeleton title and third entry so it promises no
-  folder and no other app; decorative, the line under it carries it for
-  TalkBack), "Tap ☰, pick your app, then a folder.", "Not there? Sign in to
-  the app first." (Drive with no account lists nothing under ☰, which was
-  the maintainer's own "cloud is not showing"), and "Open the picker",
-  which opens the plain picker with NO toast (the page said it a moment
-  ago). Back on page 2 returns to page 1 (an `OnBackPressedCallback` on
-  the dialog, enabled only there); the page survives a rotation. The
-  sheet only CHOOSES: the pickers are registered on
-  `SyncSettingsFragment`, so the pick (`RESULT`, a `PLACE_*` int) goes
-  back on settings_sync's own back-stack entry, set AFTER the sheet pops
-  (the WebDAV branch navigates with an action of settings_sync, which
-  only resolves once it is current again), consumed with `set(null)` and
-  handled on the next frame (`observePlaceResult` → `openPlace`, which
-  asks `BackupPlaces.removable` again, so a card pulled meanwhile falls
-  back to the plain picker). **The copy is a name or an instruction,
-  nothing else** (maintainer, on "You sign in here; no app needed":
-  "empty theater, worthless text, keep the copy simple and direct"): no
-  reassurance, no explaining how the app works, no consequence a later
-  screen already states. History, all on 2026-10-13: a two-paragraph
-  dialog that said all this in words; then per-app rows (see below); then
-  NO dialog at all without a card (the picker straight away, a toast the
-  only instruction), rejected as too little for someone who has never
-  opened that drawer; then a centred `MaterialAlertDialog` of three-line
-  rows with a miniature of the picker's top bar under the cloud row and a
-  footnote; then that dialog as a one-page sheet, reported "looks
-  horrible": rows that were paragraphs, the ☰ instruction said three times
-  (row text, miniature, footnote), and a miniature that read as a search
-  field inside a button. Canvas option C (two pages) was chosen over a
-  compact one-page list (A) and a cloud-first hero card (B): the ☰ step is
-  where people get stuck, so it gets a page right before the picker opens,
-  at the cost of one tap on the most common path. **A KIND row is
-  not an app row**: it needs no detection and no list, names as examples
-  only apps verified to take a folder pick (Drive, Nextcloud; never
-  Dropbox or OneDrive, which are unverified), and promises nothing about
-  what the picker will list. **There are NO per-app cloud rows, and there must not be
-  a list of cloud apps — both were built and removed on 2026-10-13.** First
-  detection (`queryIntentContentProviders` on `DOCUMENTS_PROVIDER`): it
-  listed Files, Proton Drive, System Tracing and Termux as places to back
-  up, because a provider of LOCAL content answers the same intent under the
-  same `MANAGE_DOCUMENTS` permission as a cloud, and the two facts that
-  differ — a root's `FLAG_LOCAL_ONLY` and `FLAG_SUPPORTS_IS_CHILD` — live in
-  the roots, which only the system may query (no manifest fact, app
-  category, permission or account type separates them, and hiding system
-  apps hides Drive, which ships preinstalled). Then a verified-package
-  allowlist ANDed with detection: correct, but a list to keep, and it
-  bought nothing — there is no documented way to open the picker INSIDE a
-  given app (no root id for `EXTRA_INITIAL_URI`), so a "Google Drive" row
-  launched the same picker as "Somewhere else" plus a toast naming the app.
-  An icon and a name were not worth a hand-kept list; the manifest's
-  `<queries>` entry went with it. For support questions, the evidence
-  gathered then: Nextcloud, Seafile and Infomaniak kDrive declare
-  `FLAG_SUPPORTS_IS_CHILD` in their open-source providers; MEGA (root flags
-  0), ownCloud and Proton do not; Cryptomator and Filen ship no provider;
-  Drive was seen working on-device once signed in; Dropbox, OneDrive and
-  the other closed apps are unverified. **What protects a pick instead is
-  the WRITE CHECK, which tests the folder, not the app** (below).
-  `launchPicker` carries the `ActivityNotFoundException` catch the restore
-  picker has. (2) `onFolderPicked` runs `FolderStore.treeIsWithin(tree,
-  StoragePaths.getDownloadPath())` — the external-storage provider's tree
-  id mapped to a path (`primary` → the shared root, any other volume →
-  `/storage/<id>`; a cloud provider's tree has no path and is never
-  questioned) — and a tree that is the app's download directory or under
-  it gets the `folder_backup_guard_*` dialog: "Choose another" relaunches
-  the chooser, "Use it anyway" adopts like any other pick. Nothing is
-  refused: a backup on the phone is a legitimate (weak) choice, the point
-  is that it is not picked by accident. (3) **Every pick passes the WRITE
-  CHECK before it is adopted** (`FolderStore.checkWritable` via
-  `CloudBackupManager.checkAndAdoptFolder`, on the folder pool, "Checking
-  the folder…" meanwhile): in the tree's `Firedown Backup` directory
-  (created when missing) it creates a small file, writes it through the
-  SAME `openWrite` a backup uses and deletes it. It runs on the grant the
-  picker's result carries, BEFORE `takePersistableUriPermission`, so a
-  refused pick leaves the current folder, its grant and its cached status
-  untouched; the `folder_backup_unwritable_*` dialog names where
-  (`providerLabelOf`, the picked tree's provider) and offers the chooser
-  again. A provider that lists folders but refuses to create, write or
-  delete used to surface as the FIRST backup failing, long after the
-  choice. Delete is part of the check on purpose (a failed backup cleans up
-  after itself, and Remove deletes); a READ-BACK is deliberately not — a
-  provider that uploads on close can serve stale bytes for a moment, and a
-  check that fails a working folder is worse than none. The adopt runs in
-  the manager, so a pick lands even if the user left the screen mid-check. The setup copy
-  (`cloud_backup_setup_message`) names the kinds of places too, so the
-  first pick is steered before the chooser opens. The two folders stay as they are: list recovery for a same-phone
-  reinstall vs file copies elsewhere are different jobs, and renaming the
-  mirror's folder buys nothing the guard doesn't.
-- **The folder picker lists ONLY providers that declare
-  `Root.FLAG_SUPPORTS_IS_CHILD` — a cloud app that shows in the Files app
-  and in a file picker can still be absent here, and nothing in our intent
-  can change that.** The picker is the stock `OpenDocumentTree` contract
-  (`ACTION_OPEN_DOCUMENT_TREE`, no `EXTRA_LOCAL_ONLY`, no MIME filter), and
-  DocumentsUI's `ProvidersAccess.getMatchingRoots` skips, for a tree pick
-  only, every root without `supportsChildren()` — that flag, meaning the
-  provider implements `isChildDocument`, which a subtree grant needs —
-  while browse mode and `ACTION_OPEN_DOCUMENT` list the same root. Proton
-  Drive is the shipped case (2026-10-13, the maintainer's phone: Proton in
-  Files and in Bookmarks → Import's single-file picker, absent from the
-  backup picker): its open-source provider (`ProtonDriveApps/android-drive`
-  3.1.0, `drive/documentsprovider/data/…/extension/Account.kt`) sets the
-  root flags to `FLAG_SUPPORTS_CREATE` alone and `DriveDocumentsProvider`
-  overrides no `isChildDocument`, so Android hides it from EVERY app's
-  folder picker (Joplin's sync-folder picker has the same report). The
-  source carries no F-Droid flavor (dev/alpha/beta/prod), so a build from
-  it behaves the same wherever it was installed from, and the repo has
-  Issues disabled ("No contributions are accepted for now") — the ask
-  (declare the flag and implement `isChildDocument`; their documents
-  already carry `FLAG_DIR_SUPPORTS_CREATE`/`SUPPORTS_WRITE`/`DELETE`, so a
-  tree would work) goes through Proton's feedback forum or support, not
-  GitHub. The flag lives in the roots, which an app cannot read, so nothing
-  in the app can see it either (the chooser history above): a user who
-  taps "Cloud storage" simply does not find Proton under ☰, and the write
-  check never runs because there was nothing to pick. The diagnostic for the next such report is
-  the Import-picker test above.
-- **The KEY-FIRST GATE**: "Set up backup" creates the recovery code before
-  it opens the place chooser, and until both exist the Backups row is
-  hidden and the Bookmarks switch is disabled — a folder can only be chosen once there is
-  a key to encrypt into it with. A code, once created, forces the "I've
-  saved it" checkbox before Done (non-cancelable in create mode).
-- **Adopting a code works in BOTH key states** — post-key the row's summary
-  flips to the replace wording and `showLinkDialog` CONFIRMS first
-  (`settings_sync_link_replace_*`): the current code is the ONLY key to
-  whatever sits under it in the folder. Re-gating it on `!hasKey` re-breaks
-  the two-phones-two-codes case. **The code alone joins nothing, and every
-  string on this door says so.** Under the hosted service one code WAS one
-  backup; now the code is the key plus the NAME of the account directory
-  (`Firedown Backup/<account>/`) inside whatever folder each device chose,
-  so two devices share a backup only when they also use the same folder.
-  The door's copy shipped for the whole 1.2.01 cycle as "Both devices will
-  share one backup" / "scan this from your other device to share this
-  backup" / "Code restored. Your backups can be read on this device" —
-  the hosted model's truth, which sends a second phone to an empty Backups
-  list expecting files that live in a folder it never picked. Now the row
-  summaries, the input dialog, the replace confirm and the QR hint all end
-  in "then choose the same backup folder", and the link snackbar splits on
-  `hasFolder()` (`settings_sync_link_ok` / `_ok_choose_folder`) so the
-  next step is named. Don't write "share a backup" about the code again;
-  it is the folder that is shared. The 17 `settings_sync_*` strings of the
-  retired focused-bookmarks screen (`_setup_*`, `_restore_*`, `_now_*`,
-  `_sign_out_summary`, `_downloads_active`, …) went with this audit — dead
-  resources whose text still described a server ("Der Server sieht sie
-  nie") are exactly what a later wire-up would ship unread.
-- **The code travels by QR as well as by typing, and the SCANNER IS THE P2P
-  ONE** (`P2pScanFragment`, registered as a `<dialog>` in
-  `nav_graph_settings` too; `ARG_PREFIX` empty, `ARG_TITLE_RES` added; the
-  CALLER validates with `SyncManager.looksLikeRecoveryCode` — shape only).
-  The reveal dialog SWAPS its code panel for the QR panel in the SAME dialog
-  (adding it below clipped "Save to file" off the bottom; a second dialog
-  read as a dialog on a dialog and would have dismissed the create-mode
-  gate); a scan lands back on the INPUT dialog prefilled, never links
-  straight through (a QR is a bearer secret pointed at a camera); a payload
-  that fails the shape check is reported and DROPPED. The result is consumed
-  with `set(key, null)`, registered in `onViewCreated`. The encoder is
-  `utils/QrCodes`, the app's ONE encoder (P2P share's private copy was
-  migrated into it; a third copy is the `compactDuration` drift mistake).
-- **The reveal dialog carries Copy AND Save-to-file on NON-DISMISSING
-  buttons** (export is something you do while LOOKING at the code), behind
-  one device-auth prompt; the old separate export row doubled both.
-- **"Delete backup data" is ONE door → a SUB-SCREEN with two SCOPED rows**
-  (`CloudDeleteFragment`, `settings_cloud_delete.xml`): "Delete
-  backed-up bookmarks" (once synced; turns sync off) and "Delete backed-up
-  files" (while set up — erases this account's `objects` in the folder, keeps
-  the code and the folder grant). Each row's SUMMARY states its consequence before the
-  confirm (a chooser dialog shipped for one commit and could only name the
-  two); a row hides when it does not apply, the door hides when neither
-  does. Never one "delete everything" that couples bookmarks to the
-  backed-up files.
-- Deep links: `EXTRA_OPEN_SYNC`, `EXTRA_OPEN_CLOUD_BACKUP` and
-  `EXTRA_OPEN_BOOKMARKS_SYNC` all land here (three extras because callers
-  express different intents) with `popUpTo settings inclusive`, so Back
-  returns to the CALLER; `EXTRA_OPEN_CLOUD_BACKUP_FILES` (the Downloads
-  overflow for a set-up folder) lands on the Backups list the same way. The
-  Downloads overflow routes two-way (`isSetUp` → the list, else → this
-  screen). The home carries NO backup state (see "The home carries NO
-  cloud state" below).
+- **Not set up, the card is the whole screen** (`CloudStatusPreference`): one
+  button, "Set up backup" → "Where to back up" → a write check → the app looks
+  in the place (`CloudBackupManager.findBackups`).
+  - A backup there: "There is a backup here" asks for its code (typed or
+    scanned). A phone that has a code of its own is told that it will be
+    replaced, and asked only when none found is its own (`Found.ours`), and
+    once per set of others (`CLOUD_BACKUP_OTHERS`).
+  - None: a new code, shown once, with "I've saved it" before Done.
+    `SYNC_CODE_UNSAVED` shows it again after a rotation, a process death or
+    leaving the screen. "I already have a backup" takes the new code back
+    (`dropUnsaved`) and returns to the places: the wrong folder was looked in.
+    Until it is saved nothing is set up (`isSetUp`), so nothing can be stored
+    under a code that is then dropped.
+  - Could not look (a cloud app still loading): said, never taken for "none".
+  - A process death in between leaves a place with no code; the same button
+    goes on from there.
+- **Backing up a download before the set-up** opens this screen and starts
+  that backup once it is done (`mWaitingForSetUp`; `forgetWaiting` when the
+  screen is left). No separate set-up dialog in Downloads.
+- **Set up**: the card says where and how much, with no button; three card
+  groups with no labels: Backups, where it is (a tap changes it), the recovery
+  code (behind the phone's lock: show it, or take another phone's) / "Back up
+  new downloads" and the bookmarks switch / delete.
+- **The place does not answer**: the struck cloud, what to do, and two stacked
+  buttons, Try again (or Reconnect) and another place.
+- **"Where to back up"** (`BackupPlacesSheetDialogFragment`) has one card per
+  KIND of place: cloud app (a second page shows where ☰ is in the system
+  picker), SD card or USB while mounted, "Your own server", another folder.
+  Never a row per cloud app: no intent opens the picker inside a given app, and
+  what tells a cloud from a local provider is readable by the system only. The
+  sheet only chooses; the pickers live on the screen. The picker lists only
+  providers that support a folder pick (`FLAG_SUPPORTS_IS_CHILD`), so an app
+  seen in Files can be missing (Proton Drive); nothing here can change that.
+- **Every pick passes the write check before it is adopted**
+  (`checkAndAdoptFolder`), and a folder inside Firedown's own downloads is
+  questioned first (`treeIsWithin`): the phone already has a
+  `Download/Firedown/backup`, which is the download list's own copy.
+- **"Your own server"** is one page (`ServerConnectFragment`,
+  `settings_server`) with a WebDAV / S3 toggle over the two forms.
+- **Changing the place moves nothing.** The old one keeps its files under the
+  same code.
+- **The code alone joins nothing**: two phones share a backup when they use the
+  same place AND the same code. Say "then choose the same place" wherever a code
+  is shown.
+- The code's dialog swaps the text for the QR in the same dialog; the scanner is
+  the sharing one; a scanned or typed code is checked before it is used.
+- **Delete** is one door to a screen with two rows (files, bookmarks), each
+  saying what it does.
+
+### Back up new downloads (`VaultBackupWorker`, automatic)
+
+Off by default (`CLOUD_BACKUP_AUTO`). A finished download that is not a Safe
+Folder file is queued by `RunnableManager`; for a server it waits for Wi‑Fi
+(unmetered). Rules:
+- It reads its row AGAIN when it runs (`TAG_ID`): gone or moved to the Safe
+  Folder = nothing is backed up, silently; renamed = the new path. Until then
+  its notification names no file.
+- Android may refuse the foreground service to work started in the background.
+  Over 100 MB it then waits (`retry`) rather than start over every ten minutes,
+  and goes on when the app is opened (`resumeAutomatic`).
+- It reports no failure by itself; the files' marks and the Backups list show
+  what is there.
+
+**Backups and restores run one at a time each** (`TransferWorker.Lane`). A cloud
+app that never answers can hold a thread for good, so a stopped transfer gets
+30 s, then the lane goes on with the next on a new thread.
 
 ### Where backing up is OFFERED, and what is excluded
 
@@ -17122,10 +16091,6 @@ screen-heights). The rule, borrowed from the chip-rail convention: the root is
   the door's "at the cost of some site compatibility" summary names. (Disable
   Safe Browsing stays on the root: its motivation is privacy — stop sending
   hash prefixes to Google — not hardening, so it belongs in Privacy.)
-- **Direct share is a DOOR at the end of Downloads** (`SETTINGS_P2P_SCREEN` →
-  `DirectShareFragment` + `settings_direct_share.xml`): the STUN chooser + TURN
-  editor moved verbatim (they were raw `stun:` URLs on the root). Lives with
-  Downloads because P2P share is a Downloads feature.
 - **The Cookies category was dissolved into Privacy** (cookie policy row +
   Delete browsing data, destructive action last) — a 2-row category was
   taxonomy noise; cookie policy IS privacy (Fenix's grouping).
@@ -17157,11 +16122,8 @@ listener with the JS/JIT/DRM/WebGL/RFP/UTC-timezone branches; SettingsFragment
 keeps its matching branches as the defensive twin (only one listener is
 registered at a time, so no double-apply). **Keep the two in lockstep** — a semantics change
 in one without the other makes the toggle behave differently depending on
-which screen flipped it. Door keys are click-rows (`SETTINGS_SECURITY_SCREEN`,
-`SETTINGS_P2P_SCREEN`); the underlying toggle/pref KEYS are unchanged, so no
-migration. Door titles reuse the old category strings
-(`if_preferences_security`, `settings_p2p_category`) — already translated,
-zero new locale work.
+which screen flipped it. The door's key is a click-row
+(`SETTINGS_SECURITY_SCREEN`); the toggles' own keys are unchanged.
 
 The **Firedown category** at the end of the root is five bare title-only rows:
 Share Firedown / Send feedback / Donate / Help / About (feedback right under
@@ -17170,12 +16132,8 @@ Share Firedown, the maintainer's placement; it sat beside Help for one build).
   `action_about_to_license`), not on the root — the Fenix pattern (About
   carries the legal links); the About screen was otherwise a thin two-row
   destination (version + Gecko build). Key unchanged, no migration.
-- **"Share Firedown" is deliberately NOT shortened to "Share"**: Downloads
-  already has a "Direct share" row (the P2P file share), so a bare "Share"
-  would make share-the-app vs share-a-file confusable. The object in the
-  title is disambiguation, not padding. Same reason the row wears the
-  `qr_code_24` glyph (ShareAppFragment is QR-centric) rather than
-  `ic_share_24`, which the Direct share door wears.
+- **"Share Firedown" is deliberately NOT shortened to "Share"**: files are
+  shared too, and the title says which this is.
 
 ### Settings cards — the sheets' grouped cards, one adapter for every screen
 

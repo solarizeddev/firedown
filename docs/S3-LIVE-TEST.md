@@ -45,7 +45,7 @@ aws s3api list-multipart-uploads --bucket $B --endpoint-url $EP
 ## 2. Connect
 
 Settings → Backup → create the recovery code if asked → "Choose where to
-back up" → **S3 storage**. Enter the endpoint, bucket, key ID and secret;
+back up" → **Your own server** → S3. Enter the endpoint, bucket, key ID and secret;
 leave "More options" closed. Connect.
 
 - Expect the "Backup folder: Backblaze B2" (or "Cloudflare R2") snackbar

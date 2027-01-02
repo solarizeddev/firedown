@@ -532,7 +532,9 @@ public class SyncSettingsFragment extends BasePreferenceFragment
             if (!isAdded() || getView() == null || mCloudBackup.hasAccount() != hadCode) {
                 return;
             }
-            if (hadCode && (!found.looked || found.ours || found.accounts.isEmpty())) {
+            if (hadCode && (!found.looked || found.ours || found.accounts.isEmpty()
+                    || found.accounts.equals(mSharedPreferences.getStringSet(
+                            Preferences.CLOUD_BACKUP_OTHERS, null)))) {
                 onSetUpComplete();
             } else if (!found.looked) {
                 // Not "none": a new backup started now would hide the old one.
@@ -591,11 +593,11 @@ public class SyncSettingsFragment extends BasePreferenceFragment
         });
         view.findViewById(R.id.found_scan).setOnClickListener(v -> {
             dialog.dismiss();
-            mScanningForFound = true;
-            openRecoveryCodeScanner();
+            openRecoveryCodeScanner(true);
         });
         view.findViewById(R.id.found_new).setOnClickListener(v -> {
             dialog.dismiss();
+            mSharedPreferences.edit().putStringSet(Preferences.CLOUD_BACKUP_OTHERS, accounts).apply();
             createCode();
         });
         dialog.show();
@@ -1177,7 +1179,8 @@ public class SyncSettingsFragment extends BasePreferenceFragment
      * The shared scanner, for a recovery code: any text counts, and the code is
      * checked here. A dialog, so that this screen is still there for the result.
      */
-    private void openRecoveryCodeScanner() {
+    private void openRecoveryCodeScanner(boolean forFound) {
+        mScanningForFound = forFound;
         NavController nav = NavHostFragment.findNavController(this);
         Bundle args = new Bundle();
         args.putInt(P2pScanFragment.ARG_TITLE_RES, R.string.settings_sync_scan_title);

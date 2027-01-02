@@ -162,12 +162,12 @@ public class CloudBackupManager {
 
     /**
      * Whether Backup is set up on this device: a backup folder has been chosen
-     * AND the shared recovery code is present. A code present only because
-     * bookmark sync is on does NOT count — nothing is backed up anywhere
-     * without a folder.
+     * AND the shared recovery code is present and saved: a new one can still be
+     * taken back ({@link SyncManager#dropUnsaved}), and nothing may be stored
+     * under it until then.
      */
     public boolean isSetUp() {
-        return hasFolder() && hasAccount();
+        return hasFolder() && hasAccount() && !prefs.getBoolean(Preferences.SYNC_CODE_UNSAVED, false);
     }
 
     /** A place was just chosen: every cached figure is about the previous
@@ -747,6 +747,8 @@ public class CloudBackupManager {
                     if (BuildConfig.DEBUG) {
                         Log.d(TAG_LOG, "resolveCloudOnly: lookup failed", e);
                     }
+                    cloudOnly.clear(); // not known is no answer, for any of them
+                    break;
                 }
             }
             main.post(() -> onResult.accept(cloudOnly));

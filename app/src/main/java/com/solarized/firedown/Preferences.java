@@ -158,10 +158,13 @@ public class Preferences {
     /** Object ids this phone put in the folder and has not committed yet: the
      *  only ones its orphan sweep may delete (FolderStore). */
     public static final String FOLDER_BACKUP_UNFINISHED = "com.solarized.firedown.preferences.cloud.backup.folder.unfinished";
-    /** "Back up new downloads": every finished download outside the Safe
-     *  Folder is backed up by itself. Off by default. */
+    /** The accounts beside which the user chose to start a new backup: not
+     *  asked about again. */
+    public static final String CLOUD_BACKUP_OTHERS = "com.solarized.firedown.preferences.cloud.backup.others";
     /** An existing backup was opened here and its files not restored yet. */
     public static final String CLOUD_BACKUP_OFFER_RESTORE = "com.solarized.firedown.preferences.cloud.backup.offer.restore";
+    /** "Back up new downloads": every finished download outside the Safe
+     *  Folder is backed up by itself. Off by default. */
     public static final String CLOUD_BACKUP_AUTO = "com.solarized.firedown.preferences.cloud.backup.auto";
     /** Settings entry that opens the Backup screen (historical key; unreferenced). */
     public static final String SETTINGS_CLOUD_BACKUP = "com.solarized.firedown.preferences.settings.cloud.backup";
