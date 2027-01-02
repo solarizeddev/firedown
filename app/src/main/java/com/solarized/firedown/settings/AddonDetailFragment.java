@@ -16,7 +16,6 @@ import androidx.preference.PreferenceCategory;
 import androidx.preference.SwitchPreferenceCompat;
 
 import com.google.android.material.color.MaterialColors;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.Keys;
 import com.solarized.firedown.R;
 import com.solarized.firedown.addons.AddonIcons;
@@ -25,6 +24,7 @@ import com.solarized.firedown.addons.AddonManager;
 import com.solarized.firedown.addons.AddonPermissionText;
 import com.solarized.firedown.addons.AddonPermissions;
 import com.solarized.firedown.phone.SettingsActivity;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.utils.NavigationUtils;
 
 import java.util.ArrayList;
@@ -464,7 +464,7 @@ public class AddonDetailFragment extends BasePreferenceFragment {
         if (info == null || mActivity == null) {
             return;
         }
-        new MaterialAlertDialogBuilder(mActivity)
+        new SecureDialogBuilder(mActivity)
                 .setTitle(getString(R.string.addon_remove_title, info.name))
                 .setMessage(R.string.addon_remove_message)
                 .setNegativeButton(android.R.string.cancel, null)

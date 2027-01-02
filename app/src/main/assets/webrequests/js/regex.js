@@ -64,7 +64,7 @@ const DEFAULT_PATTERNS = [
   // NOTE: there is deliberately NO ".image" / ts-in-png URL rule here. MPEG-TS
   // video disguised as image/png (an ad-CDN trick) is caught content-side, not
   // by URL: TSInterceptor strips the fake PNG header and
-  // FFmpegMetaData.isValidMedia drops it on format == "mpegts". That's CDN- and
+  // MediaInfo.isValidMedia drops it on format == "mpegts". That's CDN- and
   // extension-independent; a per-CDN URL rule would be cat-and-mouse.
 
   // fMP4 init segment with no standard extension — served as video/mp4, so the

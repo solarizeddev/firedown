@@ -201,8 +201,7 @@ const PARSER_BLOCKLIST = {
   // manifest.googlevideo.com/.../hls_variant/ (master) and .../hls_playlist/
   // (child) — which the catcher grabbed and emitted as type:"media". That fired a
   // metadatareader probe that opened the live segments on the rr*.googlevideo
-  // chunk hosts, every one 403ing on the per-host n-param / live edge, spinning
-  // ffmpeg's reload loop until the hls.c patch-0005 bail. This block drops the
+  // chunk hosts, every one 403ing on the per-host n-param / live edge. This block drops the
   // capture before classify, so no probe. (The youtube@ parser separately emits
   // the master as type:"hls-master" → native enumerates the master text only, no
   // probe — these two together close both probe sources for live.)

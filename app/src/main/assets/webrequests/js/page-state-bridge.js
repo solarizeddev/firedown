@@ -7,7 +7,7 @@
 // permissions), reads the page's globals through Firefox's Xray
 // wrappedJSObject waiver (no <script> inject, no page-CSP problem):
 //   - a DASH {video[],audio[]} slice → video+audio variants, which native
-//     FFmpegMergeStrategy muxes (whole-track .m4s);
+//     JavaMergeStrategy muxes (whole-track .m4s);
 //   - a player's RESOLVED source (jwplayer().getPlaylist(), Video.js), held
 //     from setup() even by a preload:none player; the player is often an
 //     embedded cross-origin iframe, hence all frames;
@@ -360,7 +360,7 @@
     // Decided by the player's DECLARED type, then a .m3u8/.mpd hint, then a
     // progressive/audio extension, else HLS: an unknown source is an obfuscated
     // master, and the HLS path sends the full header set while native reroutes a
-    // non-manifest body to ffmpeg. "audio" rides the progressive emit marked
+    // non-manifest body by its bytes. "audio" rides the progressive emit marked
     // audioOnly. A non-http (blob:/data:/mediasource:) handle returns null; its
     // manifest comes from the player API. The page-state walk does NOT use this:
     // it stays extension-strict.

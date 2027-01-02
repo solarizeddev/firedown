@@ -73,8 +73,7 @@ const PATTERNS = {
   svg: /^https?:\/\/[^/]+\/[^?#]*\.svg(?:[?#]|$)/i,
   // CMAF fragment used by fMP4 HLS / DASH. Always a fragment of a master
   // playlist — never standalone media — so probing one in isolation
-  // gets ffmpeg's mov demuxer to bail with 'trun track id unknown, no
-  // tfhd was found' (the moov box lives in the init.mp4 sibling). Drop
+  // finds no tracks (the moov box lives in the init.mp4 sibling). Drop
   // these at classify-time so we don't fan out N concurrent probes to
   // the origin and trip its HTTP/2 stream limits, taking the real
   // playlist download down with PROTOCOL_ERROR resets.
@@ -186,7 +185,15 @@ function sanitizeHeadersForPage(headers, pageUrl) {
 // Tab tracking
 // ---------------------------------------------------------------------------
 
+// The app's own off-screen pages (the YouTube download player and token page,
+// the direct-share engine) are active tabs of windows nobody sees: never the
+// tab on screen. Told by the address they open on, before the page can change it.
+const offScreenTabs = new Set();
+const OFF_SCREEN_RE =
+  /^https:\/\/m\.youtube\.com\/watch\?[^#]*[?&]fdh=|^https:\/\/www\.youtube\.com\/robots\.txt#fd-native|^http:\/\/127\.0\.0\.1:\d+\/engine(?:[?#]|$)/;
+
 browser.tabs.onRemoved.addListener((tabId) => {
+  offScreenTabs.delete(tabId);
   browser.runtime.sendNativeMessage('browser', {
     listener: 'onRemoved',
     id: tabId,
@@ -227,6 +234,7 @@ function sendActivated(id, previousId, windows, tab) {
 
 browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.url) {
+    if (OFF_SCREEN_RE.test(changeInfo.url)) offScreenTabs.add(tabId);
     for (const [origin, entry] of originTabCache) {
       if (entry.tabId === tabId) {
         originTabCache.delete(origin);
@@ -251,6 +259,7 @@ function syncActiveTab() {
   browser.tabs.query({ active: true, currentWindow: true })
     .then((tabs) => {
       if (!tabs[0] || tabs[0].id === lastActiveTabId) return;
+      if (offScreenTabs.has(tabs[0].id) || OFF_SCREEN_RE.test(tabs[0].url || '')) return;
       const previousId = lastActiveTabId;
       lastActiveTabId = tabs[0].id;
       setActiveTab(tabs[0].id);
@@ -1500,7 +1509,7 @@ browser.webRequest.onErrorOccurred.addListener(
 // extension classifier (validateAndClassify) correctly drops it — a capture
 // miss. This peeks the first bytes of exactly those rejected-but-suspect
 // responses for the manifest magic and, on a hit, emits a normal media capture
-// (download is muxed by ffmpeg; HttpDownloadStrategy's #EXTM3U/<MPD> content
+// (download is muxed by JavaHlsStrategy; HttpDownloadStrategy's #EXTM3U/<MPD> content
 // backstop covers it even if it lands on the raw path).
 //
 // Cost-bounded on purpose (per design): it only ARMS a filter for the narrow
@@ -1724,8 +1733,7 @@ export function dropDefaultPort(url) {
 // playlist's URL to ask for a blocking reload or a delta update. They are
 // requests, not the playlist's address: the master lists the bare URL, and
 // a delta (_HLS_skip=YES) leaves out the older segments behind EXT-X-SKIP,
-// which FFmpeg does not read (it waits forever for segments it thinks it
-// has). Every capture is taken without them.
+// which no reader here follows. Every capture is taken without them.
 export function stripHlsDirectives(url) {
   if (typeof url !== 'string' || url.indexOf('_HLS_') < 0) return url;
   const q = url.indexOf('?');

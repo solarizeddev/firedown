@@ -10,7 +10,7 @@ import { pickCaptureMeta } from '../requests.js';
 // thumbnail (`i`), the watch permalink (`l`), and — crucially — a clean HLS
 // master playlist at `ua.hls.auto.url` (== `u.hls.url`),
 // e.g. https://rumble.com/hls-vod/<id>/playlist.m3u8. We emit that master as a
-// single `media` URL; VariantProcessor/ffmpeg expands it
+// single `media` URL; VariantProcessor expands it
 // into selectable qualities. The per-quality `ua.tar` entries are Rumble's
 // video-only tarred HLS chunklists (separate `ua.audio`) accessed by byte
 // range — not muxed, awkward to download standalone — so we don't use them.
@@ -31,11 +31,11 @@ function nameOf(title, author) {
 }
 
 // Shared emit: hand Rumble's HLS master to the Java M3U8 parser, which
-// enumerates resolution-labelled qualities (text-only, no ffmpeg probe).
+// enumerates resolution-labelled qualities (text-only, no probe).
 // enumerateMasterNative does its own origin
 // dedup, so don't pre-mark here. Referer is set so the native OkHttp fetch of
 // the master isn't rejected; on any fetch failure processHlsMaster falls back
-// to the ffmpeg probe of the master (the previous behaviour).
+// to the probe of the master (the previous behaviour).
 async function emitRumbleHls(details, { hls, origin, title, author, thumb, durationSec }) {
     if (!hls || !origin) return;
     // The live reader below leaves a master this emit already names alone.
@@ -107,7 +107,7 @@ function emitRumbleVideo(details, parsed) {
         return;
     }
 
-    // Fallback: no HLS master — use the structured MP4 qualities (no ffprobe).
+    // Fallback: no HLS master — use the structured MP4 qualities (no probe).
     // Dedup by URL.
     const seen = new Set();
     const variants = [];
@@ -147,7 +147,7 @@ function listenerRumbleEmbed(details) {
 // title ("all shorts share one title"). We iterate the top-level feed list
 // only and do NOT recurse into an item's related_video sub-list (the request
 // asks for options=video.full,video.related_video).
-// Emit one shorts.feed item. Prefer an HLS playlist (M3U8Parser, no ffprobe);
+// Emit one shorts.feed item. Prefer an HLS playlist (M3U8Parser, no probe);
 // shorts usually ship only direct MP4 variants in `videos[]` (type "mp4" with a
 // `res`/`resolution` height), so those are the fallback — sent skipProbe with a
 // 16:9 width estimate so the quality rows are labelled without a probe.
@@ -177,7 +177,7 @@ function emitRumbleFeedItem(details, item) {
         }
     }
 
-    // Prefer the HLS master (M3U8Parser → resolution-labelled, no ffprobe),
+    // Prefer the HLS master (M3U8Parser → resolution-labelled, no probe),
     // matching the watch page. Only fall back to the direct MP4 set when the
     // item ships no HLS playlist (common for shorts).
     if (hls) {

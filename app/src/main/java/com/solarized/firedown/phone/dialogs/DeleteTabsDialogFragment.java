@@ -8,12 +8,12 @@ import androidx.annotation.Nullable;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.navigation.NavBackStackEntry;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.entity.TabStateArchivedEntity;
 import com.solarized.firedown.data.models.TabsArchiveViewModel;
 import com.solarized.firedown.IntentActions;
 import com.solarized.firedown.manager.ItemLists;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 
 import java.util.ArrayList;
 
@@ -37,7 +37,7 @@ public class DeleteTabsDialogFragment extends BaseDialogFragment {
     @NonNull
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
-        return new MaterialAlertDialogBuilder(requireContext())
+        return new SecureDialogBuilder(requireContext())
                 .setTitle(getString(R.string.delete_tabs_archive))
                 .setMessage(getString(mList != null ? R.string.delete_partial_tabs : R.string.delete_all_tabs ))
                 .setPositiveButton(getString(R.string.delete), (dialog, which) -> {

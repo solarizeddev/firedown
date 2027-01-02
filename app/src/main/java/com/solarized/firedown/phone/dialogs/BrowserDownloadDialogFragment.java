@@ -15,7 +15,6 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.lifecycle.ViewModelProvider;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.entity.OptionEntity;
@@ -25,6 +24,7 @@ import com.solarized.firedown.data.models.GeckoStateViewModel;
 import com.solarized.firedown.data.models.IncognitoStateViewModel;
 import com.solarized.firedown.geckoview.GeckoState;
 import com.solarized.firedown.manager.DownloadRequest;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.Utils;
 
@@ -94,7 +94,7 @@ public class BrowserDownloadDialogFragment extends BaseDialogFragment {
         // crowded the dialog above an already-long filename. The filename is
         // now the headline (see layout), with the Download button + icon
         // carrying the intent.
-        return new MaterialAlertDialogBuilder(requireContext(), themeResId)
+        return new SecureDialogBuilder(requireContext(), themeResId)
                 .setView(v)
                 .setPositiveButton(getString(R.string.download), (dialog, which) -> {
                     DownloadRequest request = DownloadRequest.from(mEntity);

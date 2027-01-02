@@ -161,7 +161,7 @@ function buildInstagramVariants(videoVersions, ow, oh) {
 // Meta's DASH is SegmentBase: each Representation is ONE
 // whole-track fbcdn .mp4 BaseURL byte-range-fetched by the player — so a
 // rendition downloads as a plain video+audio URL pair muxed natively by
-// FFmpegMergeStrategy, no manifest handed to ffmpeg. This is not only the
+// JavaMergeStrategy, no manifest involved. This is not only the
 // quality ladder (the progressive video_versions usually collapse to a single
 // baseline file): on dash-eligible clips the "progressive" URL IS the DASH
 // video-only track — HAR-verified: identical path to the avc1 Representation's

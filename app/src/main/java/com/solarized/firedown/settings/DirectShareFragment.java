@@ -8,10 +8,10 @@ import android.widget.LinearLayout;
 
 import androidx.preference.Preference;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.Preferences;
 import com.solarized.firedown.R;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 
 import dagger.hilt.android.AndroidEntryPoint;
 
@@ -83,7 +83,7 @@ public class DirectShareFragment extends BasePreferenceFragment
                 checked = i;
             }
         }
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.settings_p2p_stun)
                 .setSingleChoiceItems(labels, checked, (dialog, which) -> {
                     dialog.dismiss();
@@ -115,7 +115,7 @@ public class DirectShareFragment extends BasePreferenceFragment
         FrameLayout container = new FrameLayout(requireContext());
         container.setPadding(padding, 0, padding, 0);
         container.addView(input);
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.settings_p2p_stun_custom_title)
                 .setView(container)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
@@ -181,7 +181,7 @@ public class DirectShareFragment extends BasePreferenceFragment
         credInput.setText(mSharedPreferences.getString(Preferences.SETTINGS_P2P_TURN_CRED, ""));
         container.addView(credInput);
 
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.settings_p2p_turn)
                 .setMessage(R.string.settings_p2p_turn_message)
                 .setView(container)

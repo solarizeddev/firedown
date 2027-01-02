@@ -38,7 +38,6 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.color.MaterialColors;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.Preferences;
@@ -57,6 +56,7 @@ import com.solarized.firedown.manager.RunnableManager;
 import com.solarized.firedown.manager.ServiceActions;
 import com.solarized.firedown.phone.SettingsActivity;
 import com.solarized.firedown.phone.VaultActivity;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.ui.adapters.DownloadItemAdapter;
 import com.solarized.firedown.ui.adapters.SafeFolderHeaderAdapter;
 import com.solarized.firedown.sync.CloudBackupManager;
@@ -700,7 +700,7 @@ public class DownloadFragment extends BaseDownloadFragment implements
     // download list. See DownloadBackupMirror for the data side.
 
     private void showRestoreDownloadsDialog() {
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.restore_downloads_button)
                 .setMessage(R.string.restore_downloads_message)
                 .setPositiveButton(R.string.restore_downloads_choose, (dialog, which) -> launchRestoreFolderPicker())

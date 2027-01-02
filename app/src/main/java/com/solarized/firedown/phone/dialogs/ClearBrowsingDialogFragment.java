@@ -10,11 +10,11 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.lifecycle.ViewModelProvider;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.R;
 import com.solarized.firedown.Keys;
 import com.solarized.firedown.data.entity.OptionEntity;
 import com.solarized.firedown.data.models.BrowserDialogViewModel;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 
 import org.mozilla.geckoview.StorageController;
 
@@ -57,7 +57,7 @@ public class ClearBrowsingDialogFragment extends BaseDialogFragment {
         String template = getString(R.string.settings_clear_browsing_dialog);
         Spanned message = Html.fromHtml(String.format(template, mHost), Html.FROM_HTML_MODE_COMPACT);
 
-        return new MaterialAlertDialogBuilder(requireContext(), themeResId)
+        return new SecureDialogBuilder(requireContext(), themeResId)
                 .setTitle(R.string.settings_clear_browsing)
                 .setMessage(message)
                 .setPositiveButton(R.string.delete, (dialog, which) -> clearBrowsingData())

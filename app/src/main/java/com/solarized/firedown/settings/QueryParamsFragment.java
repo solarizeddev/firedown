@@ -8,11 +8,11 @@ import androidx.preference.CheckBoxPreference;
 import androidx.preference.EditTextPreference;
 import androidx.preference.PreferenceCategory;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.Preferences;
 import com.solarized.firedown.R;
 import com.solarized.firedown.settings.ui.RemovableCheckBoxPreference;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 
 import dagger.hilt.android.AndroidEntryPoint;
 
@@ -129,7 +129,7 @@ public class QueryParamsFragment extends BasePreferenceFragment {
     }
 
     private void deleteUserParam(@NonNull String name) {
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.settings_query_param_remove_title)
                 .setMessage(getString(R.string.settings_query_param_remove_message, name))
                 .setNegativeButton(android.R.string.cancel, null)

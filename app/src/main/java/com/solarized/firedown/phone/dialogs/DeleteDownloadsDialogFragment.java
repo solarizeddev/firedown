@@ -8,13 +8,13 @@ import androidx.annotation.Nullable;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.navigation.NavBackStackEntry;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.models.TaskViewModel;
 import com.solarized.firedown.IntentActions;
 import com.solarized.firedown.Keys;
 import com.solarized.firedown.manager.ItemLists;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.utils.FragmentArgs;
 
 import java.util.ArrayList;
@@ -66,7 +66,7 @@ public class DeleteDownloadsDialogFragment extends BaseDialogFragment {
                 ? R.style.Theme_FireDown_VaultDialogTheme
                 : getTheme(); // or just use the default
 
-        return new MaterialAlertDialogBuilder(requireContext(), themeResId)
+        return new SecureDialogBuilder(requireContext(), themeResId)
                 .setTitle(getString(R.string.delete_downloads))
                 .setMessage(getString(R.string.delete_all_downloads))
                 .setPositiveButton(getString(R.string.delete), (dialog, which) -> {

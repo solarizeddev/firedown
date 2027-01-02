@@ -7,10 +7,10 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.navigation.NavBackStackEntry;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.entity.OptionEntity;
 import com.solarized.firedown.IntentActions;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 
 public class CancelOperationDialogFragment extends BaseDialogFragment {
 
@@ -23,7 +23,7 @@ public class CancelOperationDialogFragment extends BaseDialogFragment {
                 ? R.style.Theme_FireDown_VaultDialogTheme
                 : getTheme(); // or just use the default
 
-        return new MaterialAlertDialogBuilder(requireContext(), themeResId)
+        return new SecureDialogBuilder(requireContext(), themeResId)
                 .setMessage(R.string.task_cancel_operation)
                 .setPositiveButton(getString(R.string.task_stop), (dialog, which) -> {
                     NavBackStackEntry navBackStackEntry = mNavController.getPreviousBackStackEntry();

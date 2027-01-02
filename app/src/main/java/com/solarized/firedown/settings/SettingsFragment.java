@@ -25,7 +25,6 @@ import androidx.preference.Preference;
 import androidx.preference.PreferenceGroup;
 import androidx.preference.PreferenceScreen;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.App;
 import com.solarized.firedown.Preferences;
@@ -42,6 +41,7 @@ import com.solarized.firedown.data.models.GeckoStateViewModel;
 import com.solarized.firedown.donation.DonationPrompt;
 import com.solarized.firedown.geckoview.GeckoState;
 import com.solarized.firedown.geckoview.GeckoUblockHelper;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.utils.AppNotifications;
 import com.solarized.firedown.utils.NavigationUtils;
 
@@ -679,7 +679,7 @@ public class SettingsFragment extends BasePreferenceFragment
     }
 
     private void showRestoreDownloadsDialog() {
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.restore_downloads_button)
                 .setMessage(R.string.restore_downloads_message)
                 .setPositiveButton(R.string.restore_downloads_choose,
@@ -750,7 +750,7 @@ public class SettingsFragment extends BasePreferenceFragment
      *  runs (mirrors DownloadFragment's empty-state door). Dismissed by the
      *  executor callback. */
     private AlertDialog showRestoreProgressDialog() {
-        AlertDialog dialog = new MaterialAlertDialogBuilder(requireContext())
+        AlertDialog dialog = new SecureDialogBuilder(requireContext())
                 .setView(getLayoutInflater().inflate(R.layout.dialog_restore_progress, null))
                 .setCancelable(false)
                 .create();

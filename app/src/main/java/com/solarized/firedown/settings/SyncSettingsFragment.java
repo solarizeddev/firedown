@@ -42,7 +42,6 @@ import androidx.work.WorkManager;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.MaterialColors;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.AppLock;
@@ -60,6 +59,7 @@ import com.solarized.firedown.sync.SyncManager;
 import com.solarized.firedown.sync.SyncSecrets;
 import com.solarized.firedown.sync.VaultBackupWorker;
 import com.solarized.firedown.sync.crypto.SyncIdentity;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.utils.NavigationUtils;
 import com.solarized.firedown.utils.QrCodes;
 
@@ -590,7 +590,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
             showPlaceChooser();
             return;
         }
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.folder_backup_change_title)
                 .setMessage(getString(R.string.folder_backup_change_message,
                         mCloudBackup.locationLabel()))
@@ -742,7 +742,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
             if (TextUtils.isEmpty(label)) {
                 label = downloads.getName();
             }
-            new MaterialAlertDialogBuilder(context)
+            new SecureDialogBuilder(context)
                     .setTitle(R.string.folder_backup_guard_title)
                     .setMessage(getString(R.string.folder_backup_guard_message, label))
                     .setPositiveButton(R.string.folder_backup_guard_choose_other,
@@ -800,7 +800,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
      *  again. The current folder, if any, was left as it was. */
     private void showUnwritable(@NonNull Uri treeUri) {
         String where = mCloudBackup.folderStore().providerLabelOf(treeUri);
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.folder_backup_unwritable_title)
                 .setMessage(getString(R.string.folder_backup_unwritable_message, where))
                 .setPositiveButton(R.string.folder_backup_guard_choose_other,
@@ -897,7 +897,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
      *  stays on the server; the shared code is wiped only if the downloads
      *  backup no longer needs it — see SyncManager.disable). */
     private void showSignOutDialog() {
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.settings_sync_sign_out_title)
                 .setMessage(R.string.settings_sync_sign_out_message)
                 .setPositiveButton(R.string.settings_sync_sign_out_action, (dialog, which) -> {
@@ -919,7 +919,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
      * double-prompt.
      */
     private void showExportCaveatDialog() {
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.settings_sync_export_title)
                 .setMessage(R.string.settings_sync_export_caveat_message)
                 .setPositiveButton(R.string.settings_sync_export_continue, (dialog, which) -> {
@@ -1007,7 +1007,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
      */
     private void showLinkDialog() {
         if (mCloudBackup.hasAccount()) {
-            new MaterialAlertDialogBuilder(requireContext())
+            new SecureDialogBuilder(requireContext())
                     .setTitle(R.string.settings_sync_link_replace_title)
                     .setMessage(R.string.settings_sync_link_replace_message)
                     .setPositiveButton(R.string.settings_sync_link_replace_action,
@@ -1042,7 +1042,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
         if (prefill != null) {
             input.setText(prefill);
         }
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.settings_sync_link_dialog_title)
                 .setMessage(R.string.settings_sync_link_dialog_message)
                 .setView(view)
@@ -1128,7 +1128,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
         savedCheck.setVisibility(requireSaved ? View.VISIBLE : View.GONE);
         bindCodeQr(view, grouped);
 
-        AlertDialog dialog = new MaterialAlertDialogBuilder(requireContext())
+        AlertDialog dialog = new SecureDialogBuilder(requireContext())
                 .setCancelable(!requireSaved)
                 .setTitle(requireSaved
                         ? R.string.settings_sync_code_created_title   // "Save your recovery code"

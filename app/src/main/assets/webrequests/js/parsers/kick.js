@@ -129,7 +129,7 @@ async function fetchKickClip(details, clipId) {
         const img = clip.thumbnail_url || pickKickThumbnail(clip.thumbnail) || null;
         const duration = Math.round((clip.duration || 0) * 1000);
 
-        // Enumerate the HLS master into quality variants (no ffprobe); falls back
+        // Enumerate the HLS master into quality variants (no probe); falls back
         // to the single URL if it isn't a parseable master.
         await emitHlsMasterOrSingle(details, { url: videoUrl, origin, tabId, name, title, img, duration });
         log("KICK", `Sent clip`, { clipId, name });
@@ -440,7 +440,7 @@ function processKickChannelData(details, data) {
     const category = livestream?.categories?.[0]?.name || "";
 
     // The live playback_url is an HLS master — enumerate it via M3U8Parser
-    // (no ffprobe), same as Kick VODs/clips; a type:"media" emit would send it
+    // (no probe), same as Kick VODs/clips; a type:"media" emit would send it
     // to the metadatareader probe.
     // emitHlsMasterOrSingle / enumerateMasterNative own the origin dedup, so
     // don't pre-mark here.

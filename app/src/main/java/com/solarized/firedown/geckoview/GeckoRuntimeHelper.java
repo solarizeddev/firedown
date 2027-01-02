@@ -720,10 +720,14 @@ public class GeckoRuntimeHelper {
                     // To the tab on screen in ITS mode: a private tab's id on
                     // the regular tab gave the private captures that tab's
                     // visits, so a private tab had no earlier pages.
+                    GeckoState named = null;
                     if (json.optBoolean("incognito", false)) {
-                        mIncognitoStateRepository.setCurrentTabId(mTabId);
+                        named = mIncognitoStateRepository.setCurrentTabId(mTabId);
                     } else if (json.has("incognito")) {
-                        mGeckoStateDataRepository.setCurrentTabId(mTabId);
+                        named = mGeckoStateDataRepository.setCurrentTabId(mTabId);
+                    }
+                    if (named != null) {
+                        mBrowserDownloadRepository.tabNamed(mTabId, named.getVisitId(), named.pendingLoadSeq());
                     }
                     // Re-prioritize the pending inspect queue for the new
                     // foreground tab (no-op if unchanged).

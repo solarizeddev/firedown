@@ -32,7 +32,6 @@ import androidx.viewpager2.widget.ViewPager2;
 import com.google.android.material.appbar.AppBarLayout;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.button.MaterialButtonToggleGroup;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.Keys;
 import com.solarized.firedown.Preferences;
 import com.solarized.firedown.R;
@@ -44,6 +43,7 @@ import com.solarized.firedown.geckoview.GeckoState;
 import com.solarized.firedown.IntentActions;
 import com.solarized.firedown.phone.SettingsActivity;
 import com.solarized.firedown.ui.IncognitoColors;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.ui.browser.TabCountDrawable;
 import com.solarized.firedown.utils.NavigationUtils;
 
@@ -334,7 +334,7 @@ public class TabsHolderFragment extends BaseFocusFragment {
         if (empty) {
             return;
         }
-        new MaterialAlertDialogBuilder(mActivity)
+        new SecureDialogBuilder(mActivity)
                 .setTitle(incognito ? R.string.tabs_close_all_private_confirm : R.string.tabs_close_all_confirm)
                 .setPositiveButton(R.string.tabs_close_all_action, (dialog, which) -> {
                     if (incognito) {

@@ -28,7 +28,6 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.navigation.NavBackStackEntry;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 
 import com.solarized.firedown.IntentActions;
@@ -42,6 +41,7 @@ import com.solarized.firedown.data.repository.DownloadDataRepository;
 import com.solarized.firedown.data.repository.TaskRepository;
 import com.solarized.firedown.phone.SettingsActivity;
 import com.solarized.firedown.sync.CloudBackupManager;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.ui.StorageBarView;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.NavigationUtils;
@@ -471,7 +471,7 @@ public class StorageFragment extends BaseFocusFragment {
         }
         final List<DownloadEntity> confirmed = new ArrayList<>(mOffloadCandidates);
         int n = confirmed.size();
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(getResources().getQuantityString(
                         R.plurals.storage_offload_confirm_title, n, n))
                 .setMessage(offloadConfirmMessage())

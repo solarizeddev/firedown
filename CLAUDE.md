@@ -4089,7 +4089,10 @@ host; `/@user` handles have no coordinate pair and stay).
 tabs first (`IncognitoStateRepository.geckoStateForTab`, `ownsTab`: never the
 default id of a tab not named yet). The id of a private tab used to be written
 on the regular tab, so private captures took that tab's visits and a private
-tab had no "Earlier in this tab".
+tab had no "Earlier in this tab". A new tab's captures that come before its id
+take the tab's visit or load when it is named (`BrowserDownloadRepository
+.tabNamed`). The app's off-screen pages (YouTube player and token page, share
+engine) are active tabs too and are never reported (`offScreenTabs`).
 **The sheet has a SECOND test for "this page": the capture's origin**
 (`GeckoState.originNamesPage`, used by `BrowserDownloadViewModel
 .currentPage`). The visit stamp alone cannot handle the feed-then-open
@@ -4382,10 +4385,12 @@ type, not a mode.
     when the earlier pages span several, and gives up its title's second line
     for it.
 - **Every dialog and sheet follows its screen's FLAG_SECURE**
-  (`ui/SecureWindows`, from `ApplicationLifeCycleHandler` for DialogFragments,
-  from `GeckoPromptManager` for page prompts): a dialog's window has flags of
-  its own, and the Captured sheet over a private tab could be captured in a
-  screenshot. A dialog shown any other way must call it.
+  (`ui/SecureWindows`): a dialog's window has flags of its own, and the Captured
+  sheet over a private tab could be captured in a screenshot. Two doors: every
+  DialogFragment, at start AND resume (`ApplicationLifeCycleHandler`; a sheet
+  restored with its activity starts before the browser protects the new window),
+  and every alert dialog through `ui/SecureDialogBuilder`, never
+  `MaterialAlertDialogBuilder`. Popup menus show no page content and are left.
 - **The VIEW MODEL builds the items** (`CaptureSections.build` →
   `CaptureItem`): the sections, the headings' facts, each item's
   type-label and domain flags, the choice and the download mark all ride
@@ -4637,7 +4642,7 @@ type, not a mode.
 - Verify with `sh scripts/capture-harness/run.sh` (the REAL
   `CaptureSections` / `CaptureMark` / `CaptureItem` /
   `CaptureItemDiffCallback` / `CaptureFacts` / `CaptureRenditions` /
-  `BrowserDownloadRepository`; 210 checks; mutants that cut the short earlier
+  `BrowserDownloadRepository`; 214 checks; mutants that cut the short earlier
   list by the limit, miscount "+27", give one line of pictures a header, offer
   the button with no page above, show the domain with one site, drop the
   short-word filename rule, count an audio-flagged mp4 as a video, widen the

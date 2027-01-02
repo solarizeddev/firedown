@@ -22,7 +22,6 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.navigation.fragment.NavHostFragment;
 
 import com.google.android.material.button.MaterialButton;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.textfield.TextInputEditText;
@@ -32,6 +31,7 @@ import com.solarized.firedown.sync.CloudBackupManager;
 import com.solarized.firedown.sync.ServerTrust;
 import com.solarized.firedown.sync.WebDavCheck;
 import com.solarized.firedown.sync.WebDavSettings;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 
 import javax.inject.Inject;
 
@@ -289,7 +289,7 @@ public class WebDavConnectFragment extends Fragment {
         TextView fingerprint = content.findViewById(R.id.webdav_trust_fingerprint);
         message.setText(getString(R.string.webdav_trust_message, hostOf()));
         fingerprint.setText(wrapFingerprint(cert.fingerprintDisplay()));
-        mTrustDialog = new MaterialAlertDialogBuilder(context)
+        mTrustDialog = new SecureDialogBuilder(context)
                 .setTitle(R.string.webdav_trust_title)
                 .setView(content)
                 .setNegativeButton(R.string.cancel, (dialog, which) -> mViewModel.dismissTrust())

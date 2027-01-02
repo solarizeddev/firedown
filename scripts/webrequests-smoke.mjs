@@ -3014,6 +3014,34 @@ expect(!matchInParserBlocklist("https://e-cdns-images.dzcdn.net/images/cover/x/5
   expect(activated().length === 1 && activated()[0].id === 42 && activated()[0].incognito === false,
     "activated: of two quick switches only the last is reported");
   browser.tabs.get = realGet;
+
+  // A navigation re-reads the tab on screen; the app's own off-screen pages
+  // are active tabs too and must never be it, even after they change address.
+  const realQuery = browser.tabs.query;
+  let front = null;
+  browser.tabs.query = async () => (front ? [front] : []);
+  const goTo = async (tab) => {
+    front = tab;
+    for (const fn of registrations["tabs.onUpdated"]) fn(tab.id, { url: tab.url }, tab);
+    await new Promise((r) => setTimeout(r, 5));
+  };
+  for (const [what, id, url] of [
+    ["download player", 71, "https://m.youtube.com/watch?v=abcdefghijk&fdh=L3"],
+    ["token page", 72, "https://www.youtube.com/robots.txt#fd-native"],
+    ["share engine", 73, "http://127.0.0.1:40123/engine"],
+  ]) {
+    nativeSent.length = 0;
+    await goTo({ id, url, windowId: 1, incognito: true });
+    expect(activated().length === 0, `activated: the ${what} is never the tab on screen`);
+  }
+  await goTo({ id: 71, url: "https://m.youtube.com/watch?v=abcdefghijk", windowId: 1, incognito: true });
+  expect(activated().length === 0, "activated: an off-screen page stays one after it changes its address");
+  await goTo({ id: 74, url: "https://m.youtube.com/watch?v=abcdefghijk", windowId: 1, incognito: false });
+  expect(activated().length === 1 && activated()[0].id === 74, "activated: the user's own page on that site is reported");
+  await goTo({ id: 42, url: "https://site.example/", windowId: 1, incognito: false });
+  browser.tabs.query = realQuery;
+  nativeSent.length = 0;
+
   const send = (msg) => { for (const fn of portMessage) fn(msg); };
   const settleChain = () => new Promise((r) => setTimeout(r, 20));
   const seq = () => calls.map((c) => c[0] + c[1]).join(",");

@@ -237,6 +237,24 @@ public class CaptureHarness {
     l = listed(repo);
     check("repo: another clip on the page stays its own capture", l.size() == 2);
 
+    // a new tab's first captures come before the browser names the tab
+    com.solarized.firedown.data.repository.BrowserDownloadRepository rn =
+        new com.solarized.firedown.data.repository.BrowserDownloadRepository();
+    BrowserDownloadEntity early = clip(151, CDN + "n1.mp4", 1280, 720, 60_000_000L, 1); early.setVisitId(0);
+    BrowserDownloadEntity probed = clip(152, CDN + "n2.mp4", 1280, 720, 61_000_000L, 1); probed.setVisitId(0);
+    BrowserDownloadEntity stamped = clip(153, CDN + "n3.mp4", 1280, 720, 62_000_000L, 1); stamped.setVisitId(2);
+    BrowserDownloadEntity foreign = clip(154, CDN + "n4.mp4", 1280, 720, 63_000_000L, 1); foreign.setVisitId(0); foreign.tabId = 8;
+    rn.addValue(early); rn.addValue(foreign);
+    rn.tabNamed(7, 0, 1);
+    check("repo: a capture before the tab's id waits for the load it came from", early.getVisitId() == 0 && early.getPendingLoadSeq() == 1);
+    rn.resolvePendingVisit(7, 1, 5);
+    rn.addValue(probed); rn.addValue(stamped);
+    check("repo: and takes its visit, probed late or not", early.getVisitId() == 5 && probed.getVisitId() == 5);
+    check("repo: a capture with a visit, or of another tab, keeps its own", stamped.getVisitId() == 2 && foreign.getVisitId() == 0);
+    rn.tabNamed(8, 3, 9);
+    rn.resolvePendingVisit(8, 9, 4);
+    check("repo: a tab named after its page is there gives that page, not the next", foreign.getVisitId() == 3);
+
     // the scrape's single <source>s first, then the bridge's source list
     com.solarized.firedown.data.repository.BrowserDownloadRepository r2 =
         new com.solarized.firedown.data.repository.BrowserDownloadRepository();

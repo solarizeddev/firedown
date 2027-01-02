@@ -18,7 +18,7 @@ import { log, tryParseJson, filterResponseText, enumerateMasterNative, MetaCache
 // `playlist` is a stock HLS multivariant playlist (360p/720p child playlists on
 // video.bsky.app, .ts segments on video.cdn.bsky.app), so we hand it to
 // enumerateMasterNative — native OkHttp fetch + M3U8Parser enumerates the
-// qualities with skipProbe (no ffprobe). The
+// qualities with skipProbe (no probe). The
 // CDN is public: the master request carries no auth/cookie, only an Origin, so
 // the sole header we backfill is a bsky.app Referer (OriginInterceptor derives
 // the Origin from it).

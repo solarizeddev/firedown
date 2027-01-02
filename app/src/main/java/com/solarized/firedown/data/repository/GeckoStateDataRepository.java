@@ -285,11 +285,14 @@ public class GeckoStateDataRepository {
         }
     }
 
-    public void setCurrentTabId(int tabId){
-        GeckoState geckoState = peekCurrentGeckoState();
-        if(geckoState != null){
-            geckoState.setTabId(tabId);
-        }
+    /** The tab on screen is the browser's {@code tabId}. Returns that tab when
+     *  this is news, null when it had the id or there is no tab. */
+    @Nullable
+    public GeckoState setCurrentTabId(int tabId) {
+        GeckoState state = peekCurrentGeckoState();
+        if (state == null || state.ownsTab(tabId)) return null;
+        state.setTabId(tabId);
+        return state;
     }
 
     /**

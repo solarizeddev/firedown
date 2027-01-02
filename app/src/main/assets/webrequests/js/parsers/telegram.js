@@ -18,7 +18,7 @@
 //     click-to-load variant).
 //   - <time class="message_video_duration …">M:SS</time> — per-clip duration,
 //     paired with the <video>s by document order, so the parser supplies
-//     url + duration and sendVariants skips the capture-time ffmpeg probe.
+//     url + duration and sendVariants skips the capture-time probe.
 //   - og:title = channel name, og:description = message text, og:image = poster.
 //
 // The media is a progressive MP4 (Telegram has no HLS on t.me previews) on a
@@ -173,7 +173,7 @@ function emitVideosFromHtml(details, html, origin, { allowOgVideo, forceMulti })
 
     // Durations pair with videos BY DOCUMENT ORDER; trust the per-index pairing
     // ONLY when the counts match (a mixed/partial post would mis-stamp clip N
-    // with clip N+1's length). Otherwise pass 0 and let the ffmpeg probe read it.
+    // with clip N+1's length). Otherwise pass 0 and let the probe read it.
     const durations = collectDurations(html);
     const durationsAligned = durations.length === srcs.length;
 

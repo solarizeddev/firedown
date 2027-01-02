@@ -363,11 +363,11 @@ function emitTweetMedia(details, ctx) {
                 const wh = v.url.match(/\/(\d+)x(\d+)\//);
                 // Twitter progressive mp4s are always H.264/AAC. Supplying the
                 // codecs here lets the Java side trust the parser metadata and
-                // skip the capture-time ffmpeg probe (the variant already carries
+                // skip the capture-time probe (the variant already carries
                 // url + resolution, and duration comes from duration_millis). A
                 // single progressive .mp4 has no separate audio, so
                 // VariantProcessor keeps it on the byte-exact HttpDownloadStrategy
-                // (type FILE), not an ffmpeg remux.
+                // (type FILE), not a remux.
                 return {
                     url: v.url,
                     width: wh ? parseInt(wh[1]) : 0,
@@ -388,7 +388,7 @@ function emitTweetMedia(details, ctx) {
         // duration > 0 (the normal case — duration_millis is present, so the
         // probe is skipped exactly as before). When duration_millis is absent or
         // 0 (animated-GIF-as-video, some embed/SPA response shapes), leaving
-        // skipProbe off lets the capture-time ffmpeg probe backfill the real
+        // skipProbe off lets the capture-time probe backfill the real
         // duration — otherwise the capture would carry NO duration tag.
         // One dedup key PER MEDIA: every video of a multi-video tweet shares
         // the tweet's origin, and the origin-keyed default dropped videos

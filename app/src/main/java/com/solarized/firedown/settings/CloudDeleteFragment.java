@@ -6,12 +6,12 @@ import android.view.View;
 import androidx.annotation.Nullable;
 import androidx.preference.Preference;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.Preferences;
 import com.solarized.firedown.R;
 import com.solarized.firedown.sync.CloudBackupManager;
 import com.solarized.firedown.sync.SyncManager;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 
 import javax.inject.Inject;
 
@@ -103,7 +103,7 @@ public class CloudDeleteFragment extends BasePreferenceFragment
      * SCOPED: bookmarks only.
      */
     private void showDeleteBookmarksDialog() {
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.settings_sync_delete_title)
                 .setMessage(R.string.settings_sync_delete_message)
                 .setPositiveButton(R.string.settings_sync_delete_action, (dialog, which) -> {
@@ -130,7 +130,7 @@ public class CloudDeleteFragment extends BasePreferenceFragment
      * keys bookmark sync.
      */
     private void showDeleteBackupsDialog() {
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.settings_cloud_backup_delete_title)
                 .setMessage(R.string.settings_cloud_backup_delete_message)
                 .setPositiveButton(R.string.settings_cloud_backup_delete_action, (dialog, which) -> {

@@ -10,11 +10,11 @@ import androidx.preference.Preference;
 import androidx.preference.PreferenceCategory;
 import androidx.preference.SwitchPreferenceCompat;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.Preferences;
 import com.solarized.firedown.R;
 import com.solarized.firedown.geckoview.TranslationLanguageSettings;
 import com.solarized.firedown.geckoview.TranslationLanguages;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 
 import org.mozilla.geckoview.TranslationsController;
 
@@ -273,7 +273,7 @@ public class TranslationsFragment extends BasePreferenceFragment {
         int message = TranslationLanguageSettings.ALWAYS.equals(state)
                 ? R.string.settings_translations_always_remove_message
                 : R.string.settings_translations_never_remove_message;
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setMessage(getString(message, name))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.settings_translations_site_remove_confirm, (d, w) ->
@@ -289,7 +289,7 @@ public class TranslationsFragment extends BasePreferenceFragment {
      */
     private void pickLanguage(@NonNull String state) {
         if (mSupported.isEmpty()) {
-            new MaterialAlertDialogBuilder(requireContext())
+            new SecureDialogBuilder(requireContext())
                     .setMessage(R.string.settings_translations_unavailable)
                     .setPositiveButton(android.R.string.ok, null)
                     .show();
@@ -300,7 +300,7 @@ public class TranslationsFragment extends BasePreferenceFragment {
         for (int i = 0; i < languages.size(); i++) {
             names[i] = TranslationLanguages.displayName(languages.get(i));
         }
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.settings_translations_add_language)
                 .setItems(names, (d, which) ->
                         writeLanguageSetting(languages.get(which).code, state))
@@ -384,7 +384,7 @@ public class TranslationsFragment extends BasePreferenceFragment {
     }
 
     private void confirmDeleteModel(@NonNull String code, @NonNull String name) {
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setMessage(getString(R.string.settings_translations_model_delete_message, name))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.delete, (d, w) -> manageModel(
@@ -397,7 +397,7 @@ public class TranslationsFragment extends BasePreferenceFragment {
     }
 
     private void confirmDeleteAllModels() {
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.settings_translations_models_delete_all)
                 .setMessage(R.string.settings_translations_models_delete_all_message)
                 .setNegativeButton(android.R.string.cancel, null)
@@ -451,7 +451,7 @@ public class TranslationsFragment extends BasePreferenceFragment {
     }
 
     private void confirmRemoveSite(@NonNull String origin) {
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setMessage(getString(R.string.settings_translations_site_remove_message, origin))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.settings_translations_site_remove_confirm, (d, w) ->

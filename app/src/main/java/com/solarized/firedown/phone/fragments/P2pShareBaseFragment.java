@@ -20,13 +20,13 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.navigation.NavBackStackEntry;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.R;
 import com.solarized.firedown.p2pshare.P2pShareController;
 import com.solarized.firedown.p2pshare.P2pShareCopy;
 import com.solarized.firedown.p2pshare.ShareState;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.utils.ClipboardHelper;
 import com.solarized.firedown.utils.NavigationUtils;
 import com.solarized.firedown.utils.QrCodes;
@@ -124,7 +124,7 @@ public abstract class P2pShareBaseFragment extends BaseFocusFragment {
      */
     protected void confirmCancel() {
         if (mP2pController.isTransferActive()) {
-            new MaterialAlertDialogBuilder(requireContext())
+            new SecureDialogBuilder(requireContext())
                     .setMessage(R.string.p2p_abandon_message)
                     .setPositiveButton(R.string.p2p_abandon_confirm, (d, w) -> {
                         mP2pController.stop();

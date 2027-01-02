@@ -26,11 +26,11 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.card.MaterialCardView;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.entity.AutoCompleteEntity;
 import com.solarized.firedown.ui.AutocompleteSectionDecoration;
 import com.solarized.firedown.ui.IncognitoColors;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.ui.adapters.MostVisitedTilesAdapter;
 import com.solarized.firedown.utils.UrlStringUtils;
 
@@ -317,7 +317,7 @@ public class AutoCompleteView extends FrameLayout {
         } catch (Exception e) {
             host = null;
         }
-        new MaterialAlertDialogBuilder(mContext)
+        new SecureDialogBuilder(mContext)
                 .setTitle(R.string.most_visited_remove_title)
                 .setMessage(host != null ? host : url)
                 .setNegativeButton(R.string.cancel, null)

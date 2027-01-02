@@ -15,7 +15,7 @@ import { log, isOwnRequest, enumerateMasterNative, readFilteredJson, readFiltere
 //      delivery.domand. It is emitted as `type:"hls-master"`
 //      (enumerateMasterNative): Java OkHttp-fetches the master text with the
 //      Origin/Referer/Cookie domand validates and enumerates the renditions —
-//      no ffmpeg probe, so the single-use AES key is never burned at capture
+//      no probe, so the single-use AES key is never burned at capture
 //      (see "Niconico domand AES key" in CLAUDE.md).
 // parser-blocklist.js (`niconico`) keeps the generic catcher off the domand
 // playlists and CMAF media.
@@ -211,7 +211,7 @@ function listenerNicoAccessHls(details) {
         }
         // Hand the signed master to native: Java OkHttp-fetches it (with the
         // Origin/Referer/Cookie domand validates) and M3U8Parser enumerates the
-        // per-quality variants — no ffmpeg probe, so the single-use key is never
+        // per-quality variants — no probe, so the single-use key is never
         // burned at capture. Java falls back to a media capture if it can't parse.
         emitNicoMaster(details, id, contentUrl);
     });

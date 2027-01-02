@@ -126,7 +126,7 @@ function collectVideeeVideos(root) {
 // Referer/Origin (referrer-policy strips it; media.videee.com is same-site with
 // videee.com) and authenticated via a cf_clearance Cookie — which the native side
 // pulls from the browser jar (cookies.js getCookiesForUrl), not from here. What a
-// bare ffmpeg/OkHttp GET lacks and Cloudflare can gate on is the media-request
+// bare OkHttp GET lacks and Cloudflare can gate on is the media-request
 // shape: Accept: video/*, Sec-Fetch-Dest: video, plus the real UA + q-valued
 // Accept-Language. Use the ambient harvested values (the exact strings Gecko
 // sends) when available, same as the page-state-hls path.

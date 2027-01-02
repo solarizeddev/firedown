@@ -69,6 +69,9 @@ public class BrowserDownloadRepository {
      */
     private final Map<Integer, int[]> mResolvedLoads = new HashMap<>();
 
+    /** Per tab, {visitId, loadSeq} at the moment the browser named it ({@link #tabNamed}). Guarded by mInterceptedList. */
+    private final Map<Integer, int[]> mFirstStamps = new HashMap<>();
+
     private static final Pattern MANIFEST_URL = Pattern.compile("\\.(?:mpd|m3u8)(?:[?#]|$)", Pattern.CASE_INSENSITIVE);
     private static final int SEEN_ON_VISIT_MAX = 64;
     /** uid of a listed manifest to the visit it was last asked for on ({@link #seenAgain}). Guarded by mInterceptedList. */
@@ -176,6 +179,7 @@ public class BrowserDownloadRepository {
     public void addValue(BrowserDownloadEntity browserDownloadEntity) {
         boolean added = false;
         synchronized (mInterceptedList) {
+            applyFirstStampLocked(browserDownloadEntity);
             applyResolvedLoadLocked(browserDownloadEntity);
             BrowserDownloadEntity match = null;
             for (BrowserDownloadEntity entity : mInterceptedList) {
@@ -481,6 +485,39 @@ public class BrowserDownloadRepository {
         }
     }
 
+    /**
+     * The browser said which tab {@code tabId} is. A new tab's first captures
+     * can come before that, belong to no tab yet and carry no visit: they take
+     * the tab's own, listed ones now and those still being probed on arrival.
+     */
+    public void tabNamed(int tabId, int visitId, int loadSeq) {
+        boolean changed = false;
+        synchronized (mInterceptedList) {
+            mFirstStamps.put(tabId, new int[] {visitId, visitId > 0 ? 0 : loadSeq});
+            for (BrowserDownloadEntity entity : mInterceptedList) {
+                if (applyFirstStampLocked(entity)) {
+                    applyResolvedLoadLocked(entity);
+                    changed = true;
+                }
+            }
+        }
+        if (changed) {
+            scheduleEmit();
+        }
+    }
+
+    /** True if the capture had neither a visit nor a load and took the tab's
+     *  first ones. Caller holds mInterceptedList. */
+    private boolean applyFirstStampLocked(BrowserDownloadEntity entity) {
+        int[] first = mFirstStamps.get(entity.getTabId());
+        if (first == null || entity.getVisitId() != 0 || entity.getPendingLoadSeq() != 0) {
+            return false;
+        }
+        entity.setVisitId(first[0]);
+        entity.setPendingLoadSeq(first[1]);
+        return first[0] != 0 || first[1] != 0;
+    }
+
     /** Applies the tab's remembered resolution to one entity; true if its
      *  visit id changed. Caller holds mInterceptedList. */
     private boolean applyResolvedLoadLocked(BrowserDownloadEntity entity) {
@@ -634,6 +671,7 @@ public class BrowserDownloadRepository {
         synchronized (mInterceptedList) {
             mInterceptedList.removeIf(entity -> entity.getTabId() == tabId);
             mResolvedLoads.remove(tabId);
+            mFirstStamps.remove(tabId);
         }
         CaptureFrameStore.removeTab(tabId);
     }

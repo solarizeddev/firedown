@@ -7,11 +7,11 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.lifecycle.ViewModelProvider;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.FaviconStore;
 import com.solarized.firedown.data.models.GeckoStateViewModel;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 
 import org.mozilla.geckoview.StorageController;
 
@@ -44,7 +44,7 @@ public class DeleteBrowsingDialogFragment extends BaseDialogFragment {
                 ? R.style.Theme_FireDown_VaultDialogTheme
                 : getTheme(); // or just use the default
 
-        return new MaterialAlertDialogBuilder(requireContext(), themeResId)
+        return new SecureDialogBuilder(requireContext(), themeResId)
                 .setMessage(getString(R.string.delete_all_browsing))
                 .setTitle(getString(R.string.delete_browsing))
                 .setPositiveButton(getString(R.string.delete), (dialog, which) -> {

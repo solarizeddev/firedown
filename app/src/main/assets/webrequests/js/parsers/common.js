@@ -203,7 +203,7 @@ function reportProtectedMedia(details) {
 async function sendVariants(details, { variants, origin, description, img, name, duration, requestHeaders, skipProbe, manifest, dedupKey, pageTitled }) {
     if (!Array.isArray(variants) || variants.length === 0) return;
 
-    // If the parser already has what the capture-time ffmpeg probe would supply
+    // If the parser already has what the capture-time probe would supply
     // — a known duration on progressive (single-URL) variants — skip the probe.
     // Its other outputs are redundant here: the container is mp4, the codecs are
     // unused downstream, and it doesn't reject bad URLs anyway. Variants with a
@@ -264,9 +264,9 @@ async function sendVariants(details, { variants, origin, description, img, name,
         message.requestHeaders = requestHeaders;
     }
     // skipProbe: parser already supplied codecs/duration, so the Java side must
-    // not FFprobe (probing an AES-HLS variant can burn a single-use key).
+    // not a probe (probing an AES-HLS variant can burn a single-use key).
     if (skipProbe) message.skipProbe = true;
-    // manifest: these variant URLs are HLS/DASH playlists ffmpeg must mux (not
+    // manifest: these variant URLs are HLS/DASH playlists to mux (not
     // progressive files). Declared by the enumerator so Java needn't guess from
     // the URL extension — robust against obfuscated/tokenized manifests and
     // #fragment / ?query tails. (Separate video+audio pairs are detected from
@@ -281,7 +281,7 @@ async function sendVariants(details, { variants, origin, description, img, name,
 
 // ---- Shared HLS master enumeration ----------------------------------------
 // Parse a master playlist into quality variants WITHOUT decoding, so a parser
-// can populate the quality picker with no capture-time ffprobe. Handles muxed
+// can populate the quality picker with no capture-time probe. Handles muxed
 // renditions (one STREAM-INF = full A/V → single-URL variant) and split audio
 // (EXT-X-MEDIA TYPE=AUDIO referenced via AUDIO="group"), resolves relative
 // URLs, and skips I-frame trick-play streams (their tag is
@@ -492,14 +492,14 @@ function readFilteredJson(details, tag, label, onParsed) {
     });
 }
 
-// Emit enumerated HLS variants (no ffprobe) or, on ANY failure, the single media
+// Emit enumerated HLS variants (no probe) or, on ANY failure, the single media
 // URL. For an .m3u8 master we fetch+parse it (unless `body` is supplied). Does
 // its own dedup — callers must NOT pre-markSent the origin.
 // Hand an HLS master URL to native: Java OkHttp-fetches it (any headers — unlike
 // a page fetch() which can't set Origin/Referer) and M3U8Parser enumerates the
 // qualities, re-dispatching as variants+skipProbe (or a plain media capture on
 // failure). Used for master-only / single-use-key sites, so capture needs no
-// ffmpeg probe and never burns a single-use AES key.
+// probe and never burns a single-use AES key.
 //
 // The page is the capture's identity (a fresh signed master per load must not
 // be a new capture), which holds for a page with ONE stream. `clipId` names
@@ -556,7 +556,7 @@ async function enumerateMasterNative(details, { url, origin, name, description, 
     sendNative(message);
 }
 
-// An .m3u8 master is enumerated in native (no ffprobe); anything else (a direct
+// An .m3u8 master is enumerated in native (no probe); anything else (a direct
 // progressive URL) is emitted as a single media capture.
 async function emitHlsMasterOrSingle(details, { url, origin, tabId, name, title, img, duration }) {
     if (/\.m3u8(?:[?#]|$)/.test(url)) {

@@ -11,9 +11,9 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.lifecycle.ViewModelProvider;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.models.WebHistoryViewModel;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 
 public class DeleteHistoryDialogFragment extends BaseDialogFragment {
 
@@ -57,7 +57,7 @@ public class DeleteHistoryDialogFragment extends BaseDialogFragment {
                 }
             }
         });
-        return new MaterialAlertDialogBuilder(requireContext(), themeResId)
+        return new SecureDialogBuilder(requireContext(), themeResId)
                 .setTitle(R.string.delete_history_prompt_title)
                 .setView(view)
                 .setPositiveButton(R.string.delete, (dialog, which) ->

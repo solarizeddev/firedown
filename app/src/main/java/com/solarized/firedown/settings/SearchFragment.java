@@ -9,13 +9,13 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceScreen;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 import com.solarized.firedown.Preferences;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.repository.SearchRepository;
 import com.solarized.firedown.settings.ui.RadioButtonPreference;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 
 import javax.inject.Inject;
 
@@ -167,7 +167,7 @@ public class SearchFragment extends BasePreferenceFragment implements Preference
             suggestionField.setText(mSearchRepository.getCustomSuggestionUrl());
         }
 
-        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(requireContext())
+        SecureDialogBuilder builder = new SecureDialogBuilder(requireContext())
                 .setTitle(editing
                         ? R.string.settings_search_custom_edit
                         : R.string.settings_search_custom_add)
@@ -204,7 +204,7 @@ public class SearchFragment extends BasePreferenceFragment implements Preference
     }
 
     private void confirmDeleteCustomEngine() {
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.settings_search_custom_delete_title)
                 .setMessage(getString(R.string.settings_search_custom_delete_message,
                         mSearchRepository.getCustomEngineName()))

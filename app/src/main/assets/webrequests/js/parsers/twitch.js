@@ -54,7 +54,7 @@ function tryCompleteTwitchRendezvous(key) {
     twitchRendezvous.delete(key);
 
     // Hand the master to native: Java OkHttp-fetches it and M3U8Parser enumerates
-    // the qualities (no ffprobe), falling back to a media capture on failure.
+    // the qualities (no probe), falling back to a media capture on failure.
     // enumerateMasterNative does its own origin dedup.
     log("TWITCH", `Rendezvous complete — enumerate master`, { key, url: m3u8Url.slice(0, 120) });
     enumerateMasterNative(details || { tabId: -1, requestId: `twitch-${Date.now()}` }, {

@@ -183,7 +183,7 @@ function parseVimeoConfig(text, configUrl) {
 /**
  * Cache a parsed config's metadata, claim its URLs and frame for the tab, and
  * hand its HLS master to native (Java OkHttp-fetches it, M3U8Parser
- * enumerates the renditions, no capture-time ffmpeg probe).
+ * enumerates the renditions, no capture-time probe).
  * enumerateMasterNative owns the origin dedup, so the
  * wire master collapses with this. Resolves true when the master was handed on.
  */

@@ -7,10 +7,10 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.navigation.NavBackStackEntry;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.entity.OptionEntity;
 import com.solarized.firedown.IntentActions;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 
 public class DeleteLoginDialogFragment extends BaseDialogFragment {
 
@@ -19,7 +19,7 @@ public class DeleteLoginDialogFragment extends BaseDialogFragment {
     @NonNull
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
-        return new MaterialAlertDialogBuilder(requireContext())
+        return new SecureDialogBuilder(requireContext())
                 .setTitle(getString(R.string.delete_password))
                 .setMessage(getString(R.string.delete_password_description))
                 .setPositiveButton(getString(R.string.delete), (dialog, which) -> {

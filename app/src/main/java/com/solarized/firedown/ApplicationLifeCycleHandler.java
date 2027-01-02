@@ -135,6 +135,13 @@ public class ApplicationLifeCycleHandler implements Application.ActivityLifecycl
                 public void onFragmentStarted(@NonNull FragmentManager fm, @NonNull Fragment fragment) {
                     if (fragment instanceof DialogFragment dialog) SecureWindows.follow(dialog.getDialog());
                 }
+
+                // A sheet restored with its activity starts before the browser
+                // below has protected the new window.
+                @Override
+                public void onFragmentResumed(@NonNull FragmentManager fm, @NonNull Fragment fragment) {
+                    onFragmentStarted(fm, fragment);
+                }
             };
 
     /**

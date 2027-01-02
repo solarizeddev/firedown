@@ -18,8 +18,8 @@ import androidx.annotation.Nullable;
 import androidx.core.os.BundleCompat;
 import androidx.navigation.NavBackStackEntry;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.R;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.utils.Utils;
 import com.solarized.firedown.data.entity.BrowserDownloadEntity;
 import com.solarized.firedown.data.entity.OptionEntity;
@@ -172,7 +172,7 @@ public class SaveFileDialog extends BaseDialogFragment {
 
         bindDestinationRow(v);
 
-        return new MaterialAlertDialogBuilder(requireContext(), themeResId)
+        return new SecureDialogBuilder(requireContext(), themeResId)
                 .setTitle(getString(R.string.save_file))
                 .setView(v)
                 .setPositiveButton(getString(R.string.download), (dialog, which) -> {

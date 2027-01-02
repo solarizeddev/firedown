@@ -22,8 +22,8 @@ import { getAmbientHeaders, dropDefaultPort, claimPlayerMedia, claimMaster, with
 //
 // Each rep's baseUrl is ONE complete .m4s track (DASH SegmentBase, byte-range
 // accessed) — not a segment list — so {url: video, audioUrl: audio} routes to
-// FFmpegMergeStrategy, which muxes the two whole-track files natively
-// (FFmpegOkhttp does the range fetches). No ffmpeg.wasm.
+// JavaMergeStrategy, which muxes the two whole-track files natively
+// (HttpReader does the range fetches).
 //
 // Referer: anti-leech CDNs check the page origin (some truncate without one),
 // so we attach the page's own origin generically, no per-site host check.
@@ -241,7 +241,7 @@ async function handlePageStateProgressive(message, sender) {
 
     // Replicate the browser's MEDIA-ELEMENT request shape. These URLs are
     // query-signed/self-authorizing (no Referer/Origin/Cookie), but some
-    // progressive CDNs 404 a bare GET (and a UA-only ffmpeg probe) and serve the
+    // progressive CDNs 404 a bare GET (and a UA-only probe) and serve the
     // SAME url + token to a real <video> fetch as a 206: the difference is
     // `Accept: video/*` + `Sec-Fetch-Dest: video` + UA/Accept-Language. Send
     // those (NOT Referer/Origin, which such a play omits). Benign for
@@ -384,9 +384,8 @@ async function handlePageStateHls(message, sender) {
     // Origin (explicit — OriginInterceptor only derives it same-site), the
     // full-path Referer (the embed iframe URL), the Sec-Fetch-* trio
     // (Sec-Fetch-Site computed, not hardcoded), and Accept-Language + User-Agent
-    // (REAL harvested values, else the bridge's navigator-read ones). ffmpeg
-    // propagates all of these to the playlist/segment/key sub-requests on
-    // download.
+    // (REAL harvested values, else the bridge's navigator-read ones). The
+    // downloader sends all of these with every playlist, segment and key request.
     //
     // Ceiling: this matches header VALUES; the strongest systems also fingerprint
     // TLS (JA3/JA4) and header order, which the native OkHttp client can't mimic.

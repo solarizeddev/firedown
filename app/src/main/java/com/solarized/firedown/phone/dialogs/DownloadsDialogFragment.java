@@ -15,10 +15,10 @@ import android.widget.CheckedTextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.Preferences;
 import com.solarized.firedown.R;
 import com.solarized.firedown.StoragePaths;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 
 import java.util.ArrayList;
 
@@ -62,7 +62,7 @@ public class DownloadsDialogFragment extends BaseDialogFragment {
 
         final CustomAdapter customAdapter = new CustomAdapter(requireContext(), choices, enabled);
 
-        return new MaterialAlertDialogBuilder(requireContext(), themeResId)
+        return new SecureDialogBuilder(requireContext(), themeResId)
                 .setTitle(getString(R.string.settings_downloads_path))
                 .setSingleChoiceItems(customAdapter, checkedItem, (dialog, which) -> mSharedPreferences.edit().putInt(Preferences.SETTINGS_DOWNLOADS, which).apply())
                 .setPositiveButton(getString(android.R.string.ok), (dialog, which) -> {

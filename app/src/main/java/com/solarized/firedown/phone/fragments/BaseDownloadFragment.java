@@ -43,7 +43,6 @@ import com.bumptech.glide.RequestManager;
 import com.bumptech.glide.integration.recyclerview.RecyclerViewPreloader;
 import com.bumptech.glide.request.RequestOptions;
 import com.bumptech.glide.util.FixedPreloadSizeProvider;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.BaseActivity;
 import com.solarized.firedown.GlideHelper;
@@ -65,6 +64,7 @@ import com.solarized.firedown.sync.CloudBackupManager;
 import com.solarized.firedown.sync.VaultBackupWorker;
 import com.solarized.firedown.ui.EqualSpacingItemDecoration;
 import com.solarized.firedown.ui.RecyclerPadding;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.ui.adapters.DownloadItemAdapter;
 import com.solarized.firedown.utils.AppNotifications;
 import com.solarized.firedown.utils.NavigationUtils;
@@ -584,7 +584,7 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
 
     /** First-time setup confirm before minting the recovery code. */
     private void showCloudBackupSetupDialog(List<DownloadEntity> targets) {
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.cloud_backup_setup_title)
                 .setMessage(R.string.cloud_backup_setup_message)
                 .setPositiveButton(R.string.cloud_backup_setup_create, (dialog, which) -> {
@@ -613,7 +613,7 @@ public abstract class BaseDownloadFragment extends BaseFocusFragment {
         CheckBox savedCheck = view.findViewById(R.id.sync_code_saved_check);
         savedCheck.setVisibility(View.VISIBLE);
 
-        AlertDialog dialog = new MaterialAlertDialogBuilder(requireContext())
+        AlertDialog dialog = new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.settings_sync_code_created_title)
                 .setView(view)
                 .setNeutralButton(R.string.settings_sync_code_copy, null)

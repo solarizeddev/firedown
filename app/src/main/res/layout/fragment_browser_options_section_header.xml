@@ -41,6 +41,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
+            android:textAlignment="viewStart"
             android:maxLines="3"
             android:text="@string/sort_by_type_images"
             android:textColor="?attr/colorOnSurface" />

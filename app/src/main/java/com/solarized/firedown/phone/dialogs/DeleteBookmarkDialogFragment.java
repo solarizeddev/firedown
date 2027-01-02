@@ -7,9 +7,9 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.lifecycle.ViewModelProvider;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.models.WebBookmarkViewModel;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 
 
 public class DeleteBookmarkDialogFragment extends BaseDialogFragment {
@@ -31,7 +31,7 @@ public class DeleteBookmarkDialogFragment extends BaseDialogFragment {
                 ? R.style.Theme_FireDown_VaultDialogTheme
                 : getTheme(); // or just use the default
 
-        return new MaterialAlertDialogBuilder(requireContext(), themeResId)
+        return new SecureDialogBuilder(requireContext(), themeResId)
                 .setTitle(getString(R.string.delete_bookmarks))
                 .setMessage(getString(R.string.delete_all_bookmarks))
                 .setPositiveButton(getString(R.string.delete), (dialog, which) -> {

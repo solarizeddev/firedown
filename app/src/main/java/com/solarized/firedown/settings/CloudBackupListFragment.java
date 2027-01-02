@@ -47,7 +47,6 @@ import androidx.work.WorkManager;
 
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.appbar.AppBarLayout;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.StoragePaths;
 import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.phone.CloudBackupStreamActivity;
@@ -63,6 +62,7 @@ import com.solarized.firedown.sync.model.VaultEntry;
 import com.solarized.firedown.ui.EqualSpacingItemDecoration;
 import com.solarized.firedown.ui.LCEERecyclerView;
 import com.solarized.firedown.ui.RecyclerPadding;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.utils.NavigationUtils;
 
 import java.util.ArrayList;
@@ -1290,7 +1290,7 @@ public class CloudBackupListFragment extends Fragment
             message.append("\n\n").append(getResources().getQuantityString(
                     R.plurals.cloud_backup_delete_last_copies, lastCopies, lastCopies));
         }
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.cloud_backup_delete_title)
                 .setMessage(message.toString())
                 .setPositiveButton(R.string.delete, (d, w) -> deleteSelected())
@@ -1401,7 +1401,7 @@ public class CloudBackupListFragment extends Fragment
             removeOptimistic(entry);
             return;
         }
-        new MaterialAlertDialogBuilder(requireContext())
+        new SecureDialogBuilder(requireContext())
                 .setTitle(R.string.cloud_backup_delete_title)
                 .setMessage(getResources().getQuantityString(
                         R.plurals.cloud_backup_delete_restoring, 1, 1))
@@ -1598,7 +1598,7 @@ public class CloudBackupListFragment extends Fragment
                     Formatter.formatShortFileSize(ctx, free));
         }
         int n = targets.size();
-        AlertDialog dialog = new MaterialAlertDialogBuilder(ctx)
+        AlertDialog dialog = new SecureDialogBuilder(ctx)
                 .setTitle(getResources().getQuantityString(
                         R.plurals.cloud_restore_all_title, n, n))
                 .setMessage(message)

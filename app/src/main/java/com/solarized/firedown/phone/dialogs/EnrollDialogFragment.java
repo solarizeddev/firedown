@@ -11,11 +11,11 @@ import androidx.navigation.NavBackStackEntry;
 import androidx.navigation.NavController;
 import androidx.navigation.fragment.NavHostFragment;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.BaseActivity;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.entity.OptionEntity;
 import com.solarized.firedown.IntentActions;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 
 public class EnrollDialogFragment extends BaseDialogFragment {
 
@@ -63,7 +63,7 @@ public class EnrollDialogFragment extends BaseDialogFragment {
                 ? R.style.Theme_FireDown_VaultDialogTheme
                 : getTheme(); // or just use the default
 
-        return new MaterialAlertDialogBuilder(requireContext(), themeResId)
+        return new SecureDialogBuilder(requireContext(), themeResId)
                 .setTitle(getString(R.string.lock_enroll_title))
                 .setMessage(getString(R.string.lock_enroll_message))
                 .setPositiveButton(getString(R.string.lock_enroll_accept), (dialog, which) -> {

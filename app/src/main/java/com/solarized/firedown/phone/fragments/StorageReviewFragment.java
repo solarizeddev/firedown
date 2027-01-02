@@ -20,7 +20,6 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.button.MaterialButton;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.RestoredFileAccess;
@@ -31,6 +30,7 @@ import com.solarized.firedown.data.repository.TaskRepository;
 import com.solarized.firedown.sync.CloudBackupManager;
 import com.solarized.firedown.ui.EqualSpacingItemDecoration;
 import com.solarized.firedown.ui.RecyclerPadding;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.ui.adapters.StorageReviewAdapter;
 import com.solarized.firedown.utils.NavigationUtils;
 
@@ -410,7 +410,7 @@ public class StorageReviewFragment extends BaseFocusFragment {
             message.append(' ').append(getResources().getQuantityString(
                     R.plurals.storage_review_confirm_backed, backed, backed));
         }
-        new MaterialAlertDialogBuilder(context)
+        new SecureDialogBuilder(context)
                 .setTitle(getResources().getQuantityString(
                         R.plurals.storage_review_confirm_title, n, n))
                 .setMessage(message)

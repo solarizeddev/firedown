@@ -18,12 +18,12 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.lifecycle.ViewModelProvider;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.RestoredFileAccess;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.data.models.DownloadsViewModel;
 import com.solarized.firedown.ui.FocusEditText;
+import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.FragmentArgs;
 import com.solarized.firedown.Keys;
@@ -131,7 +131,7 @@ public class RenameFileDialog extends BaseDialogFragment implements TextWatcher 
 
         mEditText.focusAndShowKeyboard();
 
-        return new MaterialAlertDialogBuilder(requireContext(), themeResId)
+        return new SecureDialogBuilder(requireContext(), themeResId)
                 .setTitle(getString(R.string.rename_file))
                 .setView(v)
                 .setPositiveButton(getString(R.string.rename), (dialog, which) -> {
