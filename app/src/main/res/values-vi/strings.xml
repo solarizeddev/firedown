@@ -512,7 +512,7 @@
     <string name="capture_batch_saved">Đã lưu %1$d/%2$d</string>
     <string name="capture_copy_url">Sao chép URL</string>
     <string name="capture_earlier_in_tab">Trước đó trong thẻ này</string>
-    <string name="capture_show_all">Hiện tất cả (%1$d)</string>
+    <string name="capture_show_all">Tất cả (%1$d)</string>
     <string name="capture_show_less">Thu gọn</string>
     <string name="capture_show_all_pictures">Hiện tất cả hình ảnh</string>
     <string name="capture_scanning">Đang tìm phương tiện…</string>

@@ -823,7 +823,8 @@ public class CaptureChoiceDeviceTest {
                 e.setFileName(i == 0 ? "Interview at sunrise above the valley, the whole conversation" : "Backstage");
                 items.add(CaptureItem.row(e, i == 2, big.choice, marks[i]));
             }
-            int cell = Math.round(384 * d), high = Math.round(320 * d);
+            items.add(CaptureItem.earlier(34, true, true, true, List.of("example.com", "radio.example")));
+            int cell = Math.round(384 * d), high = Math.round(320 * d), tall = Math.round(480 * d);
             Bitmap all = Bitmap.createBitmap(cell * 4, high * 5, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(all);
             canvas.drawColor(MaterialColors.getColor(a, com.google.android.material.R.attr.colorSurfaceContainerHigh, Color.WHITE));
@@ -844,19 +845,20 @@ public class CaptureChoiceDeviceTest {
                     int width = Math.round(c[0] * d);
                     for (int pass = 0; pass < 2; pass++) {
                         rv.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                                View.MeasureSpec.makeMeasureSpec(high, View.MeasureSpec.EXACTLY));
-                        rv.layout(0, 0, width, high);
+                                View.MeasureSpec.makeMeasureSpec(tall, View.MeasureSpec.EXACTLY));
+                        rv.layout(0, 0, width, tall);
                         if (pass == 0) adapter.submitList(items);
                     }
                     boolean rtl = rv.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+                    if (rv.getChildCount() != items.size()) wrong.append(tags[i]).append(" not all laid out; ");
                     for (int k = 0; k < rv.getChildCount(); k++) {
                         View v = rv.getChildAt(k);
                         String at = tags[i] + " " + c[0] + " x" + c[1] + " #" + k + " ";
-                        if (k == 0) {
+                        if (k == 0 || k == items.size() - 1) {
                             for (int id : new int[]{R.id.section_title, R.id.section_toggle}) {
                                 TextView t = v.findViewById(id);
                                 if (t.getLayout().getEllipsisCount(t.getLayout().getLineCount() - 1) > 0
-                                        || t.getLayout().getLineWidth(0) > t.getWidth() + 1) wrong.append(at).append("cut: ").append(t.getText()).append("; ");
+                                        || t.getLayout().getLineMax(0) > t.getWidth() + 1) wrong.append(at).append("cut: ").append(t.getText()).append("; ");
                             }
                             continue;
                         }
@@ -869,11 +871,13 @@ public class CaptureChoiceDeviceTest {
                         float start = (rtl ? width - v.getRight() : v.getLeft()) / d + 4;
                         if (Math.abs(start - 16) > 0.6f) wrong.append(at).append("picture at ").append(start).append("; ");
                         if (image.getHeight() < 60 * d - 1 || v.getHeight() < 68 * d - 1) wrong.append(at).append("low; ");
-                        if (c[1] <= 1.15f && v.getHeight() > 74 * d) wrong.append(at).append("tall ").append(v.getHeight() / d).append("; ");
+                        // Hindi, Japanese and Chinese lines are taller (Android 15).
+                        if (c[1] <= 1.15f && v.getHeight() > 78 * d) wrong.append(at).append("tall ").append(v.getHeight() / d).append("; ");
                     }
                     if (c[0] == 384) {
                         canvas.save();
                         canvas.translate((i % 4) * cell, (i / 4) * high);
+                        canvas.clipRect(0, 0, cell, high);
                         rv.draw(canvas);
                         canvas.restore();
                     }

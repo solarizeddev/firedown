@@ -464,17 +464,18 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         // The line never ends in "…" over the fact that matters: what a tap
         // saves, or how far a download is. On a narrow tile the word VIDEO
         // goes first (its mark says it), then the duration; a running
-        // download drops "Downloading", which its bar says.
+        // download first drops "Downloading", which its bar says.
         boolean mimeShown = holder.mimeText.getVisibility() == View.VISIBLE;
         // A row's arrow has a column of its own.
         float arrow = hasCaret(item) && !holder.row ? CARET_ROOM_DP * mDensity : 0;
         if (kind != KIND_NONE && mimeShown && label != null && !fits(holder, item, label, facts, badge, arrow)) {
             if (downloading && !item.mark.indeterminate) {
                 facts = joinFacts(downloadingFacts(context, item.mark, entity), percent(item.mark));
-            } else if (!downloading) {
+            }
+            if (!fits(holder, item, label, facts, badge, arrow)) {
                 label = "";
                 holder.mimeText.setText("");
-                if (!fits(holder, item, label, facts, badge, arrow)) facts = tileFacts(context, item, entity, false);
+                if (!downloading && !fits(holder, item, label, facts, badge, arrow)) facts = tileFacts(context, item, entity, false);
             }
         }
         // The wide tile's arrow has its word before it, where the facts leave
