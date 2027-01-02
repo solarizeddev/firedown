@@ -53,6 +53,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:ellipsize="end"
+            android:textAlignment="viewStart"
             android:maxLines="1"
             android:textColor="?attr/colorOnSurfaceVariant"
             tools:text="9 files" />

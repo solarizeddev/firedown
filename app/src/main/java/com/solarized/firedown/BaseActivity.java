@@ -129,6 +129,9 @@ public abstract class BaseActivity extends AppCompatActivity implements IntentHa
      */
     private boolean mColdStartHandled;
 
+    /** This activity, or the one it restores, acted on its start intent. */
+    private boolean mStartHandled;
+
     /**
      * Set to true once the cold-start intent has been fully processed
      * (navigation complete). The splash screen stays visible until this
@@ -269,6 +272,7 @@ public abstract class BaseActivity extends AppCompatActivity implements IntentHa
             if (mPendingIntent != null) {
                 Intent intent = mPendingIntent;
                 mPendingIntent = null;
+                mStartHandled = true;
                 mIntentHandler.handle(intent);
             }
 
@@ -747,11 +751,33 @@ public abstract class BaseActivity extends AppCompatActivity implements IntentHa
         }
 
         if (mRepoInitialized) {
+            mStartHandled = true;
             mIntentHandler.handle(intent);
             dismissSplashAfterNavigation();
         } else {
             Log.d(TAG, "handleIntent: repo not initialized, queuing intent");
             mPendingIntent = intent;
+        }
+    }
+
+    /** Whether the start intent was acted on: saved, for {@link #startHandledBefore}. */
+    protected boolean isStartHandled() {
+        return mStartHandled;
+    }
+
+    /**
+     * Restored by Android, which hands over the original start intent again:
+     * consuming one only changed the old instance's copy. Within the process
+     * the saved screen and its tabs are all there, private ones included, so
+     * it does nothing. In a new process the tabs are read again and it means
+     * "the app as it was", never the same link opened twice.
+     */
+    protected void startHandledBefore(boolean sameProcess) {
+        mStartHandled = true;
+        mColdStartHandled = sameProcess;
+        Intent start = getIntent();
+        if (start != null) {
+            start.setAction(sameProcess ? "" : Intent.ACTION_MAIN);
         }
     }
 

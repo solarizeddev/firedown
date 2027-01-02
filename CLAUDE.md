@@ -10507,6 +10507,17 @@ and Downloads then showed no progress while refusing a new task".
   read as unlocked, and the first version of this opened the app with no
   authentication (found by review). On API 28–29 the device-credential
   screen is another app's activity and hides ours the same way.
+- **A restored browser never acts on its start intent a second time**
+  (`BaseActivity.startHandledBefore`, from `BrowserMainActivity.onCreate`).
+  Android hands a recreated activity the ORIGINAL start intent, and consuming
+  one (`setAction("")`) only changed the old instance's copy: after a destroy
+  in the background (low memory, "Don't keep activities") the icon's
+  ACTION_MAIN read as a cold start and put a regular tab over the private one,
+  Captured sheet gone, and a link from another app would open again. The fact
+  "handled" is saved: same process → the intent does nothing, the saved
+  navigation and tabs are all there; new process → it means ACTION_MAIN,
+  whatever it was (private tabs are gone, the last regular tab opens).
+  `recreate()` does not reproduce it (it keeps the changed intent).
 - **Activities without an intent filter are not exported**; the icon's
   alias is, and `BrowserMainActivity` / `DownloadsActivity` /
   `SearchIntentActivity` for their filters.

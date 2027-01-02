@@ -74,6 +74,7 @@ public class BrowserMainActivity extends BaseActivity {
 
     private static final String STATE_IN_PIP_STAY = "firedown.pip.stay";
     private static final String STATE_PROCESS = "firedown.process";
+    private static final String STATE_START_HANDLED = "firedown.start.handled";
 
     /** This process. The saved state also comes back after it was killed,
      *  when nothing of the page's fullscreen or its window is left. */
@@ -138,6 +139,9 @@ public class BrowserMainActivity extends BaseActivity {
         // mode before the first callback, within the process that saved it.
         boolean sameProcess = savedInstanceState != null
                 && PROCESS.equals(savedInstanceState.getString(STATE_PROCESS));
+        if (savedInstanceState != null && savedInstanceState.getBoolean(STATE_START_HANDLED)) {
+            startHandledBefore(sameProcess);
+        }
         boolean savedInPip = savedInstanceState != null
                 && savedInstanceState.getBoolean(STATE_IN_PIP_STAY, false);
         if (savedInstanceState != null && !sameProcess) {
@@ -338,6 +342,7 @@ public class BrowserMainActivity extends BaseActivity {
         // think it floats.
         outState.putBoolean(STATE_IN_PIP_STAY, isInPictureInPictureMode());
         outState.putString(STATE_PROCESS, PROCESS);
+        outState.putBoolean(STATE_START_HANDLED, isStartHandled());
     }
 
     @Override
