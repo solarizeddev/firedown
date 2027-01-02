@@ -8,8 +8,9 @@ WebDAV server or S3 bucket you choose) is built so that whoever holds the
 bytes **cannot read them**: not the storage provider, not us.
 
 This file is for people who want to check that claim in source rather than take
-it, and for anyone who has found a way to break it. There is a plain-language
-version of the same material at <https://firedown.app/security>.
+it, and for anyone who has found a way to break it. What the app stores and
+sends, in plain language, is in the privacy policy:
+<https://www.firedown.app/privacy>.
 
 ## Reporting a vulnerability
 
@@ -75,7 +76,7 @@ A release links it as a prebuilt artifact pinned in `gradle.properties`.
 
 **Builds are not reproducible yet.** Reading this source tells you what the
 code does, not that the APK you installed was built from it; that link rests
-on the signing key and on our word.
+on the signing key and on our word. There has been no independent audit.
 
 ## Threat model
 

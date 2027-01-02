@@ -313,8 +313,8 @@
          "only key" warning; the Safe Folder snackbar), the rest is website
          copy — one page kept current instead of 17 translated string sets. -->
     <string name="settings_sync_help_title">How sync &amp; encryption work</string>
-    <string name="settings_sync_help_url" translatable="false">https://firedown.app/security</string>
-    <string name="settings_sync_help_url_display" translatable="false">firedown.app/security</string>
+    <string name="settings_sync_help_url" translatable="false">https://firedown.app/privacy</string>
+    <string name="settings_sync_help_url_display" translatable="false">firedown.app/privacy</string>
     <string name="settings_sync_delete_backup_title">Delete backed-up bookmarks</string>
     <string name="settings_sync_delete_backup_message">Deletes your bookmarks from your backup and turns off sync. The bookmarks on this device are kept. Other devices that still sync add theirs again.</string>
     <string name="settings_sync_delete_action">Delete</string>

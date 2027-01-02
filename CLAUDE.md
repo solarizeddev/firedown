@@ -9446,7 +9446,7 @@ two-level IA and the focused bookmarks screen were retired as tap tax).
 Order = priority: the **status card** (`CloudStatusPreference`, flat,
 with the screen's one button INSIDE it), then three UNLABELLED card groups: KEY (Recovery code
 reveal + "I have a recovery code"), USE (Backups + the Bookmarks switch),
-last (the "How sync & encryption work" link → `firedown.app/security` + the
+last (the "How sync & encryption work" link → `firedown.app/privacy` + the
 "Delete backup data" door). The KEY and USE groups SWAP by life stage
 (`SETTINGS_CLOUD_GROUP_KEY`/`_USE`): KEY above USE until set up (the adopt
 door is the second way in, right under the setup card), USE above KEY once
