@@ -248,7 +248,8 @@
             android:layout_marginBottom="12dp"
             android:indeterminate="true"
             android:visibility="gone"
-            app:indicatorColor="@color/progress_indicator" />
+            app:indicatorColor="@color/progress_indicator"
+            app:trackColor="@color/progress_track" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/s3_connect"

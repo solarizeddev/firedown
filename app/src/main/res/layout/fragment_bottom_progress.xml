@@ -14,6 +14,8 @@
         android:layout_height="4dp"
         android:indeterminate="false"
         android:visibility="visible"
+        app:indicatorColor="?attr/progressInk"
+        app:trackColor="@color/progress_track"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />

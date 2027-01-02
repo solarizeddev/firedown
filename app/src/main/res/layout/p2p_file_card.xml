@@ -73,6 +73,7 @@
         android:layout_marginTop="12dp"
         android:visibility="gone"
         app:indicatorColor="@color/progress_indicator"
+        app:trackColor="@color/progress_track"
         app:trackCornerRadius="50%"
         tools:visibility="visible" />
 
