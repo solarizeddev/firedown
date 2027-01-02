@@ -265,6 +265,11 @@ public class P2pShareController {
      * phone with no network, or behind a captive portal, skips the fetch.
      */
     private static final long RELAY_CREDS_BUDGET_MS = 20_000;
+    /**
+     * How long the engine's page outlives a share whose phones were connected,
+     * so that its goodbye gets through: the engine's GOODBYE_MS and a little.
+     */
+    private static final long ENGINE_GOODBYE_MS = 3_000;
 
     /** The transfer locks' safety timeout: the dataSync service's 6-hour cap. */
     private static final long TRANSFER_LOCK_MAX_MS = 6L * 60 * 60 * 1000;
@@ -288,6 +293,8 @@ public class P2pShareController {
     // loads with the just-applied WebRTC prefs (see the readiness note above).
     private GeckoSession mEngineSession;
     private WebExtension.Port mPort;
+    // The two phones were connected: see closeEngineSession().
+    private boolean mPeerConnected;
     private boolean mEngineReady;
     private boolean mEngineOpening;
     private Runnable mPendingEngineAction;
@@ -1547,6 +1554,7 @@ public class P2pShareController {
         if (mState == null) {
             return;
         }
+        mPeerConnected |= "connected".equals(state);
         if (mState.stage == ShareState.Stage.TRANSFERRING) {
             mState.reconnecting = !"connected".equals(state);
             publish();
@@ -1993,16 +2001,26 @@ public class P2pShareController {
         if (mEngineSession != null) {
             GeckoSession session = mEngineSession;
             mEngineSession = null;
-            try {
-                session.setActive(false);
-                session.close();
-            } catch (RuntimeException e) {
-                if (BuildConfig.DEBUG) {
-                    Log.d(TAG, "engine session close: " + e.getMessage());
-                }
+            if (mPeerConnected) {
+                // The engine is telling the other phone that this one left.
+                mMainHandler.postDelayed(() -> closeQuietly(session), ENGINE_GOODBYE_MS);
+            } else {
+                closeQuietly(session);
             }
         }
+        mPeerConnected = false;
         mPort = null;
+    }
+
+    private static void closeQuietly(@NonNull GeckoSession session) {
+        try {
+            session.setActive(false);
+            session.close();
+        } catch (RuntimeException e) {
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "engine session close: " + e.getMessage());
+            }
+        }
     }
 
     /**

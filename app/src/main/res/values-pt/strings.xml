@@ -882,6 +882,7 @@
     <string name="p2p_declined">Recusaram.</string>
     <string name="p2p_error_timeout">Ninguém aceitou a tempo</string>
     <string name="p2p_error_lost">A conexão foi perdida</string>
+    <string name="p2p_error_ended">O outro telefone interrompeu a transferência</string>
     <string name="p2p_busy_other_transfer">Outra transferência está em andamento. Conclua ou cancele essa primeiro.</string>
     <string name="p2p_error_no_path_norelay">Não foi possível alcançar o outro dispositivo, nem o servidor de retransmissão. Tente novamente quando os dois celulares estiverem online.</string>
     <string name="p2p_notif_sending">Enviando %1$s</string>

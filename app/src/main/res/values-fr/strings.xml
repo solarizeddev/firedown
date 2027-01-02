@@ -975,6 +975,7 @@
     <string name="p2p_declined">Ils ont refusé.</string>
     <string name="p2p_error_timeout">Personne n\'a accepté à temps</string>
     <string name="p2p_error_lost">La connexion a été perdue</string>
+    <string name="p2p_error_ended">L\'autre téléphone a arrêté le transfert</string>
     <string name="p2p_busy_other_transfer">Un autre transfert est en cours. Terminez-le ou annulez-le d\'abord.</string>
     <string name="p2p_error_no_path_norelay">Impossible de joindre l\'autre appareil, ni le serveur relais. Réessayez quand les deux téléphones seront en ligne.</string>
     <string name="p2p_notif_sending">Envoi de %1$s</string>

@@ -876,6 +876,7 @@
     <string name="p2p_declined">Geweigerd.</string>
     <string name="p2p_error_timeout">Niemand accepteerde op tijd</string>
     <string name="p2p_error_lost">De verbinding is verbroken</string>
+    <string name="p2p_error_ended">De andere telefoon heeft de overdracht gestopt</string>
     <string name="p2p_busy_other_transfer">Er loopt al een andere overdracht. Rond die eerst af of annuleer ze.</string>
     <string name="p2p_error_no_path_norelay">Het andere apparaat was niet bereikbaar, en de relayserver ook niet. Probeer het opnieuw als beide telefoons online zijn.</string>
     <string name="p2p_notif_sending">%1$s wordt verstuurd</string>

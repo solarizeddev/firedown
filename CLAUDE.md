@@ -7222,6 +7222,10 @@ user had to understand.
 - Done is the receiver's acknowledgement after its last write. The receiver
   drains its channel before closing; the sender arms the wait for it only when
   its own buffer is empty.
+- **Leaving is said** (`leaveSession`, `{t:"bye"}`): a cancel, or a failure, on
+  one phone ends the other at once as `ended`; it took the 45 to 60 s of a lost
+  connection. The word queues behind what is on its way, so the engine's page
+  outlives the share by `ENGINE_GOODBYE_MS`.
 - Watchdog from open to close: 60 s with no byte moved = `stalled`, 60 s
   disconnected = `lost`; `failed` after bytes moved is `lost`, before is
   `no-path`. At most 256 MB wait for the receiver's disk.
@@ -7233,8 +7237,10 @@ user had to understand.
   reports every 15 ms what has come (`pos`), and the sender keeps on the way
   only what the line was seen to hold (`lineWindow`: rate times the shortest
   way). Each lost packet also halves a connection's speed, so off the local
-  network four connections share the file (two through the relay, coturn allows
-  12 allocations a user), their codes sent through the first one AT ONCE: later
+  network four connections share the file, six through the relay (its way is long:
+  220 ms round trip from Spain, 0.37 MB/s a connection at 0.05 % lost; coturn's
+  own limits are not reached). An extra asks the relay for ONE address, none
+  beside a direct connection (`laneServers`): coturn allows 12 a user. Their codes sent through the first one AT ONCE: later
   they wait behind data. Old to new: 0.19 to 4.2 MB/s on that line, 2.3 to 9.3
   on one of 20 with 0.02 % lost, the same as before on one Wi-Fi. A part that is
   late goes out again on another connection, read from the file; the receiver

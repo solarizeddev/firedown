@@ -1157,6 +1157,7 @@
     <string name="p2p_declined">They declined.</string>
     <string name="p2p_error_timeout">Nobody accepted in time</string>
     <string name="p2p_error_lost">The connection was lost</string>
+    <string name="p2p_error_ended">The other phone stopped the transfer</string>
     <string name="p2p_busy_other_transfer">Another transfer is in progress. Finish or cancel it first.</string>
     <string name="p2p_error_no_path_norelay">Couldn\'t reach the other device, and the relay server couldn\'t be reached either. Try again when both phones are online.</string>
     <string name="p2p_notif_sending">Sending %1$s</string>

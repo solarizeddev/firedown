@@ -768,6 +768,7 @@
     <string name="p2p_error_bad_code">Liên kết hoặc mã này không dùng được</string>
     <string name="p2p_error_generic">Chuyển tệp không thành công</string>
     <string name="p2p_error_lost">Mất kết nối</string>
+    <string name="p2p_error_ended">Điện thoại kia đã dừng truyền</string>
     <string name="p2p_error_no_path">Không thể kết nối tới thiết bị kia. Hãy thử dùng cùng một mạng Wi-Fi và tắt mọi VPN.</string>
     <string name="p2p_error_no_path_link">Không thể kết nối tới người gửi. Có thể họ đã đóng lượt chia sẻ. Hãy xin họ liên kết mới.</string>
     <string name="p2p_error_no_path_norelay">Không thể kết nối tới thiết bị kia, và cũng không thể kết nối tới máy chủ chuyển tiếp. Hãy thử lại khi cả hai điện thoại đều trực tuyến.</string>

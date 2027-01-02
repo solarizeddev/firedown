@@ -849,6 +849,7 @@
     <string name="p2p_declined">Відхилено.</string>
     <string name="p2p_error_timeout">Ніхто не прийняв файл вчасно</string>
     <string name="p2p_error_lost">З\'єднання перервано</string>
+    <string name="p2p_error_ended">Інший телефон зупинив передавання</string>
     <string name="p2p_busy_other_transfer">Триває інша передача. Спочатку завершіть або скасуйте її.</string>
     <string name="task_busy">Виконується інше завдання. Дочекайтеся його завершення або спершу скасуйте його.</string>
     <string name="p2p_error_no_path_norelay">Не вдалося зв\'язатися з іншим пристроєм, а також із ретрансляційним сервером. Спробуйте ще раз, коли обидва телефони будуть онлайн.</string>

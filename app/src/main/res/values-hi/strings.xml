@@ -804,6 +804,7 @@
     <string name="p2p_declined">उन्होंने अस्वीकार कर दिया।</string>
     <string name="p2p_error_timeout">किसी ने समय पर स्वीकार नहीं किया</string>
     <string name="p2p_error_lost">कनेक्शन टूट गया</string>
+    <string name="p2p_error_ended">दूसरे फ़ोन ने ट्रांसफ़र रोक दिया</string>
     <string name="p2p_busy_other_transfer">एक और ट्रांसफ़र चल रहा है। पहले उसे पूरा करें या रद्द करें।</string>
     <string name="p2p_error_no_path_norelay">दूसरे डिवाइस से संपर्क नहीं हो सका, और रिले सर्वर से भी नहीं। जब दोनों फ़ोन ऑनलाइन हों, तब फिर से कोशिश करें।</string>
     <string name="p2p_notif_sending">%1$s भेजा जा रहा है</string>

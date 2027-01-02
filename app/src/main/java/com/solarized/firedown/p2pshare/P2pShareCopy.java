@@ -18,6 +18,7 @@ public final class P2pShareCopy {
     public static int errorTitle(@NonNull String code) {
         return switch (code) {
             case ShareState.ERROR_LOST, ShareState.ERROR_STALLED -> R.string.p2p_error_lost;
+            case ShareState.ERROR_ENDED -> R.string.p2p_error_ended;
             case ShareState.ERROR_TIMEOUT -> R.string.p2p_error_timeout;
             case ShareState.ERROR_BAD_CODE -> R.string.p2p_error_bad_code;
             case ShareState.ERROR_NO_PATH, ShareState.ERROR_ANSWER -> R.string.p2p_error_connect;
@@ -52,7 +53,8 @@ public final class P2pShareCopy {
                         ? R.string.p2p_error_no_path_link : R.string.p2p_error_no_path;
             }
             case ShareState.ERROR_ANSWER -> R.string.p2p_error_no_path_link;
-            case ShareState.ERROR_LOST, ShareState.ERROR_STALLED, ShareState.ERROR_BAD_CODE ->
+            case ShareState.ERROR_LOST, ShareState.ERROR_STALLED, ShareState.ERROR_ENDED,
+                 ShareState.ERROR_BAD_CODE ->
                     sender ? 0 : R.string.p2p_ask_again;
             default -> 0;
         };

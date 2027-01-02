@@ -851,6 +851,7 @@
     <string name="p2p_declined">Odmítli.</string>
     <string name="p2p_error_timeout">Nikdo včas nepřijal</string>
     <string name="p2p_error_lost">Spojení bylo přerušeno</string>
+    <string name="p2p_error_ended">Druhý telefon přenos zastavil</string>
     <string name="p2p_busy_other_transfer">Probíhá jiný přenos. Nejprve ho dokončete nebo zrušte.</string>
     <string name="p2p_error_no_path_norelay">Druhé zařízení nebylo dostupné a nepodařilo se spojit ani s přenosovým serverem. Zkuste to znovu, až budou oba telefony online.</string>
     <string name="p2p_notif_sending">Odesílá se %1$s</string>

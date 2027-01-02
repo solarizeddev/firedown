@@ -731,6 +731,7 @@
     <string name="p2p_error_bad_code">Tautan atau kode ini tidak berfungsi</string>
     <string name="p2p_error_generic">Transfer gagal</string>
     <string name="p2p_error_lost">Koneksi terputus</string>
+    <string name="p2p_error_ended">Ponsel lain menghentikan transfer</string>
     <string name="p2p_error_no_path">Tidak dapat menjangkau perangkat lain. Coba gunakan jaringan Wi-Fi yang sama dengan VPN dimatikan.</string>
     <string name="p2p_error_no_path_link">Tidak dapat menjangkau pengirim. Mungkin mereka telah menutup berbagi. Minta tautan baru kepada mereka.</string>
     <string name="p2p_error_no_path_norelay">Tidak dapat menjangkau perangkat lain, dan server relai juga tidak dapat dijangkau. Coba lagi saat kedua ponsel daring.</string>

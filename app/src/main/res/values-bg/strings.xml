@@ -825,6 +825,7 @@
     <string name="p2p_declined">Отказаха.</string>
     <string name="p2p_error_timeout">Никой не прие навреме</string>
     <string name="p2p_error_lost">Връзката прекъсна</string>
+    <string name="p2p_error_ended">Другият телефон спря прехвърлянето</string>
     <string name="p2p_busy_other_transfer">Тече друг трансфер. Първо го завършете или отменете.</string>
     <string name="task_busy">Изпълнява се друга задача. Изчакайте я да завърши или първо я отменете.</string>
     <string name="p2p_error_no_path_norelay">Другото устройство не беше достигнато, а и релейният сървър не отговори. Опитайте отново, когато и двата телефона са онлайн.</string>

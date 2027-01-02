@@ -803,6 +803,7 @@
     <string name="p2p_declined">Keelduti.</string>
     <string name="p2p_error_timeout">Keegi ei võtnud õigel ajal vastu</string>
     <string name="p2p_error_lost">Ühendus katkes</string>
+    <string name="p2p_error_ended">Teine telefon peatas edastuse</string>
     <string name="p2p_busy_other_transfer">Teine ülekanne on pooleli. Lõpeta või tühista see enne.</string>
     <string name="task_busy">Teine toiming on pooleli. Oota, kuni see lõpeb, või tühista see enne.</string>
     <string name="p2p_error_no_path_norelay">Teist seadet ei õnnestunud kätte saada ja ka releeserver ei vastanud. Proovi uuesti, kui mõlemad telefonid on võrgus.</string>

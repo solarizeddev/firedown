@@ -969,6 +969,7 @@
     <string name="p2p_declined">Abgelehnt.</string>
     <string name="p2p_error_timeout">Niemand hat rechtzeitig angenommen</string>
     <string name="p2p_error_lost">Die Verbindung wurde unterbrochen</string>
+    <string name="p2p_error_ended">Das andere Telefon hat die Übertragung beendet</string>
     <string name="p2p_busy_other_transfer">Eine andere Übertragung läuft. Schließe sie zuerst ab oder brich sie ab.</string>
     <string name="p2p_error_no_path_norelay">Das andere Gerät war nicht erreichbar, und der Relay-Server auch nicht. Versuche es erneut, wenn beide Telefone online sind.</string>
     <string name="p2p_notif_sending">%1$s wird gesendet</string>

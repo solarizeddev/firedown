@@ -54,6 +54,8 @@ public final class ShareState {
     public static final String ERROR_LOST = "lost";
     /** Engine: the channel stayed open but nothing moved for the watchdog's window. */
     public static final String ERROR_STALLED = "stalled";
+    /** Engine: the other phone cancelled, or failed and said so. */
+    public static final String ERROR_ENDED = "ended";
 
     @NonNull public Role role;
     @NonNull public Stage stage = Stage.PREPARING;

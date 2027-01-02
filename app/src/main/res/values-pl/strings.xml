@@ -890,6 +890,7 @@
     <string name="p2p_declined">Odrzucono.</string>
     <string name="p2p_error_timeout">Nikt nie zaakceptował na czas</string>
     <string name="p2p_error_lost">Połączenie zostało przerwane</string>
+    <string name="p2p_error_ended">Drugi telefon zatrzymał przesyłanie</string>
     <string name="p2p_busy_other_transfer">Trwa inne przesyłanie. Najpierw je dokończ lub anuluj.</string>
     <string name="p2p_error_no_path_norelay">Nie można było połączyć się z drugim urządzeniem ani z serwerem przekaźnikowym. Spróbuj ponownie, gdy oba telefony będą online.</string>
     <string name="p2p_notif_sending">Wysyłanie: %1$s</string>

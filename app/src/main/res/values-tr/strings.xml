@@ -876,6 +876,7 @@
     <string name="p2p_declined">Reddettiler.</string>
     <string name="p2p_error_timeout">Zamanında kabul eden olmadı</string>
     <string name="p2p_error_lost">Bağlantı koptu</string>
+    <string name="p2p_error_ended">Diğer telefon aktarımı durdurdu</string>
     <string name="p2p_busy_other_transfer">Başka bir aktarım sürüyor. Önce onu bitirin veya iptal edin.</string>
     <string name="p2p_error_no_path_norelay">Diğer cihaza ulaşılamadı, aktarma sunucusuna da ulaşılamadı. İki telefon da çevrimiçi olduğunda yeniden deneyin.</string>
     <string name="p2p_notif_sending">%1$s gönderiliyor</string>

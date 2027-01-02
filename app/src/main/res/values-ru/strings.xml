@@ -892,6 +892,7 @@
     <string name="p2p_declined">Отклонено.</string>
     <string name="p2p_error_timeout">Никто не принял файл вовремя</string>
     <string name="p2p_error_lost">Соединение прервано</string>
+    <string name="p2p_error_ended">Другой телефон остановил передачу</string>
     <string name="p2p_busy_other_transfer">Идёт другая передача. Сначала завершите или отмените её.</string>
     <string name="p2p_error_no_path_norelay">Не удалось связаться с другим устройством, а также с ретранслирующим сервером. Повторите попытку, когда оба телефона будут в сети.</string>
     <string name="p2p_notif_sending">Отправка: %1$s</string>

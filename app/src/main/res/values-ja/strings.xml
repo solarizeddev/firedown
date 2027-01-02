@@ -961,6 +961,7 @@
     <string name="p2p_declined">拒否されました。</string>
     <string name="p2p_error_timeout">時間内に承認されませんでした</string>
     <string name="p2p_error_lost">接続が切れました</string>
+    <string name="p2p_error_ended">相手の端末が転送を停止しました</string>
     <string name="p2p_busy_other_transfer">別の転送が進行中です。先に完了するか、キャンセルしてください。</string>
     <string name="p2p_error_no_path_norelay">相手の端末に接続できず、中継サーバーにも接続できませんでした。両方の端末がオンラインのときにもう一度お試しください。</string>
     <string name="p2p_notif_sending">%1$s を送信中</string>

@@ -844,6 +844,60 @@ check("data before begin fails the transfer",
   run("closeSession(session)");
 }
 
+// ── the servers an extra connection asks: one relay address at most ────────
+{
+  const run = (code) => vm.runInContext(code, context);
+  const ice = [{ urls: ["stun:stun.example:19302"] },
+    { urls: ["turn:t.example:3478?transport=udp", "turn:t.example:3478?transport=tcp", "turn:t.example:443?transport=tcp"],
+      username: "u", credential: "c" }];
+  const servers = (state) => {
+    const list = run(`laneServers(Object.assign({ ice: ${JSON.stringify(ice)} }, ${state}))`);
+    return JSON.stringify([].concat(...list.map((entry) => entry.urls)));
+  };
+  const stun = "stun:stun.example:19302";
+  check("beside a direct connection no relay is asked", servers("{ relayed: false }") === JSON.stringify([stun]));
+  check("beside a relayed one the same protocol, once",
+      servers("{ relayed: true, relayTcp: false }") === JSON.stringify([stun, ice[1].urls[0]]));
+  check("over TCP the port that is open",
+      servers("{ relayed: true, relayTcp: true }") === JSON.stringify([stun, ice[1].urls[2]]));
+  check("an unknown way asks all", servers("{}") === JSON.stringify([stun, ...ice[1].urls]));
+  check("the name and password stay with it",
+      run(`laneServers({ relayed: true, ice: ${JSON.stringify(ice)} })[1].credential`) === "c");
+}
+
+// ── a cancel is said, and heard ────────────────────────────────────────────
+{
+  const run = (code) => vm.runInContext(code, context);
+  const open = (state) => run(`
+    session = { role: "send", stopped: false, extras: [], progress: makeProgress(10) };
+    globalThis.__said = []; globalThis.__closed = [];
+    session.dc = { readyState: "${state}", send(m) { __said.push(m); }, close() { __closed.push("dc"); } };
+    session.pc = { close() { __closed.push("pc"); } };
+    globalThis.__dc = session.dc;
+  `);
+  open("open");
+  sendCommand({ type: "stop" });
+  check("cancelling says goodbye and keeps the connection for it",
+      run("__said.length") === 1 && run("JSON.parse(__said[0]).t") === "bye" && run("__closed.length") === 0);
+  check("the session itself is gone at once", run("session === null"));
+  run("__dc.onclose()");
+  check("the other side closing ends it", run("__closed.join()") === "dc,pc");
+  open("connecting");
+  sendCommand({ type: "stop" });
+  check("with nobody there it closes at once", run("__said.length") === 0 && run("__closed.join()") === "dc,pc");
+  open("open");
+  postedEvents.length = 0;
+  run(`fail(session, "transfer", "disk")`);
+  check("a failure is said too", run("__said.length") === 1
+      && postedEvents.some((e) => e.type === "error" && e.code === "transfer"));
+  run("__dc.onclose()");
+  open("open");
+  postedEvents.length = 0;
+  run("peerLeft(session)");
+  check("hearing it ends the share, with no answer", run("__said.length") === 0 && run("session === null")
+      && postedEvents.length === 1 && postedEvents[0].code === "ended");
+}
+
 // ── stop is safe with no session ────────────────────────────────────────────
 postedEvents.length = 0;
 sendCommand({ type: "stop" });

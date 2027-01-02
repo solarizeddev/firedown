@@ -111,6 +111,7 @@ const PROGRESS_INTERVAL_MS = 400;
 // to BUFFER_HIGH of data, so on a slow relayed/cellular path (< ~140 KB/s)
 // the 4 MB took longer than this and the sender failed with "no delivery
 // confirmation" at 100 % while the receiver finished normally.
+const GOODBYE_MS = TUNING.goodbyeMs || 2500;
 const ACK_TIMEOUT_MS = TUNING.ackTimeoutMs || 30000;
 const DRAIN_TIMEOUT_MS = 5000;
 const DRAIN_POLL_MS = TUNING.drainPollMs || 500;
@@ -150,7 +151,9 @@ const RESUME_TAIL = 64 * 1024;
  *    way than that line holds (lineWindow). Nothing floods, little is lost.
  *  - Outside one's own network more connections are opened beside the first,
  *    their codes sent through it: a lost packet slows one of them. LANES
- *    counts the first; through our relay there are fewer.
+ *    counts the first. Through our relay there are more: both halves of that
+ *    way count, and the longer a way, the longer a connection takes to get
+ *    over a loss (220 ms, 0.05 % lost: 0.37 MB/s each, and they add up).
  *
  * Every binary message starts with its place in the file (8 bytes). The
  * receiver writes in order, as ever, and reports ("pos") how far the file is
@@ -165,7 +168,7 @@ const PART_BYTES_LOCAL = 64 * 1024;
 const PART_AHEAD = 16 * 1024 * 1024;
 const PART_EARLY_MAX = 16384;
 const LANES = TUNING.lanes || 4;
-const LANES_RELAYED = TUNING.lanesRelayed || 2;
+const LANES_RELAYED = TUNING.lanesRelayed || 6;
 const LANES_MAX = 8;
 const LANES_MIN_BYTES = TUNING.lanesMinBytes || 10 * 1024 * 1024;
 const LANE_OPEN_TIMEOUT_MS = 20000;
@@ -344,6 +347,24 @@ function wantsRelay(servers) {
   return false;
 }
 
+// The servers an extra connection asks. The relay counts every address asked
+// for, and its limit (12 a user) is a few connections with all of its entries:
+// beside a direct connection an extra needs none of them, beside a relayed one
+// the entry for the same protocol, the last of them (port 443, which is open
+// where the others are not).
+function laneServers(s) {
+  const all = sanitizeIceServers(s.ice || []);
+  if (s.relayed === undefined) { return all; }
+  const isTurn = (url) => /^turns?:/i.test(url);
+  const isTcp = (url) => /^turns:/i.test(url) || /[?&]transport=tcp/i.test(url);
+  const urls = [].concat(...all.map((entry) => entry.urls)).filter(isTurn);
+  const same = urls.filter((url) => isTcp(url) === !!s.relayTcp);
+  const keep = s.relayed ? (same.length > 0 ? same : urls).slice(-1)[0] : null;
+  return all
+    .map((entry) => Object.assign({}, entry, { urls: entry.urls.filter((url) => !isTurn(url) || url === keep) }))
+    .filter((entry) => entry.urls.length > 0);
+}
+
 // Non-trickle: resolve once gathering completes so the emitted code carries the
 // full candidate set. The soft cap (GATHER_TIMEOUT_MS) returns whatever gathered
 // so far — host candidates alone still connect same-LAN pairs even if STUN is
@@ -471,6 +492,7 @@ function reportTransport(s, pc) {
     log("selected pair:", pair.local.candidateType || "?", "<->",
         pair.remote.candidateType || "?");
     s.relayed = isRelayed(pair);
+    s.relayTcp = /^(tcp|tls)$/i.test(pair.local.relayProtocol || "");
     s.localPath = isLocalPath(pair);
     post({ type: "transport", relayed: s.relayed });
     openLanes(s);
@@ -684,10 +706,47 @@ function closeSession(s) {
   }
 }
 
+// Ends a session and tells the other phone, which otherwise takes it for a
+// broken connection and waits for it. The word queues behind what is already
+// on its way, so the connection stays for it: until the other side closes, or
+// GOODBYE_MS (the controller keeps this page a little longer than that).
+function leaveSession(s) {
+  const dc = s && s.dc;
+  const pc = s && s.pc;
+  let told = false;
+  if (dc && dc.readyState === "open") {
+    try {
+      dc.send(JSON.stringify({ t: "bye" }));
+      told = true;
+    } catch (e) { /* closed meanwhile */ }
+  }
+  if (told) {
+    s.dc = null;
+    s.pc = null;
+    const close = () => {
+      clearTimeout(timer);
+      dc.onclose = null;
+      try { dc.close(); } catch (e) { /* already closed */ }
+      try { pc.close(); } catch (e) { /* already closed */ }
+    };
+    const timer = setTimeout(close, GOODBYE_MS);
+    dc.onmessage = null;
+    dc.onclose = close;
+  }
+  closeSession(s);
+}
+
+// The other phone left: nobody there to tell.
+function peerLeft(s) {
+  if (s !== session || s.stopped) { return; }
+  closeSession(s);
+  post({ type: "error", code: "ended", detail: "the other side left" });
+}
+
 function fail(s, code, detail) {
   if (!s || s.stopped) { return; }
   log("error:", code, detail);
-  closeSession(s);
+  leaveSession(s);
   post({ type: "error", code: code, detail: String(detail || "") });
 }
 
@@ -737,6 +796,7 @@ async function startSend(msg) {
         try { ack = JSON.parse(ev.data); } catch (e) { /* ignore junk */ }
         if (ack && ack.t === "pos") { onPos(s, ack); }
         if (ack && ack.t === "lane") { onLaneAnswer(s, ack); }
+        if (ack && ack.t === "bye") { peerLeft(s); return; }
         if (ack && ack.t === "rcvd" && s === session) {
           s.acked = true;
           clearTimeout(s.ackTimer);
@@ -1115,6 +1175,8 @@ function bindReceiveChannel(s, dc) {
         if (s.parts) { finishWhenWhole(s); } else { scheduleFlush(s, true); }
       } else if (ctrl && ctrl.t === "lane" && s.parts) {
         answerLane(s, ctrl);
+      } else if (ctrl && ctrl.t === "bye") {
+        peerLeft(s);
       }
       return;
     }
@@ -1216,7 +1278,8 @@ async function offerLane(s, i) {
   const lane = newLane(i, null, null);
   s.extras.push(lane);
   try {
-    lane.pc = await newPeerConnection(s.ice);
+    const servers = laneServers(s);
+    lane.pc = await newPeerConnection(servers);
     if (s !== session || s.stopped) { closeLane(lane); return; }
     lane.dc = lane.pc.createDataChannel("part");
     lane.dc.binaryType = "arraybuffer";
@@ -1229,7 +1292,7 @@ async function offerLane(s, i) {
       if (!lane.open) { dropLane(s, lane, "did not open"); }
     }, LANE_OPEN_TIMEOUT_MS);
     await lane.pc.setLocalDescription(await lane.pc.createOffer());
-    await waitIceComplete(lane.pc, s.wantRelay);
+    await waitIceComplete(lane.pc, wantsRelay(servers));
     if (s !== session || s.stopped || lane.closed) { closeLane(lane); return; }
     s.dc.send(JSON.stringify({ t: "lane", i: i, sdp: lane.pc.localDescription.sdp }));
   } catch (e) {
@@ -1552,7 +1615,8 @@ async function answerLane(s, ctrl) {
   const lane = { i: i, pc: null, dc: null };
   s.extras.push(lane);
   try {
-    lane.pc = await newPeerConnection(s.ice);
+    const servers = laneServers(s);
+    lane.pc = await newPeerConnection(servers);
     if (s !== session || s.stopped) { closeLane(lane); return; }
     lane.pc.ondatachannel = (ev) => {
       lane.dc = ev.channel;
@@ -1566,7 +1630,7 @@ async function answerLane(s, ctrl) {
     });
     await lane.pc.setRemoteDescription({ type: "offer", sdp: String(ctrl.sdp) });
     await lane.pc.setLocalDescription(await lane.pc.createAnswer());
-    await waitIceComplete(lane.pc, s.wantRelay);
+    await waitIceComplete(lane.pc, wantsRelay(servers));
     if (s !== session || s.stopped || lane.closed) { closeLane(lane); return; }
     s.dc.send(JSON.stringify({ t: "lane", i: i, sdp: lane.pc.localDescription.sdp }));
   } catch (e) {
@@ -1690,7 +1754,7 @@ function handleCommand(msg) {
       acceptReceive(msg);
       break;
     case "stop":
-      closeSession(session);
+      leaveSession(session);
       post({ type: "state", state: "closed" });
       break;
     default:

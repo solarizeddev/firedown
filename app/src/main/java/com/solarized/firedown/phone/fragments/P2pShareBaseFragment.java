@@ -235,7 +235,8 @@ public abstract class P2pShareBaseFragment extends BaseFocusFragment {
         int bodyRes = P2pShareCopy.errorBody(code, state.role == ShareState.Role.SEND, isVpnActive(),
                 state.arrivedRemote, Boolean.FALSE.equals(state.relayAvailable));
         String body = bodyRes == 0 ? "" : getString(bodyRes);
-        boolean cut = ShareState.ERROR_LOST.equals(code) || ShareState.ERROR_STALLED.equals(code);
+        boolean cut = ShareState.ERROR_LOST.equals(code) || ShareState.ERROR_STALLED.equals(code)
+                || ShareState.ERROR_ENDED.equals(code);
         int percent = percentOf(state);
         if (cut && percent > 0) {
             body = join(body, getString(R.string.p2p_goes_on_from, percent));
