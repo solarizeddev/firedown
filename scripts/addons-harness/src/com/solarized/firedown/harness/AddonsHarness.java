@@ -250,9 +250,9 @@ public final class AddonsHarness {
 
     /** Which add-ons stand behind the shield, and what the shield says. */
     private static void blockers() {
-        java.util.List<String> ubo = java.util.Arrays.asList("alarms", "dns", "menus", "privacy", "storage", "tabs",
+        java.util.List<String> ubo = java.util.Arrays.asList("alarms", "dns", "menus", "privacy", "publicSuffix", "storage", "tabs",
                 "unlimitedStorage", "webNavigation", "webRequest", "webRequestBlocking", "<all_urls>");
-        check("blockers: uBlock's own manifest (1.75.0) can block requests", AddonPolicy.blocksRequests(ubo, null));
+        check("blockers: uBlock's own manifest (1.78.2) can block requests", AddonPolicy.blocksRequests(ubo, null));
         check("blockers: webRequestBlocking with <all_urls> as an origin",
                 AddonPolicy.blocksRequests(java.util.Arrays.asList("webRequest", "webRequestBlocking"),
                         java.util.Collections.singletonList("<all_urls>")));
