@@ -10,7 +10,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 /**
  * The app's dialog builder: a dialog built here can't be captured over a
  * screen that can't be (SecureWindows). {@code show()} goes through
- * {@code create()} too.
+ * {@code create()} too. Its setters return the parent's type, so a variable
+ * that holds a chain of them is a MaterialAlertDialogBuilder.
  */
 public class SecureDialogBuilder extends MaterialAlertDialogBuilder {
 

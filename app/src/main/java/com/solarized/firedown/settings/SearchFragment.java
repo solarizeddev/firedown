@@ -9,6 +9,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceScreen;
 
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 import com.solarized.firedown.Preferences;
@@ -167,7 +168,7 @@ public class SearchFragment extends BasePreferenceFragment implements Preference
             suggestionField.setText(mSearchRepository.getCustomSuggestionUrl());
         }
 
-        SecureDialogBuilder builder = new SecureDialogBuilder(requireContext())
+        MaterialAlertDialogBuilder builder = new SecureDialogBuilder(requireContext())
                 .setTitle(editing
                         ? R.string.settings_search_custom_edit
                         : R.string.settings_search_custom_add)

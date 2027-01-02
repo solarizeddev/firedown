@@ -15,6 +15,7 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TimePicker;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.solarized.firedown.R;
 import com.solarized.firedown.geckoview.GeckoState;
 import com.solarized.firedown.ui.SecureDialogBuilder;
@@ -50,7 +51,7 @@ public class PromptViewFactory {
 
     // --- CHOICE PROMPT ---
     public static AlertDialog createChoiceDialog(Activity activity, GeckoState state, PromptDelegate.ChoicePrompt prompt, PromptResponseHandler handler) {
-        SecureDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state));
+        MaterialAlertDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state));
         builder.setTitle(prompt.title);
 
         GeckoChoiceAdapter adapter = new GeckoChoiceAdapter(activity, prompt.type);
@@ -94,7 +95,7 @@ public class PromptViewFactory {
 
     // --- COLOR PROMPT ---
     public static AlertDialog createColorDialog(Activity activity, GeckoState state, PromptDelegate.ColorPrompt prompt, PromptResponseHandler handler) {
-        SecureDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state));
+        MaterialAlertDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state));
         builder.setTitle(prompt.title);
 
         ListView list = new ListView(activity);
@@ -126,7 +127,7 @@ public class PromptViewFactory {
 
     // --- BUTTON PROMPT (Confirm) ---
     public static AlertDialog createButtonDialog(Activity activity, GeckoState state, PromptDelegate.ButtonPrompt prompt, PromptResponseHandler handler) {
-        SecureDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state))
+        MaterialAlertDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state))
                 .setTitle(prompt.title)
                 .setMessage(prompt.message)
                 .setPositiveButton(android.R.string.ok, (d, w) -> {
@@ -150,7 +151,7 @@ public class PromptViewFactory {
         container.setPadding(padding, padding / 2, padding, 0);
         container.addView(input);
 
-        SecureDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state))
+        MaterialAlertDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state))
                 .setTitle(prompt.title)
                 .setMessage(prompt.message)
                 .setView(container)
@@ -172,7 +173,7 @@ public class PromptViewFactory {
             String message,
             PermissionResponseHandler handler) {
 
-        SecureDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state));
+        MaterialAlertDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state));
 
         // Modern HTML parsing for the message (e.g., "Allow <b>google.com</b> to use camera?")
         builder.setMessage(Html.fromHtml(message, Html.FROM_HTML_MODE_LEGACY))
@@ -214,7 +215,7 @@ public class PromptViewFactory {
             GeckoSession.PromptDelegate.RepostConfirmPrompt prompt,
             PromptResponseHandler handler) {
 
-        SecureDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state))
+        MaterialAlertDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state))
                 .setTitle(R.string.prompt_repost_title)
                 .setMessage(R.string.prompt_repost_message)
                 .setPositiveButton(R.string.prompt_repost_positive_button_text, (d, w) -> {
@@ -236,7 +237,7 @@ public class PromptViewFactory {
             PromptDelegate.AlertPrompt prompt,
             PromptResponseHandler handler) {
 
-        SecureDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state))
+        MaterialAlertDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state))
                 .setTitle(prompt.title)
                 .setMessage(prompt.message)
                 .setPositiveButton(android.R.string.ok, (d, w) -> {
@@ -262,7 +263,7 @@ public class PromptViewFactory {
             PromptDelegate.AuthPrompt prompt,
             PromptResponseHandler handler) {
 
-        SecureDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state));
+        MaterialAlertDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state));
         builder.setTitle(prompt.title);
         if (prompt.message != null) {
             builder.setMessage(prompt.message);
@@ -329,7 +330,7 @@ public class PromptViewFactory {
             PromptDelegate.BeforeUnloadPrompt prompt,
             PromptResponseHandler handler) {
 
-        SecureDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state));
+        MaterialAlertDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state));
 
         // Usually, the message is "Changes you made may not be saved."
         builder.setTitle(R.string.prompt_before_unload_dialog_title)
@@ -376,7 +377,7 @@ public class PromptViewFactory {
 
 
         final DatePicker fDp = dp; final TimePicker fTp = tp;
-        SecureDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state))
+        MaterialAlertDialogBuilder builder = new SecureDialogBuilder(activity, resolveDialogTheme(state))
                 .setView(container)
                 .setPositiveButton(android.R.string.ok, (d, w) -> {
                     if (fDp != null) cal.set(fDp.getYear(), fDp.getMonth(), fDp.getDayOfMonth());
