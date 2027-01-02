@@ -7,7 +7,6 @@ import android.content.Intent;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.SystemClock;
-import android.text.format.Formatter;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -22,6 +21,7 @@ import com.solarized.firedown.R;
 import com.solarized.firedown.phone.DownloadsActivity;
 import com.solarized.firedown.utils.DebugLog;
 import com.solarized.firedown.utils.NotificationID;
+import com.solarized.firedown.utils.Utils;
 
 import javax.inject.Inject;
 
@@ -256,9 +256,9 @@ public class P2pShareService extends Service {
                 case CONNECTING, CONNECTED -> builder.setContentText(getString(R.string.p2p_state_connecting));
                 case TRANSFERRING -> {
                     builder.setContentText(getString(R.string.p2p_progress_of,
-                            Formatter.formatShortFileSize(this, state.done),
-                            Formatter.formatShortFileSize(this, state.total),
-                            Formatter.formatShortFileSize(this, state.rate)));
+                            Utils.getFileSize(state.done),
+                            Utils.getFileSize(state.total),
+                            Utils.getFileSize(state.rate)));
                     if (state.total > 0) {
                         builder.setProgress(100, (int) (state.done * 100 / state.total), false);
                     } else {

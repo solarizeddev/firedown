@@ -13,7 +13,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.format.DateUtils;
-import android.text.format.Formatter;
 import android.text.TextUtils;
 import android.view.View;
 import android.widget.Button;
@@ -63,6 +62,7 @@ import com.solarized.firedown.sync.crypto.SyncIdentity;
 import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.utils.NavigationUtils;
 import com.solarized.firedown.utils.QrCodes;
+import com.solarized.firedown.utils.Utils;
 
 import java.io.File;
 import java.io.OutputStream;
@@ -440,7 +440,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
         return getString(R.string.backup_last_seen,
                 getResources().getQuantityString(
                         R.plurals.settings_cloud_backup_file_count, files, files),
-                Formatter.formatShortFileSize(requireContext(), bytes));
+                Utils.getFileSize(bytes));
     }
 
     /** Which kind of place the folder row's glyph shows now (null = the

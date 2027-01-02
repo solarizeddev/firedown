@@ -5,7 +5,6 @@ import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
-import android.text.format.Formatter;
 import android.text.style.StyleSpan;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -26,6 +25,7 @@ import com.solarized.firedown.p2pshare.P2pShareController;
 import com.solarized.firedown.p2pshare.ShareState;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.NavigationUtils;
+import com.solarized.firedown.utils.Utils;
 
 import dagger.hilt.android.AndroidEntryPoint;
 
@@ -232,7 +232,7 @@ public class P2pReceiveFragment extends P2pShareBaseFragment {
         }
         ((TextView) view.findViewById(R.id.p2p_request_name)).setText(state.fileName);
         ((TextView) view.findViewById(R.id.p2p_request_size)).setText(
-                Formatter.formatShortFileSize(requireContext(), state.fileSize));
+                Utils.getFileSize(state.fileSize));
         String mime = mimeOf(state);
         ImageView icon = view.findViewById(R.id.p2p_request_icon);
         icon.setBackgroundTintList(ColorStateList.valueOf(MimeTypeThumbnail.groundColor(requireContext())));

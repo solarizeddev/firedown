@@ -3,12 +3,10 @@ package com.solarized.firedown.settings;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Bitmap;
-import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.text.format.DateUtils;
-import android.text.format.Formatter;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -17,12 +15,14 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.widget.AppCompatImageView;
 import androidx.core.content.FileProvider;
 import androidx.navigation.NavBackStackEntry;
 
 import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.Keys;
-import com.bumptech.glide.Glide;
+import com.bumptech.glide.request.RequestOptions;
+import com.solarized.firedown.GlideHelper;
 import com.solarized.firedown.R;
 import com.solarized.firedown.data.Download;
 import com.solarized.firedown.data.RestoredFileAccess;
@@ -35,6 +35,7 @@ import com.solarized.firedown.phone.dialogs.BaseBottomSheetDialogFragment;
 import com.solarized.firedown.utils.SheetGroups;
 import com.solarized.firedown.sync.VaultThumbnail;
 import com.solarized.firedown.utils.FileUriHelper;
+import com.solarized.firedown.utils.Utils;
 
 import java.io.File;
 import java.util.concurrent.Executor;
@@ -68,14 +69,11 @@ public class CloudBackupItemSheetDialogFragment extends BaseBottomSheetDialogFra
      */
     public static final String ARG_CLOUD_ONLY = "cb_cloud_only";
     /**
-     * Local file path whenever the list resolved a local copy — stored preview
-     * or not — so the header shows the same full-quality image the row does
-     * (local file first, stored JPEG only as the cloud-only fallback; see
-     * bindThumb). A PATH rather than an image: since the list moved its
-     * thumbnails onto Glide it holds no decoded bitmaps to hand over, and a
-     * Bundle was never the right carrier for one.
+     * The {@code DownloadEntity} of the file when it is still on this phone, for
+     * the header's picture: the frame the list shows (the stored preview is only
+     * for a file that is gone).
      */
-    public static final String ARG_LOCAL_PATH = "cb_local_path";
+    public static final String ARG_LOCAL = "cb_local";
 
     /** Saved-state key the list fragment observes; value is a Bundle (below). */
     public static final String RESULT = "cb_item_result";
@@ -109,7 +107,7 @@ public class CloudBackupItemSheetDialogFragment extends BaseBottomSheetDialogFra
         ((TextView) mView.findViewById(R.id.cb_sheet_title)).setText(name);
         ((TextView) mView.findViewById(R.id.cb_sheet_meta)).setText(metaFor(mime, size, downloadedAt));
         bindThumb(mView.findViewById(R.id.cb_sheet_thumb), thumb,
-                args != null ? args.getString(ARG_LOCAL_PATH) : null, mime);
+                args != null ? args.getParcelable(ARG_LOCAL) : null, mime);
         // The one place the removed row marker's information lives now: stated
         // once, next to the action it qualifies. Absent (false) is also what an
         // unresolved lookup yields, which is the safe direction — the sheet
@@ -255,7 +253,7 @@ public class CloudBackupItemSheetDialogFragment extends BaseBottomSheetDialogFra
             if (sb.length() > 0) {
                 sb.append(" · ");
             }
-            sb.append(Formatter.formatShortFileSize(requireContext(), size));
+            sb.append(Utils.getFileSize(size));
         }
         if (downloadedAt > 0) {
             if (sb.length() > 0) {
@@ -267,23 +265,11 @@ public class CloudBackupItemSheetDialogFragment extends BaseBottomSheetDialogFra
         return sb.toString();
     }
 
-    private void bindThumb(ImageView thumb, String thumbData, String localPath, String mime) {
+    private void bindThumb(AppCompatImageView thumb, String thumbData,
+                           @Nullable DownloadEntity local, String mime) {
         thumb.setClipToOutline(true);
-        if (localPath != null) {
-            // The file is still on this device: load it through Glide (which
-            // already holds the Downloads list's thumbnail for it) — the same
-            // local-first precedence as the list row, so the sheet header shows
-            // the identical, full-quality frame rather than the smaller stored
-            // JPEG. The mime glyph is placeholder AND error, so a miss or a
-            // failure lands on exactly the state the fallbacks below give.
-            Drawable glyph = MimeTypeThumbnail.generateDrawable(
-                    requireContext(), mime != null ? mime : "application/octet-stream", true);
-            Glide.with(this)
-                    .load(new File(localPath))
-                    .placeholder(glyph)
-                    .error(glyph)
-                    .dontAnimate()
-                    .into(thumb);
+        if (local != null) {
+            GlideHelper.load(local, new RequestOptions(), thumb);
             return;
         }
         Bitmap bmp = VaultThumbnail.decode(thumbData);

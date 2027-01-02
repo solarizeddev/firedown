@@ -3,7 +3,6 @@ package com.solarized.firedown.settings;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.text.TextUtils;
-import android.text.format.Formatter;
 import android.util.AttributeSet;
 import android.view.View;
 import android.widget.ImageView;
@@ -20,6 +19,7 @@ import com.google.android.material.color.MaterialColors;
 import com.solarized.firedown.R;
 import com.solarized.firedown.settings.ui.FlatPreference;
 import com.solarized.firedown.sync.BackupStores;
+import com.solarized.firedown.utils.Utils;
 
 import java.util.function.Supplier;
 
@@ -211,7 +211,7 @@ public class CloudStatusPreference extends Preference implements FlatPreference 
             return ctx.getString(R.string.folder_backup_hero_title);
         }
         return ctx.getString(R.string.backup_hero_size,
-                Formatter.formatShortFileSize(ctx, mTotalBytes));
+                Utils.getFileSize(mTotalBytes));
     }
 
     /**

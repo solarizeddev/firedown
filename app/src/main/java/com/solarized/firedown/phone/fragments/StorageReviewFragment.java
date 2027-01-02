@@ -5,7 +5,6 @@ import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.format.Formatter;
 import android.view.LayoutInflater;
 import android.view.MenuItem;
 import android.view.View;
@@ -33,6 +32,7 @@ import com.solarized.firedown.ui.RecyclerPadding;
 import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.ui.adapters.StorageReviewAdapter;
 import com.solarized.firedown.utils.NavigationUtils;
+import com.solarized.firedown.utils.Utils;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -291,14 +291,14 @@ public class StorageReviewFragment extends BaseFocusFragment {
             }
         }
         int n = selected.size();
-        String size = Formatter.formatShortFileSize(context, bytes);
+        String size = Utils.getFileSize(bytes);
         if (n == 0) {
             showBar(false);
             int total = mRows.size();
             mToolbar.setSubtitle(total == 0 ? null
                     : getResources().getQuantityString(
                             R.plurals.settings_cloud_backup_file_count, total, total)
-                    + " · " + Formatter.formatShortFileSize(context, mTotalBytes));
+                    + " · " + Utils.getFileSize(mTotalBytes));
         } else {
             mDeleteButton.setText(getResources().getQuantityString(
                     R.plurals.storage_review_delete_button, n, n, size));
@@ -400,7 +400,7 @@ public class StorageReviewFragment extends BaseFocusFragment {
         // lambda below needs a frozen copy.
         final long freed = bytes;
         Context context = requireContext();
-        String size = Formatter.formatShortFileSize(context, freed);
+        String size = Utils.getFileSize(freed);
         StringBuilder message = new StringBuilder(
                 getString(R.string.storage_review_confirm_message, size));
         if (backed > 0) {
@@ -444,7 +444,7 @@ public class StorageReviewFragment extends BaseFocusFragment {
         View root = getView();
         if (root != null) {
             makeSnackbar(root, getString(R.string.storage_review_done,
-                    Formatter.formatShortFileSize(app, bytes)), false).show();
+                    Utils.getFileSize(bytes)), false).show();
         }
     }
 }

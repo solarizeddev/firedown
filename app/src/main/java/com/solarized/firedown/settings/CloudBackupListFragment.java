@@ -7,7 +7,6 @@ import android.text.TextUtils;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.os.StatFs;
-import android.text.format.Formatter;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.TextView;
@@ -65,6 +64,7 @@ import com.solarized.firedown.ui.LCEERecyclerView;
 import com.solarized.firedown.ui.RecyclerPadding;
 import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.utils.NavigationUtils;
+import com.solarized.firedown.utils.Utils;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -845,7 +845,7 @@ public class CloudBackupListFragment extends Fragment
         }
         String line1 = getResources().getQuantityString(
                 R.plurals.settings_cloud_backup_file_count, mEntries.size(), mEntries.size())
-                + " · " + Formatter.formatShortFileSize(requireContext(), totalBytes);
+                + " · " + Utils.getFileSize(totalBytes);
         if (mTransferActive) {
             line1 = getString(mTransferRunning
                     ? R.string.home_cloud_backing_up
@@ -1038,23 +1038,14 @@ public class CloudBackupListFragment extends Fragment
         // where the row marker's information moved to.
         args.putBoolean(CloudBackupItemSheetDialogFragment.ARG_CLOUD_ONLY,
                 isCloudOnly(entry));
-        // A pre-preview entry (entry.thumb == null) may still have a
-        // display-backfilled thumbnail in the adapter — hand THAT to the sheet,
-        // re-encoded in the manifest-thumb shape, so the sheet header matches
-        // the row instead of degrading to the mime glyph (on-device report).
         args.putString(CloudBackupItemSheetDialogFragment.ARG_THUMB, entry.thumb);
-        // No stored preview: hand the sheet the LOCAL FILE PATH the row resolved,
-        // so its header shows the same image the row does instead of degrading to
-        // the mime glyph (an on-device report). A path, not a bitmap — the row no
-        // longer holds decoded bitmaps at all, Glide does, and a Bundle is the
-        // wrong place for an image either way.
-        // Passed whenever a local copy was resolved — stored preview or not —
-        // because the sheet, like the row, now prefers the local file.
+        // The download the row takes its picture from, when the file is still on
+        // this phone: the sheet shows the same frame.
         if (mAdapter != null) {
             Object model = mAdapter.thumbModel(entry.objectId);
             if (model instanceof DownloadEntity) {
-                args.putString(CloudBackupItemSheetDialogFragment.ARG_LOCAL_PATH,
-                        ((DownloadEntity) model).getFilePath());
+                args.putParcelable(CloudBackupItemSheetDialogFragment.ARG_LOCAL,
+                        (DownloadEntity) model);
             }
         }
         NavigationUtils.navigateSafe(mNavController,
@@ -1135,7 +1126,7 @@ public class CloudBackupListFragment extends Fragment
             long bytes = mViewModel.selectedBytes();
             String title = getString(R.string.action_mode_selected, n);
             if (bytes > 0) {
-                title = title + " · " + Formatter.formatShortFileSize(requireContext(), bytes);
+                title = title + " · " + Utils.getFileSize(bytes);
             }
             mToolbar.setTitle(title);
         }
@@ -1567,7 +1558,7 @@ public class CloudBackupListFragment extends Fragment
             total += Math.max(0, e.size);
         }
         Context ctx = requireContext();
-        String totalText = Formatter.formatShortFileSize(ctx, total);
+        String totalText = Utils.getFileSize(total);
         long free = freeDownloadBytes();
         boolean fits = free < 0 || free >= total;
         String message;
@@ -1575,10 +1566,10 @@ public class CloudBackupListFragment extends Fragment
             message = getString(R.string.cloud_restore_all_message_no_free, totalText);
         } else if (fits) {
             message = getString(R.string.cloud_restore_all_message, totalText,
-                    Formatter.formatShortFileSize(ctx, free));
+                    Utils.getFileSize(free));
         } else {
             message = getString(R.string.cloud_restore_all_no_space, totalText,
-                    Formatter.formatShortFileSize(ctx, free));
+                    Utils.getFileSize(free));
         }
         int n = targets.size();
         AlertDialog dialog = new SecureDialogBuilder(ctx)

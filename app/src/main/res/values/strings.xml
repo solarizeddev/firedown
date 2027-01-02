@@ -253,18 +253,18 @@
     <string name="settings_account_summary">Encrypted download backup in a folder you choose, and bookmark sync. One recovery code</string>
     <!-- The recovery code unlocks BOTH bookmarks and backups. -->
     <string name="settings_sync_show_code_shared_summary">Show it, or use one from another phone</string>
-    <string name="settings_sync_switch_summary">Off. Bookmarks stay on this device</string>
+    <string name="settings_sync_switch_summary">Off. Bookmarks stay on this phone</string>
     <string name="settings_sync_never_synced">On. Not synced yet</string>
     <string name="settings_sync_last_synced">On. Last synced %1$s</string>
     <string name="settings_sync_restore_action">Restore</string>
     <!-- The bookmarks switch until there is a code and a backup place. -->
     <string name="settings_sync_link_title">I have a recovery code</string>
     <string name="settings_sync_link_dialog_title">Enter your recovery code</string>
-    <string name="settings_sync_link_dialog_message">Paste the code from your other device. Its backups are readable here once this device also uses the same backup folder.</string>
+    <string name="settings_sync_link_dialog_message">Paste the code from your other phone. Its backups are readable here once this phone also uses the same backup folder.</string>
     <string name="settings_sync_link_ok">Code restored</string>
     <string name="settings_sync_link_bad">That recovery code doesn\'t look right</string>
-    <string name="settings_sync_link_replace_title">Replace this device\'s recovery code?</string>
-    <string name="settings_sync_link_replace_message">This device will use the other device\'s key. The two share a backup only when they also use the same backup folder.\n\nNothing is deleted, but anything already backed up under this device\'s current code needs that code to be read. Save it first.</string>
+    <string name="settings_sync_link_replace_title">Replace this phone\'s recovery code?</string>
+    <string name="settings_sync_link_replace_message">This phone will use the other phone\'s key. The two share a backup only when they also use the same backup folder.\n\nNothing is deleted, but anything already backed up under this phone\'s current code needs that code to be read. Save it first.</string>
     <string name="settings_sync_link_replace_action">Continue</string>
     <string name="settings_sync_code_show_qr">Show QR code</string>
     <string name="settings_sync_code_hide_qr">Hide QR code</string>
@@ -307,7 +307,7 @@
          "only key" warning; the Safe Folder snackbar), the rest is website
          copy — one page kept current instead of 17 translated string sets. -->
     <string name="settings_sync_delete_backup_title">Delete backed-up bookmarks</string>
-    <string name="settings_sync_delete_backup_message">Deletes your bookmarks from your backup and turns off sync. The bookmarks on this device are kept. Other devices that still sync add theirs again.</string>
+    <string name="settings_sync_delete_backup_message">Deletes your bookmarks from your backup and turns off sync. The bookmarks on this phone are kept. Other phones that still sync add theirs again.</string>
     <string name="settings_sync_delete_action">Delete</string>
     <string name="settings_sync_delete_backup_done">Bookmarks deleted from your backup</string>
     <string name="settings_sync_delete_failed">Couldn\'t delete. Try again later</string>
@@ -369,7 +369,7 @@
 
     <string name="settings_cloud_backup_delete_title">Delete backed-up files</string>
     <string name="settings_cloud_delete_title">Delete backup data</string>
-    <string name="settings_cloud_backup_delete_message">Permanently erases every backed-up file from your backup folder. The downloads on this device are kept.</string>
+    <string name="settings_cloud_backup_delete_message">Permanently erases every backed-up file from your backup folder. The downloads on this phone are kept.</string>
     <string name="settings_cloud_backup_delete_action">Delete</string>
     <string name="settings_cloud_backup_delete_started">Deleting your backup from the folder…</string>
     <string name="settings_cloud_backup_delete_done">Your backup was deleted</string>
@@ -494,7 +494,7 @@
     <string name="folder_backup_failed_notif_title_noname">Couldn\'t back up a file</string>
     <string name="cloud_backup_started">Backing up…</string>
     <string name="cloud_backup_none_eligible">Select finished files to back up</string>
-    <string name="cloud_backup_safe_excluded">Safe Folder files stay on this device and can\'t be backed up</string>
+    <string name="cloud_backup_safe_excluded">Safe Folder files stay on this phone and can\'t be backed up</string>
     <string name="cloud_backup_failed">Couldn\'t back up this file. Try again</string>
     <string name="cloud_backup_notification_title">Backing up</string>
     <!-- Backups list (backed-up files) + per-item restore/remove. -->
@@ -516,8 +516,8 @@
     <string name="cloud_backup_cancel_action">Cancel backup</string>
     <string name="cloud_backup_view">View</string>
     <string name="cloud_backup_delete_title">Remove from backup?</string>
-    <string name="cloud_backup_delete_message">Removes the selected files from your backup folder. Downloads on this device are kept.</string>
-    <string name="cloud_backup_only_copy">This is your only copy. It is no longer on this device.</string>
+    <string name="cloud_backup_delete_message">Removes the selected files from your backup folder. Downloads on this phone are kept.</string>
+    <string name="cloud_backup_only_copy">This is your only copy. It is no longer on this phone.</string>
     <plurals name="cloud_backup_delete_last_copies">
         <item quantity="one">%d of the selected files is your only copy.</item>
         <item quantity="other">%d of the selected files are your only copies.</item>
@@ -1170,9 +1170,9 @@
         <item quantity="one">Restore %d file to this phone?</item>
         <item quantity="other">Restore %d files to this phone?</item>
     </plurals>
-    <string name="cloud_restore_all_message">%1$s will download into Downloads. %2$s is free on this device.</string>
+    <string name="cloud_restore_all_message">%1$s will download into Downloads. %2$s is free on this phone.</string>
     <string name="cloud_restore_all_message_no_free">%1$s will download into Downloads.</string>
-    <string name="cloud_restore_all_no_space">This needs %1$s, but only %2$s is free on this device. Free up space first.</string>
+    <string name="cloud_restore_all_no_space">This needs %1$s, but only %2$s is free on this phone. Free up space first.</string>
     <!-- Built-in translator (Gecko's Firefox Translations): the Settings
          door + sub-screen, the browser popup row, the translate sheet and the
          offer snackbar. Translated across the 16 maintained locales. -->
@@ -1228,7 +1228,7 @@
 
     <!-- Storage screen (StorageFragment). storage_free: %1$s = a size, e.g. "41 GB". -->
     <string name="storage_title">Storage</string>
-    <string name="storage_free">%1$s free on this device</string>
+    <string name="storage_free">%1$s free on this phone</string>
     <string name="storage_review">Review storage</string>
     <string name="storage_other">Other</string>
     <string name="storage_vault_note">Files in the Safe Folder aren’t counted here.</string>

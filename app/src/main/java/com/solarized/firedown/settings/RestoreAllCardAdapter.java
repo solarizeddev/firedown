@@ -1,7 +1,6 @@
 package com.solarized.firedown.settings;
 
 import android.content.Context;
-import android.text.format.Formatter;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -13,6 +12,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.solarized.firedown.R;
 import com.solarized.firedown.sync.model.VaultEntry;
+import com.solarized.firedown.utils.Utils;
 
 import java.util.List;
 
@@ -71,9 +71,9 @@ final class RestoreAllCardAdapter extends RecyclerView.Adapter<RestoreAllCardAda
         Context context = holder.itemView.getContext();
         holder.title.setText(context.getResources().getQuantityString(
                 R.plurals.backup_only_in_backup, mFiles, mFiles));
-        String size = Formatter.formatShortFileSize(context, mBytes);
+        String size = Utils.getFileSize(mBytes);
         holder.line.setText(mFree < 0 ? size : context.getString(R.string.backup_restore_space,
-                size, Formatter.formatShortFileSize(context, mFree)));
+                size, Utils.getFileSize(mFree)));
     }
 
     static final class CardHolder extends RecyclerView.ViewHolder {

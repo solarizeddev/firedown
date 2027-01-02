@@ -5,7 +5,6 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Bundle;
-import android.text.format.Formatter;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.TextView;
@@ -25,6 +24,7 @@ import com.solarized.firedown.p2pshare.P2pShareCopy;
 import com.solarized.firedown.p2pshare.ShareState;
 import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.utils.NavigationUtils;
+import com.solarized.firedown.utils.Utils;
 
 import javax.inject.Inject;
 
@@ -161,14 +161,14 @@ public abstract class P2pShareBaseFragment extends BaseFocusFragment {
                 state != null && state.stage == ShareState.Stage.DONE ? View.VISIBLE : View.GONE);
         String tag;
         if (!moving) {
-            tag = size > 0 ? Formatter.formatShortFileSize(requireContext(), size) : "";
+            tag = size > 0 ? Utils.getFileSize(size) : "";
         } else if (state.reconnecting) {
             tag = getString(R.string.p2p_reconnecting);
         } else {
             tag = getString(R.string.p2p_progress_of,
-                    Formatter.formatShortFileSize(requireContext(), state.done),
-                    Formatter.formatShortFileSize(requireContext(), state.total),
-                    Formatter.formatShortFileSize(requireContext(), state.rate));
+                    Utils.getFileSize(state.done),
+                    Utils.getFileSize(state.total),
+                    Utils.getFileSize(state.rate));
         }
         if (moving) {
             bar.setProgress(percentOf(state));

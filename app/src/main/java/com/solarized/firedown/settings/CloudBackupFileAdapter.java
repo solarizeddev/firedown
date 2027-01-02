@@ -5,7 +5,6 @@ import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.text.format.DateUtils;
-import android.text.format.Formatter;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -36,6 +35,7 @@ import com.solarized.firedown.glide.VaultThumbModel;
 import com.solarized.firedown.sync.model.VaultEntry;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.SelectionStyling;
+import com.solarized.firedown.utils.Utils;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -610,7 +610,7 @@ public class CloudBackupFileAdapter extends RecyclerView.Adapter<RecyclerView.Vi
             Context ctx = itemView.getContext();
             name.setText(entry.name);
             bindMimeChip(mime, mimeText);
-            size.setText(Formatter.formatShortFileSize(ctx, entry.size));
+            size.setText(Utils.getFileSize(entry.size));
             // Date only. The cloud-only state used to append "· Not on this
             // device" here and that was REMOVED: on an established install
             // almost every backed-up file has since been cleared from Downloads,

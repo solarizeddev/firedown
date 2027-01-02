@@ -8,7 +8,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.StatFs;
 import android.text.TextUtils;
-import android.text.format.Formatter;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -45,6 +44,7 @@ import com.solarized.firedown.ui.SecureDialogBuilder;
 import com.solarized.firedown.ui.StorageBarView;
 import com.solarized.firedown.utils.FileUriHelper;
 import com.solarized.firedown.utils.NavigationUtils;
+import com.solarized.firedown.utils.Utils;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -276,13 +276,13 @@ public class StorageFragment extends BaseFocusFragment {
 
         mTotalBytes = totalBytes;
         refreshUpsell();
-        mTotal.setText(Formatter.formatShortFileSize(requireContext(), totalBytes));
+        mTotal.setText(Utils.getFileSize(totalBytes));
         String count = getResources().getQuantityString(
                 R.plurals.settings_cloud_backup_file_count, totalFiles, totalFiles);
         long free = freeBytes();
         mDetail.setText(free > 0
                 ? count + " · " + getString(R.string.storage_free,
-                        Formatter.formatShortFileSize(requireContext(), free))
+                        Utils.getFileSize(free))
                 : count);
 
         int[] colors = new int[types.length];
@@ -305,7 +305,7 @@ public class StorageFragment extends BaseFocusFragment {
             row.findViewById(R.id.storage_legend_dot)
                     .setBackgroundTintList(ColorStateList.valueOf(colors[i]));
             ((TextView) row.findViewById(R.id.storage_legend_name)).setText(type.label);
-            String size = Formatter.formatShortFileSize(requireContext(), bytes[i])
+            String size = Utils.getFileSize(bytes[i])
                     + " · " + getResources().getQuantityString(
                             R.plurals.settings_cloud_backup_file_count, files[i], files[i]);
             ((TextView) row.findViewById(R.id.storage_legend_size)).setText(size);
@@ -456,7 +456,7 @@ public class StorageFragment extends BaseFocusFragment {
             mOffloadCard.setVisibility(View.GONE);
             return;
         }
-        String size = Formatter.formatShortFileSize(requireContext(), mOffloadBytes);
+        String size = Utils.getFileSize(mOffloadBytes);
         int n = candidates.size();
         mOffloadSummary.setText(getResources().getQuantityString(
                 R.plurals.storage_offload_summary, n, n, size));
@@ -540,7 +540,7 @@ public class StorageFragment extends BaseFocusFragment {
             }
             showOffload(new ArrayList<>());
             snack(getString(R.string.storage_offload_done,
-                    Formatter.formatShortFileSize(app, bytes)), true);
+                    Utils.getFileSize(bytes)), true);
         }));
     }
 
