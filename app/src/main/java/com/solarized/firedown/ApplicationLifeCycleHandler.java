@@ -33,6 +33,7 @@ import com.solarized.firedown.phone.DownloadsActivity;
 import com.solarized.firedown.phone.LockActivity;
 import com.solarized.firedown.phone.VaultActivity;
 import com.solarized.firedown.data.workers.MediaListenerWorker;
+import com.solarized.firedown.sync.VaultBackupWorker;
 import com.solarized.firedown.ui.SecureWindows;
 
 import java.util.Set;
@@ -162,7 +163,14 @@ public class ApplicationLifeCycleHandler implements Application.ActivityLifecycl
             sOtherScreensStarted++;
         }
         updateWindowSecureMode(activity);
+        if (mWasHidden) {
+            mWasHidden = false;
+            mHeavyExecutor.execute(() -> VaultBackupWorker.resumeAutomatic(mContext, mDownloadDatabase));
+        }
     }
+
+    /** No screen of the app has been visible since this was set. */
+    private boolean mWasHidden = true;
 
     @Override
     public void onActivityResumed(@NonNull Activity activity) {
@@ -248,6 +256,7 @@ public class ApplicationLifeCycleHandler implements Application.ActivityLifecycl
         }
         if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             Log.d(TAG, "App went to background - Securing session");
+            mWasHidden = true;
 
             // Both run on the HEAVY executor, not @DiskIO: a recursive cache
             // sweep (and the full mirror rewrite + encrypt) can take a long

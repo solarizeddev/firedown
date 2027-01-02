@@ -38,6 +38,7 @@ final class P2pSignalingClient {
     /** Backoff after a transient poll failure before retrying. */
     private static final long POLL_RETRY_MS = 1_500;
     private static final long POLL_RETRY_MAX_MS = 15_000;
+    private static final int FETCH_TRIES = 3;
 
     private final OkHttpClient mClient;
     private volatile boolean mStopped;
@@ -69,7 +70,7 @@ final class P2pSignalingClient {
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
     interface Result {
-        /** {@code value} is the body on success, or null on failure/expiry. */
+        /** {@code value} is the body on success, or null on failure. */
         void done(@Nullable String value);
     }
 
@@ -79,10 +80,29 @@ final class P2pSignalingClient {
         post(base + "/o/" + id, offer, cb);
     }
 
-    /** Receiver: fetch the offer for {@code id} (null if not there / expired). */
+    /**
+     * Receiver: fetch the offer for {@code id}: "" when the mailbox has none
+     * (any more), null when it could not be asked, after {@link #FETCH_TRIES}.
+     */
     void fetchOffer(@NonNull String base, @NonNull String id, @NonNull Result cb) {
-        Request request = new Request.Builder().url(base + "/o/" + id).get().build();
-        enqueue(request, cb, false);
+        fetchOffer(new Request.Builder().url(base + "/o/" + id).get().build(), 1, cb);
+    }
+
+    private void fetchOffer(Request request, int attempt, Result cb) {
+        enqueue(request, body -> {
+            if (body != null || attempt >= FETCH_TRIES || mStopped) {
+                cb.done(body);
+                return;
+            }
+            try {
+                Thread.sleep(POLL_RETRY_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                cb.done(null);
+                return;
+            }
+            fetchOffer(request, attempt + 1, cb);
+        }, false);
     }
 
     /**
@@ -165,13 +185,13 @@ final class P2pSignalingClient {
             @Override
             public void onResponse(@NonNull Call c, @NonNull Response response) {
                 try (Response r = response) {
-                    if (!r.isSuccessful()) {
-                        cb.done(null);
-                    } else if (statusOnly) {
-                        cb.done("ok");
+                    if (statusOnly) {
+                        cb.done(r.isSuccessful() ? "ok" : null);
+                    } else if (r.isSuccessful()) {
+                        cb.done(r.body() != null ? r.body().string().trim() : "");
                     } else {
-                        String body = r.body() != null ? r.body().string().trim() : "";
-                        cb.done(body.isEmpty() ? null : body);
+                        // 4xx: no such id. Anything else may pass.
+                        cb.done(r.code() / 100 == 4 && r.code() != 429 ? "" : null);
                     }
                 } catch (IOException e) {
                     cb.done(null);

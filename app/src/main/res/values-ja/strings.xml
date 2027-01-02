@@ -877,6 +877,8 @@
     <string name="backup_found_scan">コードをスキャン</string>
     <string name="backup_found_new">新しいバックアップを始める</string>
     <string name="backup_found_wrong">これは別のバックアップのコードです</string>
+    <string name="backup_found_replaces">この端末の復元コードは置き換えられます。そのコードで保存したファイルがある場合は、先にコードを保存してください。</string>
+    <string name="backup_code_other">すでにバックアップがあります</string>
     <string name="backup_hero_new_phone">新しい端末ですか？同じ保存先を選び、リカバリーコードを入力してください。</string>
     <string name="backup_last_seen">前回の確認: %1$s、%2$s</string>
     <string name="backup_look_failed">%1$s を確認できませんでした</string>

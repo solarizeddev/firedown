@@ -791,6 +791,8 @@
     <string name="backup_found_scan">Kodu tara</string>
     <string name="backup_found_new">Yeni yedek başlat</string>
     <string name="backup_found_wrong">Bu kod başka bir yedeğe ait</string>
+    <string name="backup_found_replaces">Bu telefonun kendi kurtarma kodu değiştirilecek. Altında dosyalarınız varsa önce onu kaydedin.</string>
+    <string name="backup_code_other">Zaten bir yedeğim var</string>
     <string name="backup_hero_new_phone">Yeni telefon mu? Aynı yeri seçin, sonra kurtarma kodunuzu girin.</string>
     <string name="backup_last_seen">Son görülen: %1$s, %2$s</string>
     <string name="backup_look_failed">%1$s içine bakılamadı</string>

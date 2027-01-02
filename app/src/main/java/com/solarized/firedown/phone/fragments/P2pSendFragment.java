@@ -148,6 +148,11 @@ public class P2pSendFragment extends P2pShareBaseFragment {
     /* ── handing it over ────────────────────────────────────────────────── */
 
     private void want(@NonNull Handed how) {
+        ShareState state = mP2pController.peekState();
+        if (state == null || state.role != ShareState.Role.SEND) {
+            startOver(how); // cancelled from the notification meanwhile
+            return;
+        }
         mWanted = how;
         repaint();
     }
@@ -161,6 +166,7 @@ public class P2pSendFragment extends P2pShareBaseFragment {
         mP2pController.startSend(mDownloadEntity);
     }
 
+    /** Counts as sent once the sheet is up: "Copy" on it is not reported. */
     private void sendLink(@NonNull String link) {
         Intent intent = new Intent(Intent.ACTION_SEND);
         intent.setType("text/plain");

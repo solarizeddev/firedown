@@ -132,6 +132,10 @@ public class SyncSettingsFragment extends BasePreferenceFragment
     private Snackbar mCheckingSnackbar;
     /** One look at a time: a second answer would open a second dialog. */
     private boolean mLooking;
+    /** The scanner was opened from "There is a backup here". */
+    private boolean mScanningForFound;
+    /** The new code's dialog, which waits for "I've saved it". */
+    private AlertDialog mNewCode;
 
     /** Last bookmark-sync state seen, so the failure snackbar fires only on a
      *  fresh SYNCING -> ERROR transition (not on every entry with a stale
@@ -297,6 +301,24 @@ public class SyncSettingsFragment extends BasePreferenceFragment
             mLastLoaded = null;
         }
         updateState();
+        showNewCode();
+    }
+
+    @Override
+    public void onDestroyView() {
+        if (mNewCode != null) {
+            mNewCode.dismiss(); // shown again by onResume until it is saved
+            mNewCode = null;
+        }
+        super.onDestroyView();
+    }
+
+    @Override
+    public void onDestroy() {
+        if (isRemoving() || requireActivity().isFinishing()) {
+            mCloudBackup.forgetWaiting();
+        }
+        super.onDestroy();
     }
 
     @Override
@@ -485,17 +507,14 @@ public class SyncSettingsFragment extends BasePreferenceFragment
     }
 
     /**
-     * The place is chosen and answers. With a code the backup is set up;
-     * without one, whether there is a backup in it decides what comes next.
+     * The place is chosen and answers; whether there is a backup in it decides
+     * what comes next, also for a phone that has a code: the backup there may
+     * be another phone's.
      */
     private void onPlaceSet() {
         mLastLoaded = null;
         updateState();
-        if (mCloudBackup.hasAccount()) {
-            onSetUpComplete();
-        } else {
-            lookForBackup(null);
-        }
+        lookForBackup(null);
     }
 
     /** {@code code} is one just scanned, put in the field. */
@@ -505,14 +524,17 @@ public class SyncSettingsFragment extends BasePreferenceFragment
             return;
         }
         mLooking = true;
+        boolean hadCode = mCloudBackup.hasAccount();
         showChecking(view, R.string.backup_looking);
         mCloudBackup.findBackups(found -> {
             mLooking = false;
             hideChecking();
-            if (!isAdded() || getView() == null || mCloudBackup.hasAccount()) {
+            if (!isAdded() || getView() == null || mCloudBackup.hasAccount() != hadCode) {
                 return;
             }
-            if (!found.looked) {
+            if (hadCode && (!found.looked || found.ours || found.accounts.isEmpty())) {
+                onSetUpComplete();
+            } else if (!found.looked) {
                 // Not "none": a new backup started now would hide the old one.
                 Snackbar.make(getView(), getString(R.string.backup_look_failed,
                                 mCloudBackup.providerLabel()), Snackbar.LENGTH_INDEFINITE)
@@ -529,7 +551,9 @@ public class SyncSettingsFragment extends BasePreferenceFragment
     private void showFound(@NonNull Set<String> accounts, @Nullable String code) {
         View view = getLayoutInflater().inflate(R.layout.dialog_backup_found, null);
         TextView message = view.findViewById(R.id.found_message);
-        message.setText(getString(R.string.backup_found_message, mCloudBackup.locationLabel()));
+        String found = getString(R.string.backup_found_message, mCloudBackup.locationLabel());
+        message.setText(mCloudBackup.hasAccount()
+                ? found + "\n\n" + getString(R.string.backup_found_replaces) : found);
         TextInputLayout layout = view.findViewById(R.id.found_code_layout);
         TextInputEditText field = view.findViewById(R.id.found_code);
         if (code != null) {
@@ -567,6 +591,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
         });
         view.findViewById(R.id.found_scan).setOnClickListener(v -> {
             dialog.dismiss();
+            mScanningForFound = true;
             openRecoveryCodeScanner();
         });
         view.findViewById(R.id.found_new).setOnClickListener(v -> {
@@ -864,11 +889,17 @@ public class SyncSettingsFragment extends BasePreferenceFragment
             return;
         }
         mSyncManager.createRecoveryCode(grouped -> {
-            if (isAdded()) {
-                showCodeDialog(grouped, true, this::onSetUpComplete);
+            if (isResumed()) { // else onResume shows it
+                showNewCode();
                 updateState();
             }
         });
+    }
+
+    private void showNewCode() {
+        if (mNewCode == null && mSyncManager.isUnsaved()) {
+            mNewCode = showCodeDialog(mSyncManager.recoveryCodeForDisplay(), true);
+        }
     }
 
     /**
@@ -1091,28 +1122,23 @@ public class SyncSettingsFragment extends BasePreferenceFragment
      * it must not be created and dismissed unsaved. The dialog is non-cancelable in
      * the create mode so Done (post-check) is the only exit, not a stray outside-tap.
      */
-    private void showCodeDialog(@Nullable String grouped, boolean requireSaved) {
-        showCodeDialog(grouped, requireSaved, null);
-    }
-
-    /** {@code onDone} runs after Done closes the dialog (create mode). */
-    private void showCodeDialog(@Nullable String grouped, boolean requireSaved,
-                                @Nullable Runnable onDone) {
+    @Nullable
+    private AlertDialog showCodeDialog(@Nullable String grouped, boolean isNew) {
         if (grouped == null) {
             snackbar(getString(R.string.settings_sync_code_unavailable));
-            return;
+            return null;
         }
         View view = getLayoutInflater().inflate(R.layout.dialog_sync_show_code, null);
         TextView codeText = view.findViewById(R.id.sync_code_text);
         codeText.setText(grouped);
 
         CheckBox savedCheck = view.findViewById(R.id.sync_code_saved_check);
-        savedCheck.setVisibility(requireSaved ? View.VISIBLE : View.GONE);
+        savedCheck.setVisibility(isNew ? View.VISIBLE : View.GONE);
         bindCodeQr(view, grouped);
 
         AlertDialog dialog = new SecureDialogBuilder(requireContext())
-                .setCancelable(!requireSaved)
-                .setTitle(requireSaved
+                .setCancelable(!isNew)
+                .setTitle(isNew
                         ? R.string.settings_sync_code_created_title
                         : R.string.settings_sync_show_code_title)
                 .setView(view)
@@ -1122,15 +1148,29 @@ public class SyncSettingsFragment extends BasePreferenceFragment
         view.findViewById(R.id.sync_code_save_file)
                 .setOnClickListener(v -> showExportCaveatDialog());
         Button done = view.findViewById(R.id.sync_code_done);
-        done.setEnabled(!requireSaved);
+        done.setEnabled(!isNew);
         savedCheck.setOnCheckedChangeListener((b, checked) -> done.setEnabled(checked));
         done.setOnClickListener(v -> {
             dialog.dismiss();
-            if (onDone != null && isAdded()) {
-                onDone.run();
+            if (isNew) {
+                mNewCode = null;
+                mSyncManager.setUnsaved(false);
+                onSetUpComplete();
             }
         });
+        View other = view.findViewById(R.id.sync_code_other);
+        other.setVisibility(isNew ? View.VISIBLE : View.GONE);
+        other.setOnClickListener(v -> {
+            // The wrong folder or account was looked in: back to the place.
+            dialog.dismiss();
+            mNewCode = null;
+            mSyncManager.dropUnsaved();
+            mLastLoaded = null;
+            updateState();
+            showPlaceChooser();
+        });
         dialog.show();
+        return dialog;
     }
 
     /**
@@ -1175,11 +1215,12 @@ public class SyncSettingsFragment extends BasePreferenceFragment
                         snackbar(getString(R.string.settings_sync_scan_bad));
                         return;
                     }
-                    if (mCloudBackup.hasAccount()) {
+                    if (mCloudBackup.hasAccount() && !mScanningForFound) {
                         showLinkCodeInput(trimmed);
                     } else {
                         // For the backup just found; looked for again, since
                         // the scanner may have outlived this view.
+                        mScanningForFound = false;
                         lookForBackup(trimmed);
                     }
                 });

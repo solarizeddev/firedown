@@ -877,6 +877,8 @@
     <string name="backup_found_scan">扫描恢复码</string>
     <string name="backup_found_new">新建备份</string>
     <string name="backup_found_wrong">这是另一个备份的恢复码</string>
+    <string name="backup_found_replaces">这部手机自己的恢复码将被替换。如果有文件使用该恢复码，请先保存它。</string>
+    <string name="backup_code_other">我已有备份</string>
     <string name="backup_hero_new_phone">换新手机了？选择同一位置，然后输入恢复码。</string>
     <string name="backup_last_seen">上次看到：%1$s，%2$s</string>
     <string name="backup_look_failed">无法查看 %1$s</string>

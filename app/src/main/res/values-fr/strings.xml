@@ -889,6 +889,8 @@
     <string name="backup_found_scan">Scanner le code</string>
     <string name="backup_found_new">Commencer une nouvelle sauvegarde</string>
     <string name="backup_found_wrong">Ce code est celui d\'une autre sauvegarde</string>
+    <string name="backup_found_replaces">Le code de récupération de ce téléphone sera remplacé. Enregistrez-le d\'abord si des fichiers en dépendent.</string>
+    <string name="backup_code_other">J\'ai déjà une sauvegarde</string>
     <string name="backup_hero_new_phone">Nouveau téléphone ? Choisissez le même lieu, puis saisissez votre code de récupération.</string>
     <string name="backup_last_seen">Vu pour la dernière fois : %1$s, %2$s</string>
     <string name="backup_look_failed">Impossible de regarder dans %1$s</string>

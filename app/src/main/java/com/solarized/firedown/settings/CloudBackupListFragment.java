@@ -1527,8 +1527,16 @@ public class CloudBackupListFragment extends Fragment
      *  yet: what the user most likely came for. */
     private boolean offersRestore() {
         if (!mPrefs.getBoolean(Preferences.CLOUD_BACKUP_OFFER_RESTORE, false)
-                || isSearchActive() || mEntries.isEmpty()) {
+                || isSearchActive() || mEntries.isEmpty()
+                || mCloudOnly.isEmpty()) { // not looked up yet, or nothing to offer
             return false;
+        }
+        for (VaultEntry entry : mEntries) {
+            if (!isCloudOnly(entry)) {
+                // Files are coming back: the offer did its job.
+                mPrefs.edit().putBoolean(Preferences.CLOUD_BACKUP_OFFER_RESTORE, false).apply();
+                return false;
+            }
         }
         return restorableEntries().size() == mEntries.size();
     }

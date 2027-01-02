@@ -718,6 +718,8 @@
     <string name="backup_found_scan">Skanni kood</string>
     <string name="backup_found_new">Alusta uut varundust</string>
     <string name="backup_found_wrong">See kood on teise varunduse jaoks</string>
+    <string name="backup_found_replaces">Selle telefoni oma taastekood asendatakse. Kui selle all on faile, salvesta see enne.</string>
+    <string name="backup_code_other">Mul on juba varukoopia</string>
     <string name="backup_hero_new_phone">Uus telefon? Vali sama koht ja sisesta oma taastekood.</string>
     <string name="backup_last_seen">Viimati nähtud: %1$s, %2$s</string>
     <string name="backup_look_failed">Kohta %1$s ei õnnestunud vaadata</string>

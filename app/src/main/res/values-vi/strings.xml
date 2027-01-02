@@ -628,6 +628,8 @@
     <string name="backup_found_scan">Quét mã</string>
     <string name="backup_found_new">Bắt đầu bản sao lưu mới</string>
     <string name="backup_found_wrong">Mã này là của bản sao lưu khác</string>
+    <string name="backup_found_replaces">Mã khôi phục riêng của điện thoại này sẽ bị thay thế. Hãy lưu lại trước nếu bạn có tệp dùng mã đó.</string>
+    <string name="backup_code_other">Tôi đã có bản sao lưu</string>
     <string name="backup_hero_new_phone">Điện thoại mới? Chọn cùng nơi lưu, rồi nhập mã khôi phục của bạn.</string>
     <string name="backup_last_seen">Lần cuối thấy: %1$s, %2$s</string>
     <string name="backup_look_failed">Không thể xem trong %1$s</string>

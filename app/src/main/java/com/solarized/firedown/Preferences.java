@@ -91,6 +91,7 @@ public class Preferences {
     /** True when the last terminal sync was a (non-transient) failure — drives
      *  the toolbar indicator's error state. Cleared on the next success. */
     public static final String SYNC_LAST_ERROR = "com.solarized.firedown.preferences.sync.last.error";
+    public static final String SYNC_CODE_UNSAVED = "com.solarized.firedown.preferences.sync.code.unsaved";
     /** Sync was switched off because no backup place is chosen; the Bookmarks
      *  banner says that instead of announcing sync. */
     public static final String SYNC_STOPPED = "com.solarized.firedown.preferences.sync.stopped";

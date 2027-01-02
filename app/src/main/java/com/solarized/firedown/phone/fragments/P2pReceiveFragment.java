@@ -180,7 +180,10 @@ public class P2pReceiveFragment extends P2pShareBaseFragment {
                     mine.received == null ? null
                             : new Act(R.string.p2p_open, () -> openItemWith(mine.received)),
                     null, new Act(R.string.p2p_done, this::closeFinished));
-            case ERROR -> showFailure(view, mine, new Act(R.string.p2p_scan_code, this::scan),
+            case ERROR -> showFailure(view, mine, mine.retryCode == null
+                            ? new Act(R.string.p2p_scan_code, this::scan)
+                            : new Act(R.string.p2p_try_again,
+                                    () -> receive(mine.retryCode, mine.arrivedRemote)),
                     new Act(R.string.cancel, this::closeFinished));
             default -> showMessage(view, getString(R.string.p2p_state_connecting),
                     getString(R.string.p2p_can_leave), true, null, null, cancel);

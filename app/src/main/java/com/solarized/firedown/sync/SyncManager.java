@@ -155,10 +155,31 @@ public class SyncManager {
     public void createRecoveryCode(Consumer<String> onCode) {
         byte[] code = SyncIdentity.generateRecoveryCode();
         new SyncSecrets(context).store(code);
+        setUnsaved(true);
         String grouped = SyncIdentity.grouped(SyncIdentity.encodeRecoveryCode(code));
         SyncSecrets.wipe(code);
         if (onCode != null) {
             onCode.accept(grouped);
+        }
+    }
+
+    /**
+     * A new code the user has not said they saved. It is shown until then,
+     * also when the first dialog went away with its screen.
+     */
+    public boolean isUnsaved() {
+        return prefs.getBoolean(Preferences.SYNC_CODE_UNSAVED, false) && hasCode();
+    }
+
+    public void setUnsaved(boolean unsaved) {
+        prefs.edit().putBoolean(Preferences.SYNC_CODE_UNSAVED, unsaved).apply();
+    }
+
+    /** Takes a new code back: nothing was stored under it yet. */
+    public void dropUnsaved() {
+        if (isUnsaved()) {
+            new SyncSecrets(context).clear();
+            setUnsaved(false);
         }
     }
 
@@ -202,6 +223,7 @@ public class SyncManager {
                 SyncSecrets.wipe(code);
                 prefs.edit()
                         .putBoolean(Preferences.CLOUD_BACKUP_ENABLED, true)
+                        .remove(Preferences.SYNC_CODE_UNSAVED)
                         .remove(Preferences.SYNC_LAST_SYNCED_AT)
                         .remove(Preferences.SYNC_LAST_ERROR)
                         .remove(Preferences.CLOUD_LAST_TOTAL_BYTES)

@@ -1172,12 +1172,11 @@ public class P2pShareController {
                         return; // torn down while fetching
                     }
                     if (offer == null || !offer.startsWith(OFFER_PREFIX)) {
-                        // Expired or garbage, or this phone is offline.
-                        boolean online = networkAllowsRelayFetch();
-                        if (!online) {
+                        if (offer == null) { // not asked: the link may be fine
                             mState.relayAvailable = false;
+                            mState.retryCode = OFFER_REF_PREFIX + id;
                         }
-                        postError(online ? ShareState.ERROR_BAD_CODE : ShareState.ERROR_NO_PATH,
+                        postError(offer == null ? ShareState.ERROR_NO_PATH : ShareState.ERROR_BAD_CODE,
                                 "no offer behind the link");
                         return;
                     }
@@ -1489,8 +1488,8 @@ public class P2pShareController {
                 mRecvName = json.optString("name", "");
                 mRecvMime = json.optString("mime", "");
                 mRecvSize = json.optLong("size", 0);
-                mRecvAnswerUrl = json.optString("ans", "");
-                mRecvRendezvousUrl = json.optString("rvz", "");
+                mRecvAnswerUrl = lanUrl(json.optString("ans", ""));
+                mRecvRendezvousUrl = mailboxUrl(json.optString("rvz", ""));
                 if (mState != null) {
                     mState.fileName = mRecvName;
                     mState.mime = mRecvMime;
@@ -2062,6 +2061,24 @@ public class P2pShareController {
                 });
             }, hasLan ? ANSWER_RENDEZVOUS_HEADSTART_MS : 0);
         }
+    }
+
+    /*
+     * The two return addresses come from the offer, which anyone can write. Only
+     * an address on the local network and our own mailbox are ever sent to.
+     */
+
+    @NonNull
+    private static String lanUrl(@NonNull String raw) {
+        HttpUrl url = HttpUrl.parse(raw);
+        boolean local = url != null && !url.isHttps()
+                && url.host().matches("(10|192\\.168|172\\.(1[6-9]|2\\d|3[01]))(\\.\\d{1,3}){2,3}");
+        return local ? raw : "";
+    }
+
+    @NonNull
+    private static String mailboxUrl(@NonNull String raw) {
+        return raw.startsWith(Preferences.P2P_RENDEZVOUS_URL + "/a/") && HttpUrl.parse(raw) != null ? raw : "";
     }
 
     /** POST a body to one return endpoint (the sender's LAN listener or the

@@ -88,6 +88,8 @@ public final class ShareState {
 
     /** Receiver: the offer arrived by link (phones apart). */
     public boolean arrivedRemote;
+    /** Receiver, after an error: the short code that could not be looked up. */
+    @Nullable public String retryCode;
     public long done;
     public long total;
     public long rate;
@@ -133,6 +135,7 @@ public final class ShareState {
         s.handed = handed;
         s.offerExpiresAt = offerExpiresAt;
         s.arrivedRemote = arrivedRemote;
+        s.retryCode = retryCode;
         s.done = done;
         s.total = total;
         s.rate = rate;

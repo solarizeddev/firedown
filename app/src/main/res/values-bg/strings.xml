@@ -740,6 +740,8 @@
     <string name="backup_found_scan">Сканиране на кода</string>
     <string name="backup_found_new">Нов архив</string>
     <string name="backup_found_wrong">Този код е за друг архив</string>
+    <string name="backup_found_replaces">Собственият код за възстановяване на този телефон ще бъде заменен. Първо го запазете, ако имате файлове под него.</string>
+    <string name="backup_code_other">Вече имам архив</string>
     <string name="backup_hero_new_phone">Нов телефон? Изберете същото място, после въведете кода за възстановяване.</string>
     <string name="backup_last_seen">Последно видяно: %1$s, %2$s</string>
     <string name="backup_look_failed">%1$s не можа да се провери</string>

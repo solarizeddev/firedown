@@ -821,25 +821,30 @@ public class CloudBackupManager {
         public final boolean looked;
         /** The accounts there; names only the recovery code can match. */
         public final Set<String> accounts;
+        /** One of them is this phone's. */
+        public final boolean ours;
 
-        Found(boolean looked, Set<String> accounts) {
+        Found(boolean looked, Set<String> accounts, boolean ours) {
             this.looked = looked;
             this.accounts = accounts;
+            this.ours = ours;
         }
     }
 
-    /** Looks for a backup in the chosen place, for a phone with no recovery
-     *  code yet: a new one must not be started beside the user's own. */
+    /** Looks for a backup in the place just chosen: a new one must not be
+     *  started beside the user's own without asking. */
     public void findBackups(@NonNull Consumer<Found> onResult) {
         folderExecutor.execute(() -> {
             Found found;
             try {
-                found = new Found(true, store().accounts());
+                Set<String> accounts = store().accounts();
+                String code = recoveryCodeForDisplay();
+                found = new Found(true, accounts, code != null && opens(code, accounts));
             } catch (IOException | RuntimeException e) {
                 if (BuildConfig.DEBUG) {
                     Log.w(TAG_LOG, "findBackups: the place could not be listed", e);
                 }
-                found = new Found(false, Collections.emptySet());
+                found = new Found(false, Collections.emptySet(), false);
             }
             Found answer = found;
             main.post(() -> onResult.accept(answer));
@@ -869,6 +874,11 @@ public class CloudBackupManager {
         for (DownloadEntity entity : entities) {
             mWaitingForSetUp.add(entity.getId());
         }
+    }
+
+    /** The set-up was left: they are not started by a later one. */
+    public void forgetWaiting() {
+        mWaitingForSetUp.clear();
     }
 
     /** The set-up is complete: the code is there and the place answers.

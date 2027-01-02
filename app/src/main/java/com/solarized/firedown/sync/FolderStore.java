@@ -601,16 +601,16 @@ public final class FolderStore implements BackupStore {
         if (!exists(root)) {
             throw new UnreachableException("backup folder is gone");
         }
-        childDirs(tree, root); // whole, or "none" below would be a guess
+        listChildren(tree, root, true); // whole, or "none" below would be a guess
         Uri backupRoot = backupRoot(tree, root, false);
         if (backupRoot == null) {
             return out;
         }
-        for (Doc account : childDirs(tree, backupRoot)) {
+        for (Doc account : listChildren(tree, backupRoot, true)) {
             if (!BackupLayout.isAccountName(account.name)) {
                 continue;
             }
-            for (Doc dir : childDirs(tree, account.uri)) {
+            for (Doc dir : listChildren(tree, account.uri, true)) {
                 Children files = listing(tree, dir.uri, false);
                 for (Doc d : files.docs) {
                     if (BackupLayout.isBackupFile(dir.name, d.name)) {
@@ -624,15 +624,6 @@ public final class FolderStore implements BackupStore {
             }
         }
         return out;
-    }
-
-    /** The directories in {@code parent}, all of them or an error. */
-    private List<Doc> childDirs(Uri tree, Uri parent) throws IOException {
-        Children children = listing(tree, parent, true);
-        if (children.partial) {
-            throw new IOException("the folder could not be listed whole");
-        }
-        return children.docs;
     }
 
     @Nullable
@@ -675,7 +666,11 @@ public final class FolderStore implements BackupStore {
     /** Lists a directory. {@code dirsOnly} keeps the projection walk cheap
      *  for the layout lookups; the objects listing wants every file. */
     private List<Doc> listChildren(Uri tree, Uri parent, boolean dirsOnly) throws IOException {
-        return listing(tree, parent, dirsOnly).docs;
+        Children children = listing(tree, parent, dirsOnly);
+        if (children.partial) {
+            throw new IOException("the folder could not be listed whole");
+        }
+        return children.docs;
     }
 
     /**

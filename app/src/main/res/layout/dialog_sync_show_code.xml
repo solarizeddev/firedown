@@ -12,6 +12,7 @@
     one frame.
 -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content">
@@ -73,48 +74,58 @@
 
         </LinearLayout>
 
-        <LinearLayout
+        <!-- In one row, or two when the language or the font needs it. -->
+        <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:baselineAligned="false"
-            android:orientation="horizontal">
+            android:layout_marginTop="12dp">
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/sync_code_copy"
                 style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1.1"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
                 android:minWidth="0dp"
-                android:paddingHorizontal="8dp"
+                android:paddingHorizontal="12dp"
                 android:text="@string/settings_sync_code_copy" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/sync_code_save_file"
                 style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1.4"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
                 android:minWidth="0dp"
-                android:paddingHorizontal="8dp"
+                android:paddingHorizontal="12dp"
                 android:text="@string/settings_sync_code_save_file" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/sync_code_qr_toggle"
                 style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_marginStart="8dp"
-                android:layout_weight="0.8"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
                 android:checkable="true"
                 android:contentDescription="@string/settings_sync_code_show_qr"
                 android:minWidth="0dp"
-                android:paddingHorizontal="8dp"
+                android:paddingHorizontal="12dp"
                 android:text="@string/backup_code_qr" />
 
-        </LinearLayout>
+            <androidx.constraintlayout.helper.widget.Flow
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                app:constraint_referenced_ids="sync_code_copy,sync_code_save_file,sync_code_qr_toggle"
+                app:flow_firstHorizontalBias="0"
+                app:flow_firstHorizontalStyle="packed"
+                app:flow_horizontalBias="0"
+                app:flow_horizontalGap="8dp"
+                app:flow_horizontalStyle="packed"
+                app:flow_lastHorizontalBias="0"
+                app:flow_lastHorizontalStyle="packed"
+                app:flow_wrapMode="chain"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent" />
+
+        </androidx.constraintlayout.widget.ConstraintLayout>
 
         <!-- Visible with the QR too: Done waits for it. -->
         <com.google.android.material.checkbox.MaterialCheckBox
@@ -133,6 +144,15 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="@string/settings_sync_code_done" />
+
+        <!-- A new code only: the place looked in was not the right one. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/sync_code_other"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/backup_code_other"
+            android:visibility="gone" />
 
     </LinearLayout>
 

@@ -35,17 +35,21 @@ import com.google.common.util.concurrent.ListenableFuture;
 import com.solarized.firedown.App;
 import com.solarized.firedown.BuildConfig;
 import com.solarized.firedown.GlideHelper;
+import com.solarized.firedown.data.Download;
+import com.solarized.firedown.data.DownloadDatabase;
 import com.solarized.firedown.data.RestoredFileAccess;
 import com.solarized.firedown.data.entity.DownloadEntity;
 import com.solarized.firedown.Preferences;
 import com.solarized.firedown.R;
+import com.solarized.firedown.data.repository.DownloadDataRepository;
 import com.solarized.firedown.phone.SettingsActivity;
 import com.solarized.firedown.sync.crypto.SyncIdentity;
 
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.util.concurrent.Executor;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
 
 import dagger.assisted.Assisted;
 import dagger.assisted.AssistedInject;
@@ -100,6 +104,12 @@ public class VaultBackupWorker extends TransferWorker {
     /** On every backup the app started by itself; the switch cancels by it. */
     public static final String TAG_AUTO = "backup_auto";
     private static final String AUTO_PREFIX = "auto:";
+    /** On an automatic one: the download's row id. */
+    private static final String TAG_ID = "bid:";
+    private static final String KEY_ID = "id";
+    /** More than this is not uploaded without the foreground service, where
+     *  Android ends a job after ten minutes and it would start over each time. */
+    private static final long BACKGROUND_MAX_BYTES = 100L * 1024 * 1024;
     /** The exact thumbnail frame position (µs) the Downloads list uses for this
      *  download (GlideHelper.thumbnailFrameUs), so the stored preview matches. */
     public static final String KEY_FRAME_US = "frame_us";
@@ -159,6 +169,7 @@ public class VaultBackupWorker extends TransferWorker {
 
     private final Context mContext;
     private final SharedPreferences mPrefs;
+    private final DownloadDataRepository mDownloads;
     /** The most recent setProgressAsync future, drained before returning a Result. */
     private ListenableFuture<Void> mLastProgress;
     /** The most recent foreground-notification update (the determinate bar),
@@ -216,6 +227,33 @@ public class VaultBackupWorker extends TransferWorker {
                         request(context, entity, constraints, true));
     }
 
+    /**
+     * The app is on screen: the automatic ones that Android did not let run in
+     * the foreground before go on now. Off the main thread.
+     */
+    public static void resumeAutomatic(Context context, DownloadDatabase database) {
+        WorkManager manager = WorkManager.getInstance(context.getApplicationContext());
+        List<WorkInfo> infos;
+        try {
+            infos = manager.getWorkInfosByTag(TAG_AUTO).get();
+        } catch (ExecutionException | InterruptedException e) {
+            return;
+        }
+        for (WorkInfo info : infos) {
+            if (info.getState() != WorkInfo.State.ENQUEUED || info.getRunAttemptCount() == 0) {
+                continue;
+            }
+            for (String tag : info.getTags()) {
+                DownloadEntity entity = tag.startsWith(TAG_ID) ? database.downloadDao()
+                        .findByIdSync(Integer.parseInt(tag.substring(TAG_ID.length()))) : null;
+                if (entity != null) {
+                    manager.enqueueUniqueWork(AUTO_PREFIX + uniqueName(entity), ExistingWorkPolicy.REPLACE,
+                            request(context, entity, info.getConstraints(), true));
+                }
+            }
+        }
+    }
+
     /** Whether this work has not started and may be waiting for Wi-Fi: not a
      *  transfer under way, whatever the other states say. */
     public static boolean isWaiting(WorkInfo info) {
@@ -229,6 +267,7 @@ public class VaultBackupWorker extends TransferWorker {
             origin = entity.getFileUrl();
         }
         Data input = new Data.Builder()
+                .putInt(KEY_ID, entity.getId())
                 .putString(KEY_PATH, entity.getFilePath())
                 .putString(KEY_MIME, entity.getFileMimeType())
                 .putString(KEY_NAME, entity.getFileName())
@@ -245,7 +284,7 @@ public class VaultBackupWorker extends TransferWorker {
                 .addTag(TAG_MIME + truncateTag(entity.getFileMimeType()))
                 .addTag(TAG_SIZE + entity.getFileSize());
         if (automatic) {
-            builder.addTag(TAG_AUTO);
+            builder.addTag(TAG_AUTO).addTag(TAG_ID + entity.getId());
         }
         return builder.build();
     }
@@ -296,24 +335,32 @@ public class VaultBackupWorker extends TransferWorker {
     public VaultBackupWorker(
             @Assisted @NonNull Context context,
             @Assisted @NonNull WorkerParameters params,
-            SharedPreferences prefs) {
+            SharedPreferences prefs,
+            DownloadDataRepository downloads) {
         super(context, params);
         this.mContext = context;
         this.mPrefs = prefs;
+        this.mDownloads = downloads;
     }
 
-    private static final Executor LANE = newLane("backup");
+    private boolean isAutomatic() {
+        return getTags().contains(TAG_AUTO);
+    }
+
+    private static final Lane LANE = new Lane("backup");
 
     @NonNull
     @Override
-    Executor lane() {
+    Lane lane() {
         return LANE;
     }
 
     @NonNull
     @Override
     ForegroundInfo waitingInfo() {
-        return foregroundInfo(getInputData().getString(KEY_NAME));
+        // An automatic one may have moved to the Safe Folder while it waited;
+        // named once its row was read.
+        return foregroundInfo(isAutomatic() ? null : getInputData().getString(KEY_NAME));
     }
 
     @NonNull
@@ -325,6 +372,15 @@ public class VaultBackupWorker extends TransferWorker {
         String origin = getInputData().getString(KEY_ORIGIN);
         long downloadedAt = getInputData().getLong(KEY_DOWNLOADED_AT, 0L);
         long frameUs = getInputData().getLong(KEY_FRAME_US, 0L);
+        if (isAutomatic()) {
+            // Hours may have passed: where it is now, or no backup at all.
+            DownloadEntity entity = mDownloads.findByIdSync(getInputData().getInt(KEY_ID, 0));
+            if (entity == null || entity.isFileSafe() || entity.getFileStatus() != Download.FINISHED) {
+                return Result.success();
+            }
+            path = entity.getFilePath();
+            name = entity.getFileName();
+        }
         if (path == null) {
             if (BuildConfig.DEBUG) {
                 Log.e(TAG, "backup failed: no path in input data");
@@ -365,7 +421,10 @@ public class VaultBackupWorker extends TransferWorker {
         // refuses (rare), the work still runs in the background.
         try {
             setForegroundAsync(foregroundInfo(name)).get();
-        } catch (Exception ignored) {
+        } catch (Exception refused) {
+            if (isAutomatic() && size > BACKGROUND_MAX_BYTES) {
+                return Result.retry(); // or when the app is opened, resumeAutomatic
+            }
             // Couldn't go foreground — proceed in the background.
         }
 
@@ -402,6 +461,7 @@ public class VaultBackupWorker extends TransferWorker {
                             + "and other phones will show the mime glyph)"
                             : thumb.length() + " b64 chars"));
         }
+        final String source = path;
         final String fName = name;
         final String fMime = mime;
         publishProgress(fName, fMime, 0, size);
@@ -412,9 +472,9 @@ public class VaultBackupWorker extends TransferWorker {
                         origin, downloadedAt);
             } else {
                 engine.backupStream(file.getName(), size, () -> {
-                    ParcelFileDescriptor pfd = RestoredFileAccess.openReadOnly(mContext, path);
+                    ParcelFileDescriptor pfd = RestoredFileAccess.openReadOnly(mContext, source);
                     if (pfd == null) {
-                        throw new FileNotFoundException("restored file not readable: " + path);
+                        throw new FileNotFoundException("restored file not readable: " + source);
                     }
                     return new ParcelFileDescriptor.AutoCloseInputStream(pfd);
                 }, mime, thumb, (done, total) -> publishProgress(fName, fMime, done, total),

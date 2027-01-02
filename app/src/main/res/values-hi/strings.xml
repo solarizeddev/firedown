@@ -719,6 +719,8 @@
     <string name="backup_found_scan">कोड स्कैन करें</string>
     <string name="backup_found_new">नया बैकअप शुरू करें</string>
     <string name="backup_found_wrong">यह कोड किसी और बैकअप का है</string>
+    <string name="backup_found_replaces">इस फ़ोन का अपना रिकवरी कोड बदल दिया जाएगा। अगर उसके तहत आपकी फ़ाइलें हैं, तो पहले उसे सहेज लें।</string>
+    <string name="backup_code_other">मेरे पास पहले से बैकअप है</string>
     <string name="backup_hero_new_phone">नया फ़ोन? वही जगह चुनें, फिर अपना रिकवरी कोड डालें।</string>
     <string name="backup_last_seen">पिछली बार: %1$s, %2$s</string>
     <string name="backup_look_failed">%1$s में देखा नहीं जा सका</string>

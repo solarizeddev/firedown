@@ -3,6 +3,7 @@ package com.solarized.firedown.phone;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.Window;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -11,6 +12,7 @@ import androidx.navigation.NavController;
 import androidx.navigation.NavDestination;
 import androidx.navigation.fragment.NavHostFragment;
 
+import com.google.android.material.snackbar.Snackbar;
 import com.solarized.firedown.BaseActivity;
 import com.solarized.firedown.IntentActions;
 import com.solarized.firedown.R;
@@ -177,6 +179,9 @@ public class DownloadsActivity extends BaseActivity {
         String code = P2pShareController.stripDeepLink(data.toString());
         if (!code.startsWith(P2pShareController.OFFER_PREFIX)
                 && !code.startsWith(P2pShareController.OFFER_REF_PREFIX)) {
+            // Also what an older version sends as a reply, which is not taken any more.
+            Snackbar.make(findViewById(Window.ID_ANDROID_CONTENT), R.string.p2p_error_bad_code,
+                    Snackbar.LENGTH_LONG).show();
             return;
         }
         Bundle args = new Bundle();

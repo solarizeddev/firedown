@@ -345,6 +345,8 @@
     <string name="backup_found_scan">Scan the code</string>
     <string name="backup_found_new">Start a new backup</string>
     <string name="backup_found_wrong">This code is for another backup</string>
+    <string name="backup_found_replaces">This phone\'s own recovery code is replaced. Save it first if you have files under it.</string>
+    <string name="backup_code_other">I already have a backup</string>
     <string name="backup_hero_new_phone">New phone? Choose the same place, then enter your recovery code.</string>
     <string name="backup_last_seen">Last seen: %1$s, %2$s</string>
     <string name="backup_look_failed">Couldn\'t look in %1$s</string>

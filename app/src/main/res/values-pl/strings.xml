@@ -803,6 +803,8 @@
     <string name="backup_found_scan">Zeskanuj kod</string>
     <string name="backup_found_new">Zacznij nową kopię</string>
     <string name="backup_found_wrong">Ten kod jest do innej kopii</string>
+    <string name="backup_found_replaces">Kod odzyskiwania tego telefonu zostanie zastąpiony. Najpierw go zapisz, jeśli masz pod nim pliki.</string>
+    <string name="backup_code_other">Mam już kopię zapasową</string>
     <string name="backup_hero_new_phone">Nowy telefon? Wybierz to samo miejsce i wpisz swój kod odzyskiwania.</string>
     <string name="backup_last_seen">Ostatnio widziane: %1$s, %2$s</string>
     <string name="backup_look_failed">Nie udało się sprawdzić %1$s</string>

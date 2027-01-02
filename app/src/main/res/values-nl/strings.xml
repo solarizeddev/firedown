@@ -791,6 +791,8 @@
     <string name="backup_found_scan">Code scannen</string>
     <string name="backup_found_new">Nieuwe back-up beginnen</string>
     <string name="backup_found_wrong">Deze code hoort bij een andere back-up</string>
+    <string name="backup_found_replaces">De eigen herstelcode van deze telefoon wordt vervangen. Bewaar die eerst als je er bestanden onder hebt.</string>
+    <string name="backup_code_other">Ik heb al een back-up</string>
     <string name="backup_hero_new_phone">Nieuwe telefoon? Kies dezelfde plaats en voer dan je herstelcode in.</string>
     <string name="backup_last_seen">Laatst gezien: %1$s, %2$s</string>
     <string name="backup_look_failed">Kon niet kijken in %1$s</string>

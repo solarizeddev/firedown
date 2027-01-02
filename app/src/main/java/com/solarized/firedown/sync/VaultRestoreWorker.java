@@ -28,7 +28,6 @@ import com.solarized.firedown.utils.GalleryPublisher;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.util.concurrent.Executor;
 
 import dagger.assisted.Assisted;
 import dagger.assisted.AssistedInject;
@@ -109,11 +108,11 @@ public class VaultRestoreWorker extends TransferWorker {
         this.mRepo = repo;
     }
 
-    private static final Executor LANE = newLane("restore");
+    private static final Lane LANE = new Lane("restore");
 
     @NonNull
     @Override
-    Executor lane() {
+    Lane lane() {
         return LANE;
     }
 

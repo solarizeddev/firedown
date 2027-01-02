@@ -120,4 +120,6 @@
     <dimen name="settings_group_gap">16dp</dimen>
     <!-- The largest the Send screen draws its code. -->
     <dimen name="p2p_qr_size">280dp</dimen>
+    <!-- A longer label takes a second line (p2p_message_card). -->
+    <dimen name="message_button_max_width">240dp</dimen>
 </resources>
