@@ -10,6 +10,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.text.Bidi;
 import java.util.Locale;
 
 /** The facts on a finished download, for every sort, filter and type. */
@@ -103,5 +104,30 @@ public class DownloadFactsTest {
             assertFalse("just under " + at + " reads " + below, below.startsWith("1,024"));
             assertTrue(at, at.startsWith("1 "));
         }
+    }
+
+    /** What the eye meets, from the right end of the line leftwards. */
+    @Test
+    public void rightToLeftTheFactsFollowTheTypeInOrder() {
+        String line = " · 1080p · 0:40 · 45 MB · CC ES";
+        assertEquals(line, DownloadFacts.inReadingOrder(line, false));
+        assertEquals("", DownloadFacts.inReadingOrder("", true));
+        assertEquals("CC ES · 45 MB · 0:40 · 1080p · ", onScreen(DownloadFacts.inReadingOrder(line, true)));
+        assertEquals("0:40 · 1080p", onScreen(DownloadFacts.inReadingOrder("1080p · 0:40", true)));
+    }
+
+    /** The characters as drawn, left to right, the direction marks left out. */
+    private static String onScreen(String line) {
+        Bidi bidi = new Bidi(line, Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT);
+        byte[] levels = new byte[line.length()];
+        Character[] drawn = new Character[line.length()];
+        for (int i = 0; i < drawn.length; i++) {
+            levels[i] = (byte) bidi.getLevelAt(i);
+            drawn[i] = line.charAt(i);
+        }
+        Bidi.reorderVisually(levels, 0, drawn, 0, drawn.length);
+        StringBuilder text = new StringBuilder();
+        for (char c : drawn) if (c < '\u2000') text.append(c);
+        return text.toString();
     }
 }

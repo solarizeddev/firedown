@@ -1475,8 +1475,9 @@ public class DownloadItemAdapter extends PagingDataAdapter<Object, RecyclerView.
                         mGroupingSort == Sorting.SORT_SIZE, mSuppressMime);
                 boolean mimeShown = holder.mimeText != null
                         && holder.mimeText.getVisibility() == View.VISIBLE;
-                String shown = TextUtils.isEmpty(label) ? ""
-                        : (mimeShown ? " · " + label : label);
+                String shown = DownloadFacts.inReadingOrder(TextUtils.isEmpty(label) ? ""
+                        : (mimeShown ? " · " + label : label),
+                        mContext.getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL);
                 // ── Cloud-backup mark, TRAILING this row (see CloudMark.trailing;
                 // the list's twin is the LEADING mark on its facts line). The
                 // row stays visible for the mark alone when every text fact

@@ -33,6 +33,21 @@ final class DownloadFacts {
     }
 
     /**
+     * The line as a right-to-left screen reads it. Facts are mostly digits and
+     * Latin letters ("1080p"), so such a line was laid out left to right: its
+     * first separator stood at the far end and the last fact touched the type
+     * label. Here the line runs right to left and each fact keeps its own
+     * direction ("45 MB" stays "45 MB").
+     */
+    static String inReadingOrder(String line, boolean rightToLeft) {
+        if (!rightToLeft || line.isEmpty()) return line;
+        boolean first = !line.startsWith(SEPARATOR);
+        String facts = first ? line : line.substring(SEPARATOR.length());
+        return '\u200F' + (first ? "" : SEPARATOR)
+                + '\u2068' + facts.replace(SEPARATOR, '\u2069' + SEPARATOR + '\u2068') + '\u2069';
+    }
+
+    /**
      * The list row's third line: the identifying fact first, housekeeping
      * after. A null {@code date} is one the header already states.
      */

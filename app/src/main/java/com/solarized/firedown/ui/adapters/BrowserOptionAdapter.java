@@ -494,7 +494,8 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
         // starting or ending never re-cuts the line.
         holder.factsRow.setPaddingRelative(0, 0, Math.round(arrow), 0);
         bindOptions(holder, item);
-        String shown = TextUtils.isEmpty(facts) ? "" : (mimeShown && !TextUtils.isEmpty(label) ? " · " + facts : facts);
+        String shown = DownloadFacts.inReadingOrder(TextUtils.isEmpty(facts) ? ""
+                : (mimeShown && !TextUtils.isEmpty(label) ? " · " + facts : facts), rightToLeft(context));
         if (badge != 0) {
             holder.meta.setText(mBadges.trailingBadge(holder.meta, shown, badge,
                     !shown.isEmpty() || mimeShown));
@@ -1156,6 +1157,10 @@ public class BrowserOptionAdapter extends ListAdapter<CaptureItem, RecyclerView.
             case CaptureMark.FAILED -> R.drawable.capture_badge_failed;
             default -> 0;
         };
+    }
+
+    private static boolean rightToLeft(@NonNull Context context) {
+        return context.getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
     }
 
     @Nullable
