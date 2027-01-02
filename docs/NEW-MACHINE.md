@@ -35,9 +35,8 @@ It refuses an existing version, sha256s the asset, and prints the
 
 1. Install: JDK 17, Android SDK (platform 37.1;
    Android Studio installs these on first sync), `git`, `bash`, `tar`,
-   `sha256sum`, and the **GitHub CLI**: `gh auth login` (the library repo is
-   private; this is the only credential the fetch needs. Without `gh`, export
-   `GITHUB_TOKEN` with read access to it instead.)
+   `sha256sum`, and the **GitHub CLI**: `gh auth login` (the only
+   credential the fetch needs. Without `gh`, export `GITHUB_TOKEN` instead.)
 2. Clone the app and build:
    ```bash
    git clone https://github.com/solarizeddev/firedown.git && cd firedown

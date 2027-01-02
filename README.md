@@ -14,9 +14,10 @@
 
 - Downloads video, audio, and images from YouTube, Twitch, Instagram, X, Facebook, Vimeo, and most websites
 - 4K downloads and background YouTube playback, no Premium needed
-- Convert to MP3, AAC, or GIF
+- Extracts a video's audio as its own file, without re-encoding
 - uBlock Origin ad blocking, configured out of the box
-- Private Vault — PIN/biometric-locked storage for sensitive files
+- Safe Folder — files behind your PIN or fingerprint
+- Optional encrypted backup and bookmark sync to storage you choose: a folder, a WebDAV server or an S3 bucket
 - GeckoView-based, not Chromium
 - No accounts, no ads, no telemetry
 
@@ -44,8 +45,8 @@ SDK 36 and runs on Android 8.0+). Resulting APK in
 
 The patched GeckoView AAR is not built here — it is fetched on the first Gradle
 sync from the pinned GitHub Release of
-[firedown-geckoview](https://github.com/solarizeddev/firedown-geckoview) (private,
-so run `gh auth login` once). See `docs/NEW-MACHINE.md`.
+[firedown-geckoview](https://github.com/solarizeddev/firedown-geckoview), with the
+GitHub CLI (run `gh auth login` once). See `docs/NEW-MACHINE.md`.
 
 ## License
 

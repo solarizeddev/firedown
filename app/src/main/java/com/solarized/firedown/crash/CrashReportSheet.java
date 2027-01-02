@@ -199,7 +199,9 @@ public class CrashReportSheet extends BaseBottomSheetDialogFragment {
             subtitleText += "  (+" + (mPending.size() - 1) + " more)";
         }
         subtitle.setText(subtitleText);
-        trace.setText(mReport.trace);
+        // Everything Send sends, not the trace alone: the note beside the
+        // button says only the report shown here is sent.
+        trace.setText(CrashReportUrlBuilder.fullText(mReport));
 
         MaterialButton send = view.findViewById(R.id.crash_send);
         MaterialButton report = view.findViewById(R.id.crash_report);
