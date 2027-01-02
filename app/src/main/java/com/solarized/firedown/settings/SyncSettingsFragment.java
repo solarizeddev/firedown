@@ -1080,7 +1080,7 @@ public class SyncSettingsFragment extends BasePreferenceFragment
                 // device, or one scanning a screen it cannot focus on, still has
                 // the field and the clipboard.
                 .setNeutralButton(R.string.settings_sync_link_scan,
-                        (dialog, which) -> openRecoveryCodeScanner())
+                        (dialog, which) -> openRecoveryCodeScanner(false))
                 .setPositiveButton(R.string.settings_sync_link_replace_action, (dialog, which) -> {
                     String code = input.getText() == null ? "" : input.getText().toString().trim();
                     if (TextUtils.isEmpty(code)) {
